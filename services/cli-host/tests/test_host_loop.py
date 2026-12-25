@@ -11,6 +11,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
+from automatos_cli_host import state
 from automatos_cli_host.config import HostConfig
 from automatos_cli_host.host import Host, HostRefused
 
@@ -149,6 +150,66 @@ def test_once_cycle_pairs_claims_runs_and_reports(short_tmp, fake_home, env_clea
     pair_call = next(c for c in backend.calls if c[1].endswith("/pair"))
     assert set(pair_call[2]) == {"code", "name", "capabilities"}
     assert (short_tmp / "state" / "sessions.json").read_text().strip() == "{}"  # table cleared
+
+
+def test_the_host_announces_every_folder_it_allows_and_its_terminal_opens_in_the_default_root(
+        short_tmp, fake_home, env_clean):
+    """Only this run's --allow folders were announced, so a folder saved by an earlier run
+    was refused in Settings; and the terminal took the first folder as its default root."""
+    base = short_tmp.resolve()
+    earlier, now, deliverables = base / "a-earlier", base / "b-now", base / "deliverables"
+    for folder in (earlier, now, deliverables):
+        folder.mkdir()
+    backend = FakeBackend(now)
+    cfg = _cfg(short_tmp, backend.url, allow_dirs=[now], default_root=deliverables)
+    state.save_allowlist(cfg.allowlist_path, [str(earlier)])
+    host = Host(cfg)
+    try:
+        host.prepare()
+        everything = {str(earlier), str(now), str(deliverables)}
+        paired = next(c for c in backend.calls if c[1].endswith("/pair"))
+        assert set(paired[2]["capabilities"]["allow_dirs"]) == everything
+        assert set(host.capabilities()["allow_dirs"]) == everything
+        assert host.terminal.default_root == host.default_root == str(deliverables)
+    finally:
+        host.hooks.stop()
+        if host.terminal is not None:
+            host.terminal.stop()
+        backend.close()
+
+
+def test_a_folder_under_a_symlink_is_announced_as_typed_and_as_resolved(short_tmp, fake_home, env_clean):
+    """The backend compares paths as text, with the folder as its settings and the person write it: announced only
+    as resolved, a folder under a symlink read as one this host does not allow."""
+    base = short_tmp.resolve()
+    (base / "disk" / "repo").mkdir(parents=True)
+    (base / "disk" / "out").mkdir()
+    (base / "dev").symlink_to(base / "disk")
+    host = Host(_cfg(short_tmp, "http://127.0.0.1:9", allow_dirs=[base / "dev" / "repo"],
+                     default_root=base / "dev" / "out"))
+    host.allow_roots = [str(base / "disk" / "repo"), str(base / "disk" / "out")]   # as prepare() keeps them
+    assert host.capabilities()["allow_dirs"] == [
+        str(base / "dev" / "repo"), str(base / "dev" / "out"), str(base / "disk" / "repo"), str(base / "disk" / "out")]
+
+
+def test_folders_given_by_a_relative_path_are_announced_by_their_absolute_names(
+        short_tmp, fake_home, env_clean, monkeypatch):
+    """A working directory is absolute, so "." or "../repo" announced as typed could never hold one. The symlinked
+    name is kept, and a name that no longer leads to the folder once its ".." is taken out is not announced."""
+    base = short_tmp.resolve()
+    (base / "disk" / "repo").mkdir(parents=True)
+    (base / "dev").symlink_to(base / "disk")
+    (base / "links").mkdir()
+    (base / "links" / "disk").symlink_to(base / "disk")
+    monkeypatch.chdir(base / "disk")
+    through_a_link = base / "links" / "disk" / ".." / "disk" / "repo"   # base/disk/repo; as text base/links/disk/repo
+    elsewhere = base / "links" / "disk" / ".." / "dev" / "repo"   # base/disk/repo; as text base/links/dev/repo
+    host = Host(_cfg(short_tmp, "http://127.0.0.1:9", default_root=Path("."),
+                     allow_dirs=[Path("repo"), Path("../dev/repo"), through_a_link, elsewhere]))
+    host.allow_roots = [str(base / "disk" / "repo"), str(base / "disk")]   # as prepare() keeps them
+    assert host.capabilities()["allow_dirs"] == [
+        str(base / "disk" / "repo"), str(base / "dev" / "repo"), str(base / "links" / "disk" / "repo"),
+        str(base / "disk")]
 
 
 def test_a_cluster_backend_gets_the_sessions_files_before_the_result(short_tmp, fake_home, env_clean, monkeypatch):

@@ -87,7 +87,7 @@ afterEach(() => {
 describe('Studio’s sidebar', () => {
   it('draws each dashboard under Dashboards as a link to its page, then New dashboard, closed away from them', () => {
     showDashboards('/chat')
-    render(<StudioSidebar />)
+    renderWithQuery(<StudioSidebar />)
     const chevron = screen.getByRole('button', { name: SHOW })
     expect(chevron).toHaveAttribute('aria-expanded', 'false')
     expect(hrefs(listOf(chevron))).toEqual(HREFS)
@@ -97,7 +97,7 @@ describe('Studio’s sidebar', () => {
 
   it('opens by itself on a dashboard’s page and marks that dashboard', () => {
     showDashboards('/dashboards/d-spend')
-    const { container } = render(<StudioSidebar />)
+    const { container } = renderWithQuery(<StudioSidebar />)
     const chevron = screen.getByRole('button', { name: HIDE })
     expect(listOf(chevron)).not.toHaveAttribute('hidden')
     const current = container.querySelectorAll('[aria-current="page"]')
@@ -108,7 +108,7 @@ describe('Studio’s sidebar', () => {
 
   it('folded to its rail, lists them in the small menu of the Dashboards icon', async () => {
     showDashboards('/chat')
-    render(<StudioSidebar collapsed />)
+    renderWithQuery(<StudioSidebar collapsed />)
     pressWithPointer(screen.getByRole('button', { name: 'Dashboards' }))
     const menu = await screen.findByRole('menu')
     expect(within(menu).getAllByRole('menuitem').map((one) => one.getAttribute('href'))).toEqual(HREFS)

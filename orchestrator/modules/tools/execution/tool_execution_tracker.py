@@ -24,6 +24,10 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 # that failed says so, and what refused it; one of a call that worked says it ran once.
 REFUSED_AGAIN = ("Skipped: this exact call already failed in this reply: {error} Nothing was done, by it or by this "
                  "repeat. Change the call as that says, or tell the owner it could not be done.")
+# A call that failed and may have done some of its work first (``OUTCOME_UNKNOWN``) is never told as nothing done.
+FAILED_PART_WAY = ("Skipped: this exact call already failed in this reply: {error} It may have done some or all of its "
+                   "work before it failed, and it was not run again. Check what it changed before you try another way, "
+                   "or tell the owner it failed and may have been partly done.")
 RAN_ONCE = ("Tool '{tool}' was already executed with identical parameters in this reply and did its work: its "
             "result is above. It was not run a second time.")
 REFUSAL_CHARS = 400
@@ -47,14 +51,44 @@ def _normalize_query(query: str) -> str:
     return " ".join(normalized.split())
 
 
+# Words that say nothing about a question's subject. "us" is not one: it may be the country.
+_FILLER_WORDS = frozenset((
+    "a an and any are as at be by can could did do does for from give had has have how i in is it its me my of on "
+    "or our please say show so tell that the there this to was we were what when where which who why will with you "
+    "your"
+).split())
+_SHORT_WORD_CHARS = 3
+
+
+def _pins_the_question(word: str) -> bool:
+    """A number, or a word as short as "EU", "Q1" or "May": with another in its place the question is another."""
+    return len(word) <= _SHORT_WORD_CHARS or any(char.isdigit() for char in word)
+
+
+def _words_of_its_own(words: Set[str], others: Set[str]) -> Set[str]:
+    """The words the other query has in no form ("price" and "prices" are one word)."""
+    return {word for word in words if not any(word.startswith(other) or other.startswith(word) for other in others)}
+
+
+def _asks_something_else(norm1: str, norm2: str) -> bool:
+    """Whether two normalised queries that read alike ask different things: a number or a short word differs, or
+    each names something the other does not ("january" in one, "february" in the other)."""
+    words1, words2 = set(norm1.split()) - _FILLER_WORDS, set(norm2.split()) - _FILLER_WORDS
+    if any(_pins_the_question(word) for word in words1 ^ words2):
+        return True
+    return bool(_words_of_its_own(words1, words2) and _words_of_its_own(words2, words1))
+
+
 def _queries_are_similar(query1: str, query2: str, threshold: float = 0.75) -> bool:
-    """Check if two queries are semantically similar (sequence-matcher ratio)."""
+    """Whether one query rephrases the other: close as text (sequence-matcher ratio), and not about something else."""
     norm1 = _normalize_query(query1)
     norm2 = _normalize_query(query2)
     if not norm1 or not norm2:
         return False
     if norm1 == norm2:
         return True
+    if _asks_something_else(norm1, norm2):
+        return False
     return SequenceMatcher(None, norm1, norm2).ratio() >= threshold
 
 
@@ -73,11 +107,23 @@ def _is_mcp_out_tool(name: str) -> bool:
     return split_mcp_tool_name(name) is not None
 
 
+def _may_have_acted(action: str, result: Any) -> bool:
+    """Whether a failed call may have done some of its work: its answer says that is not known, and it does not
+    only read."""
+    from services.budgets.stopped_work import OUTCOME_UNKNOWN
+
+    from .call_effects import answers_in
+    from .turn_account import is_read
+
+    return any(answer.get(OUTCOME_UNKNOWN) is True for answer in answers_in(result)) and not is_read(action)
+
+
 class ToolExecutionTracker:
     """Tracks tool executions within one conversation turn to prevent looping.
 
     - Exact dedup: same tool + same canonical args → skip.
-    - Semantic dedup for SEARCH_TOOLS: similar queries → skip.
+    - Semantic dedup for SEARCH_TOOLS: a rephrased query → skip. Never for the database tools
+      (EXACT_ONLY): their answer is a figure, and one word more or less is another figure.
     - Per-tool retry limits, with prefix-aware defaults and
       ``platform_execute`` dispatcher awareness.
     """
@@ -87,6 +133,8 @@ class ToolExecutionTracker:
         "search_tables", "search_images", "search_formulas",
         "search_multimodal", "smart_query_database", "query_database",
     }
+
+    EXACT_ONLY: Set[str] = {"smart_query_database", "query_database"}
 
     TOOL_RETRY_LIMITS: Dict[str, int] = {
         "composio_execute": 5,
@@ -125,6 +173,8 @@ class ToolExecutionTracker:
         self.outcomes: List[Tuple[str, Dict[str, Any], Any]] = []
         # F309: each identical call that failed this turn, with what it was told.
         self.refused: Dict[Tuple[str, str], str] = {}
+        # The failed calls that may have done some of their work first.
+        self.part_way: Set[Tuple[str, str]] = set()
         # P256-FIX-RVW-4: each identical call that asked for the owner's click, with its card's words.
         self.waiting: Dict[Tuple[str, str], str] = {}
         # P256-FIX-N17-4: each call run this turn, with the action it was recorded as (the inner
@@ -221,7 +271,7 @@ class ToolExecutionTracker:
                 return True, f'Not searched again: "{query}" — the same search already ran in this reply; use its result.'
             return True, self._repeat_reason(tool_name, exec_key)
 
-        if query:
+        if query and tool_name not in self.EXACT_ONLY:
             earlier = self.search_queries.get(tool_name, [])
             if self._round_start is not None:
                 earlier = earlier[: self._round_start.get(tool_name, 0)]
@@ -235,11 +285,13 @@ class ToolExecutionTracker:
         return False, ""
 
     def _repeat_reason(self, tool_name: str, exec_key: Tuple[str, str]) -> str:
-        """F309: why an identical call is skipped: the refusal it met, or that it ran once."""
+        """F309: why an identical call is skipped: the refusal it met, that it failed and may have done some of its
+        work, or that it ran once."""
         if exec_key in self.waiting:
             return WAITING_AGAIN.format(card=self.waiting[exec_key])
         if exec_key in self.refused:
-            return REFUSED_AGAIN.format(error=self.refused[exec_key])
+            said = FAILED_PART_WAY if exec_key in self.part_way else REFUSED_AGAIN
+            return said.format(error=self.refused[exec_key])
         return RAN_ONCE.format(tool=tool_name)
 
     def record_execution(self, tool_name: str, tool_args: Dict[str, Any]) -> None:
@@ -280,6 +332,9 @@ class ToolExecutionTracker:
             said = what_it_said(result) or command_exit_reason(action, answers_in(result)) or "it reported a failure"
             self.refused[(tool_name, self._hash_args(tool_args))] = said[:REFUSAL_CHARS]
             self.succeeded.update(refused_effects(action))
+            if _may_have_acted(action, result):
+                self.part_way.add((tool_name, self._hash_args(tool_args)))
+                self._reads_cleared_after(action)  # so what it changed can be read
             return
         self.succeeded.add(action)
         self._reads_cleared_after(action)
@@ -289,7 +344,8 @@ class ToolExecutionTracker:
     def _reads_cleared_after(self, action: str) -> None:
         """P256-FIX-N17-4: after a write that went through, the reads that ran before it may run
         again (they read what it changed); a search's dedupe (F085-A, F120) and every write's
-        stand. Run only on the success path: a refused or waiting write changed nothing."""
+        stand. A write that failed after it may have acted clears them too; a refused or waiting
+        write changed nothing, so it is never called for one."""
         from .turn_account import is_read
 
         if is_read(action):

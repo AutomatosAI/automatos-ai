@@ -5,7 +5,11 @@
  * message it answers, and its text, drawn with the chat's own markdown map (components/chatbot/markdown-components).
  * A removed message is one muted line with no author. A pending message is the person's own, being sent, or an
  * agent's reply being written; it gives way to the saved row (lib/rooms/pending.ts).
+ *
+ * The room draws again on every chunk of a reply. A message's body is memoised, so only the reply being written has its
+ * markdown read again; the row around it is not, so "2 minutes ago" keeps up.
  */
+import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Bot, ChevronRight, CornerDownRight, ListChecks, Loader2, User } from 'lucide-react'
@@ -23,6 +27,7 @@ import { cn } from '@/lib/utils'
 const KIND_LABELS: Readonly<Record<AuthorKind, string>> = { person: 'Person', agent: 'Agent', former: FORMER_MEMBER }
 const WRITING = 'Writing…'
 const SENDING = 'Sending…'
+const REMARK_PLUGINS = [remarkGfm]
 
 function AuthorMark({ kind, name }: { kind: AuthorKind; name: string }) {
   const base = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold'
@@ -98,7 +103,16 @@ function WorkingNotesBlock({ lines, streaming }: { lines: readonly string[]; str
   )
 }
 
-export function MessageBody({ view }: { view: RoomMessageView }) {
+/** By its text alone: a message read from the server again is a new object with the same words. */
+const RoomMarkdown = memo(function RoomMarkdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={chatMarkdownComponents}>
+      {text}
+    </ReactMarkdown>
+  )
+})
+
+export const MessageBody = memo(function MessageBody({ view }: { view: RoomMessageView }) {
   const showSpinner = !view.text && view.pending && !view.reasoning && view.narration.length === 0
   return (
     <div className="space-y-2">
@@ -121,14 +135,12 @@ export function MessageBody({ view }: { view: RoomMessageView }) {
         </p>
       ) : view.text ? (
         <div className="space-y-2 break-words text-sm [overflow-wrap:anywhere]">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={chatMarkdownComponents}>
-            {view.text}
-          </ReactMarkdown>
+          <RoomMarkdown text={view.text} />
         </div>
       ) : null}
     </div>
   )
-}
+})
 
 /** PRD-306: what a room gives an interview card: a name for `user:<id>`, and, for a member who may post, the way to
  * send the answers on as their own message (false when nothing was sent). */

@@ -25,6 +25,8 @@ from modules.documents.template_summary import STARTER_CREATOR
 logger = logging.getLogger(__name__)
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), "templates")
+# The columns a template's gallery thumbnail is drawn from.
+PICTURED_COLUMNS = ("blocks", "format", "sample_data")
 # F368 (night 10c): the names a starter had before, by its name now. The PDF board was "Brand Board"
 # and the social card "Brand board"; their platform-owned rows are renamed in place.
 FORMER_STARTER_NAMES = {
@@ -482,7 +484,10 @@ def _seed_presets(db: Session, workspace_id: UUID, presets) -> tuple:
             )
             created += 1
         elif outcome == "refreshed":
-            for column, value in starter_columns(preset).items():
+            columns = starter_columns(preset)
+            if any(getattr(existing, name, None) != columns[name] for name in PICTURED_COLUMNS):
+                existing.thumbnail_url = None  # the gallery draws the new design at its next list
+            for column, value in columns.items():
                 setattr(existing, column, value)
             existing.updated_at = datetime.utcnow()
             refreshed += 1

@@ -48,7 +48,7 @@ import sqlalchemy as sa
 
 from config import config
 from core.storage import ensure_bucket, get_public_s3_client, get_s3_client, is_storage_configured
-from modules.socials.credits import MAX_MEDIA_IDS, media_entries
+from modules.socials.credits import MAX_MEDIA_IDS, media_entries, row_credit
 from modules.socials.media_store import MediaNameError, content_type_for, media_key
 from modules.socials.service import SocialsError
 
@@ -64,7 +64,7 @@ NOT_IN_STORAGE = "This file is not in object storage, so it has no link."
 
 _FILES = sa.text(
     """
-    SELECT d.id, d.storage_type, d.file_path, d.file_name, d.file_size_bytes
+    SELECT d.id, d.storage_type, d.file_path, d.file_name, d.file_size_bytes, d.extra
       FROM deliverables d
      WHERE d.workspace_id = :workspace_id
        AND d.deleted_at IS NULL
@@ -97,7 +97,8 @@ class MediaFile:
     """One file a post's media names, resolved in the post's workspace.
 
     ``key`` is its object in the documents bucket; ``None`` means it has no
-    link, and ``error`` says why.
+    link, and ``error`` says why. ``credit`` is the line its music's licence asks
+    for wherever the file is published.
     """
 
     aspect: str
@@ -107,6 +108,7 @@ class MediaFile:
     content_type: Optional[str] = None
     bytes: Optional[int] = None
     error: Optional[str] = None
+    credit: Optional[str] = None
 
     def link(self, url: Optional[str]) -> Dict[str, Any]:
         """The approval view's entry for this file, with ``url`` its link."""
@@ -175,6 +177,7 @@ def _media_file(aspect: str, ident: str, row: Any, workspace_id: Any) -> MediaFi
         content_type=content_type,
         bytes=size,
         error=None if key else NOT_IN_STORAGE,
+        credit=row_credit(row),
     )
 
 

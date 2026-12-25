@@ -118,7 +118,8 @@ export interface ScheduleItem {
   /** task only: the user paused it (PRD-266 D27). A paused task stays in the feed at
    *  the slot it would run, greyed, with Resume in place of Pause; Next up skips it. */
   paused?: boolean
-  /** recipe only: its timer's state (PRD-319 US-105); a held or unpaid one is greyed. */
+  /** recipe: its timer's state (PRD-319 US-105); a held or unpaid one is greyed. task: 'skipped' for a one-off that
+   *  did not run when it was due, greyed, with why in the note. */
   schedule_state?: string | null
   schedule_note?: string | null
   task_type?: 'one_shot' | 'recurring'
@@ -161,7 +162,7 @@ export const activityQueryKeys = {
   all: ['activity'] as const,
   feed: (filters?: ActivityFeedFilters) => ['activity', 'feed', filters] as const,
   stats: (period?: string) => ['activity', 'stats', period] as const,
-  schedule: (range?: string) => ['activity', 'schedule', range] as const,
+  schedule: (range?: string, days?: number) => ['activity', 'schedule', range, days] as const,
   agentReports: (agentIds?: number[]) => ['activity', 'agent-reports', agentIds] as const,
 }
 
@@ -226,12 +227,14 @@ export function useActivityStats(period: string = '1d') {
  * This is a plain cached query: a 30–60s `staleTime` serves instantly from cache
  * while the background `refetchInterval` keeps it fresh, and `keepPreviousData`
  * means a refetch never blanks the calendar.
+ *
+ * `days` reaches further than the longest `range`, and wins over it.
  */
-export function useActivitySchedule(range: string = '7d') {
+export function useActivitySchedule(range: string = '7d', days?: number) {
   return useQuery<ScheduleResponse>({
-    queryKey: activityQueryKeys.schedule(range),
+    queryKey: activityQueryKeys.schedule(range, days),
     queryFn: () =>
-      apiClient.request<ScheduleResponse>(`/api/activity/schedule?range=${range}`),
+      apiClient.request<ScheduleResponse>(`/api/activity/schedule?range=${range}${days === undefined ? '' : `&days=${days}`}`),
     refetchInterval: 60000,
     staleTime: 45000,
     keepPreviousData: true,

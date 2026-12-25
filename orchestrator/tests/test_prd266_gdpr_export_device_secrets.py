@@ -7,13 +7,14 @@ token hash and the push key; since PRD-277 US-603 also the hash of a phone sign-
 token, which only a pending row holds) and the Expo push token. Proven here on Postgres:
 
 * a paired phone holding all five is exported with its id, name and platform and none of them;
-* another table's rows (the phone's push ticket) are exported unchanged;
+* another table's rows (the phone's push ticket) are exported whole, in JSON's own types;
 * the map names W1's tuple itself, not a copy of it.
 
 The derived stores and the audit row are stubbed: this is the SQL leg.
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -21,6 +22,7 @@ from sqlalchemy import text
 
 from core.models.mobile_devices import SECRET_COLUMNS
 from services import gdpr_service
+from services.workspace_move.writer import json_value
 
 FIVE_SECRETS = ("pairing_code_hash", "token_hash", "prev_token_hash", "push_key", "expo_push_token")
 # PRD-277 US-603: a pending phone sign-in's confirmation hash; never on a paired phone's row.
@@ -96,7 +98,7 @@ def test_a_paired_phone_is_exported_without_its_secrets(db_session, seed_workspa
     assert not set(secrets.values()) & {value for value in row.values() if isinstance(value, str)}
 
 
-def test_another_tables_rows_are_exported_unchanged(db_session, seed_workspace, export_sql_only):
+def test_another_tables_rows_are_exported_whole(db_session, seed_workspace, export_sql_only):
     ws, user = seed_workspace(), _seed_user(db_session)
     device_id = _seed_device(db_session, ws, user, _secrets())
     ticket_id = _seed_ticket(db_session, device_id, ws)
@@ -104,7 +106,8 @@ def test_another_tables_rows_are_exported_unchanged(db_session, seed_workspace, 
         text("SELECT * FROM mobile_push_tickets WHERE ticket_id = :t"), {"t": ticket_id},
     ).mappings().one())
 
-    assert export_sql_only(db_session, ws)["sql"]["mobile_push_tickets"] == [stored]
+    in_json = json.loads(json.dumps(stored, default=json_value))
+    assert export_sql_only(db_session, ws)["sql"]["mobile_push_tickets"] == [in_json]
 
 
 def test_another_workspaces_phone_is_not_in_the_export(db_session, seed_workspace, export_sql_only):

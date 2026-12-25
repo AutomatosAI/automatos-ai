@@ -5,13 +5,14 @@
  * - a failed read shows the failed card with Retry and no list, and Retry reads again;
  * - a channel, or a platform to connect, opened in place by `?open=`; an unknown `?open=` shows the list;
  * - read-only (D29) draws every value as text and no control;
- * - connect, Test, Disconnect and Remove send today's requests; a refused connect says the server's sentence and
+ * - connect, Start, Test, Disconnect and Remove send today's requests; a refused connect says the server's sentence and
  *   keeps the form; a secret is never drawn; nothing is saved with a section Save, so no Save bar and no leave
  *   question.
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
@@ -245,7 +246,7 @@ describe('read-only (D29)', () => {
   })
 })
 
-describe("connect, Test, Disconnect and Remove send today's requests", () => {
+describe("connect, Start, Test, Disconnect and Remove send today's requests", () => {
   it("connects with the server's fields, refuses an empty required one, and opens the new channel", async () => {
     serve(SERVED, [])
     api.post.mockResolvedValue({ id: 'ch-new', status: 'active', test: { status: 'connected' } })
@@ -287,6 +288,43 @@ describe("connect, Test, Disconnect and Remove send today's requests", () => {
 
     fireEvent.click(within(await screen.findByTestId('channel-ch-1')).getByRole('button', { name: 'Test' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/channels/ch-1/test'))
+  })
+
+  it('starts a stopped channel, from the list and from its own page', async () => {
+    const stopped = { ...TELEGRAM, status: 'inactive', state: 'not_connected' as const }
+    api.post.mockResolvedValue({ status: 'started' })
+    for (const [open, testId] of [['', 'channel-ch-1'], ['ch-1', 'channel-open-ch-1']]) {
+      api.post.mockClear()
+      serve(SERVED, [stopped])
+      const view = renderSection({ open })
+      fireEvent.click(within(await screen.findByTestId(testId)).getByRole('button', { name: 'Start' }))
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/channels/ch-1/start'))
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Channel started'))
+      vi.mocked(toast.success).mockClear()
+      view.unmount()
+    }
+  })
+
+  it('says why a channel did not start', async () => {
+    serve(SERVED, [{ ...TELEGRAM, status: 'inactive', state: 'not_connected' }])
+    api.post.mockRejectedValue(refusal(409, 'Add it to Slack first.'))
+    renderSection()
+
+    fireEvent.click(within(await screen.findByTestId('channel-ch-1')).getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Add it to Slack first.'))
+  })
+
+  it('offers no Start for a channel removed in Slack, or one whose platform is no longer served', async () => {
+    const removed = stored('ch-slack', 'slack', { reconnect: true })
+    serve(SERVED, [removed, TEAMS])
+    const view = renderSection()
+    await screen.findByTestId('channel-ch-slack')
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+    view.unmount()
+
+    renderSection({ open: 'ch-teams' })
+    await screen.findByTestId('channel-open-ch-teams')
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
   })
 
   it('disconnects a channel only once asked, and removes one no longer available', async () => {

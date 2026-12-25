@@ -137,31 +137,3 @@ export function WidgetWrapper({ widget, isActive }: WidgetWrapperProps) {
     </div>
   )
 }
-
-/**
- * WidgetRenderer - Alternative component that can render widgets by ID
- * Useful when you only have the widget ID and need to look it up from store
- */
-interface WidgetRendererProps {
-  widgetId: string
-}
-
-export function WidgetRenderer({ widgetId }: WidgetRendererProps) {
-  const widget = useWorkspaceStore((s) => s.widgets[widgetId])
-  const activeWidgetId = useWorkspaceStore((s) => s.activeWidgetId)
-
-  if (!widget) {
-    return (
-      <div className="h-full flex items-center justify-center text-muted-foreground">
-        <p className="text-sm">Widget not found</p>
-      </div>
-    )
-  }
-
-  return (
-    <WidgetWrapper
-      widget={widget}
-      isActive={activeWidgetId === widgetId}
-    />
-  )
-}

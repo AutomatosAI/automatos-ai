@@ -13,6 +13,7 @@ stand-in that records each run it is asked for (no model is called):
 - the granted run, entered on a key's turn, holds the rule again, runs the tick as the workspace's own (no key
   mark), and answers what it found with a failed check's words as the fixed sentence and no tokens without
   analytics:read;
+- a run that was skipped or failed answers that it did not succeed, and why, to a key only in words it may read;
 - every caller's run is refused while that agent's tick is running, once the workspace has used its Run now
   allowance, and when that allowance cannot be checked; off a key's turn the answer is whole;
 - a key reads a check's detail only where the agent wrote it, and a failed run's words (any check, its reason,
@@ -34,7 +35,7 @@ from sqlalchemy import text
 from core.security.server_key_agents import NOT_FOUND_REFUSAL, PROTECTED_REFUSAL
 from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 from modules.tools.discovery.agent_read_args import AGENT_ID_REQUIRED, NOT_AN_ID, NOT_FOUND
-from modules.tools.discovery.handlers_heartbeats import ALREADY_RUNNING
+from modules.tools.discovery.handlers_heartbeats import ALREADY_RUNNING, NO_REASON
 from modules.tools.discovery.heartbeat_key_view import COST_FIELDS, RUN_FIELDS
 from modules.tools.discovery.heartbeat_key_writes import NO_HEARTBEAT
 from modules.tools.discovery.report_key_text import FAILED_TEXT
@@ -104,13 +105,14 @@ class _Service:
     def __init__(self):
         self._running_ticks = {}
         self.ran = []
+        self.answers = {"status": "error", "findings": [{"check": "exec_error", "detail": STORED_ERROR}],
+                        "actions_taken": [{"action": "notify"}], "tokens_used": 77}
 
     async def run_agent_heartbeat(self, agent_id):
         from core.security.surface import server_key_turn
 
         self.ran.append((agent_id, server_key_turn()))
-        return {"status": "error", "findings": [{"check": "exec_error", "detail": STORED_ERROR}],
-                "actions_taken": [{"action": "notify"}], "tokens_used": 77, "_run_started_at": datetime.utcnow()}
+        return {**self.answers, "_run_started_at": datetime.utcnow()}
 
 
 class _Allowance:
@@ -311,7 +313,8 @@ def test_the_granted_run_runs_as_the_workspaces_own_and_reads_as_a_key_reads_it(
     baker = bakery.ids["baker"]
     answer = _handler(bakery, run_agent_heartbeat, {"agent_id": baker}, scopes=WRITE)
     assert bakery.service.ran == [(baker, False)]
-    assert (answer["success"], answer["agent_id"], answer["status"]) == (True, baker, "error")
+    assert (answer["success"], answer["agent_id"], answer["status"]) == (False, baker, "error")
+    assert answer["error"] == FAILED_TEXT
     assert answer["findings"] == [{"check": "exec_error", "detail": FAILED_TEXT}]
     assert answer["findings_count"] == 1 and "tokens_used" not in answer
     assert STORED_ERROR not in json.dumps(answer)
@@ -335,7 +338,38 @@ def test_off_a_keys_turn_the_run_answers_whole_and_json_safe(bakery):
     answer = _handler(bakery, run_agent_heartbeat, {"agent_id": bakery.ids["auto"]})
     assert bakery.service.ran == [(bakery.ids["auto"], False)]
     assert (answer["tokens_used"], answer["findings"][0]["detail"]) == (77, STORED_ERROR)
+    assert (answer["success"], answer["error"]) == (False, STORED_ERROR)
     assert "_run_started_at" not in answer and json.dumps(answer)
+
+
+PAUSED = "This agent is paused: its module is off."
+CALM = {"check": "llm_analysis", "detail": "The proofing room is warm."}
+
+
+@pytest.mark.parametrize("answers, why, why_to_a_key", [
+    ({"status": "skipped", "findings": [{"check": "paused", "detail": PAUSED}]}, PAUSED, NO_REASON),
+    ({"status": "skipped", "reason": "spending_limit", "detail": "The limit is reached."}, "The limit is reached.",
+     "spending_limit"),
+    ({"status": "skipped", "reason": "already_running"}, "already_running", "already_running"),
+    ({"status": "error", "findings": [CALM, {"check": "error", "detail": STORED_ERROR}]}, STORED_ERROR, FAILED_TEXT),
+    ({"status": "error"}, NO_REASON, NO_REASON),
+])
+def test_a_run_that_was_skipped_or_failed_is_no_success_and_says_why(bakery, answers, why, why_to_a_key):
+    from modules.tools.discovery.handlers_heartbeats import run_agent_heartbeat
+
+    bakery.service.answers = answers
+    for scopes, said in ((None, why), (WRITE, why_to_a_key)):
+        answer = _handler(bakery, run_agent_heartbeat, {"agent_id": bakery.ids["baker"]}, scopes=scopes)
+        assert (answer["success"], answer["status"], answer["error"]) == (False, answers["status"], said), scopes
+
+
+def test_a_run_that_went_through_is_a_success(bakery):
+    from modules.tools.discovery.handlers_heartbeats import run_agent_heartbeat
+
+    bakery.service.answers = {"status": "success", "findings": [CALM], "actions_taken": [], "tokens_used": 5}
+    for scopes in (None, WRITE):
+        answer = _handler(bakery, run_agent_heartbeat, {"agent_id": bakery.ids["baker"]}, scopes=scopes)
+        assert answer["success"] is True and "error" not in answer and answer["findings"] == [CALM]
 
 
 def test_a_run_is_refused_while_that_agents_tick_runs_and_once_the_allowance_is_used(bakery):

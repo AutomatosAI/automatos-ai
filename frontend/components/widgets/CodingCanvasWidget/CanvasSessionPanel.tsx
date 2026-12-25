@@ -54,11 +54,12 @@ export function CanvasSessionPanel({ session, workspaceId }: CanvasSessionPanelP
   const pendingCards = approvals.cards.filter((c) => c.status === 'pending')
   const [prompt, setPrompt] = useState('')
 
-  const submitPrompt = () => {
+  const submitPrompt = async () => {
     const text = prompt.trim()
     if (!text) return
-    void session.send(text)
     setPrompt('')
+    // Give the text back when it did not arrive, ahead of anything typed since.
+    if (!(await session.send(text))) setPrompt((typed) => (typed.trim() ? `${text}\n${typed}` : text))
   }
 
   return (
@@ -126,7 +127,7 @@ export function CanvasSessionPanel({ session, workspaceId }: CanvasSessionPanelP
       {pendingCards.length > 0 && (
         <div className="space-y-2 border-b border-border p-2" data-testid="approval-cards">
           {pendingCards.map((card) => (
-            <DiffCard key={card.requestId} card={card} onDecide={(id, d) => void session.decide(id, d)} />
+            <DiffCard key={card.requestId} card={card} onDecide={session.decide} />
           ))}
         </div>
       )}
@@ -156,7 +157,7 @@ export function CanvasSessionPanel({ session, workspaceId }: CanvasSessionPanelP
           className="flex items-end gap-2 border-t border-border p-2"
           onSubmit={(e) => {
             e.preventDefault()
-            submitPrompt()
+            void submitPrompt()
           }}
           data-testid="canvas-composer"
         >
@@ -166,7 +167,7 @@ export function CanvasSessionPanel({ session, workspaceId }: CanvasSessionPanelP
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                submitPrompt()
+                void submitPrompt()
               }
             }}
             rows={2}

@@ -27,9 +27,9 @@ import { CompareCard } from './compare-card'
 import { CASES_TITLE, TEXT_AREA, VERSIONS_FAILED, VERSIONS_REREAD_FAILED } from './copy'
 import { PromptActions } from './prompt-actions'
 import { PromptBackLink } from './prompt-back-link'
-import { isRunActive, liveVersion, newestDraft, type OpenedPrompt } from './prompt-model'
+import { liveVersion, newestDraft, type OpenedPrompt } from './prompt-model'
 import { usePromptPlace } from './prompt-place'
-import { usePromptRuns, usePromptVersions } from './prompt-queries'
+import { usePromptVersions, useRunUnderWay } from './prompt-queries'
 import { PromptTextCard } from './prompt-text-card'
 import { ReasonDialog } from './reason-dialog'
 import type { ReasonTarget } from './reason-target'
@@ -97,11 +97,10 @@ function OpenReady({ prompt, versions, reread, hidden, readOnly, startWith }: Re
   const from = draft ?? live
   const text = usePromptText(prompt.id, from?.content ?? prompt.active_content ?? '', versions, startWith)
   const current = text.behind ? undefined : draft
-  const runs = usePromptRuns(prompt.id)
+  const active = useRunUnderWay(prompt.id, !hidden)
   const [comparing, setComparing] = useState(false)
   const [asking, setAsking] = useState<ReasonTarget | null>(null)
   const [testing, setTesting] = useState<PromptVersion | null>(null)
-  const active = runs.data?.find((run) => isRunActive(run.state))
   const cardsAs = usePromptPlace() ? DIALOG_CARDS : SETTINGS_CARDS
   const cards = useCardState(CARD_IDS, cardsAs.start, cardsAs.keptAs)
   const actions = (

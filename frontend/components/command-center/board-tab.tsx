@@ -12,7 +12,8 @@
  *  - Two modes: six-column kanban (default), by-agent lanes.
  *  - Density toggle: comfortable / compact.
  *  - Server-side filters: priority + agent dropdowns + search. All wired
- *    to `useBoardTasks` (the same hook the classic view uses).
+ *    to `useBoardTasks` (the same hook the classic view uses). The search is
+ *    sent once the typing stops, and the board keeps its cards meanwhile.
  *
  *  - New ticket (PRD-315 4.10) opens the dialog Assignments and the classic
  *    BoardView open, for whoever may change the board.
@@ -22,7 +23,7 @@
  * not drawn for one either.
  */
 
-import { useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import {
   DragDropContext,
@@ -41,9 +42,11 @@ import { TicketActionsMenu } from '@/components/activity/board/ticket-actions-me
 import { stageReason } from '@/components/activity/board/ticket-stage'
 import { runsInSession, ticketKind } from '@/components/activity/board/ticket-kind'
 import { HostOfflineBanner } from '@/components/activity/board/host-offline-banner'
+import { useMinute } from '@/components/activity/board/use-minute'
 import { RowStatusLabel } from '@/components/proactive/row-status'
 import { PR_CHIP, PR_CHIP_TITLE } from '@/lib/ticket-pull-request'
 import type { BoardTask, BoardStatus } from '@/types/board'
+import { useDebouncedValue } from '@/components/workspace/gallery-view/use-debounced-value'
 import { toneFor } from './agent-tones'
 import { BoardToolbar, type BoardDensity as Density, type BoardMode as Mode } from './board-toolbar'
 import { NO_RETRY, useCanAct } from './use-can-act'
@@ -69,6 +72,8 @@ const COLUMN_META: Record<BoardStatus, { label: string; color: string }> = {
 const COLUMNS_ORDER: BoardStatus[] = [
   'inbox', 'assigned', 'in_progress', 'review', 'blocked', 'done', 'failed', 'cancelled',
 ]
+/** How long the typing stops before the board is searched. */
+const SEARCH_DELAY_MS = 300
 const LANE_COLUMNS = COLUMNS_ORDER.filter((c) => c !== 'done')
 
 export function BoardTab() {
@@ -83,14 +88,16 @@ export function BoardTab() {
   const [viewerOpen, setViewerOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
 
+  const searched = useDebouncedValue(search, SEARCH_DELAY_MS)
   const { columns, isLoading } = useBoardTasks({
     agent_id: agentFilter,
     priority: priorityFilter,
-    search: search || null,
+    search: searched || null,
     from_suggestions: fromSuggestions,
   })
   const { data: agents } = useAssignableAgents()
   const canAct = useCanAct()
+  const minute = useMinute()
 
   const allTasks = useMemo(() => columns.flatMap((c) => c.tasks), [columns])
   const ticketMoves = useTicketMoves(allTasks)
@@ -115,8 +122,6 @@ export function BoardTab() {
       : destination.droppableId) as BoardStatus
     ticketMoves.move(draggableId, nextStatus)
   }
-
-  const handleCardClick = (task: BoardTask) => openTicket(task)
 
   return (
     <>
@@ -148,13 +153,15 @@ export function BoardTab() {
             <ColumnMode
               columns={columns}
               density={density}
-              onOpenTask={handleCardClick}
+              onOpenTask={openTicket}
+              minute={minute}
             />
           ) : (
             <LaneMode
               tasks={allTasks}
               density={density}
-              onOpenTask={handleCardClick}
+              onOpenTask={openTicket}
+              minute={minute}
             />
           )}
         </DragDropContext>
@@ -177,18 +184,19 @@ export function BoardTab() {
   )
 }
 
-function KanbanCard({
-  task,
-  density,
-  index,
-  onOpen,
-}: {
+interface KanbanCardProps {
   task: BoardTask
   density: Density
   index: number
-  onOpen: () => void
-}) {
+  onOpenTask: (task: BoardTask) => void
+  /** The minute now (use-minute.ts): a new one draws the card again, so its OVERDUE stays true. */
+  minute: number
+}
+
+/** Drawn again only when what it is handed changes, so one changed ticket does not redraw the board. */
+const KanbanCard = memo(function KanbanCard({ task, density, index, onOpenTask }: KanbanCardProps) {
   const canAct = useCanAct()
+  const onOpen = () => onOpenTask(task)
   return (
     <Draggable draggableId={task.id} index={index} isDragDisabled={!canAct}>
       {(provided, snapshot) => (
@@ -196,7 +204,7 @@ function KanbanCard({
       )}
     </Draggable>
   )
-}
+})
 
 /** The card itself; its Draggable hands it the drag props. PRD-268 US-W04: it says where the ticket stands. */
 export function KanbanCardFace({
@@ -307,10 +315,12 @@ function ColumnMode({
   columns,
   density,
   onOpenTask,
+  minute,
 }: {
   columns: { status: BoardStatus; tasks: BoardTask[] }[]
   density: Density
   onOpenTask: (t: BoardTask) => void
+  minute: number
 }) {
   return (
     <div className="cc-kb-grid">
@@ -341,7 +351,8 @@ function ColumnMode({
                         task={t}
                         density={density}
                         index={i}
-                        onOpen={() => onOpenTask(t)}
+                        onOpenTask={onOpenTask}
+                        minute={minute}
                       />
                     ))
                   )}
@@ -360,10 +371,12 @@ function LaneMode({
   tasks,
   density,
   onOpenTask,
+  minute,
 }: {
   tasks: BoardTask[]
   density: Density
   onOpenTask: (t: BoardTask) => void
+  minute: number
 }) {
   // Group by agent name, exclude done, sort agents asc.
   const groups = useMemo(() => {
@@ -477,7 +490,8 @@ function LaneMode({
                               task={t}
                               density={density}
                               index={i}
-                              onOpen={() => onOpenTask(t)}
+                              onOpenTask={onOpenTask}
+                              minute={minute}
                             />
                           ))
                         )}

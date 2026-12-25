@@ -52,12 +52,14 @@ export interface ModelLimit {
   refresh: () => void
 }
 
+/** Asked once the workspace is known, or known not to come: asked before, it would be asked again when it does. */
 export function useModelLimit(): ModelLimit {
-  const { workspace } = useWorkspace()
+  const { workspace, isLoading: workspaceLoading } = useWorkspace()
   const queryClient = useQueryClient()
   const query = useQuery<LimitRead>({
     queryKey: [...MODEL_LIMIT_KEY, workspace?.id ?? null],
     queryFn: () => apiClient.get<LimitRead>(LIMIT_PATH),
+    enabled: workspace !== null || !workspaceLoading,
     retry: false,
     refetchOnWindowFocus: false,
   })

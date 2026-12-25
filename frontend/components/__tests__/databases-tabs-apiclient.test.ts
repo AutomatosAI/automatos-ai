@@ -15,6 +15,7 @@ const ROOT = path.resolve(__dirname, '..', '..')
 const FILES = [
   'components/knowledge/SemanticLayerBuilder.tsx',
   'components/knowledge/QueryTemplatesGrid.tsx',
+  'components/knowledge/TrainingExamplesManager.tsx',
 ]
 
 describe('S12 Databases tabs — apiClient, not raw fetch', () => {

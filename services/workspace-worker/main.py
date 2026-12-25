@@ -40,6 +40,7 @@ from automatos_logging import setup_logging
 setup_logging(service="workspace-worker")
 logger = logging.getLogger("workspace-worker")
 
+from git_step_outcome import git_failure, recordable
 from task_executions_db import record_task_status
 from worker_config import database_tls_params, database_url, workspace_root
 
@@ -55,6 +56,10 @@ TASK_RESULT_KEY = "workspace:task:{task_id}:result"
 TASK_EVENTS_CHANNEL = "workspace:task:{task_id}:events"
 WS_ACTIVE_TASKS_KEY = "workspace:ws:{workspace_id}:active_tasks"
 
+# How long one wait on the queues lasts when nothing is waiting: a shutdown is seen within it.
+QUEUE_WAIT_SECONDS = 2
+# Between looks while every slot is taken, and after Redis failed to answer.
+BUSY_WAIT_SECONDS = 0.5
 RESULT_TTL_SECONDS = 3600
 STATUS_TTL_SECONDS = 7200
 
@@ -141,19 +146,27 @@ class WorkspaceWorker:
         except asyncio.CancelledError:
             pass
         finally:
-            logger.info("Shutting down worker %s...", self._worker_id)
-            # Wait for active tasks to finish
-            if self._active_tasks:
-                logger.info("Waiting for %d active tasks...", len(self._active_tasks))
-                await asyncio.gather(*self._active_tasks.values(), return_exceptions=True)
+            await self._finish(health_task, heartbeat_task)
 
-            health_task.cancel()
-            heartbeat_task.cancel()
+    async def _finish(self, health_task: asyncio.Task, heartbeat_task: asyncio.Task) -> None:
+        """Let the tasks and the HTTP requests that run now end, then close Redis."""
+        self._running = False  # the consumer loop may have ended by an error, and the HTTP server stops on this
+        logger.info("Shutting down worker %s...", self._worker_id)
+        # Wait for active tasks to finish
+        if self._active_tasks:
+            logger.info("Waiting for %d active tasks...", len(self._active_tasks))
+            await asyncio.gather(*self._active_tasks.values(), return_exceptions=True)
 
-            if self._redis:
-                await self._redis.aclose()
+        # The HTTP server stops itself once _running is False, after the requests it is still answering.
+        (served,) = await asyncio.gather(health_task, return_exceptions=True)
+        if isinstance(served, Exception):
+            logger.error("The HTTP server had failed", exc_info=served)
+        heartbeat_task.cancel()
 
-            logger.info("Worker %s shutdown complete", self._worker_id)
+        if self._redis:
+            await self._redis.aclose()
+
+        logger.info("Worker %s shutdown complete", self._worker_id)
 
     def _handle_shutdown(self) -> None:
         """Signal handler for graceful shutdown."""
@@ -161,20 +174,15 @@ class WorkspaceWorker:
         self._running = False
 
     async def _consume_loop(self) -> None:
-        """Main loop: poll Redis queues for tasks."""
-        poll_interval = 0.5  # seconds between polls when idle
-
+        """Main loop: take tasks from the Redis queues as they arrive."""
         while self._running:
             # Try to acquire semaphore (limits concurrency)
             if self._semaphore._value == 0:
-                await asyncio.sleep(poll_interval)
+                await asyncio.sleep(BUSY_WAIT_SECONDS)
                 continue
 
-            # Poll queues in priority order
             task_payload = await self._dequeue_task()
-
             if task_payload is None:
-                await asyncio.sleep(poll_interval)
                 continue
 
             # Got a task — execute it
@@ -193,28 +201,44 @@ class WorkspaceWorker:
                 del self._active_tasks[tid]
 
     async def _dequeue_task(self) -> Optional[Dict[str, Any]]:
-        """Pop the highest-priority task from Redis queues.
+        """The highest-priority task waiting, or the first to arrive within ``QUEUE_WAIT_SECONDS``.
 
-        Checks queues in order: critical → high → normal → low.
-        Returns None if all queues are empty or Redis is temporarily unavailable.
+        BRPOP looks at the queues in the order given: critical → high → normal → low.
+        Returns None when nothing arrived, the payload is unreadable, or Redis is unavailable
+        for now (after a pause, so an outage is not a busy loop). A task that arrives once the
+        worker is stopping goes back to the front of its queue, for another worker; if it cannot,
+        it is run here, because stopping waits for the tasks that run.
         """
         try:
-            for queue_name in QUEUE_NAMES:
-                result = await self._redis.rpop(queue_name)
-                if result:
-                    try:
-                        payload = json.loads(result)
-                        logger.info(
-                            "Dequeued task %s from %s (workspace=%s)",
-                            payload["task_id"][:8], queue_name, payload["workspace_id"][:8],
-                        )
-                        return payload
-                    except (json.JSONDecodeError, KeyError) as e:
-                        logger.error("Invalid task payload from %s: %s", queue_name, e)
-                        continue
+            popped = await self._redis.brpop(QUEUE_NAMES, timeout=QUEUE_WAIT_SECONDS)
         except Exception as e:
             logger.warning("Redis dequeue error (will retry): %s", e)
-        return None
+            await asyncio.sleep(BUSY_WAIT_SECONDS)
+            return None
+        if popped is None:
+            return None
+        queue_name, body = popped
+        if not self._running and await self._handed_back(queue_name, body):
+            return None
+        try:
+            payload = json.loads(body)
+            logger.info(
+                "Dequeued task %s from %s (workspace=%s)",
+                payload["task_id"][:8], queue_name, payload["workspace_id"][:8],
+            )
+            return payload
+        except (json.JSONDecodeError, KeyError, TypeError) as e:  # TypeError: JSON, but no task's fields
+            logger.error("Invalid task payload from %s: %s", queue_name, e)
+            return None
+
+    async def _handed_back(self, queue_name: str, body: str) -> bool:
+        """Puts a task back at the front of its queue. False when Redis would not take it."""
+        try:
+            await self._redis.rpush(queue_name, body)
+            return True
+        except Exception:  # logged; the caller runs the task rather than lose it
+            logger.exception("A task could not go back to %s; running it before stopping", queue_name)
+            return False
 
     async def _execute_task_wrapper(self, payload: Dict[str, Any]) -> None:
         """Wrapper that handles task execution lifecycle + cleanup."""
@@ -291,6 +315,7 @@ class WorkspaceWorker:
         # any credential is written, and the finally below always runs: a task
         # that fails part-way through its injection strands no key.
         results = []
+        failure: Optional[str] = None
         running_here = self._running_in_workspace.setdefault(workspace_id, set())
         running_here.add(task_id)
         try:
@@ -323,50 +348,29 @@ class WorkspaceWorker:
                 })
 
                 # Execute step
-                result = await executor.execute_step(step)
-                results.append({"step": i + 1, "action": step.get("action"), "result": result})
+                action = step.get("action")
+                result = recordable(action, await executor.execute_step(step))
+                results.append({"step": i + 1, "action": action, "result": result})
 
-                if result.get("error"):
-                    # Step failed — report but continue (agent decides what to do)
+                # A failed step is reported and the next one still runs (the agent decides what
+                # to do), but a clone or pull that failed fails the task: the repository is not there.
+                step_failure = git_failure(action, result)
+                failure = failure or step_failure
+                if result.get("error") or step_failure:
                     await self._publish_event(task_id, "error", {
                         "step": i + 1,
-                        "error": result["error"],
+                        "error": result.get("error") or step_failure,
                     })
 
-            # 6. All steps completed
+            # 6. Every step has run
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
-
-            final_result = {
-                "status": "completed",
-                "result": {
-                    "steps": results,
-                    "workspace_id": workspace_id,
-                    "repos_cached": ws_manager.list_repos(),
-                },
-                "execution_time_ms": elapsed_ms,
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-            }
-
-            await self._write_result(task_id, workspace_id, final_result)
-            await self._update_status(task_id, "completed")
-            await self._publish_event(task_id, "status_changed", {
-                "status": "completed",
-                "execution_time_ms": elapsed_ms,
-            })
-
-            ws_manager.increment_task_count()
-            logger.info("Task %s completed in %dms", task_id[:8], elapsed_ms)
-
-        except asyncio.TimeoutError:
-            elapsed_ms = int((time.monotonic() - start_time) * 1000)
-            await self._write_result(task_id, workspace_id, {
-                "status": "timed_out",
-                "error": f"Task timed out after {payload.get('timeout_seconds', 300)}s",
-                "result": {"steps": results},
-                "execution_time_ms": elapsed_ms,
-            })
-            await self._update_status(task_id, "timed_out")
-            await self._publish_event(task_id, "status_changed", {"status": "timed_out"})
+            await self._record_finished(task_id, workspace_id, {
+                "steps": results,
+                "workspace_id": workspace_id,
+                "repos_cached": ws_manager.list_repos(),
+            }, elapsed_ms, failure)
+            if failure is None:
+                ws_manager.increment_task_count()
 
         except Exception as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
@@ -393,6 +397,22 @@ class WorkspaceWorker:
     # =========================================================================
     # Redis helpers
     # =========================================================================
+
+    async def _record_finished(
+        self, task_id: str, workspace_id: str, result: Dict[str, Any], elapsed_ms: int, failure: Optional[str],
+    ) -> None:
+        """Record a task whose steps have all run: completed, or failed because of ``failure``."""
+        status = "completed" if failure is None else "failed"
+        await self._write_result(task_id, workspace_id, {
+            "status": status,
+            **({"error": failure} if failure is not None else {}),
+            "result": result,
+            "execution_time_ms": elapsed_ms,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        })
+        await self._update_status(task_id, status, error=failure)
+        await self._publish_event(task_id, "status_changed", {"status": status, "execution_time_ms": elapsed_ms})
+        logger.info("Task %s %s in %dms", task_id[:8], status, elapsed_ms)
 
     async def _update_status(self, task_id: str, status: str, error: str = None) -> None:
         """Update task status in Redis hash AND Postgres task_executions."""

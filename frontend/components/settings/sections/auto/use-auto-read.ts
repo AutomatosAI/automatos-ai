@@ -8,7 +8,7 @@
  *
  * The read is the section's own, under its own key: a failed read shows as failed, never as defaults, so it can
  * never be saved over real settings. A save's answer is put in place at once and the read is made again for the
- * facts beside the values; a reset answers the whole read.
+ * facts beside the values; a reset answers the whole read, so only the Models section's read is made stale by it.
  *
  * The read's key sits under the key of the Models section's read of the same address (`ORCHESTRATOR_KEY`), so a
  * Models change that reads Auto's model again (a new default model, a key that moved Auto, agents moved) marks
@@ -59,6 +59,7 @@ export function useAutoRead(): AutoReadState {
   }, [client])
   const reset = useCallback(async (path: AutoSettingPath) => {
     client.setQueryData<AutoRead>(AUTO_READ_KEY, autoReadOf(await resetAutoSetting<AutoRead>(path)))
+    void client.invalidateQueries({ queryKey: [...ORCHESTRATOR_KEY], exact: true })
   }, [client])
   return { read: sectionReadOf([query], FAILED_DETAIL), data: query.data, save, reset }
 }

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from automatos_cli_host import __version__, service
-from automatos_cli_host.config import HostConfig
+from automatos_cli_host.config import HostConfig, parse_args
 from automatos_cli_host.host import RESTART_EXIT_CODE, Host, source_fingerprint
 
 
@@ -34,6 +34,19 @@ def test_service_argv_reproduces_the_host_invocation(tmp_path):
     assert "--max-sessions" in argv and argv[argv.index("--max-sessions") + 1] == "2"
     assert "--no-worktrees" in argv and argv[-1] == "--verbose"
     assert "--pair" not in argv and "--install" not in argv  # a service never re-pairs or re-installs
+
+
+def test_the_installed_service_keeps_the_timings_it_was_installed_with(tmp_path):
+    """--install dropped these flags without a word, so long tickets still ended at 4 hours."""
+    given = ["--dir", str(tmp_path / "state"), "--allow", str(tmp_path), "--session-timeout", "28800",
+             "--ask-timeout", "300", "--startup-timeout", "60", "--poll-seconds", "2", "--verbose"]
+    installed = parse_args(service.service_argv(parse_args([*given, "--install"]))[3:])
+    assert (installed.session_timeout_seconds, installed.ask_timeout) == (28800.0, 300.0)
+    assert (installed.startup_timeout_seconds, installed.poll_seconds) == (60.0, 2.0)
+    assert installed.verbose is True and installed.service_action is None
+    defaults = service.service_argv(_cfg(tmp_path))
+    for flag in ("--session-timeout", "--ask-timeout", "--startup-timeout", "--poll-seconds", "--verbose"):
+        assert flag not in defaults
 
 
 def test_nudge_signals_the_pid_file_and_reports_absence(tmp_path, monkeypatch):

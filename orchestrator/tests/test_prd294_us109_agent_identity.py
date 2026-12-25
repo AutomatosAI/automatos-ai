@@ -29,6 +29,7 @@ from modules.context.ai_identity_rule import AI_IDENTITY_RULE_HEADING, ai_identi
 from modules.context.modes import ContextMode
 from modules.context.sections.base import SectionContext
 from modules.context.sections.identity import IdentitySection
+from tests.helpers_prd294_store import replace_store_read
 from tests.test_prd264_euai11a_agents_say_they_are_ai import (  # its helpers; none of its tests
     CUSTOM_PERSONA_AGENT,
     HUMAN_CUSTOM_PROMPT,
@@ -57,7 +58,7 @@ def store(monkeypatch):
         return (texts[slug], 7) if slug in texts else None
 
     monkeypatch.setattr(registry_module, "prompt_registry", PromptRegistry())
-    monkeypatch.setattr(registry_module, "_load_live_version", _load)
+    replace_store_read(monkeypatch, _load)
     return SimpleNamespace(texts=texts, threads=threads)
 
 
@@ -67,7 +68,7 @@ def store_down(monkeypatch):
         raise OperationalError("SELECT 1", {}, Exception("connection refused"))
 
     monkeypatch.setattr(registry_module, "prompt_registry", PromptRegistry())
-    monkeypatch.setattr(registry_module, "_load_live_version", _down)
+    replace_store_read(monkeypatch, _down)
 
 
 def _identity(agent=JIM, **kwargs) -> str:

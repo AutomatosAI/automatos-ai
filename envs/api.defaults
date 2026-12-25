@@ -57,8 +57,8 @@ WEB_CONCURRENCY=0
 
 # uvicorn reads every CLI option from UVICORN_<OPTION> (--timeout-graceful-shutdown
 # here). The browser's SSE streams (notifications, board events) never close, so
-# without a limit a stop or restart of the production stage waits for Docker's
-# 10 s kill. The development stage's CMD passes the same 5 s as a flag; the image
+# without a limit a stop or restart of the production stage waits until Docker
+# kills it (stop_grace_period in docker-compose.yml). The development stage's CMD passes the same 5 s as a flag; the image
 # sets no limit, so Railway's shutdown is unchanged.
 UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=5
 

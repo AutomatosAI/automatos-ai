@@ -234,6 +234,6 @@ def test_the_inventory_is_the_secret_files_that_exist(layout):
 
 
 def test_the_host_says_what_it_protects():
-    summary = policy.secret_protection_summary()
+    summary = policy.protection_summary()
     assert "out of every session's reach under" in summary and summary.rstrip().endswith(
-        str(policy.platform_secret_roots()[0]))
+        str(policy.protected_platform_roots()[0]))

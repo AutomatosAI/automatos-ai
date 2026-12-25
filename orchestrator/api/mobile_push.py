@@ -74,6 +74,7 @@ from core.models.workspaces import Workspace
 from services.mobile import device_audit, digest, digest_now
 from services.push import consent
 from services.push.payload import PUSH_SETTINGS_KEY, REDACT_QUESTIONS_KEY, with_redact_questions
+from services.readiness import service as readiness
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,7 @@ def put_push_consent(
         db.rollback()
         logger.error("push consent write failed: %s", type(failure).__name__)
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from failure
+    readiness.forget()  # the answer is the whole install's
     logger.info("push through Expo %s for this install (workspace %s, auth %s)",
                 "agreed" if state.agreed else "declined", ctx.workspace_id, ctx.auth_type)
     return state.to_dict()

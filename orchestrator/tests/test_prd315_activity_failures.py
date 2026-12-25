@@ -74,6 +74,18 @@ def test_the_count_is_what_activity_lists_for_the_same_period(world, period, spa
     assert counted["by_type"] == {kind: listed.count(kind) for kind in ("routine", "recipe", "task")}
 
 
+def test_the_completed_count_holds_heartbeats_and_no_health_rows(world):
+    since = datetime.utcnow() - A_DAY
+    service = ActivityService(world.db, world.w)
+    before = service._count_completed(since)
+
+    _routine(world.db, world.w, "primitive", world.w, 1)
+    assert service._count_completed(since) == before
+
+    _routine(world.db, world.w, "orchestrator", world.w, 1)
+    assert service._count_completed(since) == before + 1
+
+
 def test_a_failure_older_than_the_newest_page_is_still_listed_and_counted(world):
     """The feed read the newest rows of each kind and then dropped the ones that did not fail."""
     feed = ActivityService(world.db, world.w)

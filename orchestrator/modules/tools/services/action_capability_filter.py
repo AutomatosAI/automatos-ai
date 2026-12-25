@@ -2,13 +2,8 @@
 Action Capability Filter
 ========================
 
-Decides, before a Composio action runs, whether it fits what the person asked for.
-Uses locally-stored capability metadata (no API calls at runtime).
-
-Design Principles:
-- The check is deterministic and fast (local DB lookup)
-- Destructive actions are refused unless explicitly requested
-- Every check uses pre-classified metadata from sync time
+Says whether a Composio action fits what the person asked for, just before it runs.
+Uses the capability metadata stored at sync time: one local lookup, no API call.
 """
 
 import logging
@@ -27,14 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class ActionCapabilityFilter:
-    """
-    Checks one Composio action against an intent, from the stored capability metadata.
-
-    This class provides:
-    - Intent-to-capability extraction
-    - The eligibility check made at execution time (local DB, no API calls)
-    - Refusal of a destructive action the intent did not ask for
-    """
+    """Checks one Composio action against an intent, on its stored capability metadata."""
 
     def __init__(self, db: Session):
         """
@@ -132,6 +120,7 @@ class ActionCapabilityFilter:
             )
         logger.info("Action metadata table empty (sync not run), allowing non-destructive: %s", action_id)
         return True, "Metadata not yet synced (non-destructive, allowing)"
+
 
 # Factory function
 def get_action_capability_filter(db: Session) -> ActionCapabilityFilter:

@@ -72,18 +72,20 @@ async def hold_run(db: Session, *, execution: Any, recipe: Any, step_result: Dic
 
 
 def _hold(db: Session, execution: Any, recipe: Any, step_order: Any, reason: str, step_results: List[dict]) -> bool:
+    """End the run and block its card until the limit allows it again. False, with nothing changed, when the run had
+    already ended (cancelled, for one), has no card, or could not be saved."""
+    from api.recipe_run_state import end_run
+
     try:
         card = owner_ask._run_card(db, recipe, execution)
         if card is None:
             return False
-        now = datetime.now(timezone.utc)
-        execution.status = "failed"
-        execution.error_message = reason
-        execution.completed_at = now
-        execution.step_results = list(step_results)
         execution.execution_metadata = {**(execution.execution_metadata or {}),
                                         owner_ask.STOPPED_KEY: {"step": step_order, "card_id": card.id,
                                                                 "spending_limit": True}}
+        if not end_run(db, execution, "failed", error_message=reason, step_results=list(step_results)):
+            return False
+        now = datetime.now(timezone.utc)
         card.status = "blocked"
         card.blocked_at = now
         card.blocked_reason = reason

@@ -396,12 +396,6 @@ class UnifiedToolExecutor:
             # PRD-63: Document generation (template-based)
             'generate_document': self._execute_generate_document,
 
-            # PRD-22: Document creation tools (skill-based)
-            'create_pdf': self._execute_document_tool,
-            'create_docx': self._execute_document_tool,
-            'create_xlsx': self._execute_document_tool,
-            'create_pptx': self._execute_document_tool,
-
             # PRD-008-A.2: widget UI affordances
             'widget_open_callback_form': self._execute_widget_callback,
 
@@ -972,7 +966,8 @@ class UnifiedToolExecutor:
             # judged on the resolved action (platform_execute's included).
             _widget_block = self._widget_gate(tool_name, parameters, trace)
             if _widget_block is not None:
-                return _widget_block
+                result = _widget_block  # what the finally below records: the refusal, never the preset
+                return result
 
             # PRD-174 W4 — the single policy chokepoint. When the plane is ON,
             # EVERY tool call (platform, workspace, Composio, registry) is
@@ -987,7 +982,8 @@ class UnifiedToolExecutor:
                 workspace_id=workspace_id, caller_context=caller_context, trace=trace,
             )
             if _policy_block is not None:
-                return _policy_block
+                result = _policy_block
+                return result
             # The checks have only read: the tool may wait on something outside, and it does so
             # holding no connection. A transaction that wrote is kept.
             release_if_read_only(getattr(self, "db", None))
@@ -1006,7 +1002,8 @@ class UnifiedToolExecutor:
             if (
                 _is_composio_tool_name(tool_name) or tool_name in self.composio_actions
             ) and not composio_available():
-                return _integrations_unavailable_result(tool_name, trace)
+                result = _integrations_unavailable_result(tool_name, trace)
+                return result
 
             # PRD-64: Single dispatcher for platform actions
             if tool_name == "platform_execute":
@@ -1203,19 +1200,16 @@ class UnifiedToolExecutor:
             # Route to appropriate executor
             executor_func = self.tool_routes.get(tool_name)
             if executor_func:
-                # Some executors need workspace context (e.g. Composio).
-                # Prefer passing workspace_id when supported, otherwise fallback.
-                try:
-                    result = await executor_func(
-                        tool_name,
-                        parameters,
-                        agent_id,
-                        workspace_id=workspace_id,
-                        trace_id=trace,
-                        caller_context=caller_context,
-                    )
-                except TypeError:
-                    result = await executor_func(tool_name, parameters, agent_id)
+                # Every route takes these; one with no use for them ignores them. The call is
+                # made once: a tool that raises may have done its work already.
+                result = await executor_func(
+                    tool_name,
+                    parameters,
+                    agent_id,
+                    workspace_id=workspace_id,
+                    trace_id=trace,
+                    caller_context=caller_context,
+                )
                 logger.debug(f"  Tool '{tool_name}' executed successfully")
                 return result
             else:
@@ -1228,11 +1222,10 @@ class UnifiedToolExecutor:
 
         except Exception as e:
             logger.error(f"[tool-trace {trace_id or 'no-trace'}] Tool execution failed: {tool_name} - {e}")
-            result = {
-                "success": False,
-                "error": str(e),
-                "tool": tool_name
-            }
+            from services.budgets.stopped_work import OUTCOME_UNKNOWN
+
+            # The tool may have done its work before it raised.
+            result = {"success": False, "error": str(e), "tool": tool_name, OUTCOME_UNKNOWN: True}
             return result
         finally:
             # F074: every tool in a turn runs on this one request session. A tool
@@ -1368,26 +1361,21 @@ class UnifiedToolExecutor:
     async def _execute_shell(self, tool_name, parameters, agent_id, **kw):
         return await exec_shell.execute_shell(self, tool_name, parameters, agent_id)
 
-    async def _execute_http_request(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None):
+    async def _execute_http_request(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, **kw):
         return await exec_shell.execute_http_request(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id)
 
-    async def _execute_ssh(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None):
-        return await exec_shell.execute_ssh(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id)
+    async def _execute_ssh(self, tool_name, parameters, agent_id, trace_id=None, **kw):
+        # Run without a workspace: only a password or key in the call works, a stored credential is "not found".
+        return await exec_shell.execute_ssh(self, tool_name, parameters, agent_id, trace_id=trace_id)
 
     async def _execute_composio_tool(self, tool_spec, parameters, agent_id, workspace_id, trace_id=None):
         return await exec_composio.execute_composio_tool(self, tool_spec, parameters, agent_id, workspace_id, trace_id=trace_id)
 
-    async def _execute_composio_execute(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None):
+    async def _execute_composio_execute(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, **kw):
         return await exec_composio.execute_composio_execute(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id)
-
-    async def _execute_composio_tool_router(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None):
-        return await exec_composio.execute_composio_tool_router(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id)
 
     async def _execute_generate_document(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, caller_context=None):
         return await exec_document.execute_generate_document(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id, caller_context=caller_context)  # F341: the card it works
-
-    async def _execute_document_tool(self, tool_name, parameters, agent_id, **kw):
-        return await exec_document.execute_document_tool(self, tool_name, parameters, agent_id)
 
     async def _execute_workspace_action(self, tool_name, parameters, workspace_id=None, trace_id=None, agent_id=None, caller_context=None):
         # F179: a workspace tool clears the gates its definition declares, as a
@@ -1399,57 +1387,9 @@ class UnifiedToolExecutor:
             agent_id=agent_id, caller_context=caller_context,
         )
 
-    async def _execute_widget_callback(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None):
+    async def _execute_widget_callback(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, **kw):
         from modules.tools.widget_callback import handle_widget_open_callback_form
         return await handle_widget_open_callback_form(
             tool_name, parameters,
             agent_id=agent_id, workspace_id=workspace_id, trace_id=trace_id,
         )
-
-    # ------------------------------------------------------------------
-    # Tool discovery
-    # ------------------------------------------------------------------
-
-    def get_available_tools(self, categories: Optional[list] = None) -> list:
-        """
-        Get list of available tools, optionally filtered by category.
-
-        Args:
-            categories: Optional list of categories to filter by
-
-        Returns:
-            List of tool specifications
-        """
-        if categories:
-            tools = []
-            for category in categories:
-                tools.extend(self.tool_registry.get_tools_by_category(category))
-            return tools
-        else:
-            return list(self.tool_registry.tools.values())
-
-    async def get_tools_for_agent(
-        self,
-        agent_id: int,
-        tenant_id: UUID,
-        include_core: bool = True
-    ) -> list:
-        """
-        Get all tools available to an agent.
-
-        Args:
-            agent_id: ID of the agent
-            tenant_id: UUID of the tenant (reserved for future use)
-            include_core: Whether to include core platform tools
-
-        Returns:
-            List of tool specifications
-        """
-        tools = []
-
-        # Add core platform tools
-        if include_core:
-            core_tools = self.get_available_tools()
-            tools.extend(core_tools)
-
-        return tools

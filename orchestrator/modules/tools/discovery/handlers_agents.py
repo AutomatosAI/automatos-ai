@@ -626,9 +626,11 @@ async def get_agent_heartbeat(db: Session, workspace_id: UUID, params: Dict[str,
 
 @a_keys_agent_write(UNASSIGN_SKILL)  # PRD-299 Wave 2
 async def unassign_skill_from_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Remove a skill assignment from an agent. Idempotent — no-op if not assigned."""
+    """Remove a skill from an agent. An id it does not hold is a no-op; a name it does not hold,
+    or that fits several of its skills, is refused naming the skills it has."""
     from sqlalchemy import and_
-    from core.models import Skill, agent_skills
+    from core.models import agent_skills
+    from modules.tools.discovery.assigned_subjects import skill_of
 
     agent, err = _resolve_agent(db, workspace_id, params)
     if err:
@@ -640,16 +642,10 @@ async def unassign_skill_from_agent(db: Session, workspace_id: UUID, params: Dic
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
     if skill_name and not skill_id:
-        skill = (
-            db.query(Skill)
-            .filter(
-                Skill.name.ilike(f"%{skill_name}%"),
-                (Skill.workspace_id.is_(None)) | (Skill.workspace_id == workspace_id),
-            )
-            .first()
-        )
-        if not skill:
-            return {"success": False, "error": f"Skill '{skill_name}' not found in this workspace"}
+        # Among the skills this agent holds: another skill of a like name is never the one meant.
+        skill, refusal = skill_of(db, workspace_id, UNASSIGN_SKILL, params)
+        if refusal:
+            return refusal
         skill_id = skill.id
 
     result = db.execute(

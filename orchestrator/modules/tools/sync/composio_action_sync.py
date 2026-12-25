@@ -21,11 +21,11 @@ import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional, Dict, Any
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
-from ..capabilities.classifier import ActionClassifier, ActionClassification
+from ..capabilities.classifier import ActionClassifier
 from ..capabilities.models import ComposioActionMetadata
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ class ComposioAction:
 
 class ComposioActionSyncService:
     """
-    Syncs Composio actions and classifies them via heuristics/LLM.
+    Syncs Composio actions and classifies them by patterns.
 
     This service is responsible for:
     1. Fetching actions from Composio API
@@ -104,8 +104,8 @@ class ComposioActionSyncService:
         self,
         db: Session,
         composio_client=None,
-        llm_client=None,
-        batch_size: int = 10
+        batch_size: int = 10,
+        session_factory: Optional[Callable[[], Session]] = None,
     ):
         """
         Initialize the sync service.
@@ -113,13 +113,15 @@ class ComposioActionSyncService:
         Args:
             db: SQLAlchemy session
             composio_client: Composio SDK client
-            llm_client: Optional LLM client for fallback classification
-            batch_size: Number of actions to classify per batch
+            batch_size: Number of actions to save per commit
+            session_factory: Opens the session an app's actions are compared and saved
+                on, in a worker thread (default: ``SessionLocal``)
         """
         self.db = db
         self.composio_client = composio_client
-        self.classifier = ActionClassifier(llm_client=llm_client)
+        self.classifier = ActionClassifier()
         self.batch_size = batch_size
+        self._session_factory = session_factory
 
     async def sync_app(
         self,
@@ -137,70 +139,66 @@ class ComposioActionSyncService:
             SyncResult with statistics
         """
         start_time = datetime.utcnow()
-        classified_count = 0
-        skipped_count = 0
-        error_count = 0
-
         try:
-            # 1. Fetch actions from Composio
             actions = await self._fetch_app_actions(app_id)
             logger.info(f"Fetched {len(actions)} actions for app {app_id}")
-
-            # 2. Check what needs classification
-            to_classify: List[ComposioAction] = []
-
-            for action in actions:
-                should_classify, reason = await self._should_classify(
-                    action, force
-                )
-
-                if should_classify:
-                    to_classify.append(action)
-                    logger.debug(f"Will classify {action.id}: {reason}")
-                else:
-                    skipped_count += 1
-                    logger.debug(f"Skipping {action.id}: {reason}")
-
-            # 3. Classify in batches
-            if to_classify:
-                for i in range(0, len(to_classify), self.batch_size):
-                    batch = to_classify[i:i + self.batch_size]
-
-                    for action in batch:
-                        try:
-                            await self._classify_and_save(action)
-                            classified_count += 1
-                        except Exception as e:
-                            logger.error(
-                                f"Failed to classify {action.id}: {e}"
-                            )
-                            error_count += 1
-
-                    # Commit after each batch
-                    self.db.commit()
-
-            duration_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
-
-            result = SyncResult(
-                app_id=app_id,
-                total_actions=len(actions),
-                classified=classified_count,
-                skipped=skipped_count,
-                errors=error_count,
-                duration_ms=duration_ms
-            )
-
-            logger.info(
-                f"Sync complete for {app_id}: "
-                f"{classified_count} classified, {skipped_count} skipped, "
-                f"{error_count} errors in {duration_ms:.0f}ms"
-            )
-
-            return result
-
-        except Exception as e:
-            logger.error(f"Failed to sync app {app_id}: {e}")
+            # The comparison reads and writes the database for every action of the app, so
+            # it runs in a thread: on the event loop it would hold up every request.
+            classified, skipped, errors = await asyncio.to_thread(self._classify_changed, actions, force)
+        except Exception:
+            logger.exception(f"Failed to sync app {app_id}")
             raise
+
+        duration_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+        logger.info(
+            f"Sync complete for {app_id}: {classified} classified, {skipped} skipped, "
+            f"{errors} errors in {duration_ms:.0f}ms"
+        )
+        return SyncResult(
+            app_id=app_id,
+            total_actions=len(actions),
+            classified=classified,
+            skipped=skipped,
+            errors=errors,
+            duration_ms=duration_ms,
+        )
+
+    def _new_session(self) -> Session:
+        """A session of its own for the worker thread: ``self.db`` belongs to the event loop's side."""
+        if self._session_factory is not None:
+            return self._session_factory()
+        from core.database.database import SessionLocal
+
+        return SessionLocal()
+
+    def _classify_changed(self, actions: List[ComposioAction], force: bool) -> Tuple[int, int, int]:
+        """Classify and save the actions that are new or changed: (classified, skipped, errors).
+        Blocking: run it in a thread."""
+        by_id = {action.id: action for action in actions}  # an action listed twice is saved once
+        classified = skipped = errors = 0
+        with self._new_session() as db:
+            db.expire_on_commit = False  # or each row is read again, one by one, after a batch's commit
+            stored = {
+                row.action_id: row for row in db.execute(
+                    select(ComposioActionMetadata).where(ComposioActionMetadata.action_id.in_(list(by_id)))
+                ).scalars()
+            }
+            for action_id, action in by_id.items():
+                existing = stored.get(action_id)
+                if not self._should_classify(action, existing, force):
+                    skipped += 1
+                    continue
+                try:
+                    self._classify_and_save(db, action, existing)
+                except Exception:
+                    logger.exception(f"Failed to classify {action_id}")
+                    errors += 1
+                    continue
+                classified += 1
+                if classified % self.batch_size == 0:
+                    db.commit()
+            db.commit()
+        return classified, skipped, errors
 
     async def sync_all_enabled_apps(self) -> List[SyncResult]:
         """
@@ -268,103 +266,47 @@ class ComposioActionSyncService:
             logger.error(f"Failed to fetch actions for {app_id}: {e}")
             raise
 
-    async def _should_classify(
-        self,
-        action: ComposioAction,
-        force: bool
-    ) -> tuple[bool, str]:
-        """
-        Determine if an action needs (re-)classification.
+    def _should_classify(
+        self, action: ComposioAction, existing: Optional[ComposioActionMetadata], force: bool,
+    ) -> bool:
+        """Whether an action is new or changed. A manual override is kept unless forced."""
+        if existing is None or force:
+            return True
+        return not existing.manually_overridden and existing.composio_hash != self._hash_action(action)
 
-        Returns:
-            (should_classify, reason)
-        """
-        # Check if we have existing metadata
-        existing = self.db.execute(
-            select(ComposioActionMetadata)
-            .where(ComposioActionMetadata.action_id == action.id)
-        ).scalar_one_or_none()
-
-        if not existing:
-            return True, "new action"
-
-        # Never overwrite manual overrides unless forced
-        if existing.manually_overridden and not force:
-            return False, "manually overridden"
-
-        # Check if action has changed using hash
-        current_hash = self._hash_action(action)
-        if existing.composio_hash == current_hash and not force:
-            return False, "unchanged"
-
-        return True, "action changed"
-
-    async def _classify_and_save(self, action: ComposioAction) -> None:
-        """Classify an action and save/update metadata."""
-
-        # Classify the action
+    def _classify_and_save(
+        self, db: Session, action: ComposioAction, existing: Optional[ComposioActionMetadata],
+    ) -> None:
+        """Classify an action and write the result to its row, a new one when it has none."""
         classification = self.classifier.classify(
             action_id=action.id,
             description=action.description,
             parameters=action.parameters
         )
-
-        # Compute hash for change detection
-        action_hash = self._hash_action(action)
-
-        # Check if record exists
-        existing = self.db.execute(
-            select(ComposioActionMetadata)
-            .where(ComposioActionMetadata.action_id == action.id)
-        ).scalar_one_or_none()
-
-        if existing:
-            # Update existing record
-            existing.capabilities = classification.capabilities
-            existing.intent_keywords = classification.intent_keywords
-            existing.risk_level = classification.risk_level
-            existing.destructive = classification.destructive
-            existing.requires_confirmation = classification.requires_confirmation
-            existing.required_params = classification.required_params
-            existing.optional_params = classification.optional_params
-            existing.action_name_normalized = classification.normalized_name
-            existing.description_short = classification.short_description
-            existing.description_original = action.description
-            existing.classification_method = classification.method
-            existing.classification_confidence = classification.confidence
-            existing.classification_model = classification.model
-            existing.composio_hash = action_hash
-            existing.synced_at = datetime.utcnow()
-            existing.classified_at = datetime.utcnow()
-            # Note: manually_overridden stays False unless admin changes it
-
-            logger.debug(f"Updated metadata for {action.id}")
-
-        else:
-            # Create new record
-            metadata = ComposioActionMetadata(
-                app_id=action.app_id,
-                action_id=action.id,
-                action_name_normalized=classification.normalized_name,
-                capabilities=classification.capabilities,
-                intent_keywords=classification.intent_keywords,
-                risk_level=classification.risk_level,
-                destructive=classification.destructive,
-                requires_confirmation=classification.requires_confirmation,
-                required_params=classification.required_params,
-                optional_params=classification.optional_params,
-                description_short=classification.short_description,
-                description_original=action.description,
-                classification_method=classification.method,
-                classification_confidence=classification.confidence,
-                classification_model=classification.model,
-                composio_hash=action_hash,
-                synced_at=datetime.utcnow(),
-                classified_at=datetime.utcnow(),
-            )
-            self.db.add(metadata)
-
-            logger.debug(f"Created metadata for {action.id}")
+        now = datetime.utcnow()
+        values = {
+            "action_name_normalized": classification.normalized_name,
+            "capabilities": classification.capabilities,
+            "intent_keywords": classification.intent_keywords,
+            "risk_level": classification.risk_level,
+            "destructive": classification.destructive,
+            "requires_confirmation": classification.requires_confirmation,
+            "required_params": classification.required_params,
+            "optional_params": classification.optional_params,
+            "description_short": classification.short_description,
+            "description_original": action.description,
+            "classification_method": classification.method,
+            "classification_confidence": classification.confidence,
+            "classification_model": classification.model,
+            "composio_hash": self._hash_action(action),
+            "synced_at": now,
+            "classified_at": now,
+        }
+        if existing is None:
+            db.add(ComposioActionMetadata(app_id=action.app_id, action_id=action.id, **values))
+            return
+        for column, value in values.items():
+            setattr(existing, column, value)
 
     def _hash_action(self, action: ComposioAction) -> str:
         """Generate a hash of action content for change detection."""

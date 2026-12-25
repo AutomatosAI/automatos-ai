@@ -9,14 +9,24 @@ import { useEffect, useState } from 'react'
 import { apiClient } from '@/lib/api-client'
 import { DEFAULT_POWER_MODE, type PowerMode } from './create-mission-options'
 
-export function useMissionFormFields(initialGoal?: string, initialDescription?: string) {
+/**
+ * The form's fields. A goal and a description given to it (a plan from the chat) fill it each time it opens: the
+ * chat keeps the form mounted and only gives it a plan as it opens it. Without them it keeps what was typed.
+ */
+export function useMissionFormFields(open: boolean, initialGoal?: string, initialDescription?: string) {
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null)
-  const [name, setName] = useState(initialGoal ?? '')
-  const [description, setDescription] = useState(initialDescription ?? '')
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
   const [tags, setTags] = useState('')
   const [budgetPauseEnabled, setBudgetPauseEnabled] = useState(true)
   const [powerMode, setPowerMode] = useState<PowerMode>(DEFAULT_POWER_MODE)
   const [checkEachStep, setCheckEachStep] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    if (initialGoal !== undefined) setName(initialGoal)
+    if (initialDescription !== undefined) setDescription(initialDescription)
+  }, [open, initialGoal, initialDescription])
 
   const reset = () => {
     setSelectedTemplate(null)

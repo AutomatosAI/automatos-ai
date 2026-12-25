@@ -4,7 +4,7 @@
  * PRD-315 8.5: the bin on a ticket's card (the Classic board) asks first. The server removes the ticket for good
  * (orchestrator services/board_task_delete.py); a cancel, cancel-ticket.tsx, keeps it on the board.
  */
-import { useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
@@ -41,5 +41,9 @@ export function useTicketDelete(tasks: readonly BoardTask[]): TicketDelete {
       onConfirm={() => deleteIt(asked)}
     />
   )
-  return { ask: (taskId) => setAsked(tasks.find((task) => task.id === taskId) ?? null), question }
+  // Always the same function, which every card is handed: a changed ticket draws its own card again and no other.
+  const latest = useRef(tasks)
+  latest.current = tasks
+  const ask = useCallback((taskId: string) => setAsked(latest.current.find((task) => task.id === taskId) ?? null), [])
+  return { ask, question }
 }

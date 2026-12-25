@@ -30,7 +30,6 @@ function stripAnsi(text: string): string {
 }
 
 export function TerminalWidget({
-  id,
   title,
   data,
   metadata,
@@ -76,8 +75,6 @@ export function TerminalWidget({
       onCopy={!isInteractive ? handleCopy : undefined}
       canCopy={!isInteractive}
       canMaximize
-      widgetId={id}
-      widgetType="terminal"
       contentClassName="p-0"
       customActions={isInteractive ? [] : [
         {

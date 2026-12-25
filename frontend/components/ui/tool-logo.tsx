@@ -12,8 +12,6 @@
  */
 
 import React, { useState } from 'react'
-import { LucideIcon } from 'lucide-react'
-import * as LucideIcons from 'lucide-react'
 
 interface ToolLogoProps {
     /** Logo path from metadata (e.g. "/logos/Discord.png") */
@@ -22,8 +20,6 @@ interface ToolLogoProps {
     name: string
     /** Logo size in pixels */
     size?: number
-    /** Fallback icon name from lucide-react */
-    fallbackIcon?: string
     /** Additional CSS classes */
     className?: string
     /** Show background */
@@ -34,7 +30,6 @@ export function ToolLogo({
     logo,
     name,
     size = 32,
-    fallbackIcon,
     className = '',
     showBackground = true
 }: ToolLogoProps) {
@@ -60,9 +55,7 @@ export function ToolLogo({
         )
     }
 
-    // Fallback to icon or emoji
-    const FallbackIcon = fallbackIcon ? (LucideIcons as any)[fallbackIcon] : null
-
+    // No logo, or it did not load: an emoji chosen by the name
     return (
         <div
             className={`inline-flex items-center justify-center ${showBackground ? 'bg-secondary/10 rounded-2xl' : ''} ${className}`}
@@ -73,16 +66,9 @@ export function ToolLogo({
                 minHeight: size
             }}
         >
-            {FallbackIcon ? (
-                <FallbackIcon
-                    className="text-muted-foreground"
-                    size={size * 0.6}
-                />
-            ) : (
-                <span className="text-lg">
-                    {getEmojiForTool(name)}
-                </span>
-            )}
+            <span className="text-lg">
+                {getEmojiForTool(name)}
+            </span>
         </div>
     )
 }

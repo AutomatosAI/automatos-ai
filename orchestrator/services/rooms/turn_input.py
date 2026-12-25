@@ -45,6 +45,8 @@ message's text parts are.
 (``services.rooms.eligibility.check_agent``), the note says the agent can ask one with ``platform_ask_agent`` and
 list them with ``platform_find_agent``, and how to call them when they are not attached as tools of their own
 (``platform_execute``, the route ``platform_find_tools`` names for any action).
+A turn that follows an approved card is told so only when the card names the message it was raised for
+(``services.rooms.ask_store.chain_from``).
 
 **A product's room** (PRD-303). A member may be a product's end user: their lines, and their entry among the members,
 are labelled ``APP_MEMBER`` ("member of the app"), never "person", under the display name the product gave them
@@ -429,6 +431,20 @@ def others_to_ask(db: Any, room: Any, roster: Roster, agent_id: int) -> bool:
     return False
 
 
+def _can_ask(db: Any, room: Any, roster: Roster, agent_id: int, asked: Asked) -> bool:
+    """Whether the turn is offered the ask tools: they run for a person of the workspace (a turn an end user asked for
+    has none, PRD-303), an ask must have a message to follow from (after an approved card, the one it was raised for)
+    and another agent must be able to answer."""
+    if asked.end_user_record_id is not None:
+        return False
+    if asked.kind == APPROVAL_RESUMED:
+        from services.rooms.ask_store import chain_from  # here: it imports this module
+
+        if chain_from(db, room.id, asked.message.id, int(asked.asker_id)) is None:
+            return False
+    return others_to_ask(db, room, roster, agent_id)
+
+
 def end_user_names(roster: Roster) -> Mapping[str, str]:
     """The display name of each end user who is a member of the room now, by consent record id (PRD-303). One who
     left has no name in the room any more: their lines read as ``UNNAMED_PERSON``."""
@@ -456,8 +472,7 @@ def room_turn_messages(db: Any, room: Any, agent_id: int, asked: Asked, roster: 
     turn_mark = mark or new_mark()
     asker_name = _asker_name(names, asked)
     other = names[1].get(asked.message.author_agent_id) if asked.message.author_agent_id is not None else None
-    # The ask tools run for a person of the workspace; a turn an end user asked for has none (PRD-303).
-    can_ask = asked.end_user_record_id is None and others_to_ask(db, room, roster, agent_id)
+    can_ask = _can_ask(db, room, roster, agent_id, asked)
     kind_info = kind_heading(db, getattr(room, "room_kind", None))
     return [*conversation(earlier, agent_id, names, turn_mark, room_header(room, roster, kind_info)),
             request(roster, asked, asker_name, turn_mark, other or UNNAMED_AGENT, can_ask, with_field)]

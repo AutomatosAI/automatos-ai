@@ -14,6 +14,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { fetchAllAgents } from '@/hooks/agent-roster'
 import { agentQueryKeys } from '@/hooks/use-agent-api'
 import { WORKSPACE_APPS_KEY } from '@/hooks/use-tools-api'
 import { apiClient } from '@/lib/api-client'
@@ -38,12 +39,6 @@ interface AgentOption {
 }
 
 const INACTIVE_STATUSES = new Set(['deleted', 'inactive', 'disabled', 'paused', 'suspended', 'archived'])
-
-function extractRawAgents(raw: unknown): RawAgent[] {
-  if (Array.isArray(raw)) return raw as RawAgent[]
-  if (Array.isArray((raw as { items?: unknown } | null)?.items)) return (raw as { items: RawAgent[] }).items
-  return []
-}
 
 function normalizeAgents(rows: readonly RawAgent[], appName: string, appAgents: readonly { readonly id: number }[]): AgentOption[] {
   const alreadyIds = new Set(appAgents.map((a) => a.id))
@@ -177,11 +172,8 @@ export function PostConnectAgentsDialog({ target, connectedApp, onClose }: PostC
     let active = true
     setLoading(true)
     setLoadError(false)
-    const load = typeof apiClient.getAgents === 'function'
-      ? apiClient.getAgents(0, 100, { includeWorkspaceSystem: true })
-      : Promise.resolve([])
-    void load
-      .then((res) => { if (active) setRawAgents(extractRawAgents(res)) })
+    void fetchAllAgents({ includeWorkspaceSystem: true })
+      .then((rows) => { if (active) setRawAgents(rows) })
       .catch(() => { if (active) { setRawAgents([]); setLoadError(true) } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }

@@ -30,6 +30,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..connection import build_guarded_db_connection
 from ..query_audit import VALUES, recorded_query
+from ..table_names import quoted_name, sql_name
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +50,10 @@ Quote = Callable[[str, str], str]
 _FACTS: Dict[str, Tuple[float, Facts]] = {}
 
 
-def fact_key(table: str, column: str) -> str:
-    """The key a column's facts are kept under."""
-    return f"{table}.{column}"
+def fact_key(table: Dict[str, Any], column: str) -> str:
+    """The key a column's facts are kept under. Outside ``public`` it carries the table's
+    schema, so two tables of one name never read each other's."""
+    return f"{sql_name(table, None)}.{column}"
 
 
 def column_kind(column_type: Any) -> Optional[str]:
@@ -65,12 +67,12 @@ def column_kind(column_type: Any) -> Optional[str]:
     return None
 
 
-def _column_fact(conn: Any, quote: Quote, dialect: str, table: str, column: Dict[str, Any]) -> Optional[Dict[str, List[str]]]:
+def _column_fact(conn: Any, quote: Quote, dialect: str, table: Dict[str, Any], column: Dict[str, Any]) -> Optional[Dict[str, List[str]]]:
     """One column's facts: its date range or its complete small value set."""
     kind = column_kind(column.get("type"))
     if kind is None:
         return None
-    tq, cq = quote(dialect, table), quote(dialect, column["name"])
+    tq, cq = quoted_name(table, dialect, quote), quote(dialect, column["name"])
     if kind == "date":
         # Identifiers come from the introspected schema, quoted by the service's quoter.
         row = conn.execute(text(f"SELECT MIN({cq}), MAX({cq}) FROM {tq}")).first()  # noqa: S608
@@ -83,10 +85,10 @@ def _column_fact(conn: Any, quote: Quote, dialect: str, table: str, column: Dict
     return {"values": values} if 0 < len(values) <= VALUE_SET_MAX else None
 
 
-def _columns(schema_metadata: Dict[str, Any]) -> Iterable[Tuple[str, Dict[str, Any]]]:
-    """Every (table name, column) pair of the schema, in order, bounded."""
+def _columns(schema_metadata: Dict[str, Any]) -> Iterable[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """Every (table, column) pair of the schema, in order, bounded."""
     pairs = [
-        (table.get("name"), column)
+        (table, column)
         for table in schema_metadata.get("tables") or []
         for column in table.get("columns") or []
         if table.get("name") and column.get("name")
@@ -104,12 +106,12 @@ def probe_facts(conn: Any, dialect: str, schema_metadata: Dict[str, Any], quote:
     deadline = time.monotonic() + PROBE_BUDGET_SECONDS
     for table, column in _columns(schema_metadata):
         if time.monotonic() > deadline:
-            logger.info("F300: fact probing stopped at %s.%s after %ss", table, column.get("name"), PROBE_BUDGET_SECONDS)
+            logger.info("F300: fact probing stopped at %s.%s after %ss", table["name"], column.get("name"), PROBE_BUDGET_SECONDS)
             break
         try:
             fact = _column_fact(conn, quote, dialect, table, column)
         except SQLAlchemyError as err:
-            logger.info("F300: no facts for %s.%s: %s", table, column.get("name"), type(err).__name__)
+            logger.info("F300: no facts for %s.%s: %s", table["name"], column.get("name"), type(err).__name__)
             conn.rollback()
             continue
         if fact:

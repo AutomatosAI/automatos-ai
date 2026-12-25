@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
 import { documentFigures, DOCUMENTS_LABEL, notCounting, readDocumentTotals } from './documents'
 import { readParts } from './read-parts'
+import { readRoster } from './roster'
 import { unifiedAnalyticsKeys } from './shared'
 
 const FRESH_FOR_MS = 120_000
@@ -20,11 +21,12 @@ export interface PlanUsageItem {
 
 /** What the workspace uses of its plan. No limits are set in the pilot. */
 export function usePlanUsage() {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: unifiedAnalyticsKeys.planUsage(),
     queryFn: async () => {
       const { data, failed, someFailed } = await readParts({
-        agents: () => apiClient.getAgents(),
+        agents: () => readRoster(queryClient),
         // The list's own total: every Mission the Assignments page can list, not one page of them (PRD-315 3.2).
         missions: () => apiClient.request<{ total?: number }>('/api/missions?limit=1'),
         documents: readDocumentTotals,

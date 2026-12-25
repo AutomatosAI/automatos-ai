@@ -6,9 +6,9 @@ Two modes:
   optional dependency required. Inbound messages POST to
   ``/api/webhooks/ws/{workspace_id}`` (we register the URL via
   ``setWebhook`` at Connect time). Replies are ``sendMessage`` POSTs.
-- **Polling (optional)** — uses ``python-telegram-bot`` if installed.
-  Lifecycle is managed via the module-level ``_RUNNING`` dict so the
-  driver stays stateless from the caller's perspective.
+- **Polling** — the worker that owns channel polling runs the bot
+  (``channels.telegram_adapter``, started by ``channels.polling``). The
+  driver only verifies its token and sends.
 
 The driver itself never touches the DB. Target resolution (the
 shopper's chat_id, the merchant's default chat_id) is the sender's
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 from typing import Any, Mapping, Optional
 
 import httpx
@@ -31,19 +32,14 @@ from .base import (
     SendResult,
     VerifyResult,
 )
+from .message_parts import send_in_parts
 
 logger = logging.getLogger(__name__)
 
 
-# Module-level adapter registry for polling mode. Keyed by
-# connection_id so start/stop is idempotent. ``Any`` because the
-# optional python-telegram-bot Application type isn't always
-# importable.
-_RUNNING: dict[str, Any] = {}
-
-
 _API_BASE = "https://api.telegram.org"
 _HTTP_TIMEOUT = 10.0
+MAX_MESSAGE_CHARS = 4096  # sendMessage refuses a longer text whole
 HANDLE_PREFIX = "@"  # how Telegram writes a bot's username
 
 
@@ -131,7 +127,10 @@ class TelegramDriver(ChannelDriver):
                 ),
                 retryable=False,
             )
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, target))
 
+    async def _post_text(self, token: str, target: str, text: str) -> SendResult:
+        """Posts one message Telegram takes whole."""
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
@@ -248,67 +247,6 @@ class TelegramDriver(ChannelDriver):
             return None
         url = ((resp.json() or {}).get("result") or {}).get("url")
         return url or None
-
-    # ------------------------------------------------------------------
-    # Polling mode (optional dep)
-    # ------------------------------------------------------------------
-
-    async def start_polling(
-        self,
-        *,
-        connection_id: str,
-        workspace_id: str,
-        config: Mapping[str, Any],
-    ) -> bool:
-        if connection_id in _RUNNING:
-            return True
-
-        try:
-            from telegram.ext import ApplicationBuilder  # type: ignore
-        except ImportError:
-            logger.warning(
-                "[telegram.polling] python-telegram-bot not installed — install with "
-                "`pip install python-telegram-bot` to enable polling mode. "
-                "Webhook mode does not require this dependency."
-            )
-            return False
-
-        token = str(config.get("bot_token") or "").strip()
-        if not token:
-            raise DriverNotConfigured("Telegram driver requires bot_token in config")
-
-        # Webhook + polling are mutually exclusive on Telegram's side —
-        # remove any existing webhook first so getUpdates doesn't 409.
-        await self.uninstall_webhook(workspace_id=workspace_id, config=config)
-
-        try:
-            app = ApplicationBuilder().token(token).build()
-            await app.initialize()
-            await app.start()
-            await app.updater.start_polling()
-        except Exception as exc:  # noqa: BLE001 — runtime, log + return False
-            logger.exception("[telegram.polling] start failed for conn=%s: %s", connection_id, exc)
-            return False
-
-        _RUNNING[connection_id] = app
-        logger.info("[telegram.polling] started conn=%s", connection_id)
-        return True
-
-    async def stop_polling(self, *, connection_id: str) -> bool:
-        app = _RUNNING.pop(connection_id, None)
-        if app is None:
-            return False
-        try:
-            await app.updater.stop()
-            await app.stop()
-            await app.shutdown()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[telegram.polling] stop raised for conn=%s: %s", connection_id, exc)
-            return False
-        return True
-
-    def is_polling_running(self, *, connection_id: str) -> bool:
-        return connection_id in _RUNNING
 
 
 register_driver("telegram", TelegramDriver)

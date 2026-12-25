@@ -67,6 +67,12 @@ def record_recurrence(outcome_hash: str) -> int:
     return count
 
 
+def forget_outcome(outcome_hash: str) -> None:
+    """Drop an outcome's count: its memory was not stored, so the next run that ends the
+    same way writes it instead of being suppressed as a repeat."""
+    _RECURRENCE.pop(outcome_hash, None)
+
+
 def reset_recurrence_registry() -> None:
     """Testing seam — clear the in-process registry."""
     _RECURRENCE.clear()
@@ -353,6 +359,7 @@ class PlaybookMemoryService:
                 user_id, record["fact"], metadata, workspace_id=workspace_id,
             )
             if result.get("error"):
+                forget_outcome(record["outcome_hash"])
                 errors.append(f"{record['scope']} scope: {result['error']}")
                 continue
             stored_memories.append({"scope": user_id, "type": record["metadata"]["type"]})

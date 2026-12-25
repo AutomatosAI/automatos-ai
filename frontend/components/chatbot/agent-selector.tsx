@@ -8,7 +8,7 @@
  * agent's page, hooks/use-pinned-agents.ts); a pinned agent shows there and not again below. The picked agent's tools
  * are here too, not in the message box's row.
  */
-import { useEffect, useState } from 'react'
+import { useMemo } from 'react'
 import { Bot, ChevronDown, Loader2 } from 'lucide-react'
 
 import { TOUCH_TARGET } from '@/components/shared/fold/chips'
@@ -20,8 +20,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useWorkspace } from '@/components/workspace-provider'
+import { useAgents } from '@/hooks/use-agent-api'
 import { MAX_PINNED, usePinnedAgents } from '@/hooks/use-pinned-agents'
-import { apiClient } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 
 import { AgentGroup, AgentTools, PickRow, type AgentPins } from './agent-picker-rows'
@@ -29,7 +29,7 @@ import { AUTO_CTO_SLUG, isSessionAgent, type Agent } from './agent-types'
 
 export { isSessionAgent, type Agent } from './agent-types'
 
-const ACTIVE_AGENTS = '/api/agents/?status=active'
+const ACTIVE = 'active'
 const AUTO_LINE = 'Picks the best agent for each message'
 const PINS_FULL = `You have ${MAX_PINNED} pinned, the most there can be. Unpin one to pin another.`
 
@@ -40,20 +40,10 @@ export interface AgentSelectorProps {
   onToolIconClick?: (toolName: string) => void
 }
 
-/** The workspace's active agents. */
-function useActiveAgents(workspace: unknown, isWorkspaceLoading: boolean) {
-  const [agents, setAgents] = useState<Agent[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-
-  useEffect(() => {
-    if (isWorkspaceLoading) return
-    // Asked even with no workspace (sign-in failed): the client sends the one it kept, when there is one.
-    apiClient.request<Agent[] | { agents?: Agent[] }>(ACTIVE_AGENTS)
-      .then((data) => setAgents(Array.isArray(data) ? data : data.agents || []))
-      .catch((error) => console.error('Failed to load agents:', error))
-      .finally(() => setIsLoading(false))
-  }, [isWorkspaceLoading, workspace])
-
+/** The workspace's active agents, from the roster the chat around the picker already reads. */
+function useActiveAgents() {
+  const { data, isLoading } = useAgents()
+  const agents = useMemo(() => ((data ?? []) as Agent[]).filter((agent) => agent.status === ACTIVE), [data])
   return { agents, isLoading }
 }
 
@@ -85,8 +75,8 @@ function PickedAgent({ agent }: { readonly agent?: Agent }) {
 }
 
 export function AgentSelector({ selectedAgentId, onAgentChange, onToolIconClick }: AgentSelectorProps) {
-  const { workspace, isLoading: isWorkspaceLoading } = useWorkspace()
-  const { agents, isLoading } = useActiveAgents(workspace, isWorkspaceLoading)
+  const { workspace } = useWorkspace()
+  const { agents, isLoading } = useActiveAgents()
   const { pinnedIds, pin, unpin } = usePinnedAgents(workspace?.id?.toString() ?? '')
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId)
   const groups = grouped(agents, pinnedIds)

@@ -90,7 +90,7 @@ class _TicketSession(Session):
 
 @only_read_or_wrote
 def test_a_ticket_is_waited_for(engine, monkeypatch, before, held):
-    from modules.tools.discovery.handlers_board_tasks import wait_for_board_task
+    from modules.tools.discovery.board_task_wait import wait_for_board_task
 
     seen = []
     with _TicketSession(engine, ["in_progress", "in_progress", "done"]) as db:

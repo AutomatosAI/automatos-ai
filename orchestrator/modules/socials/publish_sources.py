@@ -109,10 +109,12 @@ def media_for(files: Sequence[MediaFile], toolkit: str, post_kind: str) -> Tuple
 def context_for(post: Any, target: Any, files: Sequence[MediaFile]) -> TargetContext:
     """A target's context: ``files`` are the post's media (``media_urls.resolve_post_media``); its
     AI media and AI label are decided now, at publish, from the post's render record (PRD-264), and
-    so is its caption: it starts with "AI-generated." while the post is labelled (EUAI-08a)."""
+    so is its caption: it starts with "AI-generated." while the post is labelled (EUAI-08a), and
+    keeps the credit the files' music asks for."""
     ai = ai_media.for_post(post)
     labelled = deepfake_label.is_on(deepfake_label.setting_of(post), ai.carries)
-    caption = deepfake_label.caption_for(post.copy, target.toolkit, labelled)
+    credit_lines = tuple(dict.fromkeys(f.credit for f in files if f.credit))
+    caption = deepfake_label.caption_for(post.copy, target.toolkit, labelled, credit_lines)
     return TargetContext(
         workspace_id=post.workspace_id,
         post_id=post.id,

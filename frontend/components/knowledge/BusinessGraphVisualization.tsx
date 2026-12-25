@@ -184,25 +184,21 @@ const BusinessGraphVisualization = forwardRef<
     const wantedRels = visibleRelations;
     const relAllowed = (l: GraphLink) =>
       !wantedRels || wantedRels.size === 0 || wantedRels.has(l.relation);
-    const links = graphData.links.filter((l) => {
-      const sid = idOf(l.source);
-      const tid = idOf(l.target);
-      return (
-        l.confidence_score >= minConfidence &&
-        relAllowed(l) &&
-        sid != null &&
-        nodeIds.has(sid) &&
-        tid != null &&
-        nodeIds.has(tid)
-      );
+    // The renderer replaces a link's source and target with node objects, in
+    // place. It gets copies, so the caller's links keep the ids it compares.
+    const links = graphData.links.flatMap((l): GraphLink[] => {
+      const source = idOf(l.source);
+      const target = idOf(l.target);
+      if (source == null || !nodeIds.has(source)) return [];
+      if (target == null || !nodeIds.has(target)) return [];
+      if (l.confidence_score < minConfidence || !relAllowed(l)) return [];
+      return [{ ...l, source, target }];
     });
 
     const degree = new Map<string, number>();
     for (const l of links) {
-      const s = idOf(l.source);
-      const t = idOf(l.target);
-      if (s != null) degree.set(s, (degree.get(s) ?? 0) + 1);
-      if (t != null) degree.set(t, (degree.get(t) ?? 0) + 1);
+      degree.set(l.source, (degree.get(l.source) ?? 0) + 1);
+      degree.set(l.target, (degree.get(l.target) ?? 0) + 1);
     }
     const vizNodes: VizNode[] = nodes.map((n) => ({
       ...n,

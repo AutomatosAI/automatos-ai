@@ -162,22 +162,3 @@ class TestPluginCacheService:
 
         result = await cache.get_file("email-auto", "1.0.0", "SKILL.md")
         assert result == "# S3 Fallback"
-
-    def test_invalidate_clears_all_keys(self):
-        """invalidate_plugin() deletes the manifest and file keys."""
-        from core.services.plugin_cache import PluginContentCache
-
-        mock_s3 = MagicMock()
-        cache = PluginContentCache(s3_service=mock_s3)
-        mock_redis = MagicMock()
-        mock_redis.scan_iter.return_value = [
-            "plugin_files:email-auto:1.0.0:SKILL.md",
-            "plugin_files:email-auto:1.0.0:README.md",
-        ]
-        cache._redis = mock_redis
-        cache._redis_available = True
-
-        cache.invalidate_plugin("email-auto", "1.0.0")
-
-        mock_redis.delete.assert_any_call("plugin_manifest:email-auto:1.0.0")
-        assert mock_redis.delete.call_count == 2

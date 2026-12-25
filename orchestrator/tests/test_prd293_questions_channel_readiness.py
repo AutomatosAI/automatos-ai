@@ -7,8 +7,9 @@ Proven here:
   platform is the one ``platform_notify_owner``'s own send picks, for every case below;
 * **the item** (``probes.questions_channel``), on the real database: no outside channel chosen is ready,
   with its own sentence (the questions stay in the app); a chosen channel is ready when that platform has a
-  connected channel in the workspace; a channel with no connection, a connection in error and another
-  workspace's connection each need setting up, with the fix to Settings → Channels.
+  connected channel in the workspace, the one the sender would use; a channel with no connection, a
+  connection in error and another workspace's connection each need setting up, with the fix to
+  Settings → Channels.
 """
 from __future__ import annotations
 
@@ -105,11 +106,12 @@ def workspace(db_session, seed_workspace):
     return NS(db=db_session, id=uuid.UUID(ws), settle=settle)
 
 
-def _connect(db, workspace_id, platform, status):
-    db.execute(text("INSERT INTO channel_connections (id, workspace_id, platform, config, status) "
-                    "VALUES (CAST(:id AS uuid), CAST(:ws AS uuid), :platform, CAST(:config AS json), :status)"),
-               {"id": str(uuid.uuid4()), "ws": str(workspace_id), "platform": platform,
-                "config": json.dumps({"bot_token": "123:test"}), "status": status})
+def _connect(db, workspace_id, platform, status, config=None, age_hours=0):
+    db.execute(text("INSERT INTO channel_connections (id, workspace_id, platform, config, status, created_at) "
+                    "VALUES (CAST(:id AS uuid), CAST(:ws AS uuid), :platform, CAST(:config AS json), :status, "
+                    "now() - make_interval(hours => :age))"),
+               {"id": str(uuid.uuid4()), "ws": str(workspace_id), "platform": platform, "age": age_hours,
+                "config": json.dumps(config or {"bot_token": "123:test"}), "status": status})
     db.flush()
 
 
@@ -142,6 +144,18 @@ def test_a_connection_in_error_is_not_connected(workspace):
     _connect(workspace.db, workspace.id, "telegram", "error")
 
     assert probes.questions_channel(workspace.db, workspace.id).detail == "questions_not_connected"
+
+
+def test_the_connection_that_counts_is_the_one_a_question_is_sent_through(workspace):
+    """An older row the sender passes over, one Slack disconnected, says nothing about the row it uses."""
+    from channels.slack_app.tokens import SHARED_APP_KEY
+
+    workspace.settle(_settings(preferred="slack"))
+    _connect(workspace.db, workspace.id, "slack", "inactive", config={SHARED_APP_KEY: True}, age_hours=1)
+    assert probes.questions_channel(workspace.db, workspace.id).state == "needs_setup"
+
+    _connect(workspace.db, workspace.id, "slack", "active")
+    assert probes.questions_channel(workspace.db, workspace.id) == Finding("ready", "questions_ready", where="slack")
 
 
 def test_another_workspaces_connection_does_not_count(workspace, seed_workspace):

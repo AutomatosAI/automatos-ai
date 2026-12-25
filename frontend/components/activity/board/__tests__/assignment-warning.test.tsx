@@ -14,7 +14,7 @@ vi.mock('sonner', () => ({ toast }))
 vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: [] }) }))
 vi.mock('@/hooks/use-board-tasks-api', () => ({
   // the PATCH answers at once with what the test set
-  useUpdateTask: () => ({ mutate: (_vars: unknown, opts: any) => opts.onSuccess(answer.current), isLoading: false }),
+  useUpdateTask: () => ({ mutateAsync: async () => answer.current, isLoading: false }),
   useCancelTask: () => ({ mutate: vi.fn(), isLoading: false }),
 }))
 vi.mock('next/link', () => ({ default: ({ children }: any) => children }))
@@ -50,18 +50,18 @@ describe('the answer\'s warning', () => {
 })
 
 describe('assigning from the board', () => {
-  it('says the ticket is assigned, then what the agent cannot call', () => {
+  it('says the ticket is assigned, then what the agent cannot call', async () => {
     answer.current = { id: 1139, cannot_call: ['platform_create_social_post'], warning: WARNING }
     const { result } = renderHook(() => useTicketActions(ticket()))
-    result.current.assignTo({ id: 348, name: 'Social Media Director' })
+    await result.current.assignTo({ id: 348, name: 'Social Media Director' })
     expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('is assigned to Social Media Director.'))
     expect(toast.warning).toHaveBeenCalledWith(WARNING, expect.anything())
   })
 
-  it('says only that it is assigned when the agent can do the work', () => {
+  it('says only that it is assigned when the agent can do the work', async () => {
     answer.current = { id: 1139 }
     const { result } = renderHook(() => useTicketActions(ticket()))
-    result.current.assignTo({ id: 7, name: 'Words' })
+    await result.current.assignTo({ id: 7, name: 'Words' })
     expect(toast.success).toHaveBeenCalled()
     expect(toast.warning).not.toHaveBeenCalled()
   })

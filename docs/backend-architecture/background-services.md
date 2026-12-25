@@ -7,7 +7,6 @@ The following files were used as context for generating this wiki page:
 
 - [orchestrator/alembic/versions/wave3_escalation_level.py](orchestrator/alembic/versions/wave3_escalation_level.py)
 - [orchestrator/config.py](orchestrator/config.py)
-- [orchestrator/core/services/escalation.py](orchestrator/core/services/escalation.py)
 - [orchestrator/main.py](orchestrator/main.py)
 - [orchestrator/modules/memory/context_router.py](orchestrator/modules/memory/context_router.py)
 - [orchestrator/modules/memory/unified_memory_service.py](orchestrator/modules/memory/unified_memory_service.py)

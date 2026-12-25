@@ -5,7 +5,6 @@ Composio SDK Client (PRD-36)
 Wrapper around the Composio SDK for unified tool integration.
 
 Features:
-- Tool Router session management for intent-based action selection
 - Hosted OAuth authentication flow
 - App discovery and action listing
 - Webhook trigger subscription
@@ -22,9 +21,11 @@ from config import config
 from core.composio import lookup_cache
 from core.composio.auth_config_lookup import every_toolkit_account, newest_enabled, toolkit_accounts, toolkit_auth_configs
 from core.composio.auth_schemes import custom_auth_fallback_scheme
-from core.composio.catalog_records import bulk_actions_from_items, toolkit_app_record
+from core.composio.catalog_fetch import MAX_PAGES, CatalogFetchError, fetch_pages
+from core.composio.catalog_records import TriggerMap, bulk_actions_from_items, toolkit_app_record, triggers_by_toolkit
 from core.composio.deny_list import composio_action_denial, denied_result
-from core.composio.key_rejection import raise_if_key_rejected, raise_if_sdk_rejected_key
+from core.composio.key_rejection import ComposioAuthError, raise_if_sdk_rejected_key
+from core.composio.toolkit_auth import catalogued_auth_schemes
 
 logger = logging.getLogger(__name__)
 
@@ -66,12 +67,11 @@ def _get_composio_openai_provider():
 
 class ComposioClient:
     """
-    Composio SDK wrapper using Tool Router and Hosted Auth.
+    Composio SDK wrapper using Hosted Auth.
     
     This client provides:
     - Entity management (map workspace_id to Composio entities)
     - OAuth connection initiation via Hosted Auth
-    - Tool Router session creation
     - App and action discovery
     - Trigger subscription
     
@@ -86,12 +86,6 @@ class ComposioClient:
             app="GITHUB",
         )
         redirect_url = result["redirect_url"]
-        
-        # Create Tool Router session
-        session = client.create_tool_router_session(
-            entity_id="workspace_123",
-            apps=["GITHUB", "SLACK"]
-        )
     """
     
     def __init__(self, api_key: Optional[str] = None):
@@ -240,18 +234,18 @@ class ComposioClient:
             self._auth_config_cache[f"{app_slug.lower()}::{scheme.upper()}"] = (auth_config_id, now)
 
     def _get_auth_schemes(self, app_slug: str) -> List[str]:
-        """Get auth schemes for an app from Composio's toolkit metadata."""
+        """The app's auth schemes: from the synced catalogue, else from Composio's whole
+        toolkit list (its first page holds only some of the toolkits)."""
+        schemes = catalogued_auth_schemes(app_slug)
+        if schemes:
+            return schemes
         try:
-            toolkits = self.composio.toolkits.get()
-            app_info = next(
-                (t for t in toolkits if getattr(t, 'slug', '').lower() == app_slug.lower()),
-                None,
-            )
-            if app_info:
-                return getattr(app_info, 'auth_schemes', []) or []
-        except Exception as e:
-            logger.warning(f"Failed to inspect auth schemes for {app_slug}: {e}")
-        return []
+            slug = app_slug.lower()
+            toolkit = next((t for t in self._list_all_toolkits() if (t.slug or "").lower() == slug), None)
+            return list(getattr(toolkit, "auth_schemes", None) or [])
+        except Exception:
+            logger.exception("Failed to read the auth schemes of %s", app_slug)
+            return []
 
     def is_no_auth_app(self, app_slug: str) -> bool:
         """Check if an app requires no authentication (e.g. composio_search)."""
@@ -389,68 +383,6 @@ class ComposioClient:
             logger.error(f"Failed to initiate Composio connection for {app}: {e}")
             raise
     
-    def get_connection_status(
-        self,
-        entity_id: str,
-        app: str,
-        auth_config_id: Optional[str] = None,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Check if an entity has an active connection to an app.
-
-        Args:
-            entity_id: Entity identifier
-            app: App name
-            auth_config_id: The Auth Config the connection was initiated under,
-                when the caller stored it (``connection_metadata.auth_config_id``).
-                It is the exact key: one Composio account serves several
-                editions, each with its own config per toolkit, and a lookup
-                under the wrong config finds nothing.
-
-        Returns:
-            Connection details or None if not connected
-        """
-        if not self.composio:
-            return None
-
-        try:
-            config_id = self._resolve_auth_config_id(app, preferred_auth_config_id=auth_config_id)
-            found = self._find_connected_account(entity_id, app, config_id) if config_id else None
-            if found is None:
-                # No config resolved, or the account lives under another config
-                # for the same toolkit: match the entity's accounts by toolkit.
-                found = self._find_connected_account(entity_id, app, None)
-            return found
-        except Exception as e:
-            logger.error(f"Failed to get connection status: {e}")
-            return None
-
-    def _find_connected_account(
-        self, entity_id: str, app: str, auth_config_id: Optional[str]
-    ) -> Optional[Dict[str, Any]]:
-        """The entity's first ACTIVE/INITIATED account for ``app`` — under the
-        given config, or under any config when none is given (matched by
-        toolkit slug, case-insensitively)."""
-        kwargs: Dict[str, Any] = {"user_ids": [entity_id]}
-        if auth_config_id:
-            kwargs["auth_config_ids"] = [auth_config_id]
-        response = self.composio.connected_accounts.list(**kwargs)
-        connections = response.items if hasattr(response, 'items') else response.data if hasattr(response, 'data') else []
-        for conn in connections:
-            if not auth_config_id:
-                slug = getattr(getattr(conn, 'toolkit', None), 'slug', '') or ''
-                if slug.lower() != app.lower():
-                    continue
-            # ACTIVE = fully connected, INITIATED = OAuth completed but
-            # Composio is still provisioning. Treat both as connected.
-            if conn.status in ('ACTIVE', 'INITIATED'):
-                return {
-                    "id": conn.id,
-                    "status": conn.status,
-                    "created_at": getattr(conn, 'created_at', None),
-                }
-        return None
-
     @staticmethod
     def _extract_token_from_connection(conn) -> Optional[str]:
         """Extract OAuth token from a connected account object (Pydantic model or dict)."""
@@ -535,43 +467,6 @@ class ComposioClient:
         logger.info("Removed %d Composio account(s) for %s", len(accounts), app)
         return len(accounts)
 
-    def create_tool_router_session(
-        self,
-        entity_id: str,
-        apps: List[str]
-    ) -> Dict[str, Any]:
-        """
-        Create a Tool Router session scoped to specific apps.
-        
-        Tool Router provides "meta-tools" (Search, Plan, Execute) instead of
-        exposing all individual actions to the LLM. This dramatically reduces
-        the number of tools the LLM needs to choose from.
-        
-        Args:
-            entity_id: Entity identifier
-            apps: List of app names to include in the session
-            
-        Returns:
-            Tool Router session with meta-tools
-        """
-        if not self.composio:
-            raise ValueError("Composio client not initialized.")
-        
-        try:
-            session = self.composio.experimental.tool_router.create_session(
-                user_id=entity_id,
-                toolkits=apps
-            )
-            return {
-                "session_id": session.id,
-                "entity_id": entity_id,
-                "apps": apps,
-                "tools": session.get_tools()  # Meta-tools for LLM
-            }
-        except Exception as e:
-            logger.error(f"Failed to create Tool Router session: {e}")
-            raise
-    
     def get_available_apps(self) -> List[Dict[str, Any]]:
         """
         Get all available Composio apps with full pagination.
@@ -589,7 +484,8 @@ class ComposioClient:
             return []
 
         try:
-            return self.fetch_available_apps()
+            records = self.fetch_available_apps()
+            return [{**r, "triggers": r["triggers"] or [], "trigger_count": r["trigger_count"] or 0} for r in records]
         except Exception as e:
             logger.exception(f"Failed to get available apps: {e}")
             return []
@@ -600,7 +496,8 @@ class ComposioClient:
         The catalogue sync's call: an empty list here means Composio listed no apps,
         never that the call failed, so a failure can't pass for an empty catalogue.
         A rejected API key (HTTP 401/403) raises :class:`ComposioAuthError`; any
-        other failure propagates as raised.
+        other failure propagates as raised. When only the trigger list can't be read,
+        an app's ``triggers`` and ``trigger_count`` are ``None``: not known, never "none".
         """
         if not self.composio:
             return []
@@ -610,7 +507,7 @@ class ComposioClient:
         except Exception as exc:
             raise_if_sdk_rejected_key(exc)
             raise
-        trigger_map = self._build_trigger_map()
+        trigger_map = self._trigger_map_or_none()
         results = [toolkit_app_record(app, trigger_map) for app in all_apps]
         logos_found = sum(1 for r in results if r.get("logo_url"))
         logger.info(f"Composio apps: {len(results)} total, {logos_found} with logos")
@@ -643,78 +540,26 @@ class ComposioClient:
         logger.info(f"Fetched {len(all_apps)} total toolkits from Composio API")
         return all_apps
 
-    def _build_trigger_map(self) -> Dict[str, List[Dict[str, Any]]]:
-        """Build a map of toolkit slug -> triggers."""
-        trigger_map: Dict[str, List[Dict[str, Any]]] = {}
-        triggers = self.get_trigger_types()
-        logger.info(f"Fetched {len(triggers)} trigger types from Composio API")
-        if not triggers:
-            logger.warning("⚠️  No triggers fetched from Composio API - trigger_map will be empty")
-        for trigger in triggers:
-            toolkit = trigger.get("toolkit") or {}
-            slug = (toolkit.get("slug") or "").lower()
-            if not slug:
-                # Log if we're skipping triggers due to missing toolkit slug
-                logger.debug(f"Skipping trigger {trigger.get('name')} - no toolkit slug")
-                continue
-            trigger_map.setdefault(slug, []).append({
-                "name": trigger.get("slug") or trigger.get("name"),
-                "display_name": trigger.get("name"),
-                "description": trigger.get("description"),
-            })
+    def _trigger_map_or_none(self) -> Optional[TriggerMap]:
+        """Toolkit slug -> triggers, or ``None`` when Composio's trigger list can't be read
+        (some keys may not read it), so the apps are still listed."""
+        try:
+            trigger_map = triggers_by_toolkit(self.get_trigger_types())
+        except (CatalogFetchError, ComposioAuthError):
+            logger.exception("Could not read Composio's trigger types")
+            return None
         logger.info(f"Built trigger map with {len(trigger_map)} toolkits")
         return trigger_map
 
-    def get_trigger_types(self, toolkit_slugs: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """
-        Fetch available trigger types from Composio.
-
-        Args:
-            toolkit_slugs: Optional list of toolkit slugs to filter by.
-        """
+    def get_trigger_types(self) -> List[Dict[str, Any]]:
+        """Every trigger type Composio lists, raising when the list can't be read to its end."""
         if not self.api_key:
             return []
-
-        try:
-            import requests
-        except Exception as exc:
-            logger.warning(f"requests not available: {exc}")
-            return []
-
-        url = f"{config.COMPOSIO_API_BASE_URL}/triggers_types"
         # v3.1 defaults toolkit_versions to "latest" — no explicit param needed.
-        params: Dict[str, Any] = {"limit": 1000}
-        if toolkit_slugs:
-            params["toolkit_slugs"] = toolkit_slugs
+        url = f"{config.COMPOSIO_API_BASE_URL}/triggers_types"
+        pages = fetch_pages(url, self.api_key, listing="trigger types", page_size=1000, timeout=15)
+        return [item for page in pages for item in page.get("items") or []]
 
-        headers = {"x-api-key": self.api_key}
-        items: List[Dict[str, Any]] = []
-        cursor: Optional[str] = None
-
-        while True:
-            if cursor:
-                params["cursor"] = cursor
-            resp = requests.get(url, headers=headers, params=params, timeout=15)
-            if resp.status_code != 200:
-                logger.error(
-                    f"❌ Failed to fetch trigger types from Composio API: "
-                    f"status={resp.status_code}, response={resp.text[:200]}"
-                )
-                # Don't break on first error - might be pagination issue
-                # But log it clearly
-                if resp.status_code == 401:
-                    logger.error("⚠️  Authentication failed - check COMPOSIO_API_KEY")
-                elif resp.status_code == 403:
-                    logger.error("⚠️  API key doesn't have permission to fetch triggers")
-                break
-            data = resp.json() or {}
-            items.extend(data.get("items", []) or [])
-            cursor = data.get("next_cursor") or data.get("nextCursor")
-            if not cursor:
-                break
-
-        return items
-    
     def get_app_actions(self, app_name: str, *, for_turn: bool = False) -> List[Dict[str, Any]]:
         """
         Get all actions available for an app.
@@ -804,60 +649,25 @@ class ComposioClient:
                 pass
         return sanitized
 
-    def get_all_actions_bulk(self, limit: int = 500, max_pages: int = 1000) -> List[Dict[str, Any]]:
+    def get_all_actions_bulk(self, limit: int = 500, max_pages: int = MAX_PAGES) -> List[Dict[str, Any]]:
         """Fetch all actions/tools in bulk (paged), without per-toolkit calls.
 
         This is used by the metadata sync to avoid making one Composio API call per app.
         It hits the Composio REST endpoint directly and paginates using `next_cursor`.
-        A rejected API key (HTTP 401/403) raises ComposioAuthError, so the sync fails
-        with that reason; any other non-200 page ends the listing as before.
+        The list is the whole of it or an error: a rejected API key (HTTP 401/403) raises
+        ComposioAuthError, any other page that can't be read raises CatalogFetchError.
         """
         if not self.api_key:
             return []
 
-        try:
-            import requests
-        except Exception as exc:
-            logger.warning(f"requests not available: {exc}")
-            return []
-
-        url = f"{config.COMPOSIO_API_BASE_URL}/tools"
-        headers = {"x-api-key": self.api_key}
-        cursor: Optional[str] = None
-        out: List[Dict[str, Any]] = []
-        pages = 0
-
         logger.info(f"Starting bulk actions fetch (limit={limit} per page)...")
-        while True:
-            # v3.1 defaults toolkit_versions to "latest" — no explicit param needed.
-            params: Dict[str, Any] = {"limit": int(limit)}
-            if cursor:
-                params["cursor"] = cursor
-
-            resp = requests.get(url, headers=headers, params=params, timeout=30)
-            raise_if_key_rejected(resp.status_code)
-            if resp.status_code != 200:
-                logger.warning(f"Failed bulk tools fetch: {resp.status_code} {resp.text}")
-                break
-
-            data = resp.json() or {}
-            items = data.get("items") or data.get("data") or []
-            if not isinstance(items, list):
-                items = []
-            
-            pages += 1
-            logger.info(f"  Fetched page {pages}: {len(items)} actions (total so far: {len(out) + len(items)})")
-
-            out.extend(bulk_actions_from_items(items))
-
-            cursor = data.get("next_cursor") or data.get("nextCursor")
-            if not cursor:
-                logger.info(f"✅ Bulk fetch complete: {len(out)} total actions across {pages} pages")
-                break
-            if pages >= max_pages:
-                logger.warning(f"Bulk tools fetch stopped early: max_pages ({max_pages}) reached. Total fetched: {len(out)}")
-                break
-
+        # v3.1 defaults toolkit_versions to "latest" — no explicit param needed.
+        url = f"{config.COMPOSIO_API_BASE_URL}/tools"
+        out: List[Dict[str, Any]] = []
+        for page in fetch_pages(url, self.api_key, listing="actions", page_size=limit, timeout=30, max_pages=max_pages):
+            items = page.get("items") or page.get("data") or []
+            out.extend(bulk_actions_from_items(items if isinstance(items, list) else []))
+            logger.info(f"  Fetched {len(out)} actions so far")
         return out
 
     # ------------------------------------------------------------------

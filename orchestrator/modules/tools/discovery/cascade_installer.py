@@ -333,11 +333,16 @@ async def _cascade_plugins(
 
         try:
             plugin_result = await install_plugin_fn(db, workspace_id, {"plugin_id": str(plugin_id)})
-            if not plugin_result.get("success"):
-                logger.warning("Cascade: plugin install returned failure for %s: %s", plugin_name, plugin_result.get("error"))
         except Exception as e:
             logger.warning("Cascade: failed to install plugin %s: %s", plugin_name, e)
             result.installed_dependencies.append({"type": "plugin", "name": plugin_name, "status": "failed"})
+            continue
+
+        if not plugin_result.get("success"):
+            # A withdrawn or unapproved plugin: the agent is installed without it, and the answer says so.
+            logger.warning("Cascade: plugin install returned failure for %s: %s", plugin_name, plugin_result.get("error"))
+            result.installed_dependencies.append({"type": "plugin", "name": plugin_name, "status": "failed"})
+            result.warnings.append(f"The plugin '{plugin_name}' could not be installed, so the agent does not have it.")
             continue
 
         # Assign plugin to cloned agent
@@ -356,11 +361,7 @@ async def _cascade_plugins(
                 priority=getattr(ap, 'priority', 0) or 0,
             ))
 
-        result.installed_dependencies.append({
-            "type": "plugin",
-            "name": plugin_name,
-            "status": "installed",
-        })
+        result.installed_dependencies.append({"type": "plugin", "name": plugin_name, "status": "installed"})
 
     db.flush()
 

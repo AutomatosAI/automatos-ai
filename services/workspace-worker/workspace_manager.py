@@ -241,29 +241,6 @@ class WorkspaceManager:
         if clear_credentials:
             self.clear_credentials()
 
-    def cleanup_all_stale_tasks(self, max_age_hours: int = 24) -> int:
-        """Remove task dirs older than max_age_hours. Returns count removed."""
-        tasks_dir = self.root / "tasks"
-        if not tasks_dir.exists():
-            return 0
-
-        cutoff = datetime.now(timezone.utc).timestamp() - (max_age_hours * 3600)
-        removed = 0
-
-        for task_dir in tasks_dir.iterdir():
-            if task_dir.is_dir():
-                try:
-                    mtime = task_dir.stat().st_mtime
-                    if mtime < cutoff:
-                        shutil.rmtree(task_dir, ignore_errors=True)
-                        removed += 1
-                except OSError:
-                    pass
-
-        if removed:
-            logger.info("Cleaned %d stale task dirs in workspace %s", removed, self.workspace_id[:8])
-        return removed
-
     # =========================================================================
     # Credential injection
     # =========================================================================
@@ -382,20 +359,12 @@ class WorkspaceManager:
         safe_name = repo_name.replace("/", "_").replace("\\", "_")
         return self.root / "repos" / safe_name
 
-    def repo_exists(self, repo_name: str) -> bool:
-        """Check if a repo is already cloned."""
-        return self.get_repo_path(repo_name).exists()
-
     def list_repos(self) -> list[str]:
         """List all cached repos in this workspace."""
         repos_dir = self.root / "repos"
         if not repos_dir.exists():
             return []
         return [d.name for d in repos_dir.iterdir() if d.is_dir()]
-
-    def get_artifacts_path(self) -> Path:
-        """Get the artifacts directory for this workspace."""
-        return self.root / "artifacts"
 
     # =========================================================================
     # Metadata

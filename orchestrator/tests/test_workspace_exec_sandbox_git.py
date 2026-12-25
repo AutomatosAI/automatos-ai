@@ -271,6 +271,101 @@ async def test_push_and_fetch_use_the_url_recorded_at_clone_not_the_containers(m
 
 
 @pytest.mark.asyncio
+async def test_a_branch_moved_onto_commits_the_remote_already_has_is_pushed(monkeypatch, tmp_path, remote):
+    """Nothing to bundle is not nothing to push: the remote's own branch may be behind, or missing."""
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    checkout = ws.root / "repos" / "remote"
+    _git("checkout", "-b", "feature", cwd=checkout)
+    (checkout / "feature.txt").write_text("feature\n")
+    _git("add", "feature.txt", cwd=checkout)
+    _git("commit", "-m", "feature work", cwd=checkout)
+    git = mods.git.SandboxGit(ws, box)
+    assert (await git.push("repos/remote", "origin feature"))["exit_code"] == 0
+    feature = _git("rev-parse", "feature", cwd=checkout)
+
+    _git("checkout", "main", cwd=checkout)
+    _git("merge", "--ff-only", "feature", cwd=checkout)
+    merged = await git.push("repos/remote", "origin main")
+    _git("branch", "release", "feature", cwd=checkout)
+    made = await git.push("repos/remote", "-u origin release")
+    again = await git.push("repos/remote", "origin release")
+
+    assert merged["exit_code"] == 0 and made["exit_code"] == 0, (merged, made)
+    for branch in ("main", "release"):
+        assert _git("--git-dir", str(remote), "rev-parse", branch, cwd=tmp_path) == feature
+        assert _git("rev-parse", f"refs/remotes/origin/{branch}", cwd=checkout) == feature
+    assert _git("rev-parse", "--abbrev-ref", "release@{upstream}", cwd=checkout).strip() == "origin/release"
+    assert again["stderr"] == "Everything up-to-date\n"
+
+
+@pytest.mark.asyncio
+async def test_a_branch_behind_the_remotes_is_refused_not_forced(monkeypatch, tmp_path, remote):
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    checkout = ws.root / "repos" / "remote"
+    (checkout / "second.txt").write_text("second\n")
+    _git("add", "second.txt", cwd=checkout)
+    _git("commit", "-m", "second", cwd=checkout)
+    git = mods.git.SandboxGit(ws, box)
+    assert (await git.push("repos/remote", "origin main"))["exit_code"] == 0
+    kept = _git("--git-dir", str(remote), "rev-parse", "main", cwd=tmp_path)
+    _git("reset", "--hard", "HEAD~1", cwd=checkout)
+
+    refused = await git.push("repos/remote", "origin main")
+
+    assert refused["exit_code"] != 0 and "rejected" in refused["stderr"]
+    assert _git("--git-dir", str(remote), "rev-parse", "main", cwd=tmp_path) == kept
+
+
+@pytest.mark.asyncio
+async def test_a_second_clone_at_a_tag_is_not_a_failure(monkeypatch, tmp_path, remote):
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    _git("--git-dir", str(remote), "tag", "v1", "main", cwd=tmp_path)
+    ex = mods.executor.WorkspaceToolExecutor(ws, sandbox_client=box)
+
+    at_tag = await ex._git_clone(str(remote), "v1")
+    no_branch = await ex._git_clone(str(remote))
+    no_such_tag = await ex._git_clone(str(remote), "v9")
+    plain_pull = await ex._git_pull("remote")
+
+    assert (at_tag["exit_code"], at_tag["cached"], no_branch["exit_code"]) == (0, True, 0), (at_tag, no_branch)
+    assert no_such_tag["exit_code"] != 0 and plain_pull["exit_code"] != 0
+
+
+@pytest.mark.parametrize("asked, recorded", [
+    ("https://bot:new-token@git.example.com/acme/app.git", "https://bot:new-token@git.example.com/acme/app.git"),
+    ("https://bot:new-token@git.example.com/other/app.git", "https://bot:old-token@git.example.com/acme/app"),
+])
+@pytest.mark.asyncio
+async def test_a_second_clone_fetches_with_the_login_it_was_given(monkeypatch, tmp_path, remote, asked, recorded):
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    mirror = mods.host.mirror_path(ws, "repos__remote")
+    _git("--git-dir", str(mirror), "remote", "set-url", "origin",
+         "https://bot:old-token@git.example.com/acme/app", cwd=tmp_path)
+    checked, real_run = [], mods.git.run_host_git
+
+    async def public(url: str) -> None:
+        checked.append(url)
+
+    async def no_network(ws_, args, **kw):
+        if "--prune" in args:
+            return {"exit_code": 0, "stdout": "", "stderr": ""}
+        return await real_run(ws_, args, **kw)
+
+    monkeypatch.setattr(mods.git, "guard_remote", public)
+    monkeypatch.setattr(mods.git, "run_host_git", no_network)
+
+    pulled = await mods.git.SandboxGit(ws, box).pull("repos/remote", None, asked)
+
+    assert pulled["exit_code"] == 0, pulled
+    assert _git("--git-dir", str(mirror), "remote", "get-url", "origin", cwd=tmp_path).strip() == recorded
+    assert checked == [recorded]
+
+
+@pytest.mark.asyncio
 async def test_a_repository_not_cloned_through_the_worker_is_refused(monkeypatch, tmp_path, remote):
     mods = _worker(monkeypatch)
     ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)

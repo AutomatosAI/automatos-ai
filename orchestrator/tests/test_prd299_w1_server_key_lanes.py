@@ -76,7 +76,6 @@ def _run_task(monkeypatch, responses):
             return "stored"
 
     schema = {"type": "function", "function": {"name": "memory", "parameters": {}}}
-    monkeypatch.setattr(af, "get_monitoring_service", lambda: NS(record_agent_execution=lambda **kw: None))
     monkeypatch.setattr("modules.tools.tool_router.get_tools_for_agent_async",
                         AsyncMock(side_effect=lambda **kw: [dict(schema)]))
 

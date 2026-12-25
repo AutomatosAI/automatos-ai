@@ -11,7 +11,8 @@ US-104  ``S3_VECTORS_CREATE_IF_MISSING`` (on by default). Off: no create call,
         a role refused both creates starts against an index that exists; the
         size check still applies.
 
-Pure tests: boto3 is replaced at ``boto3.client`` and every client is a fake. No AWS.
+Pure tests: boto3 is replaced at ``boto3.client`` and ``boto3.session.Session`` (the search
+index builds its client from a session of its own) and every client is a fake. No AWS.
 """
 from __future__ import annotations
 
@@ -52,13 +53,21 @@ AWS_MESSAGE = "aws-message-sentinel-not-for-the-operator"
 @pytest.fixture(autouse=True)
 def _fresh_factory():
     reset_s3_client()
+    s3b_mod.reset_kept_clients()
     yield
     reset_s3_client()
+    s3b_mod.reset_kept_clients()
+
+
+def _clients_from(monkeypatch, client):
+    """Every client, from boto3 or from a session of its own, is built by ``client(service, **kwargs)``."""
+    monkeypatch.setattr(boto3, "client", client)
+    monkeypatch.setattr(boto3.session, "Session", lambda: SimpleNamespace(client=client))
 
 
 @pytest.fixture
 def boto_spy(monkeypatch):
-    """Every boto3.client() call, each answered with a MagicMock client."""
+    """Every client built, each a MagicMock."""
     calls = []
 
     def _client(service, **kwargs):
@@ -66,7 +75,7 @@ def boto_spy(monkeypatch):
         calls.append(SimpleNamespace(service=service, kwargs=kwargs, client=client, thread=threading.get_ident()))
         return client
 
-    monkeypatch.setattr(boto3, "client", _client)
+    _clients_from(monkeypatch, _client)
     return calls
 
 
@@ -314,7 +323,7 @@ def test_off_and_no_index_fails_start_up(monkeypatch, boto_spy):
     _vectors(monkeypatch, create=False)
     fake = MagicMock(name="s3vectors")
     fake.get_index.side_effect = _error("NotFoundException", "GetIndex")
-    monkeypatch.setattr(s3b_mod.boto3, "client", lambda *_a, **_kw: fake)
+    _clients_from(monkeypatch, lambda *_a, **_kw: fake)
 
     with pytest.raises(VectorIndexMissingError, match=f"{INDEX}.*{VECTOR_BUCKET}"):
         asyncio.run(verify_vector_index())
@@ -335,7 +344,7 @@ def test_off_a_role_refused_both_creates_starts_against_an_index_that_exists(mon
         return {"index": {"dimension": 2048}}
 
     fake.get_index.side_effect = _get_index
-    monkeypatch.setattr(s3b_mod.boto3, "client", lambda *_a, **_kw: fake)
+    _clients_from(monkeypatch, lambda *_a, **_kw: fake)
 
     asyncio.run(verify_vector_index())  # start-up passes
     assert threads and threading.get_ident() not in threads, "the start-up check runs off the event loop"

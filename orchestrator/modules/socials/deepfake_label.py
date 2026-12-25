@@ -26,7 +26,7 @@ as any content edit does. A post nobody set hashes as before.
   and a carousel carry the caption label only;
 * every channel's caption starts with "AI-generated." in the post's language
   (:data:`CAPTION_LABELS`, :func:`caption_for`), fitted to the channel's limit
-  (``copy_limits``) so the label is never the part cut off;
+  (``copy_limits``) so neither the label nor a music credit is the part cut off;
 * an audio-only post opens with the spoken line :data:`SPOKEN_LINE` (:func:`with_spoken_line`).
 
 **The post's language.** A post carries no language field, so the language is read from the
@@ -41,11 +41,12 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import Any, Dict, FrozenSet, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence
 
 from config import config
 from core.media_render_bundle import AI_INPUTS
 from modules.socials import copy_limits
+from modules.socials.credits import trim_keeping_credits
 
 FIELD = "ai_label"  # the content hash's key, the render bundle's key and the render record's
 ACTION = "ai_label"  # the review_log action of a person setting the label for a post
@@ -192,10 +193,11 @@ def _starts_labelled(text: str) -> bool:
     return any(start.startswith(label.rstrip(".").casefold()) for label in CAPTION_LABELS.values())
 
 
-def caption_for(copy: Any, toolkit: str, on: bool) -> Caption:
+def caption_for(copy: Any, toolkit: str, on: bool, credit_lines: Sequence[str] = ()) -> Caption:
     """The channel's caption (``channel_copy``), starting with the caption label when the
     post is labelled. Text that already starts with a label keeps it, once. Over the
-    channel's limit (``copy_limits``) the text is cut at a word, never the label."""
+    channel's limit (``copy_limits``) the text is cut at a word, never the label, nor the
+    ``credit_lines`` its music asks for (``credits.trim_keeping_credits``)."""
     text = channel_copy(copy, toolkit)
     if not on:
         return Caption(text)
@@ -205,7 +207,7 @@ def caption_for(copy: Any, toolkit: str, on: bool) -> Caption:
     limit = (copy_limits.limits_for(toolkit) or {}).get(copy_limits.TEXT)
     body = text.strip()
     if limit is not None and len(label) + 1 + len(body) > limit:
-        body = copy_limits.trim_at_word(body, limit - len(label) - 1)
+        body = trim_keeping_credits(body, limit - len(label) - 1, credit_lines)
     return Caption(f"{label} {body}" if body else label, label=label, added=True)
 
 

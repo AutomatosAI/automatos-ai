@@ -21,11 +21,17 @@ and sweeps the three durable-launch surfaces:
 
 A row is reaped only once it has been in-flight longer than
 ``BOOT_REAPER_STALE_MINUTES`` — long enough that no legitimately running job
-(the wizard scrape, ~10–20 min, is the slowest) could still own it. Staleness is
-filtered in Python: the row volume is tiny pre-launch and the cutoff logic stays
-unit-testable. Each reaped surface fires
-``record_error(subsystem=<surface>, operation="boot_reap")`` so the sweep
-surfaces on the ERRORS-by-subsystem dashboard tile (the WS-A sink).
+(the wizard scrape, ~10–20 min, is the slowest) could still own it. A Playbook run
+can last longer: it says when it last made progress, and that counts instead of its
+start (``_lost_playbook_runs``). Staleness is filtered in Python: the row volume is
+tiny pre-launch and the cutoff logic stays unit-testable. Each surface's rows are
+committed before the next surface runs, so one that fails undoes only its own. Each
+reaped surface fires ``record_error(subsystem=<surface>, operation="boot_reap")`` so
+the sweep surfaces on the ERRORS-by-subsystem dashboard tile (the WS-A sink).
+
+A render lost to a restart inside that window is not stale at that boot:
+``end_lost_renders`` is the same rule for posts alone, run by the leader's reconcile
+tick (``schedule_jobs.reconcile``) while the app is up.
 
 Missions are deliberately EXCLUDED: ``OrchestrationRun`` rows are owned by the
 coordinator's reconcile loop, which already resumes/cleans RUNNING runs. Reaping
@@ -37,9 +43,10 @@ import asyncio
 import inspect
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Awaitable, Callable, Optional, Union
+from typing import Any, Awaitable, Callable, FrozenSet, List, Optional, Union
 
 from config import config
+from core.boot.stuck_documents import reap_stuck_documents
 from core.models.business_profiles import BusinessProfile
 from core.models.core import BoardTask, RecipeExecution, WorkflowExecution
 from core.utils.exception_telemetry import record_error
@@ -47,6 +54,10 @@ from core.utils.exception_telemetry import record_error
 logger = logging.getLogger(__name__)
 
 _ORPHAN_REASON = "orphaned_on_restart"
+# A Playbook step a session works on is a ticket of its own, "recipe:<execution_id>:<step>",
+# and the run waits for it while it has one of these statuses.
+STEP_TICKET_PREFIX = "recipe:"
+STEP_TICKET_OPEN = ("assigned", "in_progress", "blocked")
 # PRD-251 US-301: a social post's channel still uploading when its publish was lost.
 # Boot waits on each orphan's close: its task_failed notice can reach Telegram or
 # Slack. The status is committed before the notice, so a slow channel only cuts
@@ -179,14 +190,49 @@ def _reap_workflow_executions(db, cutoff: datetime, now: datetime) -> int:
     return len(stale)
 
 
+def _last_progress(run: Any) -> Optional[datetime]:
+    """When the run last showed it was alive: its latest progress stamp
+    (``execution_metadata.last_progress_at``, naive UTC like ``started_at``), else its start."""
+    stamped = (run.execution_metadata or {}).get("last_progress_at")
+    if run.started_at is None or not stamped:
+        return run.started_at
+    try:
+        progress = datetime.fromisoformat(stamped)
+    except (TypeError, ValueError):
+        logger.warning("Boot reaper: playbook run %s has an unreadable progress time", run.execution_id)
+        return run.started_at
+    return max(_coerce_aware(run.started_at), _coerce_aware(progress))
+
+
+def _runs_with_an_open_step(db) -> FrozenSet[str]:
+    """The execution ids of the runs one of whose steps still has an open ticket."""
+    tickets = db.query(BoardTask.source_id).filter(
+        BoardTask.source_type == "recipe",
+        BoardTask.source_id.like(f"{STEP_TICKET_PREFIX}%"),
+        BoardTask.status.in_(STEP_TICKET_OPEN),
+    ).all()
+    return frozenset(source_id.removeprefix(STEP_TICKET_PREFIX).rpartition(":")[0] for (source_id,) in tickets)
+
+
+def _lost_playbook_runs(db, runs: List[Any], cutoff: datetime) -> List[Any]:
+    """The runs with no progress since ``cutoff`` and no step a session still works on: the rule
+    ``services/task_reconciler.py`` calls a run stalled by. Another worker, or a session on its
+    own host, can be running one that started long before this boot."""
+    quiet = [run for run in runs if _is_stale(_last_progress(run), cutoff)]
+    if not quiet:
+        return []
+    working = _runs_with_an_open_step(db)
+    return [run for run in quiet if run.execution_id not in working]
+
+
 def _reap_recipe_executions(db, cutoff: datetime, now: datetime) -> int:
     """Sweep stuck ``RecipeExecution`` rows (the Playbook execution log) —
     PRD-142 Wave 3 W3-S12.
 
-    Mirrors the workflow surface: ``pending``/``running`` past the staleness
-    window is an orphan (process crashed mid-execution), and the row would
-    otherwise stay ``running`` forever. ``RecipeExecution.started_at`` is
-    tz-NAIVE (column default ``func.now()``) and ``completed_at`` is also
+    Mirrors the workflow surface: ``pending``/``running`` with no sign of life for
+    the staleness window (``_lost_playbook_runs``) is an orphan (process crashed
+    mid-execution), and the row would otherwise stay ``running`` forever.
+    ``RecipeExecution.started_at`` is tz-NAIVE (column default ``func.now()``) and ``completed_at`` is also
     tz-NAIVE — same naive_now handling as the workflow surface keeps the
     timestamp comparable to existing rows.
 
@@ -204,7 +250,7 @@ def _reap_recipe_executions(db, cutoff: datetime, now: datetime) -> int:
     # re-mark an already-terminal row (§H DoD #6 — no double-writes to a
     # row whose status is the final word).
     in_flight = [r for r in rows if r.status in ("pending", "running")]
-    stale = [r for r in in_flight if _is_stale(r.started_at, cutoff)]
+    stale = _lost_playbook_runs(db, in_flight, cutoff)
     naive_now = now.replace(tzinfo=None) if now.tzinfo is not None else now
     for r in stale:
         r.status = "failed"
@@ -225,6 +271,36 @@ def _reap_recipe_executions(db, cutoff: datetime, now: datetime) -> int:
     return len(stale)
 
 
+def _fail_lost_render(post: Any) -> None:
+    """rendering → failed, saying why, through the post lifecycle."""
+    from modules.socials import service as socials
+
+    socials.fail_render(
+        post,
+        _ORPHAN_REASON,
+        "The render was lost when the server restarted. Render again.",
+        report={"code": _ORPHAN_REASON},
+    )
+
+
+def _record_lost_renders(post_ids: List[str]) -> None:
+    record_error(
+        subsystem="socials",
+        operation="boot_reap",
+        error=OrphanedRunError(f"reaped {len(post_ids)} orphaned social render(s)"),
+        extra={"reaped_ids": post_ids, "reason": _ORPHAN_REASON},
+    )
+
+
+def _stale_renders(db, cutoff: datetime) -> List[Any]:
+    """The posts rendering since before ``cutoff``."""
+    from core.models.socials import SocialPost
+    from modules.socials import service as socials
+
+    rows = db.query(SocialPost).filter(SocialPost.status == socials.RENDERING).all()
+    return [r for r in rows if r.status == socials.RENDERING and _is_stale(r.updated_at, cutoff)]
+
+
 def _reap_social_renders(db, cutoff: datetime, now: datetime) -> int:
     """Sweep ``social_posts`` stuck in ``rendering`` — PRD-251 S1.1c.
 
@@ -238,26 +314,44 @@ def _reap_social_renders(db, cutoff: datetime, now: datetime) -> int:
     booked before its toolkit was called (P251W1-RVW-5), and the provider may
     still bill a job the dead process submitted.
     """
+    stale = _stale_renders(db, cutoff)
+    for post in stale:
+        _fail_lost_render(post)
+    if stale:
+        _record_lost_renders([str(r.id) for r in stale])
+    return len(stale)
+
+
+def end_lost_renders(db, now: datetime) -> int:
+    """End each post whose render is past the stale cutoff, while the app is up.
+
+    A restart inside the cutoff leaves a rendering post that boot's own sweep is too early for,
+    and it would wait for the next restart. A compare-and-set per post, so a write that lands
+    first wins (``schedule_jobs.end_lost_publishes`` does the same for a publish). How many it ended.
+    """
     from core.models.socials import SocialPost
     from modules.socials import service as socials
 
-    rows = db.query(SocialPost).filter(SocialPost.status == socials.RENDERING).all()
-    stale = [r for r in rows if r.status == socials.RENDERING and _is_stale(r.updated_at, cutoff)]
-    for r in stale:
-        socials.fail_render(
-            r,
-            _ORPHAN_REASON,
-            "The render was lost when the server restarted. Render again.",
-            report={"code": _ORPHAN_REASON},
-        )
-    if stale:
-        record_error(
-            subsystem="socials",
-            operation="boot_reap",
-            error=OrphanedRunError(f"reaped {len(stale)} orphaned social render(s)"),
-            extra={"reaped_ids": [str(r.id) for r in stale], "reason": _ORPHAN_REASON},
-        )
-    return len(stale)
+    if not config.BOOT_REAPER_ENABLED:
+        return 0
+    cutoff = now - timedelta(minutes=config.BOOT_REAPER_STALE_MINUTES)
+    post_ids = [post.id for post in _stale_renders(db, cutoff)]
+    ended: List[str] = []
+    for post_id in post_ids:
+        post = db.get(SocialPost, post_id)
+        if post is None or post.status != socials.RENDERING:
+            continue
+        content_hash = post.content_hash
+        _fail_lost_render(post)
+        if not socials.claim_unchanged(db, post, status=socials.RENDERING, content_hash=content_hash):
+            db.rollback()
+            continue
+        db.commit()
+        ended.append(str(post_id))
+        logger.warning("[Socials] post %s was still rendering with no render left: it ended failed", post_id)
+    if ended:
+        _record_lost_renders(ended)
+    return len(ended)
 
 
 async def _tell_publish_outcomes(ended) -> None:
@@ -338,13 +432,18 @@ async def _run_surface(
     subsystem: str,
     fn: Callable[[object, datetime, datetime], Union[int, Awaitable[int]]],
 ) -> int:
-    """Run one surface reaper in isolation — a failure is recorded, not raised.
+    """Run one surface reaper in isolation and commit what it reaped — a failure is
+    recorded, not raised.
 
-    One broken surface must not stop the others from being swept.
+    One broken surface must not stop the others from being swept, and its rollback
+    must not take back what an earlier one did.
     """
     try:
-        reaped = fn(db, cutoff, now)
-        return await reaped if inspect.isawaitable(reaped) else reaped
+        swept = fn(db, cutoff, now)
+        reaped = await swept if inspect.isawaitable(swept) else swept
+        if reaped:
+            db.commit()
+        return reaped
     except Exception as exc:  # noqa: BLE001 — surface isolation by design
         db.rollback()  # a failed statement would poison the session for the next surface
         logger.exception("Boot reaper: %s surface failed", subsystem)
@@ -355,9 +454,8 @@ async def _run_surface(
 async def reap_orphaned_runs(db, *, now: Optional[datetime] = None) -> int:
     """Sweep orphaned in-flight rows across board / wizard / workflow surfaces.
 
-    Returns the number of rows marked terminal. Mutations are committed once at
-    the end (tiny row volume pre-launch). Never raises out of a surface — each is
-    isolated so one failure can't abort the rest.
+    Returns the number of rows marked terminal. Each surface is committed on its own
+    and never raises out of here, so one failure can't abort the rest or undo them.
     """
     if not config.BOOT_REAPER_ENABLED:
         logger.info("Boot reaper disabled (BOOT_REAPER_ENABLED=false) — skipping")
@@ -381,14 +479,9 @@ async def reap_orphaned_runs(db, *, now: Optional[datetime] = None) -> int:
     reaped += await _run_surface(db, cutoff, now, "socials", _reap_social_publishes)
     # P251W1-RVW-3: the render minutes such a render still held against its quota.
     reaped += await _run_surface(db, cutoff, now, "media_render", _reap_render_reservations)
+    reaped += await _run_surface(db, cutoff, now, "documents", reap_stuck_documents)
 
     if reaped:
-        try:
-            db.commit()
-        except Exception:  # noqa: BLE001 — don't let a commit failure crash boot
-            logger.exception("Boot reaper: commit failed; rolling back")
-            db.rollback()
-            return 0
         logger.warning("Boot reaper: marked %d orphaned run(s) terminal", reaped)
 
     return reaped

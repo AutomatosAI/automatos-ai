@@ -42,7 +42,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page documents the semantic and LLM-assisted classification stages of the `UniversalRouter`: Tier 2.5 agent-embedding similarity, Tier 3 LLM classification with semantic candidates, and the chat safety guards that can convert an agent route to `orchestrate`. The router’s tier list is documented in `engine.py`; the available `semantic_indexer.py` excerpt documents how agent text and embedding cache keys are built, but does not expose the full similarity-search or LLM-classification implementations. [orchestrator/core/routing/engine.py:1-15](), [orchestrator/core/routing/semantic_indexer.py:1-8]()
+This page documents the semantic and LLM-assisted classification stages of the `UniversalRouter`: Tier 2.5 agent-embedding similarity, Tier 3 LLM classification with semantic candidates, and the `orchestrate` decisions Tier 3 can make. The router’s tier list is documented in `engine.py`; the available `semantic_indexer.py` excerpt documents how agent text and embedding cache keys are built, but does not expose the full similarity-search or LLM-classification implementations. [orchestrator/core/routing/engine.py:1-15](), [orchestrator/core/routing/semantic_indexer.py:1-8]()
 
 Sources: `orchestrator/core/routing/engine.py:1-15`, `orchestrator/core/routing/semantic_indexer.py:1-8`
 
@@ -50,21 +50,21 @@ Sources: `orchestrator/core/routing/engine.py:1-15`, `orchestrator/core/routing/
 
 ## 1. Routing Tier Sequence & Architecture
 
-`UniversalRouter` is constructed with a SQLAlchemy `Session` and an optional `RoutingCache`. Its public asynchronous `route()` method calls `_route_through_tiers()`, then applies two chat-specific guards before returning the resulting `RoutingDecision` or `None`. [orchestrator/core/routing/engine.py:59-95]()
+`UniversalRouter` is constructed with a SQLAlchemy `Session` and an optional `RoutingCache`. Its public asynchronous `route()` method tries the tiers in order and returns the first `RoutingDecision` that names nothing outside the request's workspace, or `None`. [orchestrator/core/routing/engine.py:85-160](), [orchestrator/core/routing/engine.py:162-182]()
 
 The tier sequence declared by the router is:
 
 | Tier | Strategy | Role in the declared sequence |
 |---|---|---|
 | 0 | User override | Explicit `agent_id` or `workflow_id` |
-| 1 | Cache | `RoutingCache` lookup |
 | 2a | Routing rules | Workspace rules matched by source pattern |
 | 2b | Trigger subscriptions | `TriggerSubscription` handling for `jira_trigger` |
+| 1 | Cache | `RoutingCache` lookup |
 | 2.5 | Semantic similarity | Cosine similarity on agent embeddings |
 | 2c | Intent classifier | Keyword matching against routing rules |
 | 3 | LLM classification | Fallback classification, using semantic candidates when available |
 
-The sequence and strategy descriptions are listed in the router module docstring. The public `route()` method delegates tier resolution to `_route_through_tiers()`; that method’s implementation is outside the supplied excerpt, so the exact internal branching and persistence behavior of each tier is not described here. [orchestrator/core/routing/engine.py:1-15](), [orchestrator/core/routing/engine.py:80-95]()
+The sequence and strategy descriptions are listed in the router module docstring, and `route()` runs the tiers in that order. Tier 2c runs only when Tier 2.5 returns no candidates; otherwise those candidates go straight to Tier 3. [orchestrator/core/routing/engine.py:1-15](), [orchestrator/core/routing/engine.py:133-153]()
 
 ### Tier Chain Overview
 
@@ -73,14 +73,14 @@ The sequence and strategy descriptions are listed in the router module docstring
 ```mermaid
 flowchart TD
     RequestEnvelope["RequestEnvelope"] --> Tier0["Tier 0: explicit override"]
-    Tier0 -->|"no override"| Tier1["Tier 1: RoutingCache"]
+    Tier0 -->|"no override"| Tier2a["Tier 2a: RoutingRule"]
     Tier0 -->|"override"| Decision["RoutingDecision"]
-    Tier1 -->|"cache miss"| Tier2a["Tier 2a: RoutingRule"]
-    Tier1 -->|"cache hit"| Decision
     Tier2a -->|"no match"| Tier2b["Tier 2b: TriggerSubscription"]
     Tier2a -->|"rule match"| Decision
-    Tier2b -->|"no match"| Tier25["Tier 2.5: semantic similarity"]
+    Tier2b -->|"no match"| Tier1["Tier 1: RoutingCache"]
     Tier2b -->|"subscription match"| Decision
+    Tier1 -->|"cache miss"| Tier25["Tier 2.5: semantic similarity"]
+    Tier1 -->|"cache hit"| Decision
     Tier25 -->|"no direct resolution"| Tier2c["Tier 2c: IntentClassifier"]
     Tier25 -->|"resolved"| Decision
     Tier2c -->|"no match"| Tier3["Tier 3: LLM classification"]
@@ -105,15 +105,13 @@ flowchart LR
     end
     subgraph CodeEntitySpace["Code Entity Space"]
         Route["UniversalRouter.route"]
-        Tiers["_route_through_tiers"]
         Indexer["semantic_indexer.py"]
         Decision["RoutingDecision"]
     end
     Content --> Route
     Source --> Route
-    Route --> Tiers
-    Tiers --> Indexer
-    Tiers --> Decision
+    Route --> Indexer
+    Route --> Decision
 ```
 
 Sources: `orchestrator/core/routing/engine.py:35-43`, `orchestrator/core/routing/engine.py:80-95`, `orchestrator/core/routing/semantic_indexer.py:1-8`
@@ -216,32 +214,19 @@ Sources: `orchestrator/core/routing/engine.py:7-15`, `orchestrator/core/routing/
 
 ---
 
-## 4. Orchestrate Mode & Chat Safety Guards
+## 4. Orchestrate Mode
 
-After `_route_through_tiers()` returns, `route()` applies `_chat_never_routes_to_a_session()` and then `_chat_never_routes_to_a_refused_model()`. Both guards are scoped to `ChannelSource.CHATBOT`; decisions for other sources pass through these chat-specific checks unchanged. [orchestrator/core/routing/engine.py:80-95](), [orchestrator/core/routing/engine.py:97-110](), [orchestrator/core/routing/engine.py:135-156]()
+`orchestrate` is the route type for a request the LLM does not match to an agent with enough confidence. Tier 3 makes one in two cases: the model picks Auto (agent id 0 in its answer), and the decision carries no `agent_id`; or the confidence is below `_LLM_CONFIDENCE_THRESHOLD`, and the decision keeps the `agent_id` the model named. Both are cached when the router has a cache. [orchestrator/core/routing/engine.py:557-598]()
 
-### Session-Agent Guard
+The caller decides what runs. An inbound webhook message goes to the agent that `_default_agent()` picks. A channel adapter runs the decision's `agent_id` when there is one, and otherwise sends its no-route reply. A Composio trigger routed to `orchestrate` starts nothing, although the answer still says `dispatched`. [orchestrator/api/webhook_routing.py:55-79](), [orchestrator/channels/base.py:211-243](), [orchestrator/api/composio.py:445-472]()
 
-`_chat_never_routes_to_a_session()` converts a chat decision targeting a CLI/session agent to a `RoutingDecision` with `route_type="orchestrate"` and no `agent_id`. The method’s documentation explains that session-agent work is handled through board-ticket/CLI-host execution rather than activation in the interactive LLM runtime. This guard applies to any tier’s decision, including a cached route, because it runs after tier resolution. [orchestrator/core/routing/engine.py:135-152]()
-
-### Refused-Model Guard
-
-`_chat_never_routes_to_a_refused_model()` checks agent routes for chat turns. It queries the agent’s name, configuration, and model configuration, then calls `unavailable_reason()` from `core.llm.model_refusals`. If the model is unavailable, the guard returns an `orchestrate` decision with no `agent_id`, preserving the original confidence and intent category and adding the reason to the routing explanation. If the lookup raises, the guard logs a warning and returns the original decision rather than failing routing. [orchestrator/core/routing/engine.py:97-133]()
-
-The seeded per-workspace Auto agent is described as the workspace’s default chat agent and orchestrator, while the router guard changes the route type to `orchestrate` rather than selecting an agent ID. The supplied excerpts establish those separate roles but do not show the downstream consumer that executes an `orchestrate` decision. [orchestrator/core/seeds/seed_auto_agent.py:1-16](), [orchestrator/core/routing/engine.py:126-133]()
-
-**Diagram: Chat safety guards and orchestrate routing**
+**Diagram: Tier 3 answers and the route type**
 
 ```mermaid
 flowchart TD
-    TierDecision["_route_through_tiers result"] --> SessionGuard["_chat_never_routes_to_a_session"]
-    SessionGuard -->|"CHATBOT and CLI/session agent"| Orchestrate["route_type: orchestrate"]
-    SessionGuard -->|"otherwise"| ModelGuard["_chat_never_routes_to_a_refused_model"]
-    ModelGuard -->|"CHATBOT and unavailable model"| Orchestrate
-    ModelGuard -->|"otherwise"| FinalDecision["RoutingDecision or None"]
-    Orchestrate --> Auto["Auto workspace orchestrator"]
+    Answer["Tier 3 answer: agent_id and confidence"] -->|"Auto, id 0"| Orchestrate["route_type: orchestrate"]
+    Answer -->|"confidence below the threshold"| Orchestrate
+    Answer -->|"otherwise"| Agent["route_type: agent"]
 ```
 
-Sources: `orchestrator/core/routing/engine.py:80-95`, `orchestrator/core/routing/engine.py:97-133`, `orchestrator/core/routing/engine.py:135-156`, `orchestrator/core/seeds/seed_auto_agent.py:1-16`
-
----
+Sources: `orchestrator/core/routing/engine.py:557-617`, `orchestrator/api/webhook_routing.py:55-79`, `orchestrator/channels/base.py:211-243`, `orchestrator/api/composio.py:445-472`

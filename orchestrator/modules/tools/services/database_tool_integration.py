@@ -273,55 +273,6 @@ class DatabaseToolIntegration:
         except Exception as e:
             logger.error(f"Failed to register tool '{tool_def['name']}': {e}")
     
-    def _create_tool_executor(
-        self,
-        tool_def: Dict[str, Any],
-        source: DatabaseKnowledgeSource
-    ) -> callable:
-        """
-        Create the actual executor function for the tool.
-        This will be called when agents use the tool.
-        """
-        async def executor(**kwargs):
-            """Execute database tool with provided parameters."""
-            from modules.nl2sql import DatabaseKnowledgeService
-            
-            # Get service instance
-            service = DatabaseKnowledgeService()
-            
-            # Route to appropriate method based on tool name
-            if "query_" in tool_def["name"]:
-                # Natural language query
-                return await service.query_database(
-                    source_id=source.id,
-                    natural_language_query=kwargs.get("query"),
-                    user_id=kwargs.get("_user_id"),
-                    agent_id=kwargs.get("_agent_id")
-                )
-                
-            elif "explore_" in tool_def["name"]:
-                # Schema exploration
-                return await service.get_schema_info(
-                    source_id=source.id,
-                    table_name=kwargs.get("table_name"),
-                    include_relationships=kwargs.get("include_relationships", True),
-                    include_metrics=kwargs.get("include_metrics", True),
-                    include_dimensions=kwargs.get("include_dimensions", True)
-                )
-                
-            elif "run_" in tool_def["name"] and "template" in tool_def["name"]:
-                # Template execution
-                return await service.execute_template(
-                    source_id=source.id,
-                    template_name=kwargs.get("template_name"),
-                    parameters=kwargs.get("parameters", {})
-                )
-            
-            else:
-                raise ValueError(f"Unknown tool type: {tool_def['name']}")
-        
-        return executor
-    
     def _update_task_mappings(self, source: DatabaseKnowledgeSource) -> None:
         """
         Update task-to-tool mappings for database-related tasks.

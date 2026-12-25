@@ -160,13 +160,13 @@ Sources: [orchestrator/api/workspace_files.py:1-20](), [orchestrator/api/workspa
 
 ---
 
-## 3. Tool Routing & Widget System Integration
+## 3. Tool Results & Widget System Integration
 
-The prior page identifies `frontend/components/widgets/router.ts` as a tool-to-widget routing location, but its contents were not included in the supplied material. Specific tool names, widget mappings, and routing behavior therefore cannot be verified from the available sources. [frontend/components/widgets/router.ts]()
+The widgets a chat turn puts on the canvas are built from its `tool-data` frame by `widgetsFromToolData`, one builder for each part of the frame it knows; the `Chat` component adds them to the workspace store. [frontend/lib/chat/tool-widgets.ts](), [frontend/components/chatbot/chat.tsx]()
 
 The supplied backend sources do establish workspace command execution and Canvas session APIs. The interactive terminal component, where provided, submits commands to `/api/workspaces/${workspaceId}/exec`; the backend API module documents the corresponding `/exec` route. The provided frontend terminal excerpt shows local handling of `clear`, request submission, output history, and updating the current working directory after successful `cd`. [frontend/components/widgets/TerminalWidget/InteractiveTerminal.tsx:67-129](), [orchestrator/api/workspace_files.py:1-20]()
 
-Sources: [frontend/components/widgets/router.ts](), [frontend/components/widgets/TerminalWidget/InteractiveTerminal.tsx:67-129](), [orchestrator/api/workspace_files.py:1-20]()
+Sources: [frontend/lib/chat/tool-widgets.ts](), [frontend/components/widgets/TerminalWidget/InteractiveTerminal.tsx:67-129](), [orchestrator/api/workspace_files.py:1-20]()
 
 ---
 

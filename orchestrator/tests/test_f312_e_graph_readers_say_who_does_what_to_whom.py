@@ -26,6 +26,7 @@ import networkx as nx  # noqa: E402
 import tests.conftest as _conftest  # noqa: E402
 _conftest._restore_real_app_modules()
 
+from modules.knowledge.current_graphs import normalize_node_link_data  # noqa: E402
 from modules.knowledge.graph_direction import edge_payload  # noqa: E402
 from modules.knowledge.graph_service import GraphifyService  # noqa: E402
 from modules.tools.discovery import handlers_graph  # noqa: E402
@@ -49,7 +50,7 @@ STORED = {
 def _stored_graph() -> nx.Graph:
     import copy
 
-    data = GraphifyService._normalize_node_link_data(copy.deepcopy(STORED))
+    data = normalize_node_link_data(copy.deepcopy(STORED))
     return nx.node_link_graph(data)
 
 

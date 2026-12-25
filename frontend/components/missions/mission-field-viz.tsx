@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { cn } from '@/lib/utils'
 import type { FieldPattern } from '@/hooks/use-missions-api'
-import { patternsToFieldGraph, type FieldGraphNode } from './mission-field-viz-utils'
+import { fieldGraphSignature, patternsToFieldGraph, type FieldGraphNode } from './mission-field-viz-utils'
 import { FieldVizErrorBoundary } from './field-viz-error-boundary'
 import { GraphView } from '../graph'
 import { MissionFieldInspector } from './mission-field-inspector'
@@ -63,7 +63,9 @@ export function MissionFieldViz({ missionId, patterns, className }: MissionField
     return () => ro.disconnect()
   }, [])
 
-  const graphData = useMemo(() => patternsToFieldGraph(patterns), [patterns])
+  const signature = fieldGraphSignature(patterns)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature stands for the patterns: their fading strengths alone must not restart the layout
+  const graphData = useMemo(() => patternsToFieldGraph(patterns), [signature])
 
   const selectedPattern = useMemo(() => {
     if (!selectedId || !selectedId.startsWith('pattern:')) return null

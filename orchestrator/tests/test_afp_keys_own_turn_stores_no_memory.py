@@ -166,7 +166,7 @@ def _orchestrator(service):
     from consumers.chatbot.smart_orchestrator import SmartChatOrchestrator
 
     manager = object.__new__(SmartMemoryManager)
-    manager._unified_service, manager._cache = service, {}
+    manager._unified_service = service
     manager._distill_durable_facts = AsyncMock(return_value=[
         {"fact": "The learner is revising photosynthesis for an exam.", "type": DEFAULT_FACT_TYPE, "importance": 0.7}])
     manager._get_store_max_chars = lambda: 6000

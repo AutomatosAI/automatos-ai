@@ -127,11 +127,12 @@ def register_assignments_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_unassign_skill_from_agent",
         description=(
-            "Remove a skill from an agent. Idempotent — no-op if the skill "
-            "wasn't assigned. Drops the row from agent_skills only; the skill "
+            "Remove a skill from an agent. Drops the row from agent_skills only; the skill "
             "itself stays in the workspace and can be re-assigned later. Use "
             "this when triaging agents that have stale or wrong skill picks. "
-            "Provide agent_id or agent_name. Provide skill_id or skill_name."
+            "Provide agent_id or agent_name. Provide skill_id or skill_name. A skill_id the "
+            "agent does not hold changes nothing; a skill_name that matches none of its skills, "
+            "or several, is refused."
         ),
         category="agents",
         parameters={
@@ -140,7 +141,13 @@ def register_assignments_actions(registry: ActionRegistry) -> None:
                 "agent_id": {"type": "integer", "description": "Agent id (or use agent_name)."},
                 "agent_name": {"type": "string", "description": "Agent name (case-insensitive partial match)."},
                 "skill_id": {"type": "integer", "description": "Skill id to unassign (or use skill_name)."},
-                "skill_name": {"type": "string", "description": "Skill name (case-insensitive partial match within the workspace)."},
+                "skill_name": {
+                    "type": "string",
+                    "description": (
+                        "Skill name, matched among the skills this agent holds (case-insensitive; "
+                        "the whole name, or a part only one of them has)."
+                    ),
+                },
             },
             "required": [],
         },

@@ -9,7 +9,8 @@ no person, so it reads them so too. On a server key's turn the two answers also 
 - **the text a failed run stored** (``last_error``): an exception's own words, which can carry what a store, a
   model provider or an outside service answered. A row that holds one says a run failed, in ``RUN_FAILED``, and
   no more. The column is written when a run fails and is not cleared by a later run, so the sentence says that
-  a run failed, not that the last one did;
+  a run failed, not that the last one did. The calendar's note on a task that was skipped (``schedule_note``) is
+  that column too, and reads the same;
 - **an agent's name**, unless the key also holds ``agents:read``: an agent's name is the agents category's, as
   the agent ranking and the agent check give it (``analytics_key_reads``, ``governance_key_view``). A listed
   task is given without ``TASK_AGENT_NAMES`` and a calendar entry without ``ENTRY_AGENT_NAME``; an agent's id
@@ -39,6 +40,7 @@ RUN_FAILED = "A run of this scheduled task failed."
 TASKS_FIELD = "tasks"
 TASK_AGENT_NAMES = ("creator_agent", "target_agent")  # a listed task's agents, by name
 ENTRY_AGENT_NAME = "agent_name"  # a calendar entry's agent, by name
+TASK_KIND, NOTE_FIELD = "task", "schedule_note"  # a calendar entry's kind, and why it did not run
 NAME_FILTER = "agent_name"  # the list's filter by an agent's name
 NAME_FILTER_NEEDS_AGENTS_READ = "Filtering scheduled tasks by an agent's name needs the agents:read scope."
 KIND_FIELD = "type"
@@ -50,7 +52,7 @@ ENTRY_SCOPE: Mapping[str, str] = MappingProxyType({
     "mission": MISSIONS_READ,  # a Mission's deadline
     "task_due": TASKS_READ,  # a ticket's deadline
     "social": SOCIALS_READ,  # a social post still to go out
-    "task": SCHEDULING_READ,  # a scheduled task (services.activity_scheduled_task_items)
+    TASK_KIND: SCHEDULING_READ,  # a scheduled task (services.activity_scheduled_task_items)
 })
 
 
@@ -107,14 +109,23 @@ def a_key_reads_the_kind(kind: Any) -> bool:
     return scope is not None and key_reads(scope)
 
 
+def _entry_seen(item: Mapping[str, Any], named: bool) -> Dict[str, Any]:
+    """One calendar entry as a key reads it: a skipped task's stored reason as ``RUN_FAILED``, and an agent's name
+    only when ``named``."""
+    seen = dict(item) if named else _without(item, (ENTRY_AGENT_NAME,))
+    return {**seen, NOTE_FIELD: RUN_FAILED} if item.get(KIND_FIELD) == TASK_KIND and item.get(NOTE_FIELD) else seen
+
+
 def schedule_as_a_key_reads_it(items: Iterable[Any]) -> List[Any]:
-    """``platform_get_schedule``'s entries as a server key's turn reads them: each kind only under its scope, and
-    an agent's name only with ``agents:read``; any other turn's, all of them, in their order."""
+    """``platform_get_schedule``'s entries as a server key's turn reads them: each kind only under its scope, a
+    task's stored reason as one sentence and an agent's name only with ``agents:read``; any other turn's, all of
+    them, in their order."""
     found = list(items)
     if not _server_key_turn():
         return found
-    kept = [item for item in found if isinstance(item, Mapping) and a_key_reads_the_kind(item.get(KIND_FIELD))]
-    return kept if _names_agents() else [_without(item, (ENTRY_AGENT_NAME,)) for item in kept]
+    named = _names_agents()
+    return [_entry_seen(item, named) for item in found
+            if isinstance(item, Mapping) and a_key_reads_the_kind(item.get(KIND_FIELD))]
 
 
 __all__ = ["ENTRY_AGENT_NAME", "ENTRY_SCOPE", "NAME_FILTER_NEEDS_AGENTS_READ", "RUN_FAILED", "TASK_AGENT_NAMES",

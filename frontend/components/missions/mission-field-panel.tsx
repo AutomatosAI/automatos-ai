@@ -1,10 +1,10 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Brain, Zap, TrendingDown, Eye, Users, Activity, Clock, BarChart3, AlertTriangle, ServerCrash } from 'lucide-react'
+import { Brain, Zap, Eye, Activity, AlertTriangle, ServerCrash } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useMissionField } from '@/hooks/use-missions-api'
-import type { FieldPattern, FieldScope } from '@/hooks/use-missions-api'
+import type { FieldScope } from '@/hooks/use-missions-api'
 import dynamic from 'next/dynamic'
 
 const MissionFieldViz = dynamic(
@@ -18,16 +18,6 @@ interface MissionFieldPanelProps {
 }
 
 // Agent colors for visual differentiation
-const AGENT_COLORS = [
-  'bg-info/20 border-info/40 text-info',
-  'bg-success/20 border-success/40 text-success',
-  'bg-agent/20 border-agent/40 text-agent',
-  'bg-warning/20 border-warning/40 text-warning',
-  'bg-rose-500/20 border-rose-500/40 text-rose-400',
-  'bg-cyan-500/20 border-cyan-500/40 text-cyan-400',
-  'bg-warning/20 border-warning/40 text-warning',
-]
-
 const AGENT_DOT_COLORS = [
   'bg-blue-500',
   'bg-success',
@@ -38,78 +28,8 @@ const AGENT_DOT_COLORS = [
   'bg-warning',
 ]
 
-function getAgentColor(agentId: number, index: number) {
-  return AGENT_COLORS[index % AGENT_COLORS.length]
-}
-
 function getAgentDotColor(index: number) {
   return AGENT_DOT_COLORS[index % AGENT_DOT_COLORS.length]
-}
-
-function StrengthBar({ strength, maxStrength }: { strength: number; maxStrength: number }) {
-  const pct = maxStrength > 0 ? (strength / maxStrength) * 100 : 0
-  return (
-    <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
-      <div
-        className={cn(
-          'h-full rounded-full transition-all duration-300',
-          strength > 0.7 ? 'bg-success' :
-          strength > 0.3 ? 'bg-warning' :
-          strength > 0.05 ? 'bg-warning' :
-          'bg-destructive/50'
-        )}
-        style={{ width: `${Math.max(pct, 2)}%` }}
-      />
-    </div>
-  )
-}
-
-function PatternCard({ pattern, agentIndex, maxStrength }: {
-  pattern: FieldPattern
-  agentIndex: number
-  maxStrength: number
-}) {
-  const ageMs = Date.now() - new Date(pattern.last_accessed).getTime()
-  const ageMinutes = Math.floor(ageMs / 60_000)
-  const ageStr = ageMinutes < 60 ? `${ageMinutes}m ago` : `${Math.floor(ageMinutes / 60)}h ${ageMinutes % 60}m ago`
-
-  return (
-    <div className={cn(
-      'rounded-lg border p-3 space-y-2 transition-all',
-      pattern.is_archived ? 'opacity-40' : '',
-      getAgentColor(pattern.agent_id, agentIndex),
-    )}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className={cn('w-2 h-2 rounded-full shrink-0', getAgentDotColor(agentIndex))} />
-          <span className="text-xs font-medium truncate">{pattern.key}</span>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {pattern.access_count > 0 && (
-            <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
-              <Eye className="w-2.5 h-2.5" />
-              {pattern.access_count}
-            </span>
-          )}
-          <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
-            <Clock className="w-2.5 h-2.5" />
-            {ageStr}
-          </span>
-        </div>
-      </div>
-
-      <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
-        {pattern.value}
-      </p>
-
-      <div className="flex items-center gap-2">
-        <StrengthBar strength={pattern.decayed_strength} maxStrength={maxStrength} />
-        <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
-          {(pattern.decayed_strength * 100).toFixed(0)}%
-        </span>
-      </div>
-    </div>
-  )
 }
 
 export function MissionFieldPanel({ missionId, className }: MissionFieldPanelProps) {
@@ -120,11 +40,6 @@ export function MissionFieldPanel({ missionId, className }: MissionFieldPanelPro
     if (!data?.patterns) return new Map<number, number>()
     const uniqueAgents = [...new Set(data.patterns.map(p => p.agent_id))]
     return new Map(uniqueAgents.map((id, i) => [id, i]))
-  }, [data?.patterns])
-
-  const maxStrength = useMemo(() => {
-    if (!data?.patterns.length) return 1
-    return Math.max(...data.patterns.map(p => p.decayed_strength))
   }, [data?.patterns])
 
   if (isLoading) {
@@ -188,7 +103,6 @@ export function MissionFieldPanel({ missionId, className }: MissionFieldPanelPro
 
   const { patterns, stability, metrics } = data
   const activePatterns = patterns.filter(p => !p.is_archived)
-  const archivedPatterns = patterns.filter(p => p.is_archived)
 
   return (
     <div className={cn('h-full flex flex-col', className)}>

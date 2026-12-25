@@ -15,8 +15,7 @@ and DB session; the HTTP response is only a **consumer** reading from a queue.
   several uvicorn workers, also sets a short-lived Redis marker that a watcher
   task beside the producer polls. The marker holds when Stop was asked, and ends
   only a turn whose request came before that. Redis is optional — without it, cancel is
-  process-local (the same scope the existing per-process session queue already
-  has) — and every marker op is bounded, so Redis never delays a chunk.
+  process-local — and every marker op is bounded, so Redis never delays a chunk.
 * ``TurnRegistry.is_in_flight`` answers ``GET /api/chat/{id}``'s ``turnInFlight``
   so a reloaded page can show "Auto is still replying" honestly.
 

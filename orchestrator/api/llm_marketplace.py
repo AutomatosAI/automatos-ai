@@ -304,6 +304,8 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
     if not cached:
         return None
 
+    from core.services.provider_catalog_sync import prices_per_1k
+
     m = LLMModel(
         provider=cached.provider,
         serving_provider="openrouter",
@@ -313,8 +315,7 @@ def _get_or_create_from_cache(db: Session, model_id: str, provider: Optional[str
         model_family=cached.provider,
         context_window=cached.context_length or 0,
         max_output_tokens=cached.max_completion_tokens or 0,
-        input_cost_per_1k_tokens=(cached.prompt_cost or 0) * 1000,
-        output_cost_per_1k_tokens=(cached.completion_cost or 0) * 1000,
+        **prices_per_1k(cached),
         supports_functions=cached.supports_tools or False,
         supports_vision=cached.supports_vision or False,
         supports_streaming=cached.supports_streaming if cached.supports_streaming is not None else True,

@@ -28,16 +28,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { PageHeader, FilterTabs, TabsContent } from '@/components/shared'
+import { ErrorState, PageHeader, FilterTabs, TabsContent } from '@/components/shared'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import {
-  useBlogPosts,
   usePublishPost,
   useUnpublishPost,
   useDeletePost,
 } from '@/hooks/use-blogs-api'
-import type { BlogPost, BlogFilters } from '@/hooks/use-blogs-api'
+import type { BlogPost } from '@/hooks/use-blogs-api'
 import { BlogEditor } from './blog-editor'
+import { useBlogPostPages } from './use-blog-post-pages'
 import { useWorkspace } from '@/components/workspace-provider'
 
 // ─── Status badge colours ───────────────────────────────
@@ -255,31 +255,18 @@ const STATUS_TABS = [
 ] as const
 
 export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps = {}) {
-  const [filters, setFilters] = useState<BlogFilters>({ per_page: 20 })
   const [isEditorOpen, setIsEditorOpen] = useState(false)
   const [editingPostId, setEditingPostId] = useState<string | null>(null)
   const [activeStatusTab, setActiveStatusTab] = useState('all')
   /** The post whose Delete waits for a yes. */
   const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null)
 
-  const { data, isLoading, refetch } = useBlogPosts(filters)
-  const posts = data?.posts || []
-  const total = data?.total || 0
+  const { posts, total, isLoading, loadFailed, error, hasMore, isLoadingMore, loadMore, reload } =
+    useBlogPostPages(activeStatusTab === 'all' ? undefined : activeStatusTab)
 
   const publishMutation = usePublishPost()
   const unpublishMutation = useUnpublishPost()
   const deleteMutation = useDeletePost()
-
-  const handleFilterChange = useCallback(
-    (key: keyof BlogFilters, value: string | undefined) => {
-      setFilters((prev) => ({
-        ...prev,
-        [key]: value === 'all' ? undefined : value,
-        page: 1,
-      }))
-    },
-    []
-  )
 
   const handleEdit = useCallback((post: BlogPost) => {
     setEditingPostId(post.id)
@@ -294,20 +281,8 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
   const handleEditorClose = useCallback(() => {
     setIsEditorOpen(false)
     setEditingPostId(null)
-    refetch()
-  }, [refetch])
-
-  const handleLoadMore = useCallback(() => {
-    setFilters((prev) => ({
-      ...prev,
-      per_page: (prev.per_page || 20) + 20,
-    }))
-  }, [])
-
-  const handleStatusTabChange = useCallback((value: string) => {
-    setActiveStatusTab(value)
-    handleFilterChange('status', value === 'all' ? undefined : value)
-  }, [handleFilterChange])
+    reload()
+  }, [reload])
 
   const list = (
     <>
@@ -318,6 +293,8 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
             <BlogCardSkeleton key={i} />
           ))}
         </div>
+      ) : loadFailed ? (
+        <ErrorState title="Could not load blog posts" error={error} onRetry={reload} />
       ) : posts.length === 0 ? (
         <BlogEmptyState onCreatePost={handleCreatePost} />
       ) : (
@@ -336,9 +313,9 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
       )}
 
       {/* Load more */}
-      {posts.length < total && (
+      {hasMore && (
         <div className="text-center mt-4">
-          <Button variant="outline" size="sm" onClick={handleLoadMore}>
+          <Button variant="outline" size="sm" onClick={loadMore} disabled={isLoadingMore}>
             Load More ({total - posts.length} remaining)
           </Button>
         </div>
@@ -364,7 +341,7 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
                 key={t.value}
                 type="button"
                 className={`cc-filter-pill${activeStatusTab === t.value ? ' on' : ''}`}
-                onClick={() => handleStatusTabChange(t.value)}
+                onClick={() => setActiveStatusTab(t.value)}
               >
                 {t.label}
                 {t.value === 'all' && <span className="ct">{total}</span>}
@@ -399,7 +376,7 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
       <FilterTabs
         tabs={STATUS_TABS.map((t) => (t.value === 'all' ? { ...t, count: total } : { ...t }))}
         value={activeStatusTab}
-        onValueChange={handleStatusTabChange}
+        onValueChange={setActiveStatusTab}
       >
         <TabsContent value={activeStatusTab}>{list}</TabsContent>
       </FilterTabs>

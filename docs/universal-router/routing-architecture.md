@@ -20,7 +20,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes how Automatos AI turns an incoming request into a routing choice, how channel adapters create and submit requests, and how routing decisions can be inspected through the routing API. It focuses on `RequestEnvelope`, `RoutingDecision`, the `RoutingDecisionRecord` model used for the routing-decision ledger, and the `UniversalRouter`. The implementation handles tier order resolution and final chat-safety checks. [orchestrator/core/routing/engine.py:1-16](), [orchestrator/core/routing/engine.py:59-95](), [orchestrator/api/routing.py:23-28]()
+This page describes how Automatos AI turns an incoming request into a routing choice, how channel adapters create and submit requests, and how routing decisions can be inspected through the routing API. It focuses on `RequestEnvelope`, `RoutingDecision`, the `RoutingDecisionRecord` model used for the routing-decision ledger, and the `UniversalRouter`. The implementation runs the tiers in order and keeps each decision inside the request's workspace. [orchestrator/core/routing/engine.py:1-16](), [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182](), [orchestrator/api/routing.py:23-28]()
 
 Sources: [orchestrator/core/routing/engine.py:1-16](), [orchestrator/core/routing/engine.py:59-95](), [orchestrator/api/routing.py:23-28]()
 
@@ -28,7 +28,7 @@ Sources: [orchestrator/core/routing/engine.py:1-16](), [orchestrator/core/routin
 
 ## Architecture Overview
 
-`UniversalRouter.route(envelope)` runs the tiered routing process and then applies two chat-specific guards: one prevents chat turns from being sent to CLI-session agents, and the other converts a route to an agent with an unavailable model into an `orchestrate` decision. The router is constructed with a database session and an optional `RoutingCache`; it also initializes an `IntentClassifier`. [orchestrator/core/routing/engine.py:59-75](), [orchestrator/core/routing/engine.py:80-95]()
+`UniversalRouter.route(envelope)` runs the tiers in order and returns the first decision that names nothing outside the request's workspace. The decision is logged and recorded. When no tier resolves the request, it is stored as an unrouted event and `route()` returns `None`. The router is constructed with a database session and an optional `RoutingCache`; it also initializes an `IntentClassifier`. [orchestrator/core/routing/engine.py:85-100](), [orchestrator/core/routing/engine.py:106-160]()
 
 The router’s documented tier order is shown below. [orchestrator/core/routing/engine.py:1-16]()
 
@@ -37,16 +37,16 @@ The router’s documented tier order is shown below. [orchestrator/core/routing/
 | Tier | Strategy | Purpose |
 |---|---|---|
 | **Tier 0** | User override | Use an explicit agent or workflow override when present. [orchestrator/core/routing/engine.py:7-8]() |
-| **Tier 1** | `RoutingCache` lookup | Try a cached routing result. [orchestrator/core/routing/engine.py:8-9]() |
 | **Tier 2a** | `routing_rules` | Match workspace routing rules, including an explicit source pattern. [orchestrator/core/routing/engine.py:9-10]() |
 | **Tier 2b** | `TriggerSubscription` | Resolve trigger-based routing for the `jira_trigger` source. [orchestrator/core/routing/engine.py:10-11]() |
+| **Tier 1** | `RoutingCache` lookup | Try a cached routing result, after the source rules and trigger subscriptions. [orchestrator/core/routing/engine.py:8-9]() |
 | **Tier 2.5** | Semantic similarity | Use cosine similarity against agent embeddings. [orchestrator/core/routing/engine.py:11-12]() |
 | **Tier 2c** | Intent classification | Match intent keywords against routing rules using `IntentClassifier`. [orchestrator/core/routing/engine.py:12-13](), [orchestrator/core/routing/engine.py:44-45]() |
 | **Tier 3** | LLM classification | Use LLM classification as a fallback, with semantic candidates when available. [orchestrator/core/routing/engine.py:13-15]() |
 
 Sources: [orchestrator/core/routing/engine.py:1-16](), [orchestrator/core/routing/engine.py:44-45]()
 
-### Tier Chain and Final Chat Guards
+### Tier Chain and Workspace Check
 
 **Natural-language request mapped to router code entities and route output**
 ```mermaid
@@ -55,16 +55,15 @@ flowchart TD
     Ingestor --> Envelope["RequestEnvelope"]
     Envelope --> RouteCall["UniversalRouter.route"]
     RouteCall --> TierChain["Tier 0 to Tier 3"]
-    TierChain --> Decision["RoutingDecision"]
-    Decision --> SessionGuard["_chat_never_routes_to_a_session"]
-    SessionGuard --> ModelGuard["_chat_never_routes_to_a_refused_model"]
-    ModelGuard --> Result["RoutingDecision or None"]
+    TierChain --> Scope["_within_workspace"]
+    Scope -->|"another workspace's target: next tier"| TierChain
+    Scope --> Result["RoutingDecision or None"]
 ```
-Sources: [orchestrator/channels/base.py:114-148](), [orchestrator/core/routing/engine.py:80-95]()
+Sources: [orchestrator/channels/base.py:114-148](), [orchestrator/core/routing/engine.py:106-160](), [orchestrator/core/routing/engine.py:162-182]()
 
-For chat requests, both guards leave non-agent decisions unchanged. The session guard also leaves `None` and decisions without an `agent_id` unchanged; otherwise it checks the target agent’s configuration and converts a chat route to a CLI-runtime agent into `orchestrate`. The model-refusal guard similarly applies only to chat agent decisions with an `agent_id`; if the agent’s model is unavailable, it returns an `orchestrate` decision while retaining the prior confidence and intent category and including the prior reasoning in the new reasoning text. Exceptions during the model check are logged and do not break routing. [orchestrator/core/routing/engine.py:97-133](), [orchestrator/core/routing/engine.py:135-162]()
+Rules, overrides and cached answers carry bare ids, so `_within_workspace()` checks every tier's decision. An `agent` or `workflow` decision whose target is not in the envelope's workspace is logged and dropped, and the next tier runs. [orchestrator/core/routing/engine.py:162-182]()
 
-Sources: [orchestrator/core/routing/engine.py:97-133](), [orchestrator/core/routing/engine.py:135-162]()
+Sources: [orchestrator/core/routing/engine.py:162-182]()
 
 ---
 
@@ -87,15 +86,15 @@ Sources: [orchestrator/channels/base.py:114-148](), [orchestrator/core/routing/e
 
 ### `RequestEnvelope`
 
-`RequestEnvelope` is the structured input to `UniversalRouter.route`. The router hashes normalized request content together with the source value for logging or deduplication, and its guards inspect the envelope’s source. The channel base class builds an envelope through `_to_envelope(platform_message)` before routing. [orchestrator/core/routing/engine.py:35-43](), [orchestrator/core/routing/engine.py:53-56](), [orchestrator/core/routing/engine.py:80-95](), [orchestrator/channels/base.py:114-148]()
+`RequestEnvelope` is the structured input to `UniversalRouter.route`. The router hashes normalized request content together with the source value for logging or deduplication, and its rule and trigger tiers read the envelope’s source. The channel base class builds an envelope through `_to_envelope(platform_message)` before routing. [orchestrator/core/routing/engine.py:61-64](), [orchestrator/core/routing/engine.py:240-294](), [orchestrator/channels/base.py:114-148]()
 
-Sources: [orchestrator/core/routing/engine.py:35-43](), [orchestrator/core/routing/engine.py:53-56](), [orchestrator/core/routing/engine.py:80-95](), [orchestrator/channels/base.py:114-148]()
+Sources: [orchestrator/core/routing/engine.py:61-64](), [orchestrator/core/routing/engine.py:240-294](), [orchestrator/channels/base.py:114-148]()
 
 ### `RoutingDecision`
 
-`RoutingDecision` is the router’s result type. The guard code checks `route_type`, `agent_id`, `confidence`, `reasoning`, and `intent_category`; it constructs a replacement decision with `route_type="orchestrate"` when a chat route must not be executed by the selected agent. [orchestrator/core/routing/engine.py:35-42](), [orchestrator/core/routing/engine.py:108-133]()
+`RoutingDecision` is the router’s result type. Its `route_type` is `agent`, `workflow` or `orchestrate`; `agent_id` and `workflow_id` name the target, and `confidence`, `reasoning`, `cached` and `intent_category` say how it was chosen. [orchestrator/core/models/routing.py:74-81]()
 
-Sources: [orchestrator/core/routing/engine.py:35-42](), [orchestrator/core/routing/engine.py:108-133]()
+Sources: [orchestrator/core/models/routing.py:74-81]()
 
 ---
 

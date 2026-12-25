@@ -236,11 +236,11 @@ class CopilotAdapter(PresetAdapter):
         ``sandbox.enabled`` turns it on; None when the host does not sandbox."""
         if self.sandbox is None or not self.sandbox.enabled:
             return None
-        from ..policy import platform_secret_roots  # policy imports the adapters' base
+        from ..policy import protected_platform_roots  # policy imports the adapters' base
         sockets = (ctx.hook_socket,) if ctx.hook_socket else ()
         own = (ctx.session_dir, *sockets)
         return sandbox_settings(self.sandbox, writable=(ctx.session_dir, *ctx.extra_dirs),
-                                secret_roots=platform_secret_roots(),
+                                secret_roots=protected_platform_roots(),
                                 off_limits=deny_all_but(ctx.state_dir, own) if ctx.state_dir else (),
                                 sockets=sockets)
 

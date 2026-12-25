@@ -62,6 +62,8 @@ export interface BoardTask extends RowStatus {
   blocked_reason?: string
   planning_data?: { playbook_id?: number; execution_id?: string; step_progress?: { current: number; total: number }; approval_action?: { type: string; post_id?: string; [key: string]: any } }
   result?: any
+  /** Whether it has a result: the board's light list sends this in place of `result` (read it with hooks/card-result.ts). */
+  has_result?: boolean
   // PRD-234: the session reference a `runtime: cli` ticket carries once a CLI host claims it
   runtime_ref?: Record<string, any> | null
   /** PRD-252 R3: why it waits in Review / Blocked (core/services/ticket_reasons.py codes). */

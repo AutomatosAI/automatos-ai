@@ -110,6 +110,7 @@ DELIVERABLES = sa.Table(
     sa.Column("file_path", sa.String(1024), nullable=False),
     sa.Column("file_name", sa.String(255), nullable=True),
     sa.Column("file_size_bytes", sa.BigInteger, nullable=True),
+    sa.Column("extra", sa.JSON, nullable=True),
     sa.Column("deleted_at", sa.DateTime, nullable=True),
 )
 

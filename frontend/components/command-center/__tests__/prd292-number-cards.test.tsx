@@ -34,8 +34,8 @@ vi.mock('@/hooks/use-activity-api', () => ({
 }))
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => r.needsYou }))
 vi.mock('@/hooks/use-heartbeats-api', () => ({ useHeartbeats: () => r.heartbeats }))
-vi.mock('@/hooks/use-unified-analytics', () => ({
-  useCostAnalyticsUnified: (days: unknown) => r.answer('cost', days, r.cost),
+vi.mock('@/hooks/unified-analytics/cost-headline', () => ({
+  useCostHeadline: (days: unknown) => r.answer('cost', days, r.cost),
 }))
 vi.mock('@/hooks/use-analytics-api', () => ({
   useWorkspaceActivation: () => r.health.activation,

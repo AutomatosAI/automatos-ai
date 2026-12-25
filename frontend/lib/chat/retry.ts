@@ -12,10 +12,18 @@
  */
 import type { ChatMessage } from '@/types'
 
+/** On a message asked again on this screen: how many times, so how many saved turns it stands for beside its own. */
+export interface AskedAgain {
+  readonly askedAgain?: number
+}
+
 /** The owner's last message, and the messages that stay before it when it is asked again. */
 export interface LastTurn {
   readonly kept: ChatMessage[]
   readonly content: string
+  /** The message's own parts, so the files attached to it are sent again with its words. */
+  readonly parts: ChatMessage['parts']
+  readonly askedAgain: number
 }
 
 /** A message as it may arrive: useChat's own carry `content`; a stored row (getChatMessages) carries only parts. */
@@ -42,5 +50,11 @@ function wordsOf(message: ChatMessage): string {
 export function lastTurn(messages: readonly ChatMessage[]): LastTurn | null {
   const index = messages.map((m) => m.role).lastIndexOf('user')
   if (index < 0) return null
-  return { kept: messages.slice(0, index), content: wordsOf(messages[index]) }
+  const asked: ChatMessage & AskedAgain = messages[index]
+  return {
+    kept: messages.slice(0, index),
+    content: wordsOf(asked),
+    parts: asked.parts ?? [],
+    askedAgain: (asked.askedAgain ?? 0) + 1,
+  }
 }

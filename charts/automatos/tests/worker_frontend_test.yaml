@@ -14,6 +14,13 @@ tests:
       - equal:
           path: spec.strategy.type
           value: Recreate
+  - it: gives a stopping worker a minute to finish what it runs, as compose does
+    template: templates/worker.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
   - it: lets no worker process gain a privilege, with no capability (F452, PRD-280 US-201), on a read-only root (PRD-280 US-104)
     template: templates/worker.yaml
     documentIndex: 0

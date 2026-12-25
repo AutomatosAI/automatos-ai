@@ -24,7 +24,8 @@ every save and reset in this process calls it, so this process sees the change a
 ``FAILED_READ_SECONDS``: meanwhile every read of that setting answers the environment or the default from
 memory, without asking the database again and without another log line, so a database that is away is not
 asked, and the log not written, once per caller. A ``strict`` read is never answered from a remembered failure:
-it reads, and raises ``SettingReadFailed`` when that read fails. ``forget`` drops remembered failures too.
+it reads, and raises ``SettingReadFailed`` when that read fails. ``forget`` drops remembered failures too, and
+whatever another module of this process holds that it made from these settings (``after_forget``).
 
 A reader that must not read the database at all (one on the event loop) keeps its own copy of a row, read
 elsewhere with ``read_row``, and asks ``value_of_row`` and ``source_of_stored`` with it: the same order, no read.
@@ -134,6 +135,8 @@ _cache_lock = threading.Lock()
 # How many times the cache has been forgotten, under ``_cache_lock``: a read caches its answer only if this
 # has not moved since it began, so a read begun before a save never stores its answer over the save.
 _generation: List[int] = [0]
+# What ``forget`` calls once the cache is dropped (``after_forget``).
+_dropped_too: List[Callable[[], None]] = []
 
 
 # ---------------------------------------------------------------------------
@@ -384,11 +387,18 @@ def _named(cached: Tuple[str, str], category: Optional[str], key: Optional[str])
     return category is None or (cached[0] == category and (key is None or cached[1] == key))
 
 
+def after_forget(drop: Callable[[], None]) -> None:
+    """Have every ``forget`` call ``drop`` as well: a module that holds something it made from these settings
+    asks once, when it is imported, and no save needs to know of it. ``drop`` must not raise."""
+    _dropped_too.append(drop)
+
+
 def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
     """Drop this process's cached rows and remembered failures: every one, a category's, or one setting's. A
     save or a reset calls it, so the next read here sees the change; no read begun before now caches its
     answer or remembers its failure. The settings read once for the work now running (a chat turn, one
-    request) are loaded again at their next read, so a setting Auto saves counts in the turn that saved it."""
+    request) are loaded again at their next read, so a setting Auto saves counts in the turn that saved it.
+    What ``after_forget`` was given is called last."""
     from core.llm import settings_snapshot
 
     with _cache_lock:
@@ -397,11 +407,13 @@ def forget(category: Optional[str] = None, key: Optional[str] = None) -> None:
             for cached in [k for k in list(store.keys()) if _named(k, category, key)]:
                 store.pop(cached, None)
     settings_snapshot.forget()
+    for drop in _dropped_too:
+        drop()
 
 
 __all__ = [
     "CACHE_SECONDS", "ENVIRONMENT_ONLY_MESSAGE", "FAILED_READ_SECONDS", "LOCKED_MESSAGE", "REFUSED_STATUS",
     "SOURCE_DEFAULT", "SOURCE_ENVIRONMENT", "SOURCE_HERE", "SettingReadFailed", "StoredRow", "VALUE_CHECKS",
-    "WriteRefusal", "environment_value", "forget", "is_locked", "process_value", "read_row", "setting_value",
+    "WriteRefusal", "after_forget", "environment_value", "forget", "is_locked", "process_value", "read_row", "setting_value",
     "source_of", "source_of_row", "source_of_stored", "value_of_row", "write_refusal",
 ]

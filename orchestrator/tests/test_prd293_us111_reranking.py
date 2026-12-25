@@ -16,6 +16,7 @@ read is a mutable answer, and Cohere is an ``httpx.MockTransport``.
 from __future__ import annotations
 
 import asyncio
+import importlib
 from types import SimpleNamespace
 
 import httpx
@@ -147,9 +148,6 @@ class _Recording:
         self.clauses.extend(str(c.compile(compile_kwargs={"literal_binds": True})) for c in clauses)
         return self
 
-    def first(self):
-        return None
-
     def all(self):
         return []
 
@@ -161,7 +159,6 @@ def test_rag_settings_are_read_in_the_embeddings_category_only(monkeypatch):
     session = _Recording()
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: session)
 
-    assert rag_config._get_system_setting_int("min_chunk_size", 100) == 100
     rag_service.reset_rag_settings_cache()
     try:
         assert rag_service._load_rag_settings() == {}
@@ -169,8 +166,14 @@ def test_rag_settings_are_read_in_the_embeddings_category_only(monkeypatch):
         rag_service.reset_rag_settings_cache()
 
     categories = [clause for clause in session.clauses if "category" in clause]
-    assert categories == ["system_settings.category = 'embeddings'"] * 2
-    assert "system_settings.key = 'min_chunk_size'" in session.clauses
+    assert categories == ["system_settings.category = 'embeddings'"]
+
+
+def test_importing_the_rag_config_reads_no_setting(monkeypatch):
+    opened = []
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: opened.append(1) or _Recording())
+    importlib.reload(rag_config)
+    assert opened == []
 
 
 def test_with_no_row_the_context_budget_is_the_rag_default(install):

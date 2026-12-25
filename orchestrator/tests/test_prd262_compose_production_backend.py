@@ -130,6 +130,11 @@ def test_the_image_command_runs_and_web_concurrency_sets_the_workers(base):
     assert "--reload" not in production and "--workers" not in production, production
 
 
+def test_a_stopping_backend_has_time_for_its_own_waits(base):
+    """Requests, jobs and queued tool signals take up to 14.5 s in turn; by default Docker kills it after 10."""
+    assert base["services"]["backend"]["stop_grace_period"] == "30s"
+
+
 # --------------------------------------------------------------------------- make dev
 
 

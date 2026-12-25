@@ -15,6 +15,7 @@ from types import SimpleNamespace as NS
 from uuid import UUID
 
 import pytest
+from sqlalchemy.orm import sessionmaker
 
 from consumers.chatbot.streaming import get_streaming_handler
 from consumers.chatbot.team_findings import (
@@ -28,10 +29,13 @@ KIRINYAGA = "Kirinyaga AA: 41 kg in green stock today. At 26 kg a week, reorder 
 
 
 @pytest.fixture
-def board(db_session, seed_workspace):
+def board(db_session, seed_workspace, monkeypatch):
     from core.models import Agent
     from core.models.core import BoardTask
 
+    # A turn reads the board on a session of its own: here one that sees this test's uncommitted rows.
+    monkeypatch.setattr("core.database.database.SessionLocal",
+                        sessionmaker(bind=db_session.connection(), join_transaction_mode="create_savepoint"))
     ws = UUID(seed_workspace())
     agents = {}
     for name in ("Shopify Business Analyst", "Shopify Inventory Watchdog"):
@@ -76,6 +80,29 @@ def test_another_workspaces_cards_never_come_back(board, seed_workspace):
     board.card(Q5, SIXTY_THREE, workspace=UUID(seed_workspace()))
 
     assert team_findings(board.db, board.ws, Q5) == []
+
+
+def test_a_card_that_names_none_of_the_words_is_left_out_before_it_is_scored(board):
+    """Scoring reads a card's whole answer word by word; a plain contains-test comes first, per word and column."""
+    from sqlalchemy import event
+
+    board.card(Q5, SIXTY_THREE)
+    sent = []
+
+    def record(_conn, _cursor, statement, *_rest):
+        sent.append(statement)
+
+    connection = board.db.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        assert team_findings(board.db, board.ws, "harvest club subscribers")
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    [scored] = [statement for statement in sent if "board_tasks" in statement and " ~* " in statement]
+    where = scored.split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+    assert where.count(" ILIKE ") == 2 * 3
+    assert where.index(" ILIKE ") < where.index(" ~* ")
 
 
 def _turn(board, said, widget_mode=False):

@@ -14,8 +14,8 @@
  *
  * One engine per tab (liveEngine()), so one Retell session per tab. Every call has a generation: stop() and a new
  * start() retire the old one, and a late answer or event of a retired call changes nothing (a stop during the mint
- * never connects). A stop the member asks for ends in `idle`; a call Retell ends is `ended`; a failure is `error`
- * with a plain sentence.
+ * never connects; a stop while the call connects ends it as soon as it has). A stop the member asks for ends in
+ * `idle`; a call Retell ends is `ended`; a failure is `error` with a plain sentence.
  */
 import { apiClient } from '@/lib/api-client'
 import { useAiLabelStore } from '@/lib/ai-label/store'
@@ -245,6 +245,8 @@ export class LiveEngine implements VoiceEngine {
       if (gen !== this.generation) return
       this.call = call
       await call.start(accessToken, this.view.captureDeviceId)
+      // The SDK ignores a stop until it has connected, so a call retired while connecting is ended here.
+      if (gen !== this.generation) endCall(call)
     } catch (error) {
       if (gen !== this.generation) return
       console.error('[voice] the live call could not connect', error)

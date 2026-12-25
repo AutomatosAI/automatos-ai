@@ -50,9 +50,31 @@ def normalize_triggers(triggers: Any) -> List[Dict[str, Any]]:
     return []
 
 
-def toolkit_app_record(app: Any, trigger_map: TriggerMap) -> Dict[str, Any]:
-    """One SDK toolkit as the app record the catalogue sync stores."""
-    normalized_triggers = _toolkit_triggers(app, trigger_map)
+def triggers_by_toolkit(trigger_types: List[Dict[str, Any]]) -> TriggerMap:
+    """The REST trigger types grouped by toolkit slug; one that names no toolkit is left out."""
+    grouped: TriggerMap = {}
+    for trigger in trigger_types:
+        slug = ((trigger.get("toolkit") or {}).get("slug") or "").lower()
+        if not slug:
+            logger.debug(f"Skipping trigger {trigger.get('name')} - no toolkit slug")
+            continue
+        grouped.setdefault(slug, []).append({
+            "name": trigger.get("slug") or trigger.get("name"),
+            "display_name": trigger.get("name"),
+            "description": trigger.get("description"),
+        })
+    return grouped
+
+
+def toolkit_app_record(app: Any, trigger_map: Optional[TriggerMap]) -> Dict[str, Any]:
+    """One SDK toolkit as the app record the catalogue sync stores.
+
+    ``trigger_map`` is ``None`` when Composio's trigger list could not be read: a
+    toolkit that carries no triggers itself then has ``None`` for its triggers and
+    their count, which means "not known".
+    """
+    triggers = _toolkit_triggers(app, trigger_map or {})
+    known = bool(triggers) or trigger_map is not None
     return {
         "name": app.slug,  # Use slug as the identifier (e.g. 'github')
         "display_name": app.name,
@@ -61,8 +83,8 @@ def toolkit_app_record(app: Any, trigger_map: TriggerMap) -> Dict[str, Any]:
         "categories": _toolkit_categories(app),
         "auth_schemes": app.auth_schemes or [],
         "action_count": _toolkit_action_count(app),
-        "triggers": normalized_triggers,
-        "trigger_count": len(normalized_triggers),
+        "triggers": triggers if known else None,
+        "trigger_count": len(triggers) if known else None,
     }
 
 

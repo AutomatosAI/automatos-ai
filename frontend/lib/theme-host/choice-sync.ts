@@ -6,25 +6,30 @@
  *   ('classic' | 'studio' | an install id) and writes the cookie. Classic and Studio apply at
  *   once; an installed theme is stored first, then the page reloads into it (PA-13: its first
  *   paint comes from the server). A refused or failed PUT puts the tab and the cookie back on the
- *   style it had, unless a newer pick has replaced it. An install whose version this member has
- *   not opted in to is never stored here: it goes to the chooser Settings shares
+ *   style it had, unless a newer pick has replaced it. Picks are stored one at a time, in the order
+ *   they were made, and only the newest is applied: an installed theme picked and then left for
+ *   another style, the one still showing included, is never reloaded into. An install whose version
+ *   this member has not opted in to is never stored here: it goes to the chooser Settings shares
  *   (components/settings/themes/choose-install.tsx), which opens the opt-in dialog and stores the
  *   choice only once the server recorded the opt-in; cancelling it leaves the style as it was.
- * - Checking (`ThemeChoiceSync`, mounted once inside the workspace and query providers): once per
- *   workspace and tab, `GET /api/themes/active`. A server choice that differs from this tab's
- *   style rewrites the cookie; an installed one reloads the page, at most once per tab (R16: the
- *   guard is in sessionStorage, and with no sessionStorage the tab never reloads). Safe mode asks
- *   nothing. The appearance-defaults step (ui-style-context.tsx) ran at mount, before any
- *   workspace was known, so a server choice always lands after it. An answer is dropped when a
- *   pick was made while it was in flight, or when the tab left the installed theme it was on
- *   (the host's three-failure revert to Studio, A-04c): the answer can only name the choice the
- *   server held before, and following it would reload straight back into the failing theme.
+ * - Checking (`ThemeChoiceSync`, mounted inside the workspace and query providers): once per
+ *   workspace and tab, and again each time the tab comes back to a workspace from another,
+ *   `GET /api/themes/active`. A server choice that differs from this tab's style rewrites the
+ *   cookie; an installed one reloads the page, at most once per check (R16: the guard is in
+ *   sessionStorage, and with no sessionStorage the tab never reloads). Safe mode asks nothing. The
+ *   appearance-defaults step (ui-style-context.tsx) ran at mount, before any workspace was known, so
+ *   a server choice always lands after it. An answer is dropped when a pick was made while it was in
+ *   flight, or when the tab left the installed theme it was on (the host's three-failure revert to
+ *   Studio, A-04c): the answer can only name the choice the server held before, and following it
+ *   would reload straight back into the failing theme.
  * - The answer's `source` says where its choice came from: the member's stored choice, the
  *   workspace default, or Studio's fallback. With no stored choice (`default` or `fallback`), a
- *   tab on anything but Studio holds a pick only its cookie knows (made before PA-12): the first
+ *   tab on anything but Studio holds a pick only its cookie knows (made before PA-12): the tab's first
  *   check PUTs that style as the member's choice instead of following the default, so a workspace
  *   default never overrides it. A tab on Studio, the build's own default, follows the default. A
- *   refused PUT (members may not choose, the install is gone) follows the server as below.
+ *   refused PUT (members may not choose, the install is gone) follows the server as below. Coming
+ *   from another workspace, for the first time or again, the tab's style is that workspace's, so it is
+ *   never stored: the tab follows the server's answer, Studio included.
  * - Without `source` (a backend before it), 'studio' is both a stored Studio and "no choice, no
  *   default"; so a server Studio never moves a tab off Classic (a pick made before PA-12). It does
  *   move a tab off an installed theme, which only the server can give. Any other server choice
@@ -54,10 +59,11 @@ import {
   themeName,
 } from '@/components/settings/themes/theme-labels'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
-import { persistUiStyle, useUiStyleOptional, type StyleSwitchOptions, type UiStyleContextValue } from '@/contexts/ui-style-context'
+import { persistUiStyle, useUiStyleOptional, type UiStyleContextValue } from '@/contexts/ui-style-context'
 import { choiceOf, choiceSourceOf, themeQueryKeys, useInstalledThemes } from '@/hooks/use-installed-themes'
 import { apiClient, type InstalledTheme } from '@/lib/api-client'
 import { themeErrorMessage } from '@/lib/theme-host/api'
+import { createLookOutbox } from '@/lib/theme-host/looks/state'
 import { isInstalledThemeStyle, themeRefOf, themeStyleOf } from '@/lib/theme-host/registry'
 import type { UiStyle } from '@/lib/theme-host/registry-types'
 import { isSafeModeRequested, safeSessionStorage } from '@/lib/theme-host/safe-mode'
@@ -72,6 +78,11 @@ const CORE_STYLES: ReadonlySet<string> = new Set(['classic', 'studio'])
 export const CHOICE_CHECK_KEY_PREFIX = 'automatos-theme-choice:'
 const CHECKED = 'checked'
 const RELOADED = 'reloaded'
+/**
+ * The workspace this tab checked last: its style is that workspace's until another check. A sign-out writes an id
+ * no workspace has (lib/auth/client-session-cleanup.ts), so the next sign-in follows the server.
+ */
+const CHOICE_WORKSPACE_KEY = 'automatos-theme-choice-workspace'
 
 // ============= CHOICE ↔ STYLE =============
 
@@ -111,6 +122,17 @@ export function reconcileTarget(current: UiStyle, active: unknown): UiStyle | nu
   if (target === null || target === current) return null
   if (target === DEFAULT_UI_STYLE && !isInstalledThemeStyle(current)) return null
   return target
+}
+
+/**
+ * The style for a workspace this tab comes to from another one: what the server answers, whatever the
+ * tab shows. An answer with no `source` can't tell a stored Studio from no choice, so it is read as
+ * at the tab's first check.
+ */
+export function arrivalTarget(current: UiStyle, active: unknown): UiStyle | null {
+  if (choiceSourceOf(active) === null) return reconcileTarget(current, active)
+  const target = styleOfChoice(choiceOf(active))
+  return target === current ? null : target
 }
 
 // ============= THE MENU'S ENTRIES =============
@@ -168,17 +190,31 @@ export function styleChoices(installs: readonly InstalledTheme[]): ThemeChoiceEn
 
 /** Workspaces this document has checked (or is checking): one GET each, even with no sessionStorage. */
 const checkedInThisDocument = new Set<string>()
+/** The workspace this document shows; null until the first one is known. */
+let workspaceShown: string | null = null
 /** Picks made in this document; a check answered after a pick is dropped (the pick is newer). */
 let picksMade = 0
+/** The installed theme picked last, while the server has not stored it yet: the tab still shows the style before it. */
+let awaitedStyle: UiStyle | null = null
+/** The picks' saves, one at a time and in order, so the server keeps the newest. */
+let choiceOutbox = createLookOutbox()
 
 /** Whether the menu or ⌘K has asked for the installs in this document. */
 let installsWanted = false
 const installsWantedListeners = new Set<() => void>()
 
-/** Tests only: a new document (a reload) forgets what this one checked; sessionStorage keeps the tab's record. */
-export function forgetChecksInThisDocumentForTests(): void {
+/** What this document checked, forgotten; sessionStorage keeps the tab's record. */
+function forgetChecksInThisDocument(): void {
   checkedInThisDocument.clear()
+  workspaceShown = null
+}
+
+/** Tests only: a new document (a reload) starts with none of this one's checks, picks or wants. */
+export function forgetChecksInThisDocumentForTests(): void {
+  forgetChecksInThisDocument()
   picksMade = 0
+  awaitedStyle = null
+  choiceOutbox = createLookOutbox()
   installsWanted = false
 }
 
@@ -217,14 +253,24 @@ function checkKey(workspaceId: string): string {
   return `${CHOICE_CHECK_KEY_PREFIX}${workspaceId}`
 }
 
-function checkedInThisTab(workspaceId: string): boolean {
-  if (checkedInThisDocument.has(workspaceId)) return true
+/** What this tab kept under `key`; null when nothing, or when it can't be read. */
+function tabRecord(key: string): string | null {
   try {
-    return safeSessionStorage()?.getItem(checkKey(workspaceId)) != null
+    return safeSessionStorage()?.getItem(key) ?? null
   } catch (error) {
     console.warn(LOG_PREFIX, 'the tab could not read its theme check', error)
-    return false
+    return null
   }
+}
+
+function checkedInThisTab(workspaceId: string): boolean {
+  return checkedInThisDocument.has(workspaceId) || tabRecord(checkKey(workspaceId)) !== null
+}
+
+/** Whether the tab showed another workspace last: in this document, or (after a reload) in the one before it. */
+function comesFromAnother(workspaceId: string): boolean {
+  const last = workspaceShown ?? tabRecord(CHOICE_WORKSPACE_KEY)
+  return last !== null && last !== workspaceId
 }
 
 /** Records the check for this tab; true only when sessionStorage kept it (the reload guard, R16). */
@@ -234,7 +280,8 @@ function recordCheck(workspaceId: string, value: string): boolean {
   if (storage === null) return false
   try {
     storage.setItem(checkKey(workspaceId), value)
-    return storage.getItem(checkKey(workspaceId)) === value
+    storage.setItem(CHOICE_WORKSPACE_KEY, workspaceId)
+    return storage.getItem(checkKey(workspaceId)) === value && storage.getItem(CHOICE_WORKSPACE_KEY) === workspaceId
   } catch (error) {
     console.warn(LOG_PREFIX, 'the tab could not record its theme check', error)
     return false
@@ -272,7 +319,11 @@ async function storeTabStyle(style: UiStyle): Promise<boolean> {
   }
 }
 
-/** Once per workspace and tab, outside safe mode: GET /api/themes/active, then store the tab's own style or follow the server's. */
+/**
+ * Once per workspace and tab, and on each return to a workspace from another, outside safe mode: GET
+ * /api/themes/active, then store the tab's own style (never one brought from another workspace) or
+ * follow the server's.
+ */
 function useServerChoiceCheck(workspaceId: string): void {
   const ui = useUiStyleOptional()
   const uiRef = useRef(ui)
@@ -280,26 +331,29 @@ function useServerChoiceCheck(workspaceId: string): void {
   const queryClient = useContext(defaultContext)
 
   useEffect(() => {
-    if (checkedInThisTab(workspaceId)) return
     if (inSafeMode()) return
+    const switched = comesFromAnother(workspaceId)
+    workspaceShown = workspaceId
+    if (!switched && checkedInThisTab(workspaceId)) return
     checkedInThisDocument.add(workspaceId)
     const picksBefore = picksMade
     const styleBefore = uiRef.current?.style ?? null
     const stillCurrent = (): UiStyleContextValue | null => {
       const current = uiRef.current
-      return current === null || movedOnSince(picksBefore, styleBefore, current) ? null : current
+      if (current === null || workspaceShown !== workspaceId) return null
+      return movedOnSince(picksBefore, styleBefore, current) ? null : current
     }
     const settle = async (active: unknown): Promise<void> => {
       const current = stillCurrent()
       if (current === null) return
-      if (storesTabStyle(current.style, active) && (await storeTabStyle(current.style))) {
+      if (!switched && storesTabStyle(current.style, active) && (await storeTabStyle(current.style))) {
         recordCheck(workspaceId, CHECKED)
         void queryClient?.invalidateQueries({ queryKey: themeQueryKeys.active(workspaceId) })
         return
       }
       const now = stillCurrent()
       if (now === null) return
-      const target = reconcileTarget(now.style, active)
+      const target = switched ? arrivalTarget(now.style, active) : reconcileTarget(now.style, active)
       if (target === null) recordCheck(workspaceId, CHECKED)
       else applyServerStyle(now, workspaceId, target)
     }
@@ -331,12 +385,16 @@ function ThemeChoiceSyncInWorkspace({ workspaceId }: { workspaceId: string }): n
 }
 
 /**
- * Mount once, inside the workspace and query providers (components/shared/global-search.tsx).
- * Renders nothing; outside a workspace, or with no query client (isolated mounts), it does nothing.
+ * Mounted for the whole session by components/global-search-host.tsx, inside the workspace and query
+ * providers. Renders nothing; with no query client (isolated mounts) it does nothing. Outside a workspace
+ * (signed out) it lets go of this document's checks, so whoever signs in next is checked by the tab's record.
  */
 export function ThemeChoiceSync() {
   const hasQueryClient = useContext(defaultContext) !== undefined
   const workspaceId = useWorkspaceOptional()?.workspace?.id ?? null
+  useEffect(() => {
+    if (workspaceId === null) forgetChecksInThisDocument()
+  }, [workspaceId])
   if (!hasQueryClient || workspaceId === null) return null
   return createElement(ThemeChoiceSyncInWorkspace, { workspaceId })
 }
@@ -350,30 +408,54 @@ interface StoreChoice {
   /** This pick's number in `picksMade`: a newer pick is never undone by this one's failure. */
   readonly pick: number
   readonly workspaceId: string
-  readonly setStyle: (style: UiStyle, options?: StyleSwitchOptions) => void
+  readonly setStyle: (style: UiStyle) => void
   readonly refresh: () => void
-  /** What the pick carries across the reload into an installed theme (G3), handed to setStyle. */
-  readonly options?: StyleSwitchOptions
+}
+
+/** The pick has its answer: the tab waits for it no more. True when no newer pick was made. */
+function settlePick(pick: number): boolean {
+  if (picksMade !== pick) return false
+  awaitedStyle = null
+  return true
+}
+
+/** Whether the tab has moved on to another workspace, whose own check sets its style. */
+function hasLeft(workspaceId: string): boolean {
+  return workspaceShown !== null && workspaceShown !== workspaceId
 }
 
 /**
- * PUT the choice; Classic and Studio are already showing, an installed one reloads after. When
- * the PUT fails, a pick already showing is undone (style and cookie), so the tab never keeps a
- * choice the server does not hold.
+ * PUT the choice; Classic and Studio are already showing, an installed one reloads after, unless a
+ * newer pick was made meanwhile. When the PUT fails, a pick already showing is undone (style and
+ * cookie), so the tab never keeps a choice the server does not hold. A pick of a workspace the tab
+ * has left is neither sent (a request goes to the workspace shown) nor applied.
  */
-async function storeChoice({ next, previous, pick, workspaceId, setStyle, refresh, options }: StoreChoice): Promise<void> {
+async function sendChoice({ next, previous, pick, workspaceId, setStyle, refresh }: StoreChoice): Promise<void> {
   const installed = isInstalledThemeStyle(next)
-  if (!installed) setStyle(next)
+  if (hasLeft(workspaceId)) {
+    settlePick(pick)
+    return
+  }
   try {
     await apiClient.putThemeChoice(choiceOfStyle(next))
   } catch (error) {
     toast.error(CHOICE_NOT_SAVED, { description: themeErrorMessage(error) })
-    if (!installed && picksMade === pick) setStyle(previous)
+    if (settlePick(pick) && !installed && !hasLeft(workspaceId)) setStyle(previous)
     return
   }
+  const newest = settlePick(pick)
+  if (hasLeft(workspaceId)) return
   recordCheck(workspaceId, CHECKED)
   refresh()
-  if (installed) setStyle(next, options)
+  if (newest && installed) setStyle(next)
+}
+
+/** Shows a Classic or Studio pick at once, then stores the pick after the ones before it. */
+function storeChoice(choice: StoreChoice): void {
+  const installed = isInstalledThemeStyle(choice.next)
+  if (installed) awaitedStyle = choice.next
+  else choice.setStyle(choice.next)
+  choiceOutbox.queue(choice.workspaceId, () => sendChoice(choice))
 }
 
 /** The workspace's install a pick of `style` names, when its version needs this member's opt-in first; else null. */
@@ -394,32 +476,34 @@ function askOptInFirst(chooser: ChooseInstall | null, install: InstalledTheme): 
 
 /**
  * The theme menu's and ⌘K's pick: stored on the server in a workspace, then applied (above).
- * Outside a workspace (isolated mounts) it only applies the style, as before PA-12. `options` go
- * to setStyle with the pick (G3: what the pick carries across the reload into an installed theme).
- * An install whose version this member has not opted in to goes to the shared chooser instead
- * (choose-install.tsx: the opt-in dialog, then the choice), never straight to the server.
+ * Outside a workspace (isolated mounts) it only applies the style, as before PA-12. Picking what
+ * the tab shows, or waits for, does nothing; while an installed theme is being stored, picking the
+ * style still showing takes that pick back. An install whose version this member has not opted in to
+ * goes to the shared chooser instead (choose-install.tsx: the opt-in dialog, then the choice), never
+ * straight to the server.
  */
-export function useChooseStyle(): (next: UiStyle, options?: StyleSwitchOptions) => void {
+export function useChooseStyle(): (next: UiStyle) => void {
   const ui = useUiStyleOptional()
   const workspaceId = useWorkspaceOptional()?.workspace?.id ?? null
   const queryClient = useContext(defaultContext)
   const chooser = useChooseInstallOptional()
 
   return useCallback(
-    (next: UiStyle, options?: StyleSwitchOptions) => {
-      if (ui === null || next === ui.style) return
+    (next: UiStyle) => {
+      if (ui === null || next === (awaitedStyle ?? ui.style)) return
       const optInFirst = installNeedingOptIn(ui.installedThemes, next)
       if (optInFirst !== null) {
         askOptInFirst(chooser, optInFirst)
         return
       }
       picksMade += 1
+      awaitedStyle = null
       if (workspaceId === null) {
-        ui.setStyle(next, options)
+        ui.setStyle(next)
         return
       }
       const refresh = () => void queryClient?.invalidateQueries({ queryKey: themeQueryKeys.active(workspaceId) })
-      void storeChoice({ next, previous: ui.style, pick: picksMade, workspaceId, setStyle: ui.setStyle, refresh, options })
+      storeChoice({ next, previous: ui.style, pick: picksMade, workspaceId, setStyle: ui.setStyle, refresh })
     },
     [ui, workspaceId, queryClient, chooser],
   )

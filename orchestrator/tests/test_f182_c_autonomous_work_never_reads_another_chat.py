@@ -117,7 +117,22 @@ def test_autonomous_work_leaves_a_promoted_transcript_out():
     assert [m["memory"] for m in result.memories] == [FACT["memory"]]
 
 
-def test_a_chat_turns_cached_recall_is_never_served_to_autonomous_work():
+def test_a_question_that_starts_like_another_gets_its_own_memories():
+    """Two long questions with the same first words were once answered with the first one's memories."""
+    from consumers.chatbot.smart_memory import SmartMemoryManager
+
+    asked = "For the wholesale customers of the roastery in town, "
+    assert len(asked) >= 50
+    manager = SmartMemoryManager()
+    manager._unified_service = SimpleNamespace(search_long_term=AsyncMock(
+        side_effect=lambda ws, q, agent_id=None, limit=8: [{"id": q, "memory": f"about: {q}", "score": 0.9}]))
+    found = [[m["memory"] for m in asyncio.run(manager.retrieve_memories(WS, 325, asked + rest)).memories]
+             for rest in ("what is the minimum order?", "who delivers?")]
+    assert set(found[0]) == {f"about: {asked}what is the minimum order?"}
+    assert set(found[1]) == {f"about: {asked}who delivers?"}
+
+
+def test_a_chat_turns_recall_is_never_served_to_autonomous_work():
     manager = _manager()
     chat = asyncio.run(manager.retrieve_memories(WS, 325, STEP_1))
     work = asyncio.run(manager.retrieve_memories(WS, 325, STEP_1, chat_transcripts=False))

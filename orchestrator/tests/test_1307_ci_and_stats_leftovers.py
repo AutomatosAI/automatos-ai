@@ -5,27 +5,22 @@ Covers:
    ``pull_request``, and ``workflow_dispatch`` runs on ``refs/heads/main`` while
    keeping ``media_assets`` separate too.
 2. ``smoke-images.yml`` ``pull_request.paths`` watches ``scripts/ci/promote_edge.py``.
-3. ``main.api_tracking_middleware`` collapses unmatched routes (``None`` or ``""``)
+3. ``ApiStatsMiddleware`` collapses unmatched routes (``None`` or ``""``)
    to ``<METHOD> unmatched`` and normalizes unknown HTTP methods to ``OTHER`` so
    scanner traffic cannot exhaust the 500-entry ``api_call_stats`` cap.
 """
 from __future__ import annotations
 
-import ast
 import asyncio
-import logging
 import re
-import time
-from collections import defaultdict, deque
-from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import yaml
 
+from core.middleware import api_stats
+
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github" / "workflows"
-MAIN_PY = REPO / "orchestrator" / "main.py"
 
 _EXPR = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 
@@ -55,53 +50,26 @@ def _eval_images_group(group: str, *, workflow: str, ref: str, event_name: str, 
     return _EXPR.sub(_replace, group)
 
 
-def _load_api_tracking_middleware(stats: dict, route_template):
-    """Compile ``KNOWN_METHODS`` and ``api_tracking_middleware`` from ``orchestrator/main.py``.
+def _stats_after(monkeypatch, template, status: int, *requests: tuple) -> dict:
+    """The stats once each ``(method, path)`` was answered with ``status``, its route's template being ``template``."""
+    monkeypatch.setattr(api_stats, "route_template", lambda _scope: template)
+    table, answered = api_stats.new_stats(), []
 
-    Importing ``main`` pulls in optional runtime dependencies and database setup at
-    import time; compiling the AST nodes exercises the exact middleware logic.
-    """
-    source = MAIN_PY.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(MAIN_PY))
-    known_methods = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(t, ast.Name) and t.id == "KNOWN_METHODS" for t in node.targets)
-    )
-    func = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef) and node.name == "api_tracking_middleware"
-    )
-    func.decorator_list = []
-    module = ast.Module(body=[known_methods, func], type_ignores=[])
-    ast.fix_missing_locations(module)
-    namespace = {
-        "time": time,
-        "datetime": datetime,
-        "logger": logging.getLogger("test_1307"),
-        "route_template": route_template,
-        "api_call_stats": stats,
-    }
-    exec(compile(module, str(MAIN_PY), "exec"), namespace)
-    return namespace["api_tracking_middleware"]
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
 
+    async def send(message):
+        answered.append(message)
 
-def _new_stats() -> dict:
-    return defaultdict(
-        lambda: {
-            "call_count": 0,
-            "total_time": 0,
-            "avg_time": 0,
-            "min_time": float("inf"),
-            "max_time": 0,
-            "recent_times": deque(maxlen=100),
-            "error_count": 0,
-            "last_called": None,
-            "status_codes": defaultdict(int),
-        }
-    )
+    async def serve():
+        for method, path in requests:
+            await api_stats.ApiStatsMiddleware(app, table)(
+                {"type": "http", "method": method, "path": path, "headers": []}, None, send)
+
+    asyncio.run(serve())
+    assert [m["status"] for m in answered if m["type"] == "http.response.start"] == [status] * len(requests)
+    return table
 
 
 def test_images_concurrency_group_isolates_schedule_and_media_assets():
@@ -138,20 +106,9 @@ def test_smoke_images_watches_promote_edge():
     assert "scripts/ci/promote_edge.py" in paths
 
 
-def test_api_tracking_middleware_groups_unmatched_routes_without_raw_path():
-    stats = _new_stats()
-    middleware = _load_api_tracking_middleware(stats, route_template=lambda _scope: None)
-
-    async def _run():
-        async def call_next(_request):
-            return SimpleNamespace(status_code=404)
-
-        for path in ("/wp-login.php", "/.env", "/admin/secret/123"):
-            req = SimpleNamespace(method="GET", url=SimpleNamespace(path=path), scope={})
-            response = await middleware(req, call_next)
-            assert response.status_code == 404
-
-    asyncio.run(_run())
+def test_the_api_stats_group_unmatched_routes_without_their_raw_path(monkeypatch):
+    stats = _stats_after(monkeypatch, None, 404,
+                         ("GET", "/wp-login.php"), ("GET", "/.env"), ("GET", "/admin/secret/123"))
 
     assert list(stats.keys()) == ["GET unmatched"]
     assert stats["GET unmatched"]["call_count"] == 3
@@ -159,39 +116,16 @@ def test_api_tracking_middleware_groups_unmatched_routes_without_raw_path():
     assert stats["GET unmatched"]["status_codes"][404] == 3
 
 
-def test_api_tracking_middleware_groups_empty_route_template_as_unmatched():
-    stats = _new_stats()
-    middleware = _load_api_tracking_middleware(stats, route_template=lambda _scope: "")
-
-    async def _run():
-        async def call_next(_request):
-            return SimpleNamespace(status_code=404)
-
-        req = SimpleNamespace(method="POST", url=SimpleNamespace(path="/scan/probe"), scope={})
-        response = await middleware(req, call_next)
-        assert response.status_code == 404
-
-    asyncio.run(_run())
+def test_the_api_stats_group_an_empty_route_template_as_unmatched(monkeypatch):
+    stats = _stats_after(monkeypatch, "", 404, ("POST", "/scan/probe"))
 
     assert list(stats.keys()) == ["POST unmatched"]
     assert stats["POST unmatched"]["call_count"] == 1
     assert stats["POST unmatched"]["error_count"] == 1
 
 
-def test_api_tracking_middleware_normalizes_unknown_method_to_other():
-    stats = _new_stats()
-    middleware = _load_api_tracking_middleware(stats, route_template=lambda _scope: None)
-
-    async def _run():
-        async def call_next(_request):
-            return SimpleNamespace(status_code=405)
-
-        for method in ("PROPFIND", "BREW", "FOOBAR"):
-            req = SimpleNamespace(method=method, url=SimpleNamespace(path="/dav/x"), scope={})
-            response = await middleware(req, call_next)
-            assert response.status_code == 405
-
-    asyncio.run(_run())
+def test_the_api_stats_count_an_unknown_method_as_other(monkeypatch):
+    stats = _stats_after(monkeypatch, None, 405, ("PROPFIND", "/dav/x"), ("BREW", "/dav/x"), ("FOOBAR", "/dav/x"))
 
     assert list(stats.keys()) == ["OTHER unmatched"]
     assert stats["OTHER unmatched"]["call_count"] == 3
@@ -199,21 +133,8 @@ def test_api_tracking_middleware_normalizes_unknown_method_to_other():
     assert stats["OTHER unmatched"]["status_codes"][405] == 3
 
 
-def test_api_tracking_middleware_keeps_matched_route_template():
-    stats = _new_stats()
-    middleware = _load_api_tracking_middleware(
-        stats, route_template=lambda _scope: "/api/agents/{agent_id}"
-    )
-
-    async def _run():
-        async def call_next(_request):
-            return SimpleNamespace(status_code=200)
-
-        req = SimpleNamespace(method="GET", url=SimpleNamespace(path="/api/agents/42"), scope={})
-        response = await middleware(req, call_next)
-        assert response.status_code == 200
-
-    asyncio.run(_run())
+def test_the_api_stats_keep_a_matched_route_s_template(monkeypatch):
+    stats = _stats_after(monkeypatch, "/api/agents/{agent_id}", 200, ("GET", "/api/agents/42"))
 
     assert list(stats.keys()) == ["GET /api/agents/{agent_id}"]
     assert stats["GET /api/agents/{agent_id}"]["call_count"] == 1

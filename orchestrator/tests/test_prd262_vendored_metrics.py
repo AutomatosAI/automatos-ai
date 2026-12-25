@@ -7,9 +7,9 @@ and (under starlette 0.41.3) every forged Host header added a counter series and
 a histogram family that lived until the next restart.
 
 - every vendored copy is byte-identical to services/shared;
-- the FastAPI middleware and the Starlette middleware (workspace-worker)
-  label by route template, with one "unmatched" label for
-  paths no route matches, and an "OTHER" method for non-standard methods;
+- the Starlette middleware (workspace-worker) labels by route template, with one
+  "unmatched" label for paths no route matches, and an "OTHER" method for
+  non-standard methods;
 - the worker's /metrics answers 200 with prometheus_client's own content type
   (PRD-262 US-045: aiohttp raised on the charset in it, so the worker's /metrics was
   500). The worker moved from aiohttp to Starlette (PRD-262, row 36 of the 19 Oct
@@ -63,37 +63,6 @@ def test_every_vendored_copy_is_byte_identical_to_services_shared():
         f"{differ} differ from services/shared/automatos_metrics.py. Change services/shared "
         "and copy it over every vendored copy."
     )
-
-
-def test_fastapi_requests_are_labelled_by_route_template():
-    from fastapi import APIRouter, FastAPI
-    from fastapi.testclient import TestClient
-
-    metrics = _load_shared()
-    app = FastAPI()
-    router = APIRouter()
-
-    @router.get("/optimize/{job_id}")
-    def poll(job_id: str):
-        return {"job_id": job_id}
-
-    @app.get("/health")
-    def health():
-        return {"ok": True}
-
-    app.include_router(router)
-    metrics.add_fastapi_metrics(app, service="prd262-fastapi")
-    client = TestClient(app)
-    for job_id in ("job-a", "job-b", "job-c"):
-        assert client.get(f"/optimize/{job_id}").status_code == 200
-    for path in SCANNER_PATHS:
-        assert client.get(path).status_code == 404
-    assert client.get("/health", headers={"Host": "evil.example/forged"}).status_code == 200
-    assert client.request("PROPFIND", "/health").status_code == 405
-    assert client.get("/metrics").status_code == 200
-
-    assert _labels(metrics, "prd262-fastapi", "endpoint") == {"/optimize/{job_id}", "/health", "unmatched"}
-    assert _labels(metrics, "prd262-fastapi", "method") == {"GET", "OTHER"}
 
 
 def _starlette_app(metrics, service: str):

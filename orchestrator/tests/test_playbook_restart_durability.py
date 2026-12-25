@@ -35,6 +35,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 ORCH_ROOT = Path(__file__).resolve().parent.parent
 if str(ORCH_ROOT) not in sys.path:
     sys.path.insert(0, str(ORCH_ROOT))
@@ -99,7 +101,7 @@ class _FakeSession:
         self.rollbacks += 1
 
 
-def _rxe(execution_id, status, started_at, *, workspace_id="ws-1"):
+def _rxe(execution_id, status, started_at, *, workspace_id="ws-1", last_progress_at=None):
     """Synthetic RecipeExecution row — SimpleNamespace mirrors the columns
     the reaper writes to.
     """
@@ -111,6 +113,7 @@ def _rxe(execution_id, status, started_at, *, workspace_id="ws-1"):
         completed_at=None,
         error_message=None,
         workspace_id=workspace_id,
+        execution_metadata={"last_progress_at": last_progress_at} if last_progress_at else None,
     )
 
 
@@ -186,6 +189,34 @@ def test_fresh_running_recipe_execution_is_not_reaped(monkeypatch):
     assert row.status == "running"
     assert row.completed_at is None
     assert n == 0
+
+
+# ---------------------------------------------------------------------------
+# 3b. A run that started long ago but is still worked on is NOT reaped.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stamp, status", [
+    (FRESH_NAIVE.isoformat(), "running"),      # it made progress a minute ago
+    (OLD_NAIVE.isoformat(), "failed"),         # its last progress is as old as its start
+    ("not a time", "failed"),                  # an unreadable stamp counts for nothing
+])
+def test_a_long_run_is_judged_by_its_last_progress(monkeypatch, stamp, status):
+    monkeypatch.setattr(reaper, "record_error", MagicMock())
+    row = _rxe(104, "running", OLD_NAIVE, last_progress_at=stamp)
+
+    asyncio.run(reaper.reap_orphaned_runs(_FakeSession({RecipeExecution: [row]}), now=NOW))
+
+    assert row.status == status
+
+
+def test_a_run_whose_step_a_session_still_works_on_is_left_alone(monkeypatch):
+    monkeypatch.setattr(reaper, "record_error", MagicMock())
+    worked_on, lost = _rxe("run-a", "running", OLD_NAIVE), _rxe("run-b", "running", OLD_NAIVE)
+    db = _FakeSession({RecipeExecution: [worked_on, lost], BoardTask.source_id: [("recipe:run-a:2",)]})
+
+    assert asyncio.run(reaper.reap_orphaned_runs(db, now=NOW)) == 1
+    assert (worked_on.status, lost.status) == ("running", "failed")
 
 
 # ---------------------------------------------------------------------------

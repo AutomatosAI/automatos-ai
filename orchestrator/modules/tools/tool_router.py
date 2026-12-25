@@ -41,12 +41,9 @@ from modules.tools.mcp_out.registry import offers_mcp_tools  # PRD-295 S2.1
 from core.database.database import SessionLocal
 from core.composio.client import composio_available, composio_unavailable_reason
 
-# Capability-based filtering imports (PRD-37)
+# The check of an action against the intent, just before it runs (PRD-37)
 try:
-    from modules.tools.services.action_capability_filter import (
-        ActionCapabilityFilter,
-        get_action_capability_filter,
-    )
+    from modules.tools.services.action_capability_filter import get_action_capability_filter
     CAPABILITY_FILTER_AVAILABLE = True
 except ImportError:
     CAPABILITY_FILTER_AVAILABLE = False

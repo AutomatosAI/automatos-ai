@@ -2,8 +2,9 @@
  * PRD-261 A-02c (PA-12, R16) — the server holds the theme choice; the style cookie caches it.
  *
  * - A pick stores the choice ('classic', 'studio', an install by its id); Classic and Studio
- *   apply at once (undone if the PUT fails), an installed one after it.
- * - The check: one GET /api/themes/active per workspace and tab; a differing server choice moves
+ *   apply at once (undone if the PUT fails), an installed one after it, unless a newer pick was made.
+ * - The check: one GET /api/themes/active per workspace and tab, and one more each time the tab
+ *   comes back to a workspace from another; a differing server choice moves
  *   the tab, an installed one with one reload at most (sessionStorage guard; none without it). A
  *   server choice this build does not know (no theme is compiled in, A-19f1) moves nothing.
  * - The appearance-defaults step never overrides a server choice, and never stores one.
@@ -37,10 +38,12 @@ vi.mock('sonner', () => ({ toast: toasts }))
 
 import { UiStyleProvider, useUiStyle } from '@/contexts/ui-style-context'
 import { apiClient, type InstalledTheme } from '@/lib/api-client'
+import { clearClientSessionState } from '@/lib/auth/client-session-cleanup'
 import {
   CHOICE_CHECK_KEY_PREFIX,
   CHOICE_NOT_SAVED,
   ThemeChoiceSync,
+  arrivalTarget,
   choiceOfStyle,
   forgetChecksInThisDocumentForTests,
   reconcileTarget,
@@ -107,15 +110,22 @@ function Probe() {
 
 function mount(initialStyle: UiStyle, reload: () => void, extra?: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const tree = () => (
     <QueryClientProvider client={client}>
       <UiStyleProvider initialStyle={initialStyle} reloadPage={reload}>
         <ThemeChoiceSync />
         <Probe />
         {extra}
       </UiStyleProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const view = render(tree())
+  /** The page stays mounted, on another workspace (the switcher) or on none (signed out). */
+  const switchTo = (workspaceId: string | null) => {
+    ws.id = workspaceId
+    view.rerender(tree())
+  }
+  return { ...view, switchTo }
 }
 
 /** Lets the GET's promise and the effects after it run. */
@@ -173,6 +183,17 @@ describe('choice ↔ style', () => {
     }
     expect(reconcileTarget('classic', { choice: 42 })).toBeNull()
     expect(reconcileTarget('classic', null)).toBeNull()
+  })
+})
+
+describe('the style on coming from another workspace', () => {
+  it('is the one the server answers, Studio included, read as at a first check when it names no source', () => {
+    expect(arrivalTarget('classic', sourcedAnswer('studio', 'fallback'))).toBe('studio')
+    expect(arrivalTarget('studio', sourcedAnswer(INSTALL_ID, 'default'))).toBe(INSTALLED_STYLE)
+    expect(arrivalTarget('classic', sourcedAnswer('classic', 'choice'))).toBeNull()
+    expect(arrivalTarget('classic', sourcedAnswer(UNKNOWN_CHOICE, 'default'))).toBeNull()
+    expect(arrivalTarget('classic', activeAnswer('studio'))).toBeNull()
+    expect(arrivalTarget('studio', activeAnswer('classic'))).toBe('classic')
   })
 })
 
@@ -309,6 +330,114 @@ describe('the server choice check (once per workspace and tab)', () => {
     mount('studio', vi.fn())
     await settle()
     expect(active).toHaveBeenCalledTimes(2)
+  })
+
+  it('checks again on a return from another workspace, so neither keeps the other one’s theme', async () => {
+    seenDefaults()
+    const reload = vi.fn()
+    const active = vi.spyOn(apiClient, 'getActiveTheme').mockImplementation(async () =>
+      sourcedAnswer(ws.id === 'ws-1' ? 'studio' : 'classic', ws.id === 'ws-1' ? 'fallback' : 'choice'))
+    const put = vi.spyOn(apiClient, 'putThemeChoice').mockResolvedValue({})
+    const { switchTo } = mount('studio', reload)
+    await settle()
+    switchTo('ws-2')
+    await settle()
+    expect(styleShown()).toBe('classic')
+    switchTo('ws-1')
+    await settle()
+    expect(styleShown()).toBe('studio')
+    expect(active).toHaveBeenCalledTimes(3)
+    // Classic was the other workspace's: it is not stored as this one's choice.
+    expect(put).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['its default', sourcedAnswer(INSTALL_ID, 'default', {}), INSTALLED_STYLE, 1],
+    ['Studio, with no default', sourcedAnswer('studio', 'fallback'), 'studio', 0],
+  ])('a first visit from another workspace follows %s, and stores nothing there', async (_what, answer, style, reloads) => {
+    seenDefaults()
+    const reload = vi.fn()
+    vi.spyOn(apiClient, 'getActiveTheme').mockImplementation(async () =>
+      (ws.id === 'ws-1' ? sourcedAnswer('classic', 'choice') : answer))
+    const put = vi.spyOn(apiClient, 'putThemeChoice').mockResolvedValue({})
+    const { switchTo } = mount('classic', reload)
+    await settle()
+    switchTo('ws-2')
+    await settle()
+    // Classic is the first workspace's style, not a choice made in this one.
+    expect(put).not.toHaveBeenCalled()
+    expect(document.cookie).toContain(`${UI_STYLE_COOKIE}=${style}`)
+    expect(reload).toHaveBeenCalledTimes(reloads)
+    expect(checkRecord('ws-2')).toBe(reloads === 0 ? 'checked' : 'reloaded')
+  })
+
+  it('a return to an installed choice reloads once: the next document does not check again', async () => {
+    seenDefaults()
+    const reload = vi.fn()
+    const active = vi.spyOn(apiClient, 'getActiveTheme').mockImplementation(async () =>
+      sourcedAnswer(ws.id === 'ws-1' ? INSTALL_ID : 'classic', 'choice', {}))
+    const { switchTo } = mount(INSTALLED_STYLE, reload)
+    await settle()
+    switchTo('ws-2')
+    await settle()
+    expect(styleShown()).toBe('classic')
+    switchTo('ws-1')
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(document.cookie).toContain(`${UI_STYLE_COOKIE}=${INSTALLED_STYLE}`)
+
+    cleanup()
+    forgetChecksInThisDocumentForTests()
+    mount(INSTALLED_STYLE, reload)
+    await settle()
+    expect(active).toHaveBeenCalledTimes(3)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an answer for the workspace the tab has left', async () => {
+    seenDefaults()
+    let answerFirst: (value: unknown) => void = () => {}
+    vi.spyOn(apiClient, 'getActiveTheme')
+      .mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve }))
+      .mockResolvedValue(sourcedAnswer('studio', 'choice'))
+    const { switchTo } = mount('studio', vi.fn())
+    await settle()
+    switchTo('ws-2')
+    await settle()
+    await act(async () => { answerFirst(sourcedAnswer('classic', 'choice')) })
+    await settle()
+    expect(styleShown()).toBe('studio')
+    expect(checkRecord('ws-1')).toBeNull()
+  })
+
+  it('a sign-in after a sign-out that cleared the tab’s record is checked, with no reload between', async () => {
+    seenDefaults()
+    const active = vi.spyOn(apiClient, 'getActiveTheme').mockResolvedValue(activeAnswer('studio'))
+    const { switchTo } = mount('studio', vi.fn())
+    await settle()
+    switchTo(null)
+    window.sessionStorage.clear()
+    active.mockResolvedValue(sourcedAnswer('classic', 'choice'))
+    switchTo('ws-1')
+    await settle()
+    expect(active).toHaveBeenCalledTimes(2)
+    expect(styleShown()).toBe('classic')
+  })
+
+  it("a member who signs in after another gets their own theme, and is not given the last one's as their choice", async () => {
+    seenDefaults()
+    const active = vi.spyOn(apiClient, 'getActiveTheme').mockResolvedValue(sourcedAnswer('classic', 'choice'))
+    const put = vi.spyOn(apiClient, 'putThemeChoice').mockResolvedValue({})
+    const { switchTo } = mount('classic', vi.fn())
+    await settle()
+    clearClientSessionState()
+    switchTo(null)
+    active.mockResolvedValue(sourcedAnswer('studio', 'fallback'))
+    switchTo('ws-1')
+    await settle()
+    expect(styleShown()).toBe('studio')
+    expect(put).not.toHaveBeenCalled()
   })
 
   it('the defaults step never overrides a server choice, and stores none', async () => {
@@ -491,7 +620,8 @@ describe('choosing stores the choice on the server', () => {
     seenDefaults()
     vi.spyOn(apiClient, 'getActiveTheme').mockResolvedValue(activeAnswer('studio'))
     const put = vi.spyOn(apiClient, 'putThemeChoice').mockResolvedValue({})
-    mount('studio', vi.fn())
+    const reload = vi.fn()
+    mount('studio', reload)
     await settle()
     act(() => { screen.getByText('pick classic').click() })
     expect(styleShown()).toBe('classic')
@@ -502,6 +632,7 @@ describe('choosing stores the choice on the server', () => {
     await settle()
     expect(put).toHaveBeenLastCalledWith('studio')
     expect(put).toHaveBeenCalledTimes(2)
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('an installed theme is stored first, then the page reloads into it', async () => {
@@ -519,6 +650,50 @@ describe('choosing stores the choice on the server', () => {
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
     expect(document.cookie).toContain(`${UI_STYLE_COOKIE}=${INSTALLED_STYLE}`)
+  })
+
+  it.each([
+    ['another style', 'pick classic', 'classic'],
+    ['the style still showing', 'pick studio', 'studio'],
+  ])('a newer pick of %s wins over an installed theme still being stored', async (_what, button, style) => {
+    seenDefaults()
+    vi.spyOn(apiClient, 'getActiveTheme').mockResolvedValue(activeAnswer('studio'))
+    let storeGarden: (value: unknown) => void = () => {}
+    const put = vi.spyOn(apiClient, 'putThemeChoice')
+      .mockReturnValueOnce(new Promise((resolve) => { storeGarden = resolve }))
+      .mockResolvedValue({})
+    const reload = vi.fn()
+    mount('studio', reload)
+    await settle()
+    act(() => { screen.getByText('pick garden').click() })
+    act(() => { screen.getByText('pick garden').click() })
+    act(() => { screen.getByText(button).click() })
+    expect(styleShown()).toBe(style)
+    // The newer choice waits for the older one's answer, so the server ends on the newer.
+    expect(put.mock.calls).toEqual([[INSTALL_ID]])
+    await act(async () => { storeGarden({}) })
+    await settle()
+    expect(put.mock.calls).toEqual([[INSTALL_ID], [style]])
+    expect(reload).not.toHaveBeenCalled()
+    expect(styleShown()).toBe(style)
+    expect(document.cookie).toContain(`${UI_STYLE_COOKIE}=${style}`)
+  })
+
+  it('a pick stored after the tab moved to another workspace does not change its style there', async () => {
+    seenDefaults()
+    vi.spyOn(apiClient, 'getActiveTheme').mockResolvedValue(activeAnswer('studio'))
+    let storeGarden: (value: unknown) => void = () => {}
+    vi.spyOn(apiClient, 'putThemeChoice').mockReturnValue(new Promise((resolve) => { storeGarden = resolve }))
+    const reload = vi.fn()
+    const { switchTo } = mount('studio', reload)
+    await settle()
+    act(() => { screen.getByText('pick garden').click() })
+    switchTo('ws-2')
+    await settle()
+    await act(async () => { storeGarden({}) })
+    await settle()
+    expect(reload).not.toHaveBeenCalled()
+    expect(styleShown()).toBe('studio')
   })
 
   it("a refusal shows the server's reason and does not reload", async () => {

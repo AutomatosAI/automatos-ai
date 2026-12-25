@@ -85,7 +85,7 @@ async function expectStudioFallback(page: Page, reason: string): Promise<void> {
  * then. Registered before the navigation; the method check skips the CORS preflight.
  */
 function waitForWorkspace(page: Page): Promise<unknown> {
-  return page.waitForResponse((response) => response.url().endsWith(WORKSPACE_PATH) && response.request().method() === 'GET')
+  return page.waitForResponse((response) => new URL(response.url()).pathname === WORKSPACE_PATH && response.request().method() === 'GET')
 }
 
 /** The URLs of the page's GET requests (a preflight is an OPTIONS, not a request for a theme). */

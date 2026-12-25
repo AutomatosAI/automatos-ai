@@ -8,21 +8,23 @@ recorded yet. The card led with "There are 0 Harvest Club boxes scheduled …" a
 came second. Right: 63, the active Harvest Club subscribers (the 2 paused come back later).
 
 So an empty or all-zero answer whose query filters a date column past its last recorded
-value is never handed over as a count. The SQL writer is asked once more, told the date
-is past the data and to count from the current state that decides it (tables of the
-source with fixed-value columns such as a status, named from the schema), and that answer
-comes back with a line saying how it was worked out. If the second answer fails or is
-past the data too, the agent gets no rows and no count, only what to answer from.
+value, on a day still to come or in a period not over yet, is never handed over as a count.
+The SQL writer is asked once more, told the date is past the data and to count from the
+current state that decides it (tables of the source with fixed-value columns such as a
+status, named from the schema), and that answer comes back with a line saying how it was
+worked out. If the second answer fails or is past the data too, the agent gets no rows and
+no count, only what to answer from.
+
+A day that has come is left alone: "How many orders yesterday?" on a quiet day is 0, and stays 0.
 
 General by construction: any table, any date column, any date — the ranges and value sets
 are the source's facts (``schema.grounding``), never this shop's names.
 """
 from __future__ import annotations
 
-from decimal import Decimal
 from typing import Any, Dict, List, Set
 
-from .agent_answer import PastDate, dates_past_the_data, tables_in_sql
+from .agent_answer import PastDate, dates_past_the_data, is_empty_answer, tables_in_sql
 from .schema.grounding import Facts, fact_key
 
 CANDIDATE_COLUMNS_MAX = 6     # fixed-value columns named per table in a redirect
@@ -45,22 +47,6 @@ DATE_PAST = "{table}.{column} has nothing recorded after {last}, and the questio
 NO_CANDIDATES = "no table here holds a fixed set of values; say what is missing"
 
 
-def _is_zero(value: Any) -> bool:
-    """None, or a number that is 0 (a COUNT or SUM over no rows)."""
-    if value is None:
-        return True
-    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and value == 0
-
-
-def is_empty_answer(result: Dict[str, Any]) -> bool:
-    """No rows, or rows whose every value is 0 or empty. An answer that carries no rows
-    at all (the analysis route's insight) is not one."""
-    if "data" not in result:
-        return False
-    rows = result.get("data") or []
-    return all(_is_zero(v) for row in rows if isinstance(row, dict) for v in row.values())
-
-
 def past_the_data(result: Any, schema_metadata: Dict[str, Any], facts: Facts) -> List[PastDate]:
     """The dates past the data behind an empty or all-zero successful answer, or none."""
     if not isinstance(result, dict) or not result.get("success") or not is_empty_answer(result):
@@ -72,7 +58,7 @@ def _value_columns(table: Dict[str, Any], facts: Facts) -> List[str]:
     """``status: active | paused`` for each column of ``table`` with a fixed value set."""
     named = []
     for column in table.get("columns") or []:
-        values = (facts.get(fact_key(table["name"], str(column.get("name")))) or {}).get("values")
+        values = (facts.get(fact_key(table, str(column.get("name")))) or {}).get("values")
         if values:
             named.append(f"{column['name']}: {' | '.join(values)}")
     return named[:CANDIDATE_COLUMNS_MAX]

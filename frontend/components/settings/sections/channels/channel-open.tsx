@@ -2,9 +2,9 @@
 
 /**
  * PRD-293 US-407 — a stored channel opened in place (`/settings/channels?open=<id>`), the main column: its head
- * (back to the list, its name, its state, and for a manager Test and Disconnect, or Remove for a platform no
- * longer served) and its Connection card. Nothing here is saved with a section Save, so the frame draws no Save
- * bar and leaving never asks. Once the channel is disconnected the list is shown again.
+ * (back to the list, its name, its state, and for a manager Start when it is stopped, Test and Disconnect, or Remove
+ * for a platform no longer served) and its Connection card. Nothing here is saved with a section Save, so the frame
+ * draws no Save bar and leaving never asks. Once the channel is disconnected the list is shown again.
  */
 import { useRouter } from 'next/navigation'
 
@@ -12,7 +12,7 @@ import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/ch
 import { settingsSectionHref } from '@/lib/settings/sections'
 
 import { ChannelActionButtons } from './channel-actions'
-import { offersReconnect, removedInSlack } from './channel-platforms'
+import { isStopped, offersReconnect, removedInSlack } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import { ConnectionCard } from './connection-card'
 import { NO_LONGER_AVAILABLE_TEXT, OPEN_LINE } from './copy'
@@ -37,7 +37,7 @@ export function ChannelOpen({ channel, platform, name, readOnly }: ChannelOpenPr
   const actions = readOnly ? undefined : (
     <ChannelActionButtons
       channelId={channel.id} name={name} served={served} addToSlack={offersReconnect(platform, channel)}
-      testable={!removedInSlack(channel)}
+      startable={served && isStopped(channel)} testable={!removedInSlack(channel)}
       onRemoved={() => router.replace(settingsSectionHref('channels'))}
     />
   )

@@ -21,7 +21,7 @@ from typing import Mapping, Optional
 from core.models.proactive import DETAIL_LENGTH, ERROR_CLASS_LENGTH, TITLE_LENGTH
 from modules.proactive.streaks import DOUBLING_FROM
 from modules.tools.discovery.suggestion_fields import plain_text
-from services.proactive.failures import OUT_OF_CREDIT, TIMEOUT, http_status
+from services.proactive.failures import OUT_OF_CREDIT, SPENDING_LIMIT, TIMEOUT, http_status
 from services.proactive.loop import COST_CEILING
 
 __all__ = [
@@ -49,6 +49,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "reason_key": "the AI provider refuses its key (HTTP {status})",
         "reason_status": "the AI provider refuses the request (HTTP {status})",
         "reason_credit": "the AI credit ran out",
+        "reason_limit": "the workspace's spending limit stopped them",
         "reason_timeout": "they time out",
         "reason_cost": "they pass their cost ceiling",
         "failing_one": "Its check-in at {since} UTC failed ({error}). No ticket was filed.",
@@ -67,6 +68,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         "reason_key": "o provedor de IA recusa a chave (HTTP {status})",
         "reason_status": "o provedor de IA recusa o pedido (HTTP {status})",
         "reason_credit": "o crédito de IA acabou",
+        "reason_limit": "o limite de gastos do workspace os interrompeu",
         "reason_timeout": "o tempo se esgota",
         "reason_cost": "passam do teto de custo",
         "failing_one": "O check-in das {since} UTC falhou ({error}). Nenhum ticket foi criado.",
@@ -102,7 +104,8 @@ def _reason(error_class: str, table: Mapping[str, str]) -> Optional[str]:
     status = http_status(error_class)
     if status is not None:
         return table["reason_key" if status in KEY_STATUSES else "reason_status"].format(status=status)
-    named = {OUT_OF_CREDIT: "reason_credit", TIMEOUT: "reason_timeout", COST_CEILING: "reason_cost"}
+    named = {OUT_OF_CREDIT: "reason_credit", SPENDING_LIMIT: "reason_limit", TIMEOUT: "reason_timeout",
+             COST_CEILING: "reason_cost"}
     key = named.get(error_class)
     return table[key] if key else None
 

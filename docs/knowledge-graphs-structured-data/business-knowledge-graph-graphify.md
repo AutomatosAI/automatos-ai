@@ -56,7 +56,7 @@ Sources: [orchestrator/modules/knowledge/graph_service.py:1-22](), [orchestrator
 
 The service defines workspace graph artefact paths under `graph/`: `graph.json`, `meta.json`, `communities.json`, and `graph.html`. It also names a latest diff, dated graph snapshots, and dated build reports. The cache has a maximum size of 20 entries, and incremental work is debounced for 60 seconds. [orchestrator/modules/knowledge/graph_service.py:66-88]()
 
-Pending sources are partitioned by `partition_pending_sources()`. A `document` pending contributes its `id`; `mission_synthesis` and `generated_document` pendings contribute their `document_id`, falling back to `id`; and a `report` pending contributes text for report extraction. Reports without non-empty text are skipped. Other pending types are left to their own rebuild paths. [orchestrator/modules/knowledge/graph_service.py:90-143]()
+Pending sources are partitioned by `partition_pending_sources()`. A `document` pending contributes its `id`; `mission_synthesis` and `generated_document` pendings contribute their `document_id`, falling back to `id`; and a `report` pending contributes text for report extraction. Reports without non-empty text are skipped. A `deleted_document` pending drops the facts that came only from that document, without a model call. Any other type is ignored. [orchestrator/modules/knowledge/pending_sources.py:1-61]()
 
 The graph-service module describes the exported `graph.json` as NetworkX `node_link_data`, and the API accepts that format for graph import. An import can either replace the workspace graph or merge incoming nodes and edges into the existing graph; clustering, analysis, and derived exports are rerun as part of import. [orchestrator/modules/knowledge/graph_service.py:13-20](), [orchestrator/api/knowledge_graph.py:32-46]()
 
@@ -101,7 +101,7 @@ flowchart LR
     Export --> Store
 ```
 
-Sources: [orchestrator/modules/knowledge/graph_service.py:8-20](), [orchestrator/modules/knowledge/graph_service.py:37-62](), [orchestrator/modules/knowledge/graph_service.py:90-143](), [orchestrator/modules/knowledge/graph_extraction.py:1-10]()
+Sources: [orchestrator/modules/knowledge/graph_service.py:8-20](), [orchestrator/modules/knowledge/graph_service.py:37-62](), [orchestrator/modules/knowledge/pending_sources.py:23-53](), [orchestrator/modules/knowledge/graph_extraction.py:1-10]()
 
 **Diagram: Business facts mapped to graph entities and persisted artefacts**
 
@@ -140,7 +140,7 @@ flowchart LR
     GraphService --> HtmlFile
 ```
 
-Sources: [orchestrator/modules/knowledge/graph_extraction.py:1-10](), [orchestrator/modules/knowledge/graph_service.py:13-20](), [orchestrator/modules/knowledge/graph_service.py:90-143](), [orchestrator/api/knowledge_graph.py:32-46](), [orchestrator/tests/test_prd183_s1_catalog_webhook.py:12-16]()
+Sources: [orchestrator/modules/knowledge/graph_extraction.py:1-10](), [orchestrator/modules/knowledge/graph_service.py:13-20](), [orchestrator/modules/knowledge/pending_sources.py:23-53](), [orchestrator/api/knowledge_graph.py:32-46](), [orchestrator/tests/test_prd183_s1_catalog_webhook.py:12-16]()
 
 ### 1.3 Shopify catalog graph updates
 

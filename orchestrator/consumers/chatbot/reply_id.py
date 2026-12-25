@@ -17,10 +17,11 @@ Any other message the turn saves takes its own id. That includes the note a fail
 (``turn_notes``), which has no trace. So the id a failed turn said names no message, and reporting it
 finds nothing (404).
 
-The stream's readers read ``chatId`` and ignore any other field: the web app (``lib/chat``), the
-phone apps' vendored parser (a zod object, which drops unknown keys) and the product servers'
-translators. A person's turn is unchanged apart from the extra field. The service is built per
-turn; its own stream handler and chat service are put back when the turn ends, however it ends.
+The web app's chat hook (``lib/chat/hooks.ts``) takes ``messageId`` as the reply's id on screen, so
+the saved copy is known when it is read back. The stream's other readers read ``chatId`` and ignore
+any other field: the phone apps' vendored parser (a zod object, which drops unknown keys) and the
+product servers' translators. The service is built per turn; its own stream handler and chat service
+are put back when the turn ends, however it ends.
 """
 from __future__ import annotations
 

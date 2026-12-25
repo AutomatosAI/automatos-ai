@@ -193,6 +193,7 @@ class _VectorStore:
 def test_a_delete_removes_the_documents_vectors_from_its_workspaces_store(db_session, seed_workspace, monkeypatch):
     from modules.search.vector_store.backends import s3_vectors_backend
 
+    monkeypatch.setattr("config.config.S3_VECTORS_ENABLED", True)
     monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", _VectorStore)
     _VectorStore.built = []
     workspace_id = UUID(seed_workspace())
@@ -212,6 +213,7 @@ def test_a_failed_clean_up_step_says_a_fixed_sentence(db_session, seed_workspace
 
     storage = MagicMock()
     storage.delete_object.side_effect = RuntimeError("bucket example-bucket refused the call")
+    monkeypatch.setattr("config.config.S3_VECTORS_ENABLED", True)
     monkeypatch.setattr(s3_vectors_backend, "S3VectorsBackend", _Refusing)
     monkeypatch.setattr("core.storage.get_s3_client", lambda: storage)
     workspace_id = UUID(seed_workspace())

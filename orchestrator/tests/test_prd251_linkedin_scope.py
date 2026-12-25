@@ -30,6 +30,8 @@ LinkedIn (``httpx.MockTransport`` records every request):
   reason. A public URL is fetched from the address that was checked, whatever
   WEB_ACCESS is set to, and a redirect is not followed. ``_is_safe_url`` is
   gone.
+* a stored access token that LinkedIn refuses is refreshed once, and the post
+  goes on with the new one.
 """
 from __future__ import annotations
 
@@ -158,9 +160,15 @@ class _LinkedIn:
 
     def __init__(self):
         self.requests = []
+        self.expired = set()  # the access tokens it answers 401
+        self.refreshed = "token-refreshed"  # what a refresh gives
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.url.path == "/oauth/v2/accessToken":
+            return httpx.Response(200, json={"access_token": self.refreshed, "expires_in": 3600})
+        if request.headers.get("authorization", "").removeprefix("Bearer ") in self.expired:
+            return httpx.Response(401)
         if request.headers.get("host") == CDN:
             if request.url.path == "/moved.png":
                 return httpx.Response(302, headers={"location": "http://assets.internal.test/secret.png"})
@@ -501,6 +509,87 @@ def test_an_unchanged_credential_keeps_its_cached_token(env):
     assert _post_as(WS_A)["success"] is True
 
     assert {r.headers["authorization"] for r in env.linkedin.linkedin()} == {"Bearer token-A-cached"}
+
+
+# ---------------------------------------------------------------------------
+# An expired stored token is refreshed when LinkedIn refuses it
+# ---------------------------------------------------------------------------
+
+
+def _refreshes(env):
+    return [r for r in env.linkedin.requests if r.url.path == "/oauth/v2/accessToken"]
+
+
+def _tokens_sent(env, path_part):
+    return [r.headers["authorization"] for r in env.linkedin.requests if path_part in str(r.url)]
+
+
+@pytest.fixture
+def expired_token(env, monkeypatch):
+    """Workspace A's stored access token has expired; its refresh token is good. Nothing is cached."""
+    monkeypatch.setitem(SECRETS, 3, {**SECRETS[3], "refresh_token": "refresh-A"})
+    env.linkedin.expired.add("token-A")
+    return env
+
+
+def test_an_expired_stored_token_is_refreshed_and_the_post_goes_out(expired_token):
+    result = _post_as(WS_A)
+
+    assert result["success"] is True, result
+    assert _tokens_sent(expired_token, "initializeUpload") == ["Bearer token-A", "Bearer token-refreshed"]
+    assert _tokens_sent(expired_token, "/put") == _tokens_sent(expired_token, "/rest/posts") == ["Bearer token-refreshed"]
+
+    expired_token.linkedin.requests.clear()
+    assert _post_as(WS_A)["success"] is True
+    assert _refreshes(expired_token) == []  # the refreshed token is kept
+    assert _tokens_sent(expired_token, "initializeUpload") == ["Bearer token-refreshed"]
+
+
+def test_a_refreshed_token_that_is_refused_too_ends_the_post_after_one_refresh(expired_token):
+    expired_token.linkedin.expired.add("token-refreshed")
+
+    result = _post_as(WS_A, {**IMAGE_POST, "images": IMAGE_POST["images"] * 2})
+
+    assert result["success"] is False
+    assert result["error"].count("LinkedIn did not start the upload") == 2
+    assert len(_refreshes(expired_token)) == 1
+    assert _tokens_sent(expired_token, "/rest/posts") == []
+
+
+def test_an_expired_token_with_no_refresh_token_says_so_in_the_log(env, caplog):
+    env.linkedin.expired.add("token-A")
+
+    result = _post_as(WS_A)
+
+    assert result["success"] is False
+    assert "LinkedIn did not start the upload" in result["error"]
+    assert _refreshes(env) == []
+    assert "no refresh_token is set" in caplog.text
+
+
+def test_the_smoke_route_refreshes_an_expired_stored_token_as_a_post_does(expired_token):
+    import api.composio as composio_api
+
+    ctx = RequestContext(
+        workspace_id=WS_A, user=UserContext(id="admin", system_role="user"), auth_type="clerk"
+    )
+    result = asyncio.run(composio_api.test_linkedin_upload_init(ctx=ctx))
+
+    assert result["ok"] is True, result
+    assert len(_refreshes(expired_token)) == 1
+    assert _tokens_sent(expired_token, "initializeUpload") == ["Bearer token-A", "Bearer token-refreshed"]
+
+
+def test_a_token_another_post_refreshed_meanwhile_is_used_without_a_second_refresh(expired_token):
+    lw._load_linkedin_credentials(WS_A)
+    lw._token_by_workspace[str(WS_A)] = ("token-A-newer", time.time() + 3600)
+
+    async def _fresh():
+        async with lw.httpx.AsyncClient() as http:
+            return await lw._get_access_token(http, WS_A, refused="token-A")
+
+    assert asyncio.run(_fresh()) == "token-A-newer"
+    assert _refreshes(expired_token) == []
 
 
 def test_the_loader_calls_clear_workspace_cache():

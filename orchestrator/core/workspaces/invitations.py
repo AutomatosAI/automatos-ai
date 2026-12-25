@@ -2,19 +2,7 @@ from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 from core.database.base import Base
-# Import models to ensure ForeignKeys work
-from core.models.core import User
-# Note: WorkspaceMember is now in core.workspaces.models (to be created) or we assume it is in core.models.workspaces?
-# The plan said "WorkspaceMember model if not present". 
-# The research said it was in core/workspaces/models.py.
-# But core/workspaces/models.py didn't exist before this task.
-# I will need to define WorkspaceMember here or in a separate models file in this module.
-# Let's check imports - I need to be careful about circular imports.
-# For now, I will assume WorkspaceMember is defined in core.models.workspaces (which I viewed earlier and it only had Workspace).
-# I will likely need to add WorkspaceMember to core/workspaces/models.py 
-# OR add it to core/models/workspaces.py.
-# The plan says "Create core/workspaces module".
-# I'll define Invitation logic here, but I might need to import WorkspaceMember dynamically or definition.
+from core.models.core import User  # noqa: F401 - the invitation's foreign keys need the users table registered
 
 import secrets
 from datetime import datetime, timedelta
@@ -62,9 +50,8 @@ class InvitationService:
     
     TOKEN_EXPIRY_DAYS = 7
     
-    def __init__(self, db, email_service=None):
+    def __init__(self, db):
         self.db = db
-        self.email_service = email_service
     
     async def create_invitation(
         self,
@@ -73,15 +60,7 @@ class InvitationService:
         role: str,
         invited_by: int
     ) -> WorkspaceInvitation:
-        """Create a new invitation and optionally send email."""
-        
-        # Check if already a member - Logic requires WorkspaceMember model
-        # from core.workspaces.models import WorkspaceMember # Deferred import to avoid circular dependency issues if any
-        # actually, I need to define WorkspaceMember somewhere first.
-        
-        # For now, implementing the core logic of invitation creation.
-        # Membership check should be done before calling this or inside this if I can import the model.
-        
+        """Create a new invitation; the caller has checked the membership limits and sends the email."""
         # Check for pending invitation
         pending = self.db.query(WorkspaceInvitation).filter(
             WorkspaceInvitation.workspace_id == workspace_id,
@@ -105,14 +84,6 @@ class InvitationService:
         
         self.db.add(invitation)
         self.db.commit()
-        
-        # Send email (optional)
-        if self.email_service:
-            await self.email_service.send_invitation_email(
-                email=email,
-                invitation_token=invitation.token,
-                workspace_name="Workspace" # Need to fetch workspace name or pass it
-            )
         
         return invitation
     

@@ -7,7 +7,7 @@ Extended workflow API with live progress tracking, real-time updates, and advanc
 """
 
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, Body, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.orm import Session, joinedload, attributes
 from sqlalchemy import and_, or_, func, desc
 from datetime import datetime, timedelta
@@ -27,7 +27,8 @@ from core.models.core import RecipeExecution, WorkflowTemplate as WorkflowRecipe
 # websocket_manager removed - using AI SDK SSE streaming
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
-from core.task_runner import get_task_runner, AgentTask, TaskType, TaskPriority
+from core.task_runner import get_task_runner
+from core.task_runner.queued import NOT_RUN_HERE
 from core.auth.dependencies import RequestContext
 from core.security.workspace_scope import agent_in_workspace
 
@@ -680,7 +681,6 @@ def create_workflow(
     """Create a new workflow with enhanced validation and error handling"""
     try:
         # Debug: Log what we received
-        import json
         logger.info(f"Received workflow_data type: {type(workflow_data)}")
         logger.info(f"Received workflow_data: {workflow_data}")
         
@@ -1099,10 +1099,9 @@ def _execute_workflow_advanced_agent_id(db: Session, workspace_id: Any, agent_id
 
 
 @router.post("/{workflow_id}/execute-advanced", dependencies=[Depends(require_workspace_permission("missions:execute"))])
-async def execute_workflow_advanced(
+def execute_workflow_advanced(
     workflow_id: int,
     execution_data: Dict[str, Any],
-    background_tasks: BackgroundTasks,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
@@ -1114,6 +1113,10 @@ async def execute_workflow_advanced(
             raise HTTPException(status_code=404, detail="Workflow not found")
         
         agent_id = _execute_workflow_advanced_agent_id(db, ctx.workspace_id, execution_data.get('agent_id'))
+
+        # Refused before a run is recorded: with a workspace worker, no process runs workflows.
+        if get_task_runner().backend_name == "queued":
+            raise HTTPException(status_code=501, detail=NOT_RUN_HERE)
 
         # Create execution record
         execution = WorkflowExecution(
@@ -1128,41 +1131,18 @@ async def execute_workflow_advanced(
         db.commit()
         db.refresh(execution)
 
-        # PRD-56: Dispatch through TaskRunner abstraction
-        # When TASK_RUNNER_BACKEND=queued, this enqueues to Redis for the workspace worker.
-        # When TASK_RUNNER_BACKEND=local (default), this runs in-process via asyncio.
-        runner = get_task_runner()
-
-        if runner.backend_name == "queued":
-            # Phase 2: Enqueue to workspace worker
-            task = AgentTask(
-                task_type=TaskType.WORKFLOW_SUBTASK,
-                workspace_id=ctx.workspace_id,
-                agent_id=agent_id,
-                prompt=json.dumps(execution_data.get('input_data', {})),
-                context={
-                    "execution_id": execution.id,
-                    "workflow_id": workflow_id,
-                    "options": execution_data.get('options', {}),
-                },
-                priority=TaskPriority.NORMAL,
-                timeout_seconds=600,
-            )
-            handle = await runner.submit_task(task)
-            logger.info(f"Workflow {workflow_id} execution {execution.id} queued (task={handle.task_id[:8]})")
-        else:
-            # Phase 1 / Local: Run in-process (existing behavior), guarded so a
-            # GC'd loop can't silently cancel it and an uncaught crash is recorded.
-            launch_guarded(
-                execute_workflow_with_progress(
-                    execution.id,
-                    execution_data.get('options', {})
-                ),
-                subsystem="workflow",
-                operation="execute",
-                workspace_id=ctx.workspace_id,
-                extra={"execution_id": execution.id, "workflow_id": workflow_id},
-            )
+        # The run goes on in this process after the answer, guarded so a GC'd loop
+        # can't silently cancel it and an uncaught crash is recorded.
+        launch_guarded(
+            execute_workflow_with_progress(
+                execution.id,
+                execution_data.get('options', {})
+            ),
+            subsystem="workflow",
+            operation="execute",
+            workspace_id=ctx.workspace_id,
+            extra={"execution_id": execution.id, "workflow_id": workflow_id},
+        )
 
         return {
             "execution_id": execution.id,

@@ -124,6 +124,11 @@ def _canceller(params: Dict[str, Any]) -> Tuple[str, str]:
     return (f"agent:{agent}" if agent.isdigit() else "agent:auto"), TOOL_CANCEL_REASON
 
 
+def _already_finished(run: Any) -> Dict[str, Any]:
+    return {"success": True, "execution_id": run.execution_id, "status": run.status, "already_finished": True,
+            "message": ALREADY_FINISHED.format(status=run.status)}
+
+
 async def cancel_playbook_execution(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_cancel_playbook_execution (see the module)."""
     from services.run_cancel import FINISHED_RUN_STATUSES, cancel_playbook_run
@@ -133,11 +138,11 @@ async def cancel_playbook_execution(db: Session, workspace_id: Any, params: Dict
         return _failed(named.error)
     run = named.run
     if run.status in FINISHED_RUN_STATUSES:
-        return {"success": True, "execution_id": run.execution_id, "status": run.status, "already_finished": True,
-                "message": ALREADY_FINISHED.format(status=run.status)}
+        return _already_finished(run)
     by, reason = _canceller(params or {})
     try:
-        cancel_playbook_run(db, run, by=by, reason=reason)
+        if not cancel_playbook_run(db, run, by=by, reason=reason):  # it ended since it was read
+            return _already_finished(run)
     except Exception:  # noqa: BLE001 — logged; the caller reads a plain sentence
         db.rollback()
         logger.exception("[playbook-runs] run %s could not be cancelled", run.execution_id)

@@ -23,7 +23,7 @@ export interface WorkforceReads {
 
 /** What the spend cards read from the unified cost analytics. */
 export interface CostRead {
-  /** The spend summary's read failed; the hook then answers zeros (use-unified-analytics.ts). */
+  /** The spend summary's read failed; the hook then answers zeros (hooks/unified-analytics/cost-headline.ts). */
   readonly summaryFailed?: boolean
   readonly summary?: {
     readonly totalCost?: number

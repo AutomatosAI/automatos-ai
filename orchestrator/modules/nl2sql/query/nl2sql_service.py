@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, text
 import logging
 
 from modules.nl2sql.schema.grounding import finds_tables_by_value
+from modules.nl2sql.table_names import shared_names, sql_name
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +196,7 @@ Database Dialect: {dialect}
         # Add schema information
         prompt_parts.append("\nDATABASE SCHEMA:")
         for table in relevant_tables:
-            prompt_parts.append(f"\nTable: {table.get('name')}")
+            prompt_parts.append(f"\nTable: {sql_name(table, dialect)}")
             if table.get('description'):
                 prompt_parts.append(f"Description: {table.get('description')}")
 
@@ -217,15 +218,7 @@ Database Dialect: {dialect}
                         prompt_parts.append(f"    Sample values for {col['name']}: {', '.join(str(s) for s in col['samples'][:3])}")
 
         # Add relationships
-        relationships = schema_metadata.get('relationships', [])
-        if relationships:
-            prompt_parts.append("\nRELATIONSHIPS:")
-            tables_by_name = {t.get('name'): t for t in schema_metadata.get('tables', []) or []}
-            for rel in relationships:
-                # F077 (B): the column the target is read by, so a grouped answer names it.
-                label = label_column(tables_by_name.get(rel['to_table']) or {})
-                labelled = f"; label: {rel['to_table']}.{label}" if label and label != rel['to_column'] else ""
-                prompt_parts.append(f"  - {rel['from_table']}.{rel['from_column']} -> {rel['to_table']}.{rel['to_column']} ({rel.get('type', 'foreign_key')}{labelled})")
+        prompt_parts.extend(self._relationship_lines(schema_metadata, dialect))
 
         # Add semantic layer if available
         if semantic_layer:
@@ -281,6 +274,30 @@ Database Dialect: {dialect}
         prompt_parts.append("[brief explanation of what the query does]")
 
         return "\n".join(prompt_parts)
+
+    @staticmethod
+    def _relationship_lines(schema_metadata: Dict[str, Any], dialect: str) -> List[str]:
+        """How the tables join, a line for each foreign key, under a heading; nothing without any."""
+        relationships = schema_metadata.get('relationships', [])
+        if not relationships:
+            return []
+        tables = schema_metadata.get('tables', []) or []
+        tables_by_name = {t.get('name'): t for t in tables}
+        # A relationship names its tables without their schema: write it in where only one can be meant.
+        shared = shared_names(tables)
+        written = {name: sql_name(t, dialect) for name, t in tables_by_name.items() if name not in shared}
+        lines = ["\nRELATIONSHIPS:"]
+        for rel in relationships:
+            from_table = written.get(rel['from_table'], rel['from_table'])
+            to_table = written.get(rel['to_table'], rel['to_table'])
+            # F077 (B): the column the target is read by, so a grouped answer names it.
+            label = label_column(tables_by_name.get(rel['to_table']) or {})
+            labelled = f"; label: {to_table}.{label}" if label and label != rel['to_column'] else ""
+            lines.append(
+                f"  - {from_table}.{rel['from_column']} -> {to_table}.{rel['to_column']} "
+                f"({rel.get('type', 'foreign_key')}{labelled})"
+            )
+        return lines
 
     @staticmethod
     def _with_lookup_tables(chosen: List[Dict[str, Any]], schema_metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -401,7 +418,8 @@ Database Dialect: {dialect}
             elif in_explanation and line:
                 explanation_lines.append(line)
 
-        sql = ' '.join(sql_lines).strip()
+        # Line breaks stay: a ``--`` comment ends at the end of its line, not of the statement.
+        sql = '\n'.join(sql_lines).strip()
         explanation = ' '.join(explanation_lines).strip()
 
         # If parsing failed, try to extract SQL from code blocks
@@ -424,12 +442,12 @@ Database Dialect: {dialect}
         return sql, explanation, metadata
 
     def _clean_sql(self, sql: str, dialect: str) -> str:
-        """Clean and standardize the SQL query."""
+        """The bare statement: no code fences, no closing semicolon, and a LIMIT. The LIMIT
+        goes on a line of its own, where a comment on the last line cannot swallow it."""
         sql = sql.replace('```sql', '').replace('```', '').strip()
-        sql = sql.rstrip(';')
-        sql = ' '.join(sql.split())
+        sql = sql.rstrip(';').rstrip()
         if 'LIMIT' not in sql.upper():
-            sql = f"{sql} LIMIT 1000"
+            sql = f"{sql}\nLIMIT 1000"
         return sql
 
     def _extract_table_references(

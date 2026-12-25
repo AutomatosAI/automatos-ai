@@ -9,7 +9,9 @@ shape      shaped data
 value      ``{"value"}`` (a log query's: how many lines it answered, up to the feed's limit); a query that answers
            several series also gives ``"values"``, every series' value, which an alert rule watches the worst of
 series     ``{"series": [{"label", "points": [{"x": an ISO time, "y"}]}]}``: series n's points are at
-           ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``. A log
+           ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``; a query
+           that answers more series than are kept also gives ``"values"``, every series' newest value, for
+           its alert rule alone. A log
            query with a series shape answers ``{"rows", "total"}``, never series, so its chart would draw
            empty: the save check and the tile tool refuse it (``is_log_series``, ``LOG_QUERY_NOT_SERIES``)
 table      a log query (LogQL that starts with a stream selector, ``{``, past any leading brackets and spaces):

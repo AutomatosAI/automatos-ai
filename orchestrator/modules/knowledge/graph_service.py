@@ -7,7 +7,7 @@ PRD-262 US-027): other modules import from here, so graphify changes stay here.
 
 Pipeline:
   collect sources → extract → merge → build_from_json →
-  cluster → god_nodes → surprising_connections → export → cache →
+  cluster → god_nodes → surprising_connections → export →
   snapshot + diff → build report → prune history
 
 Exports to workspace files under ``/graph/``:
@@ -32,10 +32,9 @@ import tempfile
 import time
 from datetime import date
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Optional, Set
 
 import networkx as nx
-from cachetools import LRUCache
 
 # ---------------------------------------------------------------------------
 # graphify imports — ALL graphify usage funnelled through this module
@@ -56,11 +55,21 @@ from config import config
 from core.graph_storage import DbWorkspaceClient
 from core.llm.manager import get_system_setting
 from core.utils.background_tasks import on_the_event_loop
-from modules.knowledge.community_labels import with_hand_set_labels
+from modules.knowledge.community_labels import with_carried_labels
+from modules.knowledge.current_graphs import CurrentGraphs, GraphUnreadable, normalize_node_link_data
+from modules.knowledge.deleted_documents import documents_gone, drop_abandoned_nodes, without_documents
 from modules.knowledge.graph_direction import edge_payload, oriented_pairs
-from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR, prune_document_facts, stamp_source_document
+from modules.knowledge.graph_provenance import SOURCE_DOC_ATTR, forget_documents, prune_document_facts, stamp_source_document
+from modules.knowledge.graph_turns import in_its_turn
 from modules.knowledge.leiden_partition import cluster  # graphify's, Leiden on graspologic-native
+from modules.knowledge.pending_sources import DELETED_DOCUMENT, deleted_document_ids, partition_pending_sources
 from modules.knowledge.primitive_heartbeat import _emit_graph_primitive
+from modules.knowledge.unread_documents import (
+    earlier_facts,
+    follow_current_teams,
+    refuse_if_none_was_read,
+    unread_documents,
+)
 from services.agent_output_scope import graph_pending_without_agent_outputs, graph_skips_agent_outputs  # F305
 
 logger = logging.getLogger(__name__)
@@ -88,61 +97,6 @@ def _max_history_snapshots() -> int:
 
 _CACHE_MAX_SIZE = 20
 _DEBOUNCE_SECONDS = 60
-
-# PRD-164 S3 (Q58): agent-output pending types the incremental build
-# understands. mission_synthesis / generated_document pendings reference the
-# document the flywheel already ingested (extracted via the document path —
-# no second LLM pass); report pendings carry their text for the
-# agent-attributed report extractor.
-_AGENT_OUTPUT_DOC_TYPES = ("mission_synthesis", "generated_document")
-_AGENT_OUTPUT_TEXT_TYPES = ("report",)
-
-
-def partition_pending_sources(
-    pending: List[Dict[str, Any]],
-) -> tuple:
-    """Split debounced pending sources into (changed_doc_ids, text_sources).
-
-    Before PRD-164 the incremental build only honored ``type == 'document'``
-    and silently DROPPED the three agent-output source types (mission
-    syntheses, generated documents, submitted reports). Now:
-
-      * ``document``                                  → its ``id``
-      * ``mission_synthesis`` / ``generated_document`` → their ingested
-        ``document_id`` (falling back to ``id``)
-      * ``report``                                     → a text source for
-        :func:`graph_extraction.extract_from_report` (must carry ``text``)
-
-    Anything else (roster/db_schema/shopify pendings have their own full
-    rebuild paths) still falls through untouched.
-    """
-    changed_doc_ids: set = set()
-    text_sources: List[Dict[str, Any]] = []
-
-    for source in pending or []:
-        stype = source.get("type")
-        if stype == "document" and source.get("id"):
-            changed_doc_ids.add(source["id"])
-        elif stype in _AGENT_OUTPUT_DOC_TYPES:
-            doc_id = source.get("document_id") or source.get("id")
-            if doc_id:
-                changed_doc_ids.add(doc_id)
-        elif stype in _AGENT_OUTPUT_TEXT_TYPES:
-            text = (source.get("text") or "").strip()
-            if not text:
-                logger.debug(
-                    "partition_pending_sources: %s pending without text, skipping", stype
-                )
-                continue
-            text_sources.append({
-                "type": "report",
-                "id": source.get("id"),
-                "path": source.get("path") or f"report_{source.get('id')}",
-                "text": text,
-                "agent_name": source.get("agent_name") or "unknown",
-            })
-
-    return changed_doc_ids, text_sources
 
 
 # ---------------------------------------------------------------------------
@@ -202,17 +156,18 @@ class GraphifyService:
     """Manages knowledge-graph lifecycle per workspace.
 
     - Builds NetworkX graphs via graphify from extracted sources
-    - Caches loaded graphs in an LRU cache (max 20 workspaces)
+    - Keeps the graphs it read (max 20 workspaces), each used only while it is
+      still the stored one (``current_graphs``)
     - Exports artefacts to workspace files
     - Provides debounced incremental rebuild scheduling
     """
 
     def __init__(self) -> None:
-        self._cache: LRUCache[str, nx.Graph] = LRUCache(maxsize=_CACHE_MAX_SIZE)
+        self._graphs = CurrentGraphs(_GRAPH_JSON_PATH, _CACHE_MAX_SIZE)
         self._debounce_handles: Dict[str, asyncio.TimerHandle] = {}
         # Accumulate changed source IDs across debounce window
         self._pending_sources: Dict[str, List[Dict[str, Any]]] = {}
-        # Per-workspace build lock — prevents concurrent builds clobbering each other
+        # Per-workspace build lock: one build at a time in this worker. Among workers, ``graph_turns``
         self._build_locks: Dict[str, asyncio.Lock] = {}
 
     def _lock_for(self, workspace_id: str) -> asyncio.Lock:
@@ -220,22 +175,6 @@ class GraphifyService:
         if workspace_id not in self._build_locks:
             self._build_locks[workspace_id] = asyncio.Lock()
         return self._build_locks[workspace_id]
-
-    @staticmethod
-    def _normalize_node_link_data(data: Dict[str, Any]) -> Dict[str, Any]:
-        """Normalize graph JSON for NetworkX node_link_graph compatibility.
-
-        Handles: 'links' vs 'edges' key, missing 'source'/'target' on edges
-        that only have '_src'/'_tgt'.
-        """
-        if "links" not in data and "edges" in data:
-            data["links"] = data.pop("edges")
-        for link in data.get("links", []):
-            if "source" not in link and "_src" in link:
-                link["source"] = link["_src"]
-            if "target" not in link and "_tgt" in link:
-                link["target"] = link["_tgt"]
-        return data
 
     # ------------------------------------------------------------------
     # Public API
@@ -284,7 +223,6 @@ class GraphifyService:
     async def _build_graph_unlocked(self, workspace_id: str) -> Dict[str, Any]:
         """Full graph build (caller must hold the workspace lock)."""
         logger.info("build_graph: starting for workspace %s", workspace_id)
-        ws = DbWorkspaceClient(str(workspace_id))
 
         # 1. Collect sources from the extraction module
         sources = await self._collect_sources(workspace_id)
@@ -292,9 +230,23 @@ class GraphifyService:
             logger.warning("build_graph: no sources found for workspace %s", workspace_id)
             return {"node_count": 0, "edge_count": 0, "community_count": 0}
 
-        # 2. Extract and merge — delegates to graph_extraction (future module)
+        # 2. Extract and merge
         extractions = await self._extract_all(workspace_id, sources)
-        merged = self._merge_extractions(extractions)
+        return await self._publish_build(workspace_id, sources, extractions)
+
+    @in_its_turn
+    async def _publish_build(
+        self, workspace_id: str, sources: List[Dict[str, Any]], extractions: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Build steps 2-10: the graph of what the model read, without the documents deleted while it read them."""
+        ws = DbWorkspaceClient(str(workspace_id))
+        gone = await documents_gone(workspace_id, [s.get("id") for s in sources if s.get("type") == "document"])
+        sources, extractions = without_documents(gone, sources, extractions)
+        if not sources:
+            logger.info("build_graph: every source of workspace %s was deleted meanwhile", workspace_id)
+            return {"node_count": 0, "edge_count": 0, "community_count": 0}
+        kept = await self._facts_of_unread_documents(workspace_id, sources, extractions)
+        merged = self._merge_extractions([*kept, *extractions])
 
         # 3. Build graph (sync graphify call → executor)
         loop = asyncio.get_running_loop()
@@ -325,7 +277,7 @@ class GraphifyService:
         from modules.knowledge.community_reports import generate_community_reports
         community_reports = await generate_community_reports(graph, communities)
 
-        # 6-11. Export, meta, cache, snapshot + diff, build report, prune
+        # 6-10. Export, meta, snapshot + diff, build report, prune
         meta = await self._publish_graph(
             workspace_id, ws, graph, communities, top_gods,
             community_reports=community_reports,
@@ -333,6 +285,22 @@ class GraphifyService:
 
         logger.info("build_graph: completed for workspace %s", workspace_id)
         return meta
+
+    async def _facts_of_unread_documents(
+        self, workspace_id: str, sources: List[Dict[str, Any]], extractions: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """What the stored graph holds from the documents the model could not
+        read this time, for a full build to keep. Raises when it read none."""
+        unread = unread_documents(sources, extractions)
+        refuse_if_none_was_read(sources, unread)
+        stored = await self._graphs.current(workspace_id) if unread else None
+        if stored is None:
+            return []
+        logger.warning(
+            "build_graph: %d document(s) could not be read for workspace %s; their earlier facts are kept",
+            len(unread), workspace_id,
+        )
+        return [earlier_facts(stored, source) for source in unread]
 
     async def _publish_graph(
         self,
@@ -345,7 +313,10 @@ class GraphifyService:
         community_reports: Optional[Dict[int, Dict[str, Any]]] = None,
         source: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Build steps 6-11, shared by the full, import and incremental builds."""
+        """Build steps 6-10, shared by the full, import and incremental builds.
+
+        The stored graph is the only one: nothing is cached here, so this worker
+        reads it back as every other worker does."""
         # 6. Export artefacts
         await self._export_graph(ws, graph, communities, top_gods, community_reports)
 
@@ -355,10 +326,7 @@ class GraphifyService:
             meta["source"] = source
         await self._write_json(ws, _META_JSON_PATH, meta)
 
-        # 8. Cache the built graph
-        self._cache[workspace_id] = graph
-
-        # 9. Save history snapshot + compute diff (US-010)
+        # 8. Save history snapshot + compute diff (US-010)
         loop = asyncio.get_running_loop()
         graph_data = await loop.run_in_executor(
             None, partial(nx.node_link_data, graph)
@@ -367,60 +335,29 @@ class GraphifyService:
         if diff_result is not None:
             meta["diff_summary"] = diff_result.get("summary", "")
 
-        # 10. Generate build report
+        # 9. Generate build report
         today = date.today().isoformat()
         await self._write_build_report(ws, today, meta, diff_result)
 
-        # 11. Prune old history snapshots
+        # 10. Prune old history snapshots
         await self._prune_history(ws)
         return meta
 
     async def load_graph(self, workspace_id: str) -> Optional[nx.Graph]:
-        """Load a workspace graph from LRU cache or workspace files.
+        """The workspace's graph as it is stored now, to read and never to change.
 
-        Returns None if no graph has been built yet.
+        Returns None if no graph has been built yet. While the store does not
+        answer, the copy this worker read last, if it has one.
         """
-        # Check cache first
-        cached = self._cache.get(workspace_id)
-        if cached is not None:
-            logger.debug("load_graph: cache hit for workspace %s", workspace_id)
-            return cached
-
-        # Try loading from workspace files
-        ws = DbWorkspaceClient(str(workspace_id))
-        result = await ws.read_file(_GRAPH_JSON_PATH)
-        if not result.get("success"):
-            logger.debug("load_graph: no graph file for workspace %s", workspace_id)
-            return None
-
-        content = result.get("content", "")
-        if not content:
-            return None
-
         try:
-            data = json.loads(content)
-        except (json.JSONDecodeError, TypeError) as exc:
-            logger.error("load_graph: corrupt graph.json for workspace %s: %s", workspace_id, exc)
-            return None
-
-        loop = asyncio.get_running_loop()
-        data = self._normalize_node_link_data(data)
-        graph: nx.Graph = await loop.run_in_executor(
-            None, partial(nx.node_link_graph, data)
-        )
-
-        # Warm cache
-        self._cache[workspace_id] = graph
-        logger.info(
-            "load_graph: loaded from file for workspace %s (%d nodes)",
-            workspace_id,
-            graph.number_of_nodes(),
-        )
-        return graph
+            return await self._graphs.current(workspace_id)
+        except GraphUnreadable:
+            logger.exception("load_graph: the stored graph of workspace %s could not be read", workspace_id)
+            return self._graphs.last_read(workspace_id)
 
     def invalidate_cache(self, workspace_id: str) -> None:
-        """Remove a workspace graph from the LRU cache."""
-        self._cache.pop(workspace_id, None)
+        """Let go of this worker's copy of a workspace graph."""
+        self._graphs.drop(workspace_id)
         logger.debug("invalidate_cache: cleared workspace %s", workspace_id)
 
     async def import_graph(
@@ -459,6 +396,7 @@ class GraphifyService:
             )
             return meta
 
+    @in_its_turn
     async def _import_graph_unlocked(
         self, workspace_id: str, graph_data: Dict[str, Any], *, merge: bool = False
     ) -> Dict[str, Any]:
@@ -471,7 +409,7 @@ class GraphifyService:
         loop = asyncio.get_running_loop()
 
         # Normalize edge format for NetworkX 3.1 compatibility
-        graph_data = self._normalize_node_link_data(graph_data)
+        graph_data = normalize_node_link_data(graph_data)
         imported: nx.Graph = await loop.run_in_executor(
             None, partial(nx.node_link_graph, graph_data)
         )
@@ -481,9 +419,11 @@ class GraphifyService:
 
         # Merge with existing graph if requested
         if merge:
-            existing = await self.load_graph(workspace_id)
+            # A store that does not answer raises: importing over a graph that
+            # could not be read would replace it.
+            existing = await self._graphs.copy_to_change(workspace_id)
             if existing is not None:
-                # Add new nodes/edges into the existing graph
+                # Add new nodes/edges into the copy
                 for node, attrs in imported.nodes(data=True):
                     if node not in existing:
                         existing.add_node(node, **attrs)
@@ -500,7 +440,7 @@ class GraphifyService:
         else:
             graph = imported
 
-        # Re-run the same pipeline as build_graph (steps 4-11)
+        # Re-run the same pipeline as build_graph (steps 4-10)
         communities = await loop.run_in_executor(None, partial(cluster, graph))
         await loop.run_in_executor(None, partial(score_all, graph, communities))
         top_gods = await loop.run_in_executor(None, partial(god_nodes, graph))
@@ -524,6 +464,22 @@ class GraphifyService:
         longer raises "no running event loop" (F105).
         """
         on_the_event_loop(partial(self._debounce_rebuild, workspace_id, changed_sources))
+
+    def forget_document(self, workspace_id: str, document_id: int) -> None:
+        """Have the next update drop what the graph learned only from the document ``document_id``, which is deleted.
+
+        Called where ``schedule_incremental_update`` can be, and waits as it does: many documents deleted through one
+        worker publish the graph once. The update calls no model for it, and builds no graph where there is none."""
+        self.schedule_incremental_update(workspace_id, [{"type": DELETED_DOCUMENT, "id": document_id}])
+
+    async def forget_documents_now(self, workspace_id: str, document_ids: Collection[int]) -> None:
+        """``forget_document`` for several deleted documents at once, done when this returns. For a script, whose
+        event loop ends before an update that waits would run."""
+        deleted = [{"type": DELETED_DOCUMENT, "id": document_id} for document_id in document_ids]
+        if not deleted:
+            return
+        async with self._lock_for(workspace_id):
+            await self._incremental_build(workspace_id, None, deleted)
 
     def _debounce_rebuild(self, workspace_id: str, changed_sources: List[Dict[str, Any]]) -> None:
         """``schedule_incremental_update`` on the loop's thread: re-arm the window."""
@@ -971,8 +927,6 @@ class GraphifyService:
         from core.llm import create_llm_manager
         from modules.knowledge.graph_extraction import (
             _get_graph_extraction_model,
-            extract_from_document,
-            extract_from_report,
             map_agent_roster,
         )
 
@@ -1014,33 +968,7 @@ class GraphifyService:
         async def _extract_one(source: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             async with sem:
                 try:
-                    if source.get("type") == "report":
-                        # PRD-164 S3: agent-attributed report extraction —
-                        # the source type the incremental build used to drop.
-                        extraction = await extract_from_report(
-                            report_text=source["text"],
-                            report_path=source["path"],
-                            agent_name=source.get("agent_name") or "unknown",
-                            llm=llm,
-                        )
-                    else:
-                        extraction = await extract_from_document(
-                            doc_text=source["text"],
-                            doc_path=source["path"],
-                            workspace_id=str(workspace_id),
-                            team_access=source.get("team_access"),
-                            llm=llm,
-                        )
-                        if source.get("id") is not None:
-                            extraction = stamp_source_document(extraction, source["id"])
-                    logger.debug(
-                        "_extract_all: %s '%s' → %d nodes, %d edges",
-                        source.get("type", "document"),
-                        source["path"],
-                        len(extraction.get("nodes", [])),
-                        len(extraction.get("edges", [])),
-                    )
-                    return extraction
+                    return await self._read_with_the_model(workspace_id, source, llm)
                 except Exception:
                     logger.exception(
                         "_extract_all: extraction failed for '%s'",
@@ -1072,6 +1000,43 @@ class GraphifyService:
             elapsed,
         )
         return extractions
+
+    @staticmethod
+    async def _read_with_the_model(workspace_id: str, source: Dict[str, Any], llm: Any) -> Optional[Dict[str, Any]]:
+        """One document's or report's extraction, a document's naming it; None,
+        logged, when the model could not read it (``unread_documents``)."""
+        from modules.knowledge.graph_extraction import extract_from_document, extract_from_report
+
+        if source.get("type") == "report":
+            # PRD-164 S3: agent-attributed report extraction — the source type
+            # the incremental build used to drop.
+            extraction = await extract_from_report(
+                report_text=source["text"],
+                report_path=source["path"],
+                agent_name=source.get("agent_name") or "unknown",
+                llm=llm,
+            )
+        else:
+            extraction = await extract_from_document(
+                doc_text=source["text"],
+                doc_path=source["path"],
+                workspace_id=str(workspace_id),
+                team_access=source.get("team_access"),
+                llm=llm,
+            )
+        if extraction is None:
+            logger.warning("_extract_all: '%s' could not be read by the model", source["path"])
+            return None
+        logger.debug(
+            "_extract_all: %s '%s' → %d nodes, %d edges",
+            source.get("type", "document"),
+            source["path"],
+            len(extraction.get("nodes", [])),
+            len(extraction.get("edges", [])),
+        )
+        if source.get("type") == "report" or source.get("id") is None:
+            return extraction
+        return stamp_source_document(extraction, source["id"])
 
     @staticmethod
     def _merge_extractions(extractions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1114,8 +1079,8 @@ class GraphifyService:
         graph_data = self._annotate_export_nodes(graph_data, communities)
         await self._write_json(ws, _GRAPH_JSON_PATH, graph_data)
 
-        # communities.json, with each label a person set carried over (community_labels)
-        community_data = await with_hand_set_labels(
+        # communities.json, with the earlier titles and summaries carried over (community_labels)
+        community_data = await with_carried_labels(
             ws, _COMMUNITIES_JSON_PATH, self._format_communities(communities, community_reports))
         await self._write_json(ws, _COMMUNITIES_JSON_PATH, community_data)
 
@@ -1243,7 +1208,7 @@ class GraphifyService:
 
         # Reconstruct previous graph and compute diff
         try:
-            prev_data = self._normalize_node_link_data(prev_data)
+            prev_data = normalize_node_link_data(prev_data)
             prev_graph: nx.Graph = await loop.run_in_executor(
                 None, partial(nx.node_link_graph, prev_data)
             )
@@ -1386,7 +1351,9 @@ class GraphifyService:
 
         Acquires the per-workspace build lock so concurrent rebuilds cannot
         clobber each other.  If a graph already exists, runs incremental;
-        otherwise falls back to a full rebuild.
+        otherwise a full build. Pending sources that hold nothing to read start
+        no full build, which pays to read every document, and an incremental one
+        only to drop the facts of a deleted document.
         """
         self._debounce_handles.pop(workspace_id, None)
         pending = self._pending_sources.pop(workspace_id, [])
@@ -1395,17 +1362,21 @@ class GraphifyService:
             workspace_id,
             len(pending),
         )
+        to_read = any(partition_pending_sources(pending))
+        if not to_read and not deleted_document_ids(pending):
+            logger.info("_debounced_rebuild: nothing to read or drop in the pending sources, skipping")
+            return
         try:
             async with self._lock_for(workspace_id):
-                # Invalidate cache and reload from file so we read the
-                # latest version written by a previous build.
-                self.invalidate_cache(workspace_id)
-                existing_graph = await self.load_graph(workspace_id)
-                if existing_graph is not None and pending:
-                    await self._incremental_build(workspace_id, existing_graph, pending)
-                else:
-                    self.invalidate_cache(workspace_id)
+                # A store that does not answer raises here, so it is never
+                # taken for a workspace with no graph.
+                existing_graph = await self._graphs.current(workspace_id)
+                if existing_graph is None and to_read:
                     await self._build_graph_unlocked(workspace_id)
+                else:
+                    # With no graph and only deletions: another worker may be storing the first one now, so the
+                    # update looks again once it has its turn.
+                    await self._incremental_build(workspace_id, existing_graph, pending)
         except Exception:
             logger.exception(
                 "_debounced_rebuild: failed for workspace %s", workspace_id
@@ -1415,79 +1386,101 @@ class GraphifyService:
     async def _incremental_build(
         self,
         workspace_id: str,
-        existing_graph: nx.Graph,
+        existing_graph: Optional[nx.Graph],
         pending: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """Incremental graph update — only extracts changed documents.
 
         1. Collect ONLY the documents referenced in *pending*
         2. Extract entities/relations from those docs
-        3. Merge new nodes/edges into the existing graph
-        4. Re-cluster, re-export, update cache
+        3. Merge the new nodes/edges into a copy of the graph as it is stored
+           once the extraction is done, which can take minutes: what another
+           worker stored meanwhile stays. The facts of the documents deleted
+           since come out of that copy first
+        4. Re-cluster, re-export
         """
         logger.info(
             "_incremental_build: %d changed sources for workspace %s",
             len(pending),
             workspace_id,
         )
-        ws = DbWorkspaceClient(str(workspace_id))
+        sources = await self._changed_sources(workspace_id, pending)
+        deleted = deleted_document_ids(pending)
+        if not sources and not deleted:
+            return self._counts(existing_graph)
 
-        # PRD-164 S3: documents (incl. flywheel-ingested mission syntheses and
-        # generated documents) resolve to doc IDs; report pendings carry their
-        # text and go straight to the report extractor — no longer dropped.
-        changed_doc_ids, text_sources = partition_pending_sources(pending)
+        extractions = await self._extract_all(workspace_id, sources) if sources else []
+        return await self._publish_update(workspace_id, sources, extractions, deleted)
 
-        if not changed_doc_ids and not text_sources:
-            logger.info("_incremental_build: no extractable sources in pending, skipping")
-            return {"node_count": existing_graph.number_of_nodes(),
-                    "edge_count": existing_graph.number_of_edges()}
+    @in_its_turn
+    async def _publish_update(
+        self, workspace_id: str, sources: List[Dict[str, Any]], extractions: List[Dict[str, Any]], deleted: Set[Any],
+    ) -> Dict[str, Any]:
+        """Steps 3 and 4 of an incremental build. A document deleted while the model read it counts as *deleted*."""
+        graph = await self._graphs.copy_to_change(workspace_id)
+        if graph is None:
+            logger.info("_incremental_build: workspace %s has no graph any more, skipping", workspace_id)
+            return {"node_count": 0, "edge_count": 0}
+        gone = await documents_gone(workspace_id, [s.get("id") for s in sources if s.get("type") == "document"])
+        sources, extractions = without_documents(gone, sources, extractions)
+        alone_before = set(nx.isolates(graph))
+        forgotten = await asyncio.to_thread(forget_documents, graph, {*deleted, *gone})
+        if not self._apply_extractions(graph, sources, extractions) and not forgotten:
+            logger.info("_incremental_build: nothing changed for workspace %s, the graph stays as it is", workspace_id)
+            return self._counts(graph)
+        await drop_abandoned_nodes(workspace_id, graph, alone_before)
 
-        # Collect only those docs from DB
-        sources: List[Dict[str, Any]] = []
-        if changed_doc_ids:
-            sources = await self._collect_sources(
-                workspace_id, doc_ids=changed_doc_ids
-            )
-        sources.extend(text_sources)
-        if not sources:
-            logger.info("_incremental_build: changed docs not found in DB, skipping")
-            return {"node_count": existing_graph.number_of_nodes(),
-                    "edge_count": existing_graph.number_of_edges()}
-
-        # Extract and merge new nodes/edges
-        extractions = await self._extract_all(workspace_id, sources)
-        merged = self._merge_extractions(extractions)
-        self._apply_extractions(existing_graph, sources, extractions, merged)
-
-        # Re-cluster and re-export (same as full build steps 4-11)
+        # Re-cluster and re-export (same as full build steps 4-10)
         loop = asyncio.get_running_loop()
-        communities = await loop.run_in_executor(
-            None, partial(cluster, existing_graph)
-        )
-        top_gods = await loop.run_in_executor(
-            None, partial(god_nodes, existing_graph)
-        )
-        meta = await self._publish_graph(
-            workspace_id, ws, existing_graph, communities, top_gods
-        )
+        communities = await loop.run_in_executor(None, partial(cluster, graph))
+        top_gods = await loop.run_in_executor(None, partial(god_nodes, graph))
+        ws = DbWorkspaceClient(str(workspace_id))
+        meta = await self._publish_graph(workspace_id, ws, graph, communities, top_gods)
 
         logger.info(
             "_incremental_build: completed for workspace %s "
             "(+%d sources, %d total nodes)",
             workspace_id,
             len(sources),
-            existing_graph.number_of_nodes(),
+            graph.number_of_nodes(),
         )
         return meta
 
     @staticmethod
+    def _counts(graph: nx.Graph) -> Dict[str, Any]:
+        """The answer of an incremental build that changed nothing."""
+        return {"node_count": graph.number_of_nodes(), "edge_count": graph.number_of_edges()}
+
+    async def _changed_sources(self, workspace_id: str, pending: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """What an incremental build reads for *pending*; empty, logged, when there is nothing.
+
+        PRD-164 S3: documents (incl. flywheel-ingested mission syntheses and
+        generated documents) resolve to doc IDs; report pendings carry their
+        text and go straight to the report extractor.
+        """
+        changed_doc_ids, text_sources = partition_pending_sources(pending)
+        if not changed_doc_ids and not text_sources:
+            logger.info("_incremental_build: no extractable sources in pending")
+            return []
+        documents = await self._collect_sources(workspace_id, doc_ids=changed_doc_ids) if changed_doc_ids else []
+        sources = [*documents, *text_sources]
+        if not sources:
+            logger.info("_incremental_build: changed docs not found in DB, skipping")
+        return sources
+
+    @classmethod
     def _apply_extractions(
-        existing_graph: nx.Graph,
+        cls,
+        graph: nx.Graph,
         sources: List[Dict[str, Any]],
         extractions: List[Dict[str, Any]],
-        merged: Dict[str, Any],
-    ) -> None:
-        """Fold an incremental extraction into *existing_graph*, in place."""
+    ) -> bool:
+        """Fold an incremental extraction into *graph* (the build's own copy),
+        in place. Returns whether there is anything to publish."""
+        # A document the model could not read keeps its earlier facts, under
+        # the teams it has now.
+        moved = sum(follow_current_teams(graph, source) for source in unread_documents(sources, extractions))
+
         # F104: a changed document's earlier facts come out before its new
         # ones go in — only for a document whose extraction came back.
         replaced_names = {s["id"]: s["path"] for s in sources if s.get("type") == "document" and s.get("replaced")}
@@ -1496,30 +1489,31 @@ class GraphifyService:
             if doc_id is None:
                 continue
             removed_edges, removed_nodes = prune_document_facts(
-                existing_graph, doc_id, legacy_source_file=replaced_names.get(doc_id))
+                graph, doc_id, legacy_source_file=replaced_names.get(doc_id))
             if removed_edges or removed_nodes:
                 logger.info(
                     "_incremental_build: document %s's earlier facts removed (%d edges, %d nodes)",
                     doc_id, removed_edges, removed_nodes,
                 )
 
-        # Add new nodes and edges to existing graph
-        for node in merged.get("nodes", []):
-            node_id = node.get("id", "")
-            if node_id:
-                existing_graph.add_node(node_id, **node)
-
-        for edge in merged.get("edges", []):
-            src = edge.get("source", edge.get("_src", ""))
-            tgt = edge.get("target", edge.get("_tgt", ""))
-            if src and tgt and src in existing_graph and tgt in existing_graph:
-                existing_graph.add_edge(src, tgt, **edge)
-
+        cls._add_facts(graph, cls._merge_extractions(extractions))
         logger.info(
             "_incremental_build: graph now has %d nodes, %d edges",
-            existing_graph.number_of_nodes(),
-            existing_graph.number_of_edges(),
+            graph.number_of_nodes(),
+            graph.number_of_edges(),
         )
+        return bool(extractions) or moved > 0
+
+    @staticmethod
+    def _add_facts(graph: nx.Graph, merged: Dict[str, Any]) -> None:
+        """Add an extraction's nodes, then the edges whose two ends *graph* holds."""
+        for node in merged["nodes"]:
+            graph.add_node(node["id"], **node)
+        for edge in merged["edges"]:
+            src = edge.get("source", edge.get("_src", ""))
+            tgt = edge.get("target", edge.get("_tgt", ""))
+            if src and tgt and src in graph and tgt in graph:
+                graph.add_edge(src, tgt, **edge)
 
     @staticmethod
     async def _write_json(

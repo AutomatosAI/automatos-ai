@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), delete: vi.fn(),
-  getToolCategories: vi.fn(), getToolsStats: vi.fn(), syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(),
+  syncToolsCache: vi.fn(), getIntegrationsStatus: vi.fn(), getAgents: vi.fn(),
 }))
 const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
 const sys = vi.hoisted(() => ({ isAdmin: false }))
@@ -25,6 +25,9 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: ws.loading ? null : { role: ws.role }, isLoading: ws.loading }),
+}))
+vi.mock('@/hooks/use-workspace', () => ({
+  useWorkspace: () => ({ workspaceId: ws.loading ? null : 'ws-1', loading: ws.loading, error: null }),
 }))
 vi.mock('@/contexts/role-context', () => {
   const role = () => ({ systemRole: sys.isAdmin ? 'admin' : 'user', isAdmin: sys.isAdmin, isLoading: false })
@@ -51,6 +54,7 @@ import {
 } from '../copy'
 
 const CONNECTED_PATH = '/api/tools/connected'
+const STATS_PATH = '/api/tools/stats'
 const FIRST_PAGE = '/api/tools/marketplace?limit=60&offset=0&exclude_connected=true'
 const SECOND_PAGE = '/api/tools/marketplace?limit=60&offset=60&exclude_connected=true'
 const PAGE_SIZE = 60
@@ -83,6 +87,8 @@ function cataloguePage(offset: number, search: string | null) {
   return { apps: indexes.map(catalogueApp), total_apps: CATALOGUE_SIZE, last_synced: null }
 }
 
+/** What `GET /api/tools/stats` answers. */
+let stats: unknown
 let workspaceApps: { apps: unknown[]; total: number; needs_connecting: unknown[] }
 /** What a search for `mail` matches, in the server's order (most actions first), or null. */
 let mailMatches: unknown[] | null
@@ -103,6 +109,7 @@ function slice(apps: unknown[], url: URL) {
 function answer(path: string): unknown {
   const url = new URL(path, 'http://core.test')
   if (url.pathname === CONNECTED_PATH) return workspaceApps
+  if (url.pathname === STATS_PATH) return stats
   if (url.pathname === '/api/tools/marketplace' && mailMatches && url.searchParams.get('search') === 'mail') return slice(mailMatches, url)
   if (url.pathname === '/api/tools/marketplace') return cataloguePage(Number(url.searchParams.get('offset')), url.searchParams.get('search'))
   if (url.pathname === '/api/tools/GMAIL/actions') return [{ name: 'GMAIL_SEND', display_name: 'Send email', enabled: true }]
@@ -141,10 +148,10 @@ beforeEach(() => {
   workspaceApps = { apps: [GMAIL], total: 1, needs_connecting: [SLACK_NEEDED] }
   mailMatches = null
   api.get.mockImplementation(async (path: string) => answer(path))
-  api.getToolCategories.mockResolvedValue([{ id: 'Productivity', name: 'Productivity', count: 40 }])
-  api.getToolsStats.mockResolvedValue({ total_tools: 900, last_synced: '2026-12-01T08:00:00+00:00' })
+  stats = { total_apps: 900, last_synced: '2026-12-01T08:00:00+00:00', categories: { Productivity: 40 } }
   api.getIntegrationsStatus.mockResolvedValue({ available: true, reason: null, key_configured: true, apps_cached: 900, last_sync: null, sync_status: null, sync_error: null })
   api.syncToolsCache.mockResolvedValue({ job_id: 1, status: 'completed' })
+  api.getAgents.mockResolvedValue([])
   popup = { closed: false, close: () => { popup.closed = true }, location: { href: 'about:blank' } }
   vi.spyOn(window, 'open').mockImplementation(() => popup as unknown as Window)
   vi.stubGlobal('IntersectionObserver', class {
@@ -665,7 +672,7 @@ describe('Enterprise edition_disabled (#1813 / #1816 & PRD-318 D2)', () => {
     async (variant) => {
       sys.isAdmin = true
       workspaceApps = { apps: [], total: 0, needs_connecting: [] }
-      api.getToolsStats.mockResolvedValue({ total_tools: 0, last_synced: null })
+      stats = { total_apps: 0, last_synced: null, categories: {} }
       api.getIntegrationsStatus.mockResolvedValue({
         available: false,
         edition_disabled: true,

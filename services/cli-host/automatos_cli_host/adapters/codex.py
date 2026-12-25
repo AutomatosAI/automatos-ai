@@ -141,11 +141,19 @@ def _n(v: Any) -> int:
     return int(v) if isinstance(v, (int, float)) and v == v else 0
 
 
+def _fresh_input(counts: Mapping[str, Any]) -> int:
+    """The input tokens the cache did not serve. Codex counts the cached ones inside
+    ``input_tokens``; the host's shape is Claude's, where the two are apart and the
+    backend adds them up, so leaving them in would book them twice."""
+    return max(0, _n(counts.get("input_tokens")) - _n(counts.get("cached_input_tokens")))
+
+
 def read_rollout_usage(path: Path) -> Dict[str, Any]:
     """Token totals of one rollout, in the host's normalized shape: the LAST
     cumulative ``total_token_usage`` (never a sum of cumulative records), the
     model from the last ``turn_context``, per-model from each turn's own
-    ``last_token_usage``. ``cached_input_tokens`` → ``cache_read_input_tokens``;
+    ``last_token_usage``. ``cached_input_tokens`` → ``cache_read_input_tokens``,
+    taken out of ``input_tokens`` (``_fresh_input``);
     ``reasoning_output_tokens`` reported additionally. Tokens, never a price."""
     totals: Dict[str, Any] = {k: 0 for k in _USAGE_KEYS}
     totals.update({"reasoning_output_tokens": 0, "assistant_messages": 0, "model": None, "per_model": {}, "total_tokens": 0})
@@ -164,7 +172,7 @@ def read_rollout_usage(path: Path) -> Dict[str, Any]:
                     last_total = info["total_token_usage"]
                 turn = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
                 bucket = per_model.setdefault(model or "unknown", {k: 0 for k in _USAGE_KEYS})
-                bucket["input_tokens"] += _n(turn.get("input_tokens"))
+                bucket["input_tokens"] += _fresh_input(turn)
                 bucket["output_tokens"] += _n(turn.get("output_tokens"))
                 bucket["cache_read_input_tokens"] += _n(turn.get("cached_input_tokens"))
             elif kind == "event_msg" and payload.get("type") == "agent_message":
@@ -172,7 +180,7 @@ def read_rollout_usage(path: Path) -> Dict[str, Any]:
     except OSError:
         return totals
     if last_total:
-        totals["input_tokens"] = _n(last_total.get("input_tokens"))
+        totals["input_tokens"] = _fresh_input(last_total)
         totals["output_tokens"] = _n(last_total.get("output_tokens"))
         totals["cache_read_input_tokens"] = _n(last_total.get("cached_input_tokens"))
         totals["reasoning_output_tokens"] = _n(last_total.get("reasoning_output_tokens"))

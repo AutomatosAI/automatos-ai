@@ -322,6 +322,19 @@ def test_a_drifted_starter_is_refreshed_and_a_persons_own_is_never_touched():
     assert db.commits == 0, "commit=False leaves the commit to the caller"
 
 
+@pytest.mark.parametrize("drifted, kept", [
+    ({"blocks": {"old": True}}, None),
+    ({"sample_data": {"old": True}}, None),
+    ({"description": "As it was described before"}, "thumbs/data-story.png"),
+], ids=["new-design", "new-sample", "only-its-words"])
+def test_a_refreshed_starters_thumbnail_goes_only_when_its_picture_changed(drifted, kept):
+    preset = next(starter for starter in social_starters() if starter["name"] == "Data story")
+    row = DocumentTemplate(workspace_id=WS, created_by=STARTER_CREATOR, is_active=True, thumbnail_url="thumbs/data-story.png",
+                           **{**seed_templates.starter_columns(preset), **drifted})
+    assert seed_templates.seed_social_starters(_Session([row]), WS)["refreshed"] == 1
+    assert row.thumbnail_url == kept
+
+
 def test_the_gallery_lists_a_seeded_starter_by_its_variables():
     db = _Session()
     seed_templates.seed_social_starters(db, WS)

@@ -1,16 +1,14 @@
 'use client'
 
-import { useRef } from 'react'
-import { Database, Github, Network, Upload, type LucideIcon } from 'lucide-react'
+import { Database, Github, Upload } from 'lucide-react'
 
-import { TOUCH_TARGET } from '@/components/shared/fold/chips'
-import { Button } from '@/components/ui/button'
 import type { KbSection } from '@/lib/documents/sections'
 
 import { UPLOAD_DOCUMENTS, VIEWER_READS_ONLY } from '../library/library-copy'
 
-import { ADD_DATABASE, IMPORT_GRAPH, INDEX_REPO } from './copy'
-import { useGraphImport } from './use-graph-import'
+import { ADD_DATABASE, INDEX_REPO } from './copy'
+import { HeadButton } from './head-button'
+import { ImportGraph } from './import-graph'
 
 export const ASK_ADMIN_TO_ADD_DATABASE = 'Ask an owner or admin to add a database.'
 export type DatabaseAddPermission = 'yes' | 'no' | 'unknown'
@@ -26,38 +24,6 @@ interface KnowledgeHeadActionsProps {
   readonly databaseAddPermission?: DatabaseAddPermission
   /** Opens the section's own dialog: upload, add a database, index a repository. */
   readonly onAdd: () => void
-}
-
-interface HeadButtonProps {
-  readonly icon: LucideIcon
-  readonly label: string
-  /** The label while the action is in flight. */
-  readonly busyLabel?: string
-  readonly busy?: boolean
-  readonly disabled?: boolean
-  readonly title?: string
-  readonly onClick: () => void
-}
-
-function HeadButton({ icon: Icon, label, busyLabel, busy = false, disabled = false, title, onClick }: HeadButtonProps) {
-  return (
-    <Button type="button" className={TOUCH_TARGET} onClick={onClick} disabled={busy || disabled} title={title}>
-      <Icon className={`w-4 h-4 mr-2 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
-      {busy ? busyLabel : label}
-    </Button>
-  )
-}
-
-/** Sends a chosen graph file to the Knowledge Graph. */
-function ImportGraph() {
-  const graphFileRef = useRef<HTMLInputElement>(null)
-  const { importing, importGraph } = useGraphImport(graphFileRef)
-  return (
-    <>
-      <input ref={graphFileRef} type="file" accept=".json" aria-label="Graph file" onChange={importGraph} className="hidden" />
-      <HeadButton icon={Network} label={IMPORT_GRAPH} busyLabel="Importing..." busy={importing} onClick={() => graphFileRef.current?.click()} />
-    </>
-  )
 }
 
 /**

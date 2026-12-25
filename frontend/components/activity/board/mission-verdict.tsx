@@ -23,6 +23,7 @@ import { useApproveMission, useRejectMission } from '@/hooks/use-missions-api'
 import { APPROVE, REJECT } from '@/lib/governance/approval-words'
 import { missionHref } from '@/lib/ticket-links'
 import type { BoardTask } from '@/types/board'
+import { APPROVE_WAITS, awaitsResult } from './awaited-result'
 
 const MISSION_PLAN = 'mission_plan'
 const VERDICT_BUTTON = `flex-1 ${TOUCH_TARGET}`
@@ -41,10 +42,17 @@ export function MissionVerdict({ task, onDecided }: { task: BoardTask; onDecided
       </Link>
     )
   }
-  return <MissionPlanVerdict missionId={missionId} onDecided={onDecided} />
+  return <MissionPlanVerdict missionId={missionId} unseen={awaitsResult(task)} onDecided={onDecided} />
 }
 
-function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDecided: () => void }) {
+interface MissionPlanVerdictProps {
+  readonly missionId: string
+  /** The ticket has a result that is not on screen (yet). */
+  readonly unseen: boolean
+  readonly onDecided: () => void
+}
+
+function MissionPlanVerdict({ missionId, unseen, onDecided }: MissionPlanVerdictProps) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
@@ -78,7 +86,7 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
         <Link href={missionHref(missionId) as any} className="text-primary underline-offset-2 hover:underline" data-testid="review-on-mission">
           open the mission
         </Link>
-        .
+        .{unseen && ` ${APPROVE_WAITS}`}
       </p>
       {rejecting && (
         <label className="block space-y-1.5">
@@ -115,7 +123,7 @@ function MissionPlanVerdict({ missionId, onDecided }: { missionId: string; onDec
             <XCircle className="w-4 h-4 mr-2" /> {REJECT}
           </Button>
         ) : (
-          <Button className={VERDICT_BUTTON} disabled={busy} onClick={approveNow} aria-describedby={effectId}>
+          <Button className={VERDICT_BUTTON} disabled={busy || unseen} onClick={approveNow} aria-describedby={effectId}>
             <CheckCircle2 className="w-4 h-4 mr-2" /> {APPROVE}
           </Button>
         )}

@@ -75,7 +75,7 @@ def _task(status="in_progress", **ref):
 
 def test_task_card_carries_counters_never_content():
     try:
-        from modules.tools.discovery.handlers_board_tasks import task_card, _progress_line
+        from services.ticket_cards import task_card, _progress_line
     except Exception as e:
         pytest.skip(f"handlers not importable here: {e}")
 
@@ -122,7 +122,7 @@ def _db_for(sequence):
 
 
 def _run_wait(monkeypatch, sequence, params, budget=90, poll=5):
-    from modules.tools.discovery import handlers_board_tasks as h
+    from modules.tools.discovery import board_task_wait as h
     from services import turn_progress as tp
     import asyncio as _asyncio
     import time as _time
@@ -149,7 +149,7 @@ def _run_wait(monkeypatch, sequence, params, budget=90, poll=5):
 
 def test_wait_returns_when_the_ticket_ends_and_narrates_meanwhile(monkeypatch):
     try:
-        import modules.tools.discovery.handlers_board_tasks  # noqa: F401
+        import modules.tools.discovery.board_task_wait  # noqa: F401
     except Exception as e:
         pytest.skip(f"handlers not importable here: {e}")
 
@@ -168,7 +168,7 @@ def test_a_widget_visitor_waits_without_seeing_the_tickets_number(monkeypatch):
     """PRD-252 R4 / F155: a number would tell a public visitor how many tickets the
     business has, so the wait's words name no number for a widget turn."""
     try:
-        import modules.tools.discovery.handlers_board_tasks  # noqa: F401
+        import modules.tools.discovery.board_task_wait  # noqa: F401
     except Exception as e:
         pytest.skip(f"handlers not importable here: {e}")
     from core.security.surface import WIDGET, turn_surface
@@ -182,7 +182,7 @@ def test_a_widget_visitor_waits_without_seeing_the_tickets_number(monkeypatch):
 
 def test_wait_respects_the_budget_and_says_still_running(monkeypatch):
     try:
-        import modules.tools.discovery.handlers_board_tasks  # noqa: F401
+        import modules.tools.discovery.board_task_wait  # noqa: F401
     except Exception as e:
         pytest.skip(f"handlers not importable here: {e}")
 
@@ -196,12 +196,14 @@ def test_wait_respects_the_budget_and_says_still_running(monkeypatch):
 
 def test_wait_returns_at_once_for_a_finished_or_missing_ticket(monkeypatch):
     try:
-        import modules.tools.discovery.handlers_board_tasks as h
+        import modules.tools.discovery.board_task_wait as h
     except Exception as e:
         pytest.skip(f"handlers not importable here: {e}")
 
     result, lines, _ = _run_wait(monkeypatch, ["cancelled"], {"task_id": "92"})
     assert result["terminal"] is True and result["status"] == "cancelled" and lines == []
+    result, lines, _ = _run_wait(monkeypatch, ["closed"], {"task_id": "92"})
+    assert result["terminal"] is True and result["status"] == "closed" and lines == []
 
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = None

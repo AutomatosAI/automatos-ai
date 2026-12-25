@@ -65,8 +65,8 @@ def test_happy_turn_in_codexs_spelling(short_tmp, fake_codex_home, env_clean):
     stages = sorted(d["stage"] for d in out.permission_denials)
     assert stages == ["PermissionRequest", "PreToolUse"]
     assert any("git push" in json.dumps(d) for d in out.permission_denials)
-    # usage: the LAST cumulative record, the model from turn_context, cached → cache_read
-    assert out.usage["input_tokens"] == 100 and out.usage["output_tokens"] == 40 and out.usage["total_tokens"] == 140
+    # usage: the LAST cumulative record, the model from turn_context, cached → cache_read and out of input
+    assert out.usage["input_tokens"] == 80 and out.usage["output_tokens"] == 40 and out.usage["total_tokens"] == 120
     assert out.usage["cache_read_input_tokens"] == 20 and out.usage["reasoning_output_tokens"] == 5
     assert out.usage["model"] == "gpt-5.5" and "usd" not in json.dumps(out.usage)
     # the id is the CLI's own, learned on SessionStart — not the backend's correlation id
@@ -123,8 +123,8 @@ def test_resume_continues_the_same_home_and_rollout_and_books_only_this_turn(sho
     assert second.status == "success", second
     assert second.session_id == first.session_id                             # `codex resume <id>` — a subcommand
     assert second.transcript_path == first.transcript_path                   # the same rollout, appended
-    assert second.usage["total_tokens"] == 140 and second.usage["input_tokens"] == 100   # this turn only, not 280
-    assert second.usage["per_model"] == {"gpt-5.5": {"input_tokens": 100, "output_tokens": 40,
+    assert second.usage["total_tokens"] == 120 and second.usage["input_tokens"] == 80   # this turn only, not 240
+    assert second.usage["per_model"] == {"gpt-5.5": {"input_tokens": 80, "output_tokens": 40,
                                                      "cache_read_input_tokens": 20, "cache_creation_input_tokens": 0}}
     argv = list(second_s.proc.args)
     assert argv[1:3] == ["resume", first.session_id] and "--worktree" not in argv

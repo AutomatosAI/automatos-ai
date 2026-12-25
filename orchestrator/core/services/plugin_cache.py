@@ -5,7 +5,7 @@ Plugin Content Cache Service
 Redis caching layer for frequently accessed plugin content from S3.
 Wraps MarketplaceS3Service with Redis get/set to reduce S3 latency.
 
-Cache key formats: plugin_manifest:{slug}:{version} and plugin_files:{slug}:{version}:{path}
+Cache keys: plugin_manifest:{slug}:{version} and plugin_files:{slug}:{version}:{path}
 TTL: configurable via PLUGIN_CACHE_TTL_SECONDS env var (default 1 hour)
 Graceful fallback: if Redis unavailable, fetches directly from S3.
 """
@@ -171,28 +171,6 @@ class PluginContentCache:
         self._cache_set(cache_key, content)
 
         return content
-
-    def invalidate_plugin(self, slug: str, version: str) -> None:
-        """Clear all cached content for a plugin version.
-
-        Should be called when a plugin is updated or deleted.
-        """
-        r = self._get_redis()
-        if r is None:
-            return
-
-        try:
-            r.delete(f"{self.MANIFEST_PREFIX}{slug}:{version}")
-
-            # Scan for individual file keys (pattern match)
-            file_pattern = f"{self.FILES_PREFIX}{slug}:{version}:*"
-            keys = list(r.scan_iter(file_pattern))
-            if keys:
-                r.delete(*keys)
-
-            logger.info("Invalidated plugin cache for %s@%s (%d file keys)", slug, version, len(keys))
-        except RedisError as e:
-            logger.warning("Failed to invalidate plugin cache for %s@%s: %s", slug, version, e)
 
 
 # ---------------------------------------------------------------------------

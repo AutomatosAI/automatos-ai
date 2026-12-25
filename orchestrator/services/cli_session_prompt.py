@@ -120,12 +120,12 @@ def agent_session_tools(agent: Any) -> Sequence[str]:
 
 def tool_names_in(body: str) -> List[str]:
     """The platform tool names a skill body mentions, first appearance, deduped."""
-    out: List[str] = []
+    out: Dict[str, None] = {}  # keeps their order, and stays quick however many there are
     for match in _TOOL_NAME_RE.finditer(body or ""):
         name = match.group(1)
         if name not in out and (_is_platform_tool_name(name) or _a_session_tool(name)):
-            out.append(name)
-    return out
+            out[name] = None
+    return list(out)
 
 
 def _missing_and_instead(names: Iterable[str], available: Iterable[str]) -> Tuple[List[str], Dict[str, str]]:

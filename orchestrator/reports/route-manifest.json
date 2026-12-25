@@ -1,5 +1,5 @@
 {
-  "route_count": 1222,
+  "route_count": 1223,
   "routes": [
     {
       "method": "GET",
@@ -1740,6 +1740,10 @@
     {
       "method": "POST",
       "path": "/api/knowledge/items"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/knowledge/items/{item_id}"
     },
     {
       "method": "GET",

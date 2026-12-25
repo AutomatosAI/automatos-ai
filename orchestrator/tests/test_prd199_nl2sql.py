@@ -384,6 +384,32 @@ async def test_benchmark_generated_failure_scores_nonmatch():
     assert result.execution_match_rate == 0.0
 
 
+@pytest.mark.asyncio
+async def test_benchmark_waits_for_the_model_on_a_thread():
+    """generate_sql blocks until the model answers; on the event loop it would hold up every
+    other request this worker is serving, once for each example."""
+    import threading
+
+    from modules.nl2sql.benchmarks.runner import NL2SQLBenchmarkRunner
+
+    ran_on = []
+
+    class _Generator(_ScriptedGenerator):
+        def generate_sql(self, question, schema_metadata, dialect):
+            ran_on.append(threading.get_ident())
+            return super().generate_sql(question, schema_metadata, dialect)
+
+    result = await NL2SQLBenchmarkRunner(nl2sql_service=_Generator()).run_benchmark(
+        database_source_id="1",
+        workspace_id="ws-a",
+        schema_metadata={"tables": []},
+        test_examples=[dict(_GOLDEN), dict(_GOLDEN)],
+    )
+
+    assert result.total == 2
+    assert len(ran_on) == 2 and threading.get_ident() not in ran_on
+
+
 def test_benchmark_no_exact_match_fallback():
     """The 'execution mirrors exact match' TODO stays dead."""
     src = (_NL2SQL / "benchmarks" / "runner.py").read_text()

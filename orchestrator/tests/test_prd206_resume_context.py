@@ -161,7 +161,7 @@ def test_visible_to_viewer_rules():
 class _FakeService:
     is_durable_configured = True
 
-    async def get_all_memories(self, workspace_id, limit=200):
+    async def get_newest_memories(self, workspace_id, limit, any_of):
         return MEMORIES
 
 

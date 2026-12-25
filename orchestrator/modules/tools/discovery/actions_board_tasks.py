@@ -245,7 +245,8 @@ def _register_board_snapshot(registry: ActionRegistry) -> None:
             "priority, the open tickets with their agent, what finished recently, "
             "and what is scheduled. Use this for any 'how are things going / what "
             "is the status / what is happening' question instead of calling "
-            "platform_list_tasks and platform_board_summary separately."
+            "platform_list_tasks and platform_board_summary separately. A part named "
+            "in 'unavailable' could not be read: say so, never that it is empty."
         ),
         category="tasks",
         parameters={

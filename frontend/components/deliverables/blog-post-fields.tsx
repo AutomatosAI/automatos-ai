@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'sonner'
 import { useUploadCoverImage } from '@/hooks/use-blogs-api'
+import type { BlogPost } from '@/hooks/use-blogs-api'
 import type { BlogPostForm, SetBlogPostField } from './blog-post-form'
 
 const EXCERPT_MAX_CHARS = 300
@@ -15,6 +16,11 @@ const UPLOADED_IMAGE_PREFIX = '/api/generated-images/'
 interface FieldsProps {
   form: BlogPostForm
   setField: SetBlogPostField
+}
+
+interface PostFieldsProps extends FieldsProps {
+  /** The post being edited; undefined for a new one. */
+  post: BlogPost | undefined
 }
 
 function BlogCoverImageField({ form, setField }: FieldsProps) {
@@ -77,19 +83,17 @@ function BlogCoverImageField({ form, setField }: FieldsProps) {
   )
 }
 
-function BlogSeoFields({ form, setField }: FieldsProps) {
+function BlogSeoFields({ form, setField, post }: PostFieldsProps) {
   return (
     <div className="glass-card p-4 space-y-3">
       <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">SEO Metadata</h4>
-      <div>
-        <label className="text-xs text-muted-foreground">Slug</label>
-        <Input
-          value={form.slug}
-          onChange={(e) => setField('slug', e.target.value)}
-          placeholder="my-blog-post-url"
-          className="mt-1"
-        />
-      </div>
+      {post && (
+        <div className="text-xs text-muted-foreground">
+          <p>Slug</p>
+          <p className="mt-1 break-all font-mono text-foreground">{post.slug}</p>
+          <p className="mt-1">Made from the title. It follows the title until the post is published.</p>
+        </div>
+      )}
       <div>
         <label className="text-xs text-muted-foreground">SEO Title</label>
         <Input
@@ -114,7 +118,7 @@ function BlogSeoFields({ form, setField }: FieldsProps) {
 }
 
 /** The manual editor's fields: text, cover image, category and tags, SEO. */
-export function BlogPostFields({ form, setField }: FieldsProps) {
+export function BlogPostFields({ form, setField, post }: PostFieldsProps) {
   return (
     <>
       <div>
@@ -144,7 +148,7 @@ export function BlogPostFields({ form, setField }: FieldsProps) {
         <Textarea
           value={form.excerpt}
           onChange={(e) => setField('excerpt', e.target.value.slice(0, EXCERPT_MAX_CHARS))}
-          placeholder="Short summary (auto-generated if empty)"
+          placeholder={post ? 'Short summary' : 'Short summary (auto-generated if empty)'}
           className="mt-1"
           rows={2}
         />
@@ -173,7 +177,7 @@ export function BlogPostFields({ form, setField }: FieldsProps) {
         </div>
       </div>
 
-      <BlogSeoFields form={form} setField={setField} />
+      <BlogSeoFields form={form} setField={setField} post={post} />
     </>
   )
 }

@@ -187,6 +187,45 @@ def test_a_fault_after_the_question_is_saved_leaves_the_stop_standing(committed_
         fresh.close()
 
 
+def cancelled_by_somebody_else(make_session, execution_id):
+    """A person's Cancel, on another worker's session."""
+    other = make_session()
+    try:
+        other.query(RecipeExecution).filter(RecipeExecution.execution_id == execution_id).update(
+            {"status": "cancelled"}, synchronize_session=False)
+        other.commit()
+    finally:
+        other.close()
+
+
+def test_a_run_cancelled_before_its_question_is_asked_stays_cancelled_and_asks_nobody(committed_workspace, bells):
+    from services.board_task_bridge import create_recipe_board_task
+
+    make_session, ws = committed_workspace
+    db = make_session()
+    try:
+        recipe = _playbook(db, ws)
+        execution = _run(db, ws, recipe)
+        create_recipe_board_task(db, recipe, execution)
+        db.commit()
+        execution_id = execution.execution_id
+        cancelled_by_somebody_else(make_session, execution_id)
+        asked = asyncio.run(ask.stop_for_owner(
+            db, execution=execution, recipe=recipe, step_order=1, agent_id=None, agent_name="GREEN COFFEE STOCK",
+            ask={"question": QUESTION, "options": None}, step_results=[], step_calls=[]))
+    finally:
+        db.close()
+
+    assert asked is False and bells == []
+    fresh = make_session()
+    try:
+        run = fresh.query(RecipeExecution).filter(RecipeExecution.execution_id == execution_id).one()
+        assert run.status == "cancelled" and ask.STOPPED_KEY not in (run.execution_metadata or {})
+        assert fresh.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ws).count() == 0
+    finally:
+        fresh.close()
+
+
 # ── the answer ──────────────────────────────────────────────────────────────
 
 def test_the_answer_runs_the_playbook_again_on_the_same_card(db_session, seed_workspace, bells, said, launched):

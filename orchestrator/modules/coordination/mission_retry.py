@@ -72,7 +72,7 @@ def retries_a_failed_mission(resume: Callable[..., Any]) -> Callable[..., Any]:
     run again (``retry_failed``) and then resumed; a paused one is resumed and its
     failed steps run again (F283); any other is resumed as before."""
     @functools.wraps(resume)
-    def wrapped(self: Any, db: Session, run_id: Any, actor_id: str) -> Any:
+    def wrapped(self: Any, db: Session, run_id: Any, actor_id: str, **raises: Any) -> Any:
         from core.models.orchestration_enums import RunState
 
         run = self._get_run(db, run_id)
@@ -80,7 +80,7 @@ def retries_a_failed_mission(resume: Callable[..., Any]) -> Callable[..., Any]:
         if was == RunState.FAILED:
             retry_failed(db, run, actor_id)
         _waits_for_scores_afresh(db, run)
-        resumed = resume(self, db, run_id, actor_id)
+        resumed = resume(self, db, run_id, actor_id, **raises)
         if was == RunState.PAUSED:
             runs_its_failed_steps_again(db, resumed, actor_id)
         return resumed

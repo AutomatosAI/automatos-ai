@@ -54,7 +54,7 @@ async def submit_report(db: Session, workspace_id: UUID, params: Dict[str, Any])
         return {"success": False, "error": f"status must be one of: {', '.join(sorted(valid_statuses))}"}
 
     # Optional: validate required sections in content
-    required_sections: List[str] = params.get("required_sections", [])
+    required_sections = _section_names(params.get("required_sections"))
     if required_sections:
         missing = _check_required_sections(content, required_sections)
         if missing:
@@ -417,6 +417,14 @@ async def browse_reports(db: Session, workspace_id: UUID, params: Dict[str, Any]
     }
 
 
+def _section_names(raw: Any) -> List[str]:
+    """The headings a caller asks for, without the ``#`` marks it may have written them with;
+    one heading sent as plain text is a list of one."""
+    said = [raw] if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else []
+    names = (str(name).strip().lstrip("#").strip() for name in said)
+    return [name for name in names if name]
+
+
 def _check_required_sections(content: str, required_sections: List[str]) -> List[str]:
     """Check that content contains markdown headers matching each required section.
 
@@ -426,7 +434,7 @@ def _check_required_sections(content: str, required_sections: List[str]) -> List
     missing = []
     for section in required_sections:
         # Match markdown headers: ## Section Name or ### Section Name
-        pattern = rf"^#{2,3}\s+{re.escape(section.lower())}"
+        pattern = rf"^#{{2,3}}\s+{re.escape(section.lower())}"
         if not re.search(pattern, content_lower, re.MULTILINE):
             missing.append(section)
     return missing

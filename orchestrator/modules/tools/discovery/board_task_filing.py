@@ -15,11 +15,15 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
+POST_NOT_FOUND = "not applied: this workspace has no blog post {post_id}, so nothing was published; the ticket waits in Review"
+NOT_APPROVED = "not applied: the approval did not go through; the ticket waits in Review"
 
 __all__ = [
     "assign_lane_supervision", "auto_approve_on_create", "files_under_its_own_ticket", "new_chat_ticket",
@@ -105,6 +109,15 @@ def new_chat_ticket(
     )
 
 
+def _published(db: Session, workspace_id: Any, post_id: Any) -> bool:
+    """Whether the workspace's post ``post_id`` is published now; False when it has no such post."""
+    from uuid import UUID
+
+    from core.services.blog_service import BlogService
+
+    return BlogService(db, workspace_id).publish_post(UUID(post_id)) is not None
+
+
 def auto_approve_on_create(
     db: Session, workspace_id: Any, task: Any, planning_data: Any, params: Dict[str, Any],
     notify_board: Callable[..., None],
@@ -127,10 +140,9 @@ def auto_approve_on_create(
         action_type = approval_action.get("type")
         try:
             if action_type == "publish_blog":
-                from core.services.blog_service import BlogService
-                from uuid import UUID as _UUID
-                svc = BlogService(db, workspace_id)
-                svc.publish_post(_UUID(approval_action["post_id"]))
+                if not _published(db, workspace_id, approval_action["post_id"]):
+                    logger.warning("[BoardTasks] Task %s: the post to publish was not found", task.id)
+                    return None, POST_NOT_FOUND.format(post_id=approval_action["post_id"])
                 logger.info("[BoardTasks] Auto-approved publish_blog for task %s", task.id)
             task.status = "done"
             db.commit()
@@ -145,9 +157,11 @@ def auto_approve_on_create(
                 "auto_approved": True,
                 "action_executed": action_type,
             }, held_reason
-        except Exception as approve_err:
-            logger.error("[BoardTasks] Auto-approve failed: %s", approve_err, exc_info=True)
-            # Fall through to normal review flow
+        except Exception as exc:  # noqa: BLE001 — logged; the card, saved already, waits in Review, and the answer says why
+            if isinstance(exc, SQLAlchemyError):
+                db.rollback()  # a session whose statement failed answers nothing more until it is rolled back
+            logger.exception("[BoardTasks] Auto-approve failed for task %s", task.id)
+            held_reason = NOT_APPROVED
     return None, held_reason
 
 

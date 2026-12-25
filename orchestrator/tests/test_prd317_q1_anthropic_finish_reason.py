@@ -105,7 +105,6 @@ def test_agent_factory_continues_cut_off_anthropic_reply(monkeypatch):
     import modules.agents.factory.agent_factory as af
     import modules.tools.tool_router as tr
 
-    monkeypatch.setattr(af, "get_monitoring_service", lambda: NS(record_agent_execution=lambda **kw: None))
     monkeypatch.setattr(tr, "get_tools_for_agent", lambda **kw: [])
 
     part1 = AnthropicProvider._llm_response(_raw_anthropic("max_tokens", text="Part 1 "))

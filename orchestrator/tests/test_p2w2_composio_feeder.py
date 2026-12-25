@@ -35,6 +35,7 @@ os.environ.setdefault("POSTGRES_DB", "test")
 
 import asyncio  # noqa: E402
 import logging  # noqa: E402
+import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
@@ -91,8 +92,8 @@ class _Rows:
     def first(self):
         return self._rows[0] if self._rows else None
 
-    def scalar_one_or_none(self):
-        return self._rows[0] if self._rows else None
+    def scalars(self):
+        return self._rows
 
 
 class _QueueDb:
@@ -106,14 +107,24 @@ class _QueueDb:
 
 
 class _RecordingDb:
-    """Every lookup misses (new action); add/commit are recorded."""
+    """The app's actions stored so far are ``stored``; lookups, adds and commits are recorded,
+    and the thread each lookup ran in."""
 
-    def __init__(self):
+    def __init__(self, stored=()):
+        self.stored = list(stored)
         self.added = []
         self.commits = 0
+        self.lookup_threads = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
     def execute(self, stmt):
-        return _Rows([])
+        self.lookup_threads.append(threading.current_thread())
+        return _Rows(self.stored)
 
     def add(self, obj):
         self.added.append(obj)
@@ -172,12 +183,16 @@ def test_enabled_apps_empty_when_nothing_connected():
     assert _run(svc._get_all_enabled_apps()) == []
 
 
+def _service(db):
+    """The service whose pass over an app's actions runs on ``db``; its own session is never used for it."""
+    return ComposioActionSyncService(db=object(), composio_client=_SyncClient(), session_factory=lambda: db)
+
+
 def test_sync_writes_metadata_rows():
     """A sync_app run against a stubbed client writes ComposioActionMetadata
     rows (was: 0 rows, TypeError per app)."""
     db = _RecordingDb()
-    svc = ComposioActionSyncService(db=db, composio_client=_SyncClient())
-    result = _run(svc.sync_app("GITHUB"))
+    result = _run(_service(db).sync_app("GITHUB"))
 
     assert result.total_actions == 2
     assert result.classified == 2
@@ -187,6 +202,32 @@ def test_sync_writes_metadata_rows():
     assert db.commits >= 1
     by_id = {m.action_id: m for m in metadata_rows}
     assert by_id["GITHUB_DELETE_REPOSITORY"].app_id == "GITHUB"
+
+
+def test_an_apps_actions_are_read_once_and_off_the_event_loop():
+    """One lookup for the app, in a worker thread (was: two per action, on the API's loop)."""
+    db = _RecordingDb()
+    _run(_service(db).sync_app("GITHUB"))
+
+    (thread,) = db.lookup_threads
+    assert thread is not threading.main_thread()
+
+
+def test_only_changed_actions_are_classified_again_and_an_override_is_kept():
+    first = _RecordingDb()
+    _run(_service(first).sync_app("GITHUB"))
+    create, delete = first.added
+    create.composio_hash = "changed"
+    create.risk_level = None
+
+    again = _RecordingDb(stored=[create, delete])
+    result = _run(_service(again).sync_app("GITHUB"))
+    assert (result.classified, result.skipped, again.added) == (1, 1, [])
+    assert create.risk_level is not None
+
+    create.composio_hash, create.manually_overridden = "changed", True
+    assert _run(_service(again).sync_app("GITHUB")).skipped == 2
+    assert _run(_service(again).sync_app("GITHUB", force=True)).classified == 2
 
 
 # ---------------------------------------------------------------- fail loud
@@ -234,7 +275,6 @@ def test_sync_all_flags_failed_when_metadata_empty(monkeypatch):
     monkeypatch.setattr(db_mod, "SessionLocal", lambda: _Db())
     monkeypatch.setattr(sync_pkg, "ComposioActionSyncService", _StubService)
     monkeypatch.setattr(jobs_mod, "_get_composio_client", lambda: None)
-    monkeypatch.setattr(jobs_mod, "_get_llm_client", lambda: None)
 
     monkeypatch.setattr(
         sync_mod, "check_action_metadata_populated", lambda db: (False, "EMPTY sentinel")

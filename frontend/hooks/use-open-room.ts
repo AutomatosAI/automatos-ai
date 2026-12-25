@@ -4,11 +4,13 @@
  * PRD-289 Wave 1 (US-108, §5.7) — everything the open room needs: the room (members, the person's room role,
  * `turnInFlight`), its messages, sending, and the room_changed events that name it. When a message lands in the open
  * room, or a reply ends, its newest messages are asked again and so are the room and the list (whose newest message
- * and order changed). A change made here (rename, a member) is written into the cache at once.
+ * and order changed). The same is asked when the event stream comes back after a break: what it missed is not sent
+ * again. A change made here (rename, a member) is written into the cache at once.
  */
 import { useCallback, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Room } from '@/lib/rooms/types'
+import { STREAM_RESUMED_EVENT } from './board-changes'
 import { useRoomEvents } from './use-room-events'
 import { useRoomMessages } from './use-room-messages'
 import { useRoomSend } from './use-room-send'
@@ -51,6 +53,15 @@ export function useOpenRoom(roomId: string) {
     if (route.messageId !== null) markRead(roomId)
     void settle()
   })
+
+  useEffect(() => {
+    const onStreamResumed = () => {
+      markRead(roomId)
+      void settle()
+    }
+    window.addEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+    return () => window.removeEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+  }, [markRead, roomId, settle])
 
   const changed = useCallback((room: Room) => {
     queryClient.setQueryData(roomsQueryKeys.room(room.id), room)

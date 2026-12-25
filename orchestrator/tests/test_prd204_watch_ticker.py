@@ -141,7 +141,7 @@ def _seed_run(s, ws_id: str, state: str) -> OrchestrationRun:
     return run
 
 
-def _seed_recipe(s, ws_id: str, cron: str = "0 9 * * *") -> WorkflowTemplate:
+def _seed_recipe(s, ws_id: str, cron: str = "0 9 * * *", **schedule) -> WorkflowTemplate:
     recipe = WorkflowTemplate(
         template_id=f"prd204-{uuid.uuid4().hex[:10]}",
         name="ticker test playbook",
@@ -149,7 +149,7 @@ def _seed_recipe(s, ws_id: str, cron: str = "0 9 * * *") -> WorkflowTemplate:
         workspace_id=ws_id,
         template_definition={"steps": []},
         steps=[{"step_id": "s1", "order": 1}],
-        schedule_config={"type": "cron", "cron_expression": cron},
+        schedule_config={"type": "cron", "cron_expression": cron, **schedule},
         created_by="user_test",  # NOT NULL on workflow_recipes
     )
     s.add(recipe)
@@ -344,6 +344,91 @@ def test_recent_run_within_grace_is_not_missed(workspace, new_session, ticker):
     _tick(ticker, s, FROZEN_NOW)
 
     # Baseline is the 09:00 run -> next expected fire is tomorrow -> nothing.
+    assert _watch_events(s, watch, WatchEventType.MISSED_RUN.value) == []
+    assert [d for d in ticker.dispatched if d["watch_id"] == str(watch.id)] == []
+    s.close()
+
+
+def _seed_execution(s, ws_id: str, recipe, status: str, started_at: datetime) -> None:
+    s.add(
+        RecipeExecution(
+            execution_id=f"prd204-{uuid.uuid4().hex[:10]}",
+            recipe_id=recipe.id,
+            workspace_id=ws_id,
+            status=status,
+            input_data={},
+            started_at=started_at.replace(tzinfo=None),
+            triggered_by="cron_scheduler",
+        )
+    )
+    s.commit()
+
+
+def _schedule_watch(s, ws_id: str, recipe, policy: str = "persistent"):
+    """A watch on the playbook's schedule, made twelve hours before FROZEN_NOW and due now."""
+    made = FROZEN_NOW - timedelta(hours=12)
+    watch = WatchService.create_watch(
+        s,
+        workspace_id=ws_id,
+        watch_type="scheduled_playbook",
+        target_type="scheduled_playbook",
+        target_id=str(recipe.id),
+        title="Watch: a schedule",
+        policy=policy,
+        now=made,
+    )
+    s.commit()
+    s.execute(
+        text("UPDATE watches SET created_at = :c WHERE id = CAST(:i AS uuid)"),
+        {"c": made, "i": str(watch.id)},
+    )
+    s.commit()
+    _make_due(s, watch, FROZEN_NOW)
+    return watch
+
+
+def test_a_schedule_that_runs_on_time_still_reports_its_outcome_flip_once(
+    workspace, new_session, ticker
+):
+    s = new_session()
+    recipe = _seed_recipe(s, workspace)
+    nine = FROZEN_NOW.replace(hour=9)
+    _seed_execution(s, workspace, recipe, "completed", nine - timedelta(days=1))
+    _seed_execution(s, workspace, recipe, "failed", nine)
+    watch = _schedule_watch(s, workspace, recipe)
+
+    _tick(ticker, s, FROZEN_NOW)
+    _make_due(s, watch, FROZEN_NOW)
+    _tick(ticker, s, FROZEN_NOW)
+
+    assert len(_watch_events(s, watch, WatchEventType.CHANGE_REPORT.value)) == 1
+    assert _watch_events(s, watch, WatchEventType.MISSED_RUN.value) == []
+    said = [d for d in ticker.dispatched if d["watch_id"] == str(watch.id)]
+    assert [d["event_type"] for d in said] == ["watch_escalation"]
+    s.close()
+
+
+@pytest.mark.parametrize("zone, utc_hour", [("Europe/London", 8), ("Asia/Tokyo", 0)])
+def test_a_run_is_due_at_the_hour_of_the_schedules_own_zone(workspace, new_session, ticker, zone, utc_hour):
+    """09:00 in London is 08:00 UTC in July, and in Tokyo 00:00: the run that started then is today's, on time."""
+    s = new_session()
+    recipe = _seed_recipe(s, workspace, timezone=zone)
+    _seed_execution(s, workspace, recipe, "completed", FROZEN_NOW.replace(hour=utc_hour))
+    watch = _schedule_watch(s, workspace, recipe)
+
+    _tick(ticker, s, FROZEN_NOW)
+
+    assert _watch_events(s, watch, WatchEventType.MISSED_RUN.value) == []
+    s.close()
+
+
+def test_a_schedule_that_is_switched_off_has_nothing_to_miss(workspace, new_session, ticker):
+    s = new_session()
+    recipe = _seed_recipe(s, workspace, enabled=False)
+    watch = _schedule_watch(s, workspace, recipe)
+
+    _tick(ticker, s, FROZEN_NOW)
+
     assert _watch_events(s, watch, WatchEventType.MISSED_RUN.value) == []
     assert [d for d in ticker.dispatched if d["watch_id"] == str(watch.id)] == []
     s.close()

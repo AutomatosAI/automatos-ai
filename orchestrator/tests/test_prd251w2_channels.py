@@ -67,7 +67,7 @@ import core.composio.deny_list as deny_list  # noqa: E402
 import core.database.database as database_mod  # noqa: E402
 from core.auth.dependencies import RequestContext, UserContext  # noqa: E402
 from core.auth.hybrid import get_request_context_hybrid  # noqa: E402
-from core.composio.tool_executor import UPLOAD_ACTIONS  # noqa: E402
+from core.composio.file_uploads import UPLOAD_ACTIONS  # noqa: E402
 from modules.socials.step_sources import FILE_SOURCES  # noqa: E402
 from core.database.database import get_db  # noqa: E402
 from core.models.composio import ComposioConnection, ComposioEntity  # noqa: E402
@@ -543,16 +543,16 @@ def test_publishing_is_file_first_and_the_global_upload_list_is_not_widened():
 
 # A channel action slug: Composio writes them upper case, and so does every caller here.
 _SLUG = re.compile(r"\b(?:LINKEDIN|TWITTER|INSTAGRAM|TIKTOK|YOUTUBE)_[A-Z0-9_]+")
-# What predates the registry, and may shrink but never grow: the executor's global
-# upload list (never widened) and its hand-off to the LinkedIn image workaround, and
-# the workaround's own name for the action it stands in for.
+# What predates the registry, and may shrink but never grow: the global upload list
+# (never widened; file_uploads.py), the executor's hand-off to the LinkedIn image
+# workaround, and the workaround's own name for the action it stands in for.
 _PRE_REGISTRY_LITERALS = Counter({
-    **{("core/composio/tool_executor.py", slug): 1 for slug in (
+    **{("core/composio/file_uploads.py", slug): 1 for slug in (
         "TWITTER_UPLOAD_MEDIA", "TWITTER_INITIALIZE_MEDIA_UPLOAD", "TWITTER_UPLOAD_LARGE_MEDIA",
         "TWITTER_APPEND_MEDIA_UPLOAD", "LINKEDIN_CREATE_IMAGE_POST", "LINKEDIN_CREATE_SHARE",
-        "LINKEDIN_INITIALIZE_IMAGE_UPLOAD", "LINKEDIN_REGISTER_IMAGE_UPLOAD",
+        "LINKEDIN_INITIALIZE_IMAGE_UPLOAD", "LINKEDIN_REGISTER_IMAGE_UPLOAD", "LINKEDIN_CREATE_LINKED_IN_POST",
     )},
-    ("core/composio/tool_executor.py", "LINKEDIN_CREATE_LINKED_IN_POST"): 2,
+    ("core/composio/tool_executor.py", "LINKEDIN_CREATE_LINKED_IN_POST"): 1,
     ("core/composio/linkedin_image_workaround.py", "LINKEDIN_CREATE_LINKED_IN_POST"): 1,
 })
 

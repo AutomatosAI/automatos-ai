@@ -326,6 +326,21 @@ describe('the screen reader’s table', () => {
   })
 })
 
+describe('the table “Show the figures” draws', () => {
+  it('lists every figure in the table, past the fifty rows a Table shows, so the latest can be read', () => {
+    const long = [{ label: 'Orders', points: Array.from({ length: 120 }, (_unused, at) => ({ x: `Point ${at + 1}`, y: at })) }]
+    render(
+      <FiguresProvider value={{ asTable: true, data: undefined, offer: () => undefined }}>
+        <ChartView label={LABEL} kind="line" series={long} showsFigures />
+      </FiguresProvider>,
+    )
+    const table = screen.getByRole('group', { name: LABEL })
+    expect(within(table).getAllByRole('row')).toHaveLength(1 + 120)
+    expect(within(table).getByRole('cell', { name: 'Point 120' })).toBeInTheDocument()
+    expect(within(table).getByText(showing(120, 120))).toBeInTheDocument()
+  })
+})
+
 describe('a chart that draws fewer of a telemetry feed’s series than its query answered', () => {
   const ANSWERED = { series: [week('GET'), week('POST'), week('PUT')] }
   const withFeed = (asTable: boolean, seriesOnOwnFeed?: boolean) => {

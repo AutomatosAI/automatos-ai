@@ -60,7 +60,7 @@ def test_gdpr_export_bundles_sql_and_derived(monkeypatch):
 
     monkeypatch.setattr(
         gdpr_service, "_export_sql_tables",
-        lambda db, workspace_id: {"agents": [{"id": 1}], "board_tasks": [{"id": 9}]},
+        lambda db, workspace_id: ({"agents": [{"id": 1}], "board_tasks": [{"id": 9}]}, []),
     )
     monkeypatch.setattr(
         gdpr_service, "_export_field_memory",
@@ -93,7 +93,7 @@ def test_gdpr_export_is_audited(monkeypatch):
     from services import gdpr_service
 
     calls: List[str] = []
-    monkeypatch.setattr(gdpr_service, "_export_sql_tables", lambda db, ws: {})
+    monkeypatch.setattr(gdpr_service, "_export_sql_tables", lambda db, ws: ({}, []))
     monkeypatch.setattr(gdpr_service, "_export_field_memory", lambda ws, subject_id=None: [])
     monkeypatch.setattr(gdpr_service, "_export_durable_memory", lambda ws, subject_id=None: [])
     monkeypatch.setattr(gdpr_service, "_export_workspace_settings", lambda db, ws: None)

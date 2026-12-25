@@ -17,6 +17,7 @@ vi.mock('@/lib/api/system-prompts', () => ({
 
 import type { PromptTestRun } from '@/lib/api/system-prompts'
 import { RUN_POLL_MS, RUN_POLL_RETRIES } from '../prompt-model'
+import { promptKeys } from '../prompt-queries'
 import { useTestRun } from '../use-test-run'
 import { runWith } from './prompts-fixtures'
 
@@ -112,6 +113,23 @@ describe('useTestRun', () => {
     await advance(RUN_POLL_MS * 2)
     expect(api.getTestRun).toHaveBeenCalledTimes(4)
     expect(result.current.read).toMatchObject({ kind: 'ready', run: { state: 'done' } })
+  })
+
+  it('reads the prompt’s versions again when a Retry finds that the run ended meanwhile', async () => {
+    const down = Object.assign(new Error('Service unavailable'), { status: 503 })
+    api.getTestRun.mockResolvedValueOnce(run('running')).mockRejectedValue(down)
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const { result } = renderHook(() => useTestRun('p1', 'r1'), { wrapper })
+    await advance(0)
+    await advance(RUN_POLL_MS * (RUN_POLL_RETRIES + 1))
+    expect(result.current.stalled).toBe(true)
+    expect(invalidate).not.toHaveBeenCalled()
+
+    api.getTestRun.mockResolvedValue(run('done'))
+    act(() => { result.current.retry() })
+    await advance(0)
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: promptKeys.prompt('p1') })
   })
 
   it('stops after RUN_POLL_RETRIES failed reads in a row, says so, keeps the last answer, and Retry follows again', async () => {

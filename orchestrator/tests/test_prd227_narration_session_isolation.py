@@ -84,14 +84,6 @@ def test_narration_delivery_runs_on_independent_session(monkeypatch):
     # The coordinator session was neither committed nor rolled back by narration.
     caller.commit.assert_not_called()
     caller.rollback.assert_not_called()
-    # PRD-227 P227-RVW-5: the trailing chat_changed pg_notify is flushed by
-    # committing the INDEPENDENT session on the success path — else close would
-    # roll it back (reset_on_return='rollback') and the live SSE frame would never
-    # fire. The commit lands on the narration session (never the caller's) and
-    # happens BEFORE the close.
-    narration_db.commit.assert_called_once()
-    ordered = [c[0] for c in narration_db.method_calls if c[0] in ("commit", "close")]
-    assert ordered == ["commit", "close"]
     # The short-lived session was closed.
     narration_db.close.assert_called_once()
 
@@ -333,9 +325,9 @@ def test_narration_notify_reaches_board_events_listener(seeded, new_session, eng
     frame for a mission-narration line driven through the REAL ``_narrate_mission``
     → deliver_background_message → post_background_message path.
 
-    Proves the P227-RVW-5 fix delivers the live push end-to-end: the independent
-    narration session COMMITS its trailing ``pg_notify`` (before RVW-5 it was
-    rolled back on close and Postgres never delivered it), so the message row AND
+    Proves the live push end-to-end: ``post_background_message`` COMMITS its
+    trailing ``pg_notify`` (uncommitted, it is rolled back when the session closes
+    and Postgres never delivers it), so the message row AND
     the NOTIFY are both present. Uses the REAL ``SessionLocal`` (unpatched) so the
     genuine commit fires. Mirrors ``board_events._SSEListener``'s raw LISTEN;
     skips cleanly without Postgres (CI test.yml is the gate)."""

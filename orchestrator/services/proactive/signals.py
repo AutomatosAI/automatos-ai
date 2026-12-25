@@ -25,9 +25,10 @@ cost (US-C03d). Each kind has its own reader, one query, scoped to the workspace
   window (or was asked in it with less than that left) and has not lapsed by ``until``.
   A question stays open past its expiry, so only approvals count, as in Needs you.
 * ``scheduled_run_skipped``: a one-off scheduled task whose time passed in the window
-  without it running: still active, never run, and its time further back than the
-  misfire grace the scheduler allows (``ONE_SHOT_MISFIRE_GRACE_SECONDS``). That covers a
-  run the scheduler missed and one skipped because only the trial could pay for it. A
+  without it running: never run, and its time further back than the misfire grace the
+  scheduler allows (``ONE_SHOT_MISFIRE_GRACE_SECONDS``). That covers a run the scheduler
+  missed (the row is still active) and one skipped when it was due, because only the trial
+  could pay for it or its agent was paused (closed: ``scheduled_task_endings``). A
   recurring task's skipped run is logged, not stored, so it cannot be read here; a
   scheduled playbook's are the ``missed_run`` and ``benched`` watch events.
 * ``credits_low``: the workspace's AI credits are at the running-low or run-out alert
@@ -66,6 +67,7 @@ from modules.proactive.dedupe import board_number, ticket_key
 from modules.proactive.provenance import TICKET
 from services.credits.alerts import LEVEL_LOW, LEVEL_OUT
 from services.needs_you import stuck_tickets
+from services.scheduled_task_endings import SKIPPED_STATUS
 from services.scheduled_task_service import ONE_SHOT_MISFIRE_GRACE_SECONDS
 from services.scheduled_task_steps import DELIVER_FOLLOW_UP
 from services.ticket_numbers import ticket_numbers
@@ -366,7 +368,8 @@ _SKIPPED_RUNS = text("""
     SELECT t.id, t.description, t.next_run_at AS at, a.name AS agent_name, t.origin_chat_id, t.payload
       FROM agent_scheduled_tasks t
       LEFT JOIN agents a ON a.id = t.target_agent_id AND a.workspace_id = t.workspace_id
-     WHERE t.workspace_id = CAST(:ws AS uuid) AND t.task_type = 'one_shot' AND t.status = 'active'
+     WHERE t.workspace_id = CAST(:ws AS uuid) AND t.task_type = 'one_shot'
+       AND t.status IN ('active', :skipped)
        AND t.deliver_as <> :follow_up
        AND t.last_run_at IS NULL AND t.next_run_at >= :since_due AND t.next_run_at < :until_due
   ORDER BY t.next_run_at DESC LIMIT :limit
@@ -396,7 +399,8 @@ def _skipped_runs(db: Session, window: _Window) -> List[Signal]:
     from services.rooms.schedules import records_a_room
 
     rows = _no_rooms(db, window, db.execute(_SKIPPED_RUNS, window.params(
-        since_due=window.since - SKIP_GRACE, until_due=window.until - SKIP_GRACE, follow_up=DELIVER_FOLLOW_UP)).all(),
+        since_due=window.since - SKIP_GRACE, until_due=window.until - SKIP_GRACE, skipped=SKIPPED_STATUS,
+        follow_up=DELIVER_FOLLOW_UP)).all(),
         records_a_room)
     return [_signal(SCHEDULED_RUN_SKIPPED, SCHEDULED_TASK_REF, row.id, row.at, who=row.agent_name or AN_AGENT,
                     when=_when(row.at), what=row.description) for row in rows]

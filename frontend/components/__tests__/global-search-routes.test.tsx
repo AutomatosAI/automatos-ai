@@ -16,7 +16,9 @@ describe('S10 global search — real routes', () => {
   it('targets the real, non-v1 routers', () => {
     const src = readFileSync(HOOK, 'utf8')
     expect(src).toContain('/api/activity/feed')
-    expect(src).toContain('/api/agents?')
+    expect(src).toContain('/api/v1/tasks?')
+    // The list answers with the slash; without it, each search is redirected first.
+    expect(src).toContain('/api/agents/?')
     expect(src).not.toContain('/api/v1/activity/feed')
     expect(src).not.toContain('/api/v1/agents')
   })
@@ -68,6 +70,53 @@ describe('S10 global search — behaviour', () => {
     })
 
     expect(result.current.agents[0].path).toBe('/agents/7')
+  })
+
+  /** The tickets GET /api/v1/tasks finds, and the activity feed's newest items. */
+  function answerWith(tasks: unknown[], items: unknown[]) {
+    return vi.spyOn(apiClient, 'request').mockImplementation(((url: string) => {
+      if (url.startsWith('/api/v1/tasks')) return Promise.resolve({ tasks, total: tasks.length })
+      return Promise.resolve(url.startsWith('/api/activity/feed') ? { items } : [])
+    }) as never)
+  }
+
+  async function search(result: { current: ReturnType<typeof useGlobalSearch> }, text: string) {
+    act(() => result.current.setQuery(text))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+  }
+
+  it('asks the ticket list for the query, so an old ticket is found, and opens it on the board', async () => {
+    const request = answerWith([{ id: 12, title: 'Order the beans', status: 'in_progress', number: '#0892', agent: { name: 'Ada' } }], [])
+    const { result } = renderHook(() => useGlobalSearch())
+    await search(result, '#0892')
+
+    expect(request).toHaveBeenCalledWith('/api/v1/tasks?search=%230892&limit=5')
+    expect(result.current.tasks).toEqual([
+      expect.objectContaining({ label: 'Order the beans', path: '/command-center/board?task_id=12', foundBy: '#0892' }),
+    ])
+    expect(result.current.tasks[0].description).toMatch(/^#0892 · .+ · Ada$/)
+  })
+
+  it('matches recent runs and routines by name, and reads them once while the query is typed', async () => {
+    const request = answerWith([], [
+      { id: 'routine-4', type: 'routine', name: 'Order the milk', status: 'completed' },
+      { id: 'routine-5', type: 'routine', name: 'Water the plants', status: 'completed' },
+    ])
+    const { result } = renderHook(() => useGlobalSearch())
+    await search(result, 'ord')
+    await search(result, 'order')
+
+    expect(result.current.tasks.map((found) => found.label)).toEqual(['Order the milk'])
+    const asked = (path: string) => request.mock.calls.filter(([url]) => String(url).startsWith(path)).length
+    expect(asked('/api/v1/tasks')).toBe(2)
+    expect(asked('/api/activity/feed')).toBe(1)
+
+    // A search begun again reads them again.
+    act(() => result.current.handleOpenChange(false))
+    await search(result, 'milk')
+    expect(asked('/api/activity/feed')).toBe(2)
   })
 
   it('surfaces an error when a source fails instead of blanking silently', async () => {

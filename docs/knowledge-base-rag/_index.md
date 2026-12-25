@@ -126,7 +126,7 @@ Sources: [orchestrator/api/documents.py:30-30](), [orchestrator/api/documents.py
 
 ## Document Ingestion Pipeline
 
-The RAG module exports `DocumentManager`, `DocumentProcessor`, and `IngestionPipeline` as ingestion components. `DocumentProcessor` configures `RecursiveCharacterTextSplitter` and `PythonCodeTextSplitter`; the upload API also maps listed file types to processing types. The `platform_upload_document` action allows agents to add text-based documents (markdown, text, JSON) to the knowledge base. For extraction, annotation, embedding, and persistence details, see [Document Ingestion Pipeline](#7.2). [orchestrator/modules/rag/__init__.py:42-56]()[orchestrator/modules/rag/ingestion/manager.py:154-166]()[orchestrator/modules/rag/ingestion/manager.py:36-37]()[orchestrator/api/documents.py:78-95]()[orchestrator/modules/tools/discovery/actions_documents.py:54-94]()
+Every document goes through one ingestion path: `DocumentManager`, which the RAG module exports. Its `DocumentProcessor` (in `ingestion/manager.py`) configures `RecursiveCharacterTextSplitter` and `PythonCodeTextSplitter`; the upload API also maps listed file types to processing types. The `platform_upload_document` action allows agents to add text-based documents (markdown, text, JSON) to the knowledge base. For extraction, annotation, embedding, and persistence details, see [Document Ingestion Pipeline](#7.2). [orchestrator/modules/rag/__init__.py:42-56]()[orchestrator/modules/rag/ingestion/manager.py:154-166]()[orchestrator/modules/rag/ingestion/manager.py:36-37]()[orchestrator/api/documents.py:78-95]()[orchestrator/modules/tools/discovery/actions_documents.py:54-94]()
 
 Sources: [orchestrator/modules/rag/__init__.py:42-56](), [orchestrator/modules/rag/ingestion/manager.py:154-166](), [orchestrator/modules/rag/ingestion/manager.py:36-37](), [orchestrator/api/documents.py:78-95](), [orchestrator/modules/tools/discovery/actions_documents.py:54-94]()
 
@@ -177,7 +177,7 @@ Sources: [orchestrator/api/documents.py:30-30](), [orchestrator/api/documents.py
 - [Document Management](#7.1) — DocumentManagement component, upload flow, the storage filter, document details, pinning, team scoping
 - [Document Ingestion Pipeline](#7.2) — Text extraction, chunking, contextual annotation, embedding generation, storage to vector database
 - [Semantic Chunking Strategies](#7.3) — Chunk size, overlap, topic-coherence/adaptive/hierarchical strategies, parent-child expansion
-- [RAG Retrieval System](#7.4) — Hybrid/dense/sparse retrieval, RRF fusion, reranking, retrieval filters, recall evals, context optimizer
+- [RAG Retrieval System](#7.4) — Hybrid/dense/sparse retrieval, RRF fusion, reranking, retrieval filters, recall evals, passage selection
 - [Cloud Storage Integration](#7.5) — CloudSyncService, cloud file downloader, CloudDocument model, folder selection, sync jobs, S3 Vectors backend
 - [Entity Extraction & Semantic Layer](#7.6) — EntityExtractor, relationship extraction, semantic search services feeding graph and retrieval
 - [Documents API Reference](#7.7) — API endpoints for document upload, search, download, delete, analytics, pins, cloud connections

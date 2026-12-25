@@ -1,8 +1,8 @@
 """F082 — a failed multimodal step never takes the rest of the document with it.
 
-The ingestion manager runs table, formula and entity extraction on the same
-psycopg2 connection that later writes the chunks and the COMPLETED status. The
-fake below behaves as psycopg2 did on Postgres 16 when measured for this fix: a
+Tables, formulas and the catalog row are written in transactions of their own,
+apart from the one that stores the chunks and the COMPLETED status. The fake
+below behaves as psycopg2 did on Postgres 16 when measured for this fix: a
 failed statement aborts the transaction, every later statement fails, commit()
 silently rolls back, rollback() recovers.
 
@@ -66,7 +66,7 @@ class FakeConn:
         self.db.aborted = False
 
     def close(self):
-        pass
+        self.rollback()                 # closing a connection drops what was not committed
 
 
 class FakeCursor:
@@ -82,12 +82,18 @@ class FakeCursor:
             self.db.aborted = True
             raise failure
         self.db.statements.append(sql)
-        self._row = ("ws-1", []) if sql.startswith("SELECT workspace_id, team_access FROM documents") else None
+        if "RETURNING workspace_id, team_access, filename" in sql:
+            self._row = ("ws-1", [], "prices.md")
+        else:
+            self._row = (7,) if sql.startswith(("SELECT id FROM documents", "SELECT 1 FROM knowledge_items")) else None
         if not sql.startswith("SELECT"):
             self.db.pending.append((sql, params))
 
     def fetchone(self):
         return self._row
+
+    def fetchall(self):
+        return []
 
     def close(self):
         pass
@@ -111,7 +117,7 @@ def _process(monkeypatch, db, text):
 
     manager = DocumentManager.__new__(DocumentManager)
     manager.db_config, manager.workspace_id = {}, None
-    manager.enable_multimodal, manager.use_s3_vectors, manager._s3_backend = False, False, None
+    manager.use_s3_vectors, manager._s3_backend = False, None
     manager.processor = NS(
         extract_text_from_file=lambda _path: text,
         chunk_document=lambda _text, _type, _meta: [
@@ -123,24 +129,15 @@ def _process(monkeypatch, db, text):
     async def embed(texts):
         return [[0.1, 0.2]] * len(texts)
 
-    persisted = {}
-
-    async def persist(conn, cursor, **kw):
-        if db.aborted:                  # the chunk INSERTs would fail exactly like this
-            raise Aborted("chunk INSERT on an aborted transaction")
-        persisted["chunks"] = len(kw["filtered_chunks"])
-        return []
-
     monkeypatch.setattr(manager, "_generate_embeddings_batch", embed)
-    monkeypatch.setattr(manager, "_persist_chunks_and_vectors", persist)
     monkeypatch.setattr(mgr.psycopg2, "connect", db.connect)
     monkeypatch.setattr(mgr, "_KB_ENTITIES_EXISTS", False)
     monkeypatch.setattr(type(config), "RAG_CONTEXTUAL_ANNOTATIONS_ENABLED", property(lambda _self: False))
     monkeypatch.setattr(multimodal, "FormulaProcessor",
-                        lambda: NS(extract_formulas_from_text=lambda _t: [{"latex": "m = p - c", "mathml": None}]))
+                        lambda: NS(extract_formulas_from_text=lambda _t: [NS(latex="m = p - c", ascii_math="m = p - c")]))
 
     asyncio.run(manager._process_document(7, "/tmp/prices.md", DocumentType.MARKDOWN, filename="prices.md"))
-    return persisted
+    return {"chunks": len(_committed(db, "INSERT INTO document_chunks"))}
 
 
 def _committed(db, prefix):

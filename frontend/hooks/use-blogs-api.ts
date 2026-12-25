@@ -43,41 +43,14 @@ export interface BlogListResponse {
   total_pages: number
 }
 
-export interface BlogFilters {
-  status?: string
-  category?: string
-  tag?: string
-  page?: number
-  per_page?: number
-}
-
 // ============= QUERY KEYS =============
 
 export const blogQueryKeys = {
   all: ['blog-posts'] as const,
-  list: (filters: BlogFilters) => ['blog-posts', 'list', filters] as const,
   detail: (id: string) => ['blog-posts', 'detail', id] as const,
 }
 
 // ============= QUERY HOOKS =============
-
-export function useBlogPosts(filters: BlogFilters = {}) {
-  const params = new URLSearchParams()
-  if (filters.status) params.set('status', filters.status)
-  if (filters.category) params.set('category', filters.category)
-  if (filters.tag) params.set('tag', filters.tag)
-  if (filters.page) params.set('page', String(filters.page))
-  if (filters.per_page) params.set('per_page', String(filters.per_page))
-
-  const qs = params.toString()
-
-  return useQuery<BlogListResponse>({
-    queryKey: blogQueryKeys.list(filters),
-    queryFn: () => apiClient.request<BlogListResponse>(`/api/blog/posts${qs ? `?${qs}` : ''}`),
-    staleTime: 15000,
-    refetchInterval: 30000,
-  })
-}
 
 export function useBlogPost(postId: string | null) {
   return useQuery<BlogPost>({

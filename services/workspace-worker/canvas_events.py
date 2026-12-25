@@ -62,6 +62,9 @@ _FILE_EDIT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # canvas_confinement.PATH_INPUT_KEYS ordering intent).
 _PATH_KEYS = ("file_path", "path", "notebook_path", "target_file")
 
+# A tool result block: by its SDK class name, or by an explicit ``type``.
+_TOOL_RESULT_KINDS = ("toolresult", "tool_result")
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -111,7 +114,7 @@ def _block_type(block: Any) -> str:
 
 
 def _serialize_block(workspace_id: str, block: Any) -> List[Dict[str, Any]]:
-    """Map one assistant content block to zero or more canvas events."""
+    """Map one content block to zero or more canvas events."""
     kind = _block_type(block)
 
     if kind in ("text",):
@@ -143,7 +146,7 @@ def _serialize_block(workspace_id: str, block: Any) -> List[Dict[str, Any]]:
             )
         return events
 
-    if kind in ("toolresult", "tool_result"):
+    if kind in _TOOL_RESULT_KINDS:
         tool_id = getattr(block, "tool_use_id", None) or getattr(block, "id", None)
         is_error = bool(getattr(block, "is_error", False))
         return [
@@ -177,7 +180,7 @@ def _message_role(message: Any) -> str:
 def serialize_sdk_message(workspace_id: str, message: Any) -> List[Dict[str, Any]]:
     """Map one SDK message to an ordered list of canvas wire events.
 
-    Unknown / uninteresting messages (init SystemMessage, user echoes) yield an
+    Unknown / uninteresting messages (init SystemMessage, user text) yield an
     empty list — they are skipped, never surfaced as an ``unknown`` type.
     """
     role = _message_role(message)
@@ -200,6 +203,17 @@ def serialize_sdk_message(workspace_id: str, message: Any) -> List[Dict[str, Any
             if isinstance(value, (int, float)):
                 data[attr] = value
         return [_envelope(workspace_id, EVENT_TURN_COMPLETE, data)]
+
+    if role == "user":
+        # A tool's result comes back in a user message; the rest of that message is not shown.
+        content = getattr(message, "content", None)
+        blocks = content if isinstance(content, list) else []
+        return [
+            event
+            for block in blocks
+            if _block_type(block) in _TOOL_RESULT_KINDS
+            for event in _serialize_block(workspace_id, block)
+        ]
 
     return []
 

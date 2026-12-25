@@ -56,7 +56,7 @@ from core.services.keyed_catalog_sync import KEYED_JOB_TYPES
 from core.services.keyed_model_lists import KEYED_LIST_PROVIDERS
 from core.services.model_facts import facts_from_cache
 from core.services.openrouter_sync_service import OpenRouterSyncService
-from core.services.priced_routes import stored_price_is_usable
+from core.services.priced_routes import INPUT_PRICE, NO_PRICE, OUTPUT_PRICE, stored_price_is_usable
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,15 @@ _NON_CHAT_ID = re.compile(
 _VENDOR_ALIASES = {"deepseek-ai": "deepseek", "meta": "meta-llama"}
 
 NVIDIA_FETCH_TIMEOUT_S = 30
+
+
+def prices_per_1k(cached: OpenRouterModelCache) -> Dict[str, Optional[float]]:
+    """The cache row's prices (per token) per 1k tokens. Both are empty, which reads as "price not
+    known", when either is missing or negative: OpenRouter's router models have no price of their own."""
+    prices = (cached.prompt_cost, cached.completion_cost)
+    if any(price is None or price < 0 for price in prices):
+        return dict(NO_PRICE)
+    return {INPUT_PRICE: float(prices[0]) * 1000, OUTPUT_PRICE: float(prices[1]) * 1000}
 
 
 class ProviderCatalogSync:
@@ -185,8 +194,7 @@ class ProviderCatalogSync:
             model_family=cached.provider,
             context_window=int(cached.context_length or 0),
             max_output_tokens=int(cached.max_completion_tokens or 0),
-            input_cost_per_1k_tokens=float(cached.prompt_cost or 0) * 1000,
-            output_cost_per_1k_tokens=float(cached.completion_cost or 0) * 1000,
+            **prices_per_1k(cached),
             supports_functions=bool(cached.supports_tools),
             supports_vision=bool(cached.supports_vision),
             supports_streaming=True if cached.supports_streaming is None else bool(cached.supports_streaming),

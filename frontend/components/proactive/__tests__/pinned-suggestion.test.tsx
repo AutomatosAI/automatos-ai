@@ -188,6 +188,24 @@ describe('the pinned suggestion, where it shows', () => {
     expect(screen.queryByRole('group', { name: /Auto suggests/ })).toBeNull()
   })
 
+  it('takes a suggestion that arrives after the chat opened, and lets the last one go, with the composer still there', async () => {
+    state.list = undefined
+    const view = drawComposer()
+    await settled(view)
+
+    state.list = [suggestion()]
+    view.redraw(null)
+    expect(await line('Look at the Lisbon flights')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open: Look at the Lisbon flights' }))
+    fireEvent.keyDown(screen.getByTestId('pinned-suggestion'), { key: 'Escape' })
+    expect(screen.queryByRole('article', { name: /Auto suggests/ })).toBeNull()
+
+    state.list = []
+    view.redraw(null)
+    expect(screen.queryByRole('group', { name: /Auto suggests/ })).toBeNull()
+    expect(screen.getByTestId('composer')).toBeInTheDocument()
+  })
+
   it('tells the thread which suggestion it pins, until it hides', async () => {
     const view = drawComposer(AUTO_CHAT, <PinnedProbe />)
     await line('Look at the Lisbon flights')

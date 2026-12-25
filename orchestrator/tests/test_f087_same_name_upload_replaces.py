@@ -22,7 +22,7 @@ from services import document_versions as dv
 
 def test_a_replacement_keeps_the_old_source_and_counts_the_version():
     doc = NS(file_path="/uploads/a.csv", content_hash="h1", file_size=10, file_type="csv", status="completed",
-             doc_metadata={"kept_pct": 37, "note": "kept"})
+             doc_metadata={"kept_pct": 37, "processing_since": "2026-09-22T01:00:00+00:00", "note": "kept"})
     original = doc.doc_metadata
     when = datetime(2026, 9, 23, 1, 0, tzinfo=timezone.utc)
     assert dv.record_replacement(doc, file_path="/uploads/b.csv", file_size=12, content_hash="h2",
@@ -31,7 +31,7 @@ def test_a_replacement_keeps_the_old_source_and_counts_the_version():
     assert doc.doc_metadata == {"note": "kept", "versions": [
         {"file_path": "/uploads/a.csv", "content_hash": "h1", "file_size": 10, "replaced_at": when.isoformat(),
          "replaced_by": "user_2"}]}
-    assert original == {"kept_pct": 37, "note": "kept"}              # rebuilt, never mutated
+    assert set(original) == {"kept_pct", "processing_since", "note"}  # rebuilt, never mutated
     assert doc.upload_date == datetime(2026, 9, 23, 1, 0)             # a re-upload is an upload (F088)
     assert dv.record_replacement(doc, file_path="/uploads/c.csv", file_size=13, content_hash="h3",
                                  file_type="csv", now=when) == 3
@@ -101,11 +101,11 @@ class _Db:
 
 
 class _Manager:
+    """The ingestion, which replaces the old text itself. It has no way to clear a document first:
+    a replacement that asked for one would fail here."""
+
     def __init__(self, fail=False):
         self.calls, self.fail = [], fail
-
-    def clear_chunks(self, document_id):
-        self.calls.append(("clear", document_id))
 
     async def _process_document(self, document_id, path, file_type, *a, **k):
         if self.fail:
@@ -119,7 +119,7 @@ def _earlier(**kw):
                  "doc_metadata": {}, "tags": ["pricing"], "description": "plans", **kw})
 
 
-def test_the_old_text_is_cleared_before_the_new_is_ingested_under_the_same_id(monkeypatch):
+def test_the_new_text_is_ingested_under_the_same_id_and_the_old_is_never_cleared_first(monkeypatch):
     import api.documents as documents
 
     manager, db, doc = _Manager(), _Db(), _earlier()
@@ -128,7 +128,7 @@ def test_the_old_text_is_cleared_before_the_new_is_ingested_under_the_same_id(mo
         db, doc, workspace_id="ws", file_path="/uploads/new.md", file_size=9, content_hash="new",
         file_type="markdown", replaced_by="user_2", tags=["pricing", "2027"]))
     assert version == 2 and doc.status == "completed" and db.commits == 1
-    assert manager.calls == [("clear", 716), ("process", 716, "/uploads/new.md", documents.processing_type("markdown"))]
+    assert manager.calls == [("process", 716, "/uploads/new.md", documents.processing_type("markdown"))]
     assert doc.tags == ["pricing", "2027"] and doc.description == "plans"      # left out: kept
     assert doc.doc_metadata["versions"][0]["replaced_by"] == "user_2"
     assert dv.replaced_message(doc.filename, version, doc.status).startswith("Replaced subscription-plans.md (version 2)")
@@ -173,7 +173,7 @@ def test_the_upload_route_replaces_a_file_of_the_same_name(monkeypatch, tmp_path
         description=None, tags=None, team_access=None, db=_Db()))
     assert (out.document_id, out.status) == (716, "completed")
     assert out.message.startswith("Replaced christmas-box-2026.csv (version 2)")
-    assert [c[0] for c in manager.calls] == ["clear", "process"] and manager.calls[1][2].startswith(str(tmp_path))
+    assert [c[0] for c in manager.calls] == ["process"] and manager.calls[0][2].startswith(str(tmp_path))
     assert doc.doc_metadata["versions"][0]["replaced_by"] == "user_2"
 
 
@@ -189,6 +189,6 @@ def test_auto_uploading_the_same_name_again_replaces_it(monkeypatch, tmp_path):
         "filename": "subscription-plans.md", "content": "Harvest Club: £21 a month."}))
     assert out["replaced"] is True and out["document_id"] == 716 and out["version"] == 2
     assert "agents now read the new copy" in out["message"]
-    assert [c[:2] for c in manager.calls] == [("clear", 716), ("process", 716)]
+    assert [c[:2] for c in manager.calls] == [("process", 716)]
     assert earlier.doc_metadata["versions"][0] == {**earlier.doc_metadata["versions"][0],
                                                    "file_path": "/uploads/old.md", "replaced_by": "auto"}

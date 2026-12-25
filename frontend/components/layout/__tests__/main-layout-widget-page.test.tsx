@@ -13,7 +13,7 @@
  */
 import React from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ pathname: '/looks' }))
 
@@ -52,6 +52,10 @@ vi.mock('@/lib/chat/api', () => ({
   getChatMessages: vi.fn(),
 }))
 vi.mock('@/hooks/use-chat-session', () => ({ useChatSessionHydration: () => ({ key: 'k', hydrated: true }) }))
+vi.mock('@/hooks/use-refresh-history-on-turn-end', async (original) => ({
+  ...(await original<typeof import('@/hooks/use-refresh-history-on-turn-end')>()),
+  useRefreshAgentsOnTurnEnd: vi.fn(),
+}))
 vi.mock('@/stores/chat-session-store', async () => {
   const { EMPTY_CHAT_SESSION } = await import('@/lib/chat/chat-session')
   // Stable actions: the widget's effects depend on them.
@@ -90,6 +94,11 @@ async function openWidgetOn(pathname: string) {
   fireEvent.click(await screen.findByTitle(WIDGET_BUTTON))
   return screen.findByText(/^Ask me anything about/)
 }
+
+// The panel is fetched apart from the button: fetched here first, so no test waits for the file.
+beforeAll(async () => {
+  await import('@/components/chatbot/chat-widget-panel')
+})
 
 afterEach(() => {
   state.pathname = '/looks'

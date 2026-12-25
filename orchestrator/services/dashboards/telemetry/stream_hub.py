@@ -11,7 +11,7 @@ Guarantees:
 * Viewer grace period (``DASHBOARD_STREAM_GRACE_SECONDS``): keeps a dashboard active briefly after
   the last tab closes, then drops it cleanly so idle dashboards generate 0 upstream queries.
 * When Redis is configured (``redis_target_from_config()``): uses ``core.redis.connection.new_async_client``
-  (PRD-278 TLS compliant) with a pooled publisher, viewer leases (``dash:viewers:{ws}:{dash}``), and
+  (PRD-278 TLS compliant) with a pooled publisher, viewer leases (one sorted set, ``dash:viewers``), and
   auto-reconnecting Redis Pub/Sub (``dash:stream:{ws}:{dash}``); falls back cleanly to in-process
   fan-out on single-worker local / ``:lite`` installs.
 * With several workers (``config.WEB_CONCURRENCY``) and no Redis, a viewer would get only the frames of the worker
@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 SUBSCRIBER_QUEUE_MAX = 8
 REPLAY_HISTORY_MAX = 32
-VIEWER_LEASE_PREFIX = "dash:viewers:"
+# A sorted set of the dashboards somebody has open, each scored by when its lease ends (epoch seconds).
+VIEWERS_KEY = "dash:viewers"
 STREAM_CHANNEL_PREFIX = "dash:stream:"
 REDIS_RECONNECT_BASE_SECONDS = 1.0
 REDIS_RECONNECT_MAX_SECONDS = 15.0
@@ -134,10 +135,6 @@ def _new_async_pubsub_redis():
         socket_keepalive=True,
         health_check_interval=30,
     )
-
-
-def _lease_key(workspace_id: str, dashboard_id: str) -> str:
-    return f"{VIEWER_LEASE_PREFIX}{workspace_id}:{dashboard_id}"
 
 
 def _pubsub_channel(workspace_id: str, dashboard_id: str) -> str:
@@ -302,7 +299,7 @@ class DashboardStreamHub:
         """Dashboard UUIDs with >= 1 active viewer across local + Redis leases without blocking the loop."""
         active = self._local_active_ids(now_monotonic=now_monotonic)
         if _redis_configured():
-            for dash_id in await self._scan_redis_leases_async():
+            for dash_id in await self._leased_dashboards_async():
                 self._add_uuid(active, dash_id)
         return active
 
@@ -327,8 +324,15 @@ class DashboardStreamHub:
             except Exception:  # noqa: BLE001
                 pass
 
+    @staticmethod
+    async def _redis_now(client: Any) -> float:
+        """Now, on Redis's clock: every host writes and reads the leases by it, so none lapses early or late
+        because two hosts' clocks differ."""
+        seconds, microseconds = await client.time()
+        return seconds + microseconds / 1_000_000
+
     async def refresh_viewer_lease_async(self, workspace_id: Any, dashboard_id: Any) -> None:
-        """Refresh the Redis viewer lease key asynchronously (no-op when Redis is not configured)."""
+        """Extend the dashboard's viewer lease in Redis (no-op when Redis is not configured)."""
         if not _redis_configured():
             return
         try:
@@ -336,26 +340,28 @@ class DashboardStreamHub:
             if client is None:
                 return
             ttl = max(15, int(self.grace_seconds()) + 15)
-            await client.setex(_lease_key(str(workspace_id), str(dashboard_id)), ttl, "1")
+            until = await self._redis_now(client) + ttl
+            # gt: a write held up on its way never shortens the lease a later one has already extended.
+            await client.zadd(VIEWERS_KEY, {f"{workspace_id}:{dashboard_id}": until}, gt=True)
         except Exception:  # noqa: BLE001 — transient Redis failure degrades to in-process leases
             logger.debug("Telemetry viewer lease refresh skipped (Redis unavailable)")
             await self._reset_pub_client()
 
-    async def _scan_redis_leases_async(self) -> Set[str]:
-        found: Set[str] = set()
+    async def _leased_dashboards_async(self) -> Set[str]:
+        """The dashboards with a live lease, from any process; lapsed ones are dropped. Asked on every tick of
+        every process, so it reads one key, never the keyspace."""
         try:
             client = await self._get_pub_client()
             if client is None:
-                return found
-            async for raw_key in client.scan_iter(match=f"{VIEWER_LEASE_PREFIX}*", count=100):
-                key_str = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
-                parts = key_str[len(VIEWER_LEASE_PREFIX):].split(":", 1)
-                if len(parts) == 2 and parts[1]:
-                    found.add(parts[1])
-        except Exception:  # noqa: BLE001
-            logger.debug("Telemetry viewer lease scan skipped (Redis unavailable)")
+                return set()
+            now = await self._redis_now(client)
+            await client.zremrangebyscore(VIEWERS_KEY, "-inf", now)
+            leased = await client.zrangebyscore(VIEWERS_KEY, now, "+inf")
+            return {member.partition(":")[2] for member in leased}
+        except Exception:  # noqa: BLE001 — transient Redis failure degrades to in-process leases
+            logger.debug("Telemetry viewer leases not read (Redis unavailable)")
             await self._reset_pub_client()
-        return found
+            return set()
 
     async def _publish_redis(self, ws: str, dash: str, message: Mapping[str, Any]) -> bool:
         try:

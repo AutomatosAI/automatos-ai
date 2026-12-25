@@ -349,6 +349,7 @@ CALLERS = {
     "core/qdrant_writes.py": "client",
     "services/qdrant_snapshots.py": "qdrant",
     "scripts/nuke_orphan_field_collections.py": "client",
+    "services/orphan_fields.py": "client",
 }
 
 

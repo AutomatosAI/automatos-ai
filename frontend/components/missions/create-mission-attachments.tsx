@@ -7,8 +7,8 @@
 
 import { Loader2, Upload, X, FileText, Paperclip } from 'lucide-react'
 import { Label } from '@/components/ui/label'
-import { cn } from '@/lib/utils'
-import { formatSize, type UploadingFile } from './create-mission-options'
+import { cn, formatFileSize } from '@/lib/utils'
+import type { UploadingFile } from './create-mission-options'
 import type { MissionAttachments } from './use-mission-attachments'
 
 function rowClass(status: UploadingFile['status']): string {
@@ -23,7 +23,7 @@ function AttachmentRow({ f, onRemove }: { f: UploadingFile; onRemove: () => void
       <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
       <span className="truncate flex-1">{f.file.name}</span>
       <span className="text-muted-foreground shrink-0">
-        {formatSize(f.file.size)}
+        {formatFileSize(f.file.size)}
       </span>
       {f.status === 'uploading' && (
         <Loader2 className="w-3 h-3 animate-spin text-primary shrink-0" />

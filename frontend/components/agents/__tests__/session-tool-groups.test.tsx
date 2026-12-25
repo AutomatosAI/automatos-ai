@@ -223,7 +223,6 @@ describe('session tool group helpers', () => {
 
   it('builds the preview path, an empty selection included', async () => {
     const { agentDetailPath } = await import('../session-tool-groups-model')
-    expect(agentDetailPath(7, null)).toBe('/api/agents/7')
     expect(agentDetailPath(7, ['data', 'graph'])).toBe('/api/agents/7?groups=data,graph')
     expect(agentDetailPath(7, [])).toBe('/api/agents/7?groups=')
   })

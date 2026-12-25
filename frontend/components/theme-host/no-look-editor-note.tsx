@@ -26,9 +26,7 @@ import { themeChoiceEntries } from '@/lib/theme-host/choice-sync'
  * words read as one block. A theme's screen marks its h1 with THEME_HEADING_ATTRIBUTE
  * (tabIndex={-1}); ThemeSlotPage hands that heading the focus once the screen replaces the note
  * (THEME_HEADING_SELECTOR, P260-FX-22, G3). The note's region carries the same mark, so the page
- * has one focus anchor whichever shows. A switch that left word for the next load
- * (lib/theme-host/switch-focus.ts) would land focus on it; no core control makes one today, since
- * the note offers no switch.
+ * has one focus anchor whichever shows.
  */
 
 /** The mark a theme's screen puts on its h1 (Play's package does since K-19c). */

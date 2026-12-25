@@ -180,7 +180,7 @@ text appears exactly once. The voice reads text parts only, so a spoken turn nev
 ### The web
 
 `frontend/components/proactive/thread-reply-chips.tsx` and `reply-chips.tsx` draw the chips under the chat's newest
-message only, never in a read-only chat; a tap sends the chip's text as the person's message and disables the chips,
+message only; a tap sends the chip's text as the person's message and disables the chips,
 which come back if nothing was sent within 2 s or a turn was still streaming. Each chip is named "Reply: {chip}" and
 carries `data-ai-generated`. Themes read `reply_chips@1` through `HostChatMessage.knownParts` (SDK 1.4.0). An older
 phone drops the part and shows the text.

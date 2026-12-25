@@ -1,12 +1,12 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { X, Copy, Download, Maximize2 } from 'lucide-react'
+import { memo, useMemo, useState } from 'react'
+import { X, Copy, Download, Maximize2, Minimize2 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { copyToClipboard } from '@/lib/utils'
+import { cn, copyToClipboard } from '@/lib/utils'
 import { CodeArtifact } from './code-artifact'
 import { TextArtifact } from './text-artifact'
 import { SheetArtifact } from './sheet-artifact'
@@ -20,6 +20,38 @@ export interface ArtifactViewerProps {
   artifact: Artifact
   onClose: () => void
 }
+
+/** Memoised: the chat beside the viewer draws again on every chunk of a reply, and the artifact stays the same. */
+const ArtifactContent = memo(function ArtifactContent({ artifact }: { artifact: Artifact }) {
+  return (
+    <>
+      {artifact.kind === 'code' && (
+        <CodeArtifact
+          content={artifact.content}
+          language={artifact.language || 'javascript'}
+          metadata={artifact.metadata}
+        />
+      )}
+      {artifact.kind === 'text' && (
+        <TextArtifact
+          content={artifact.content}
+          metadata={artifact.metadata}
+        />
+      )}
+      {artifact.kind === 'sheet' && <SheetClarifications metadata={artifact.metadata} />}
+      {artifact.kind === 'sheet' && (
+        <SheetArtifact
+          content={artifact.content}
+          metadata={artifact.metadata}
+        />
+      )}
+      {artifact.kind === 'image' && (
+        <img src={artifact.content} alt={artifact.title} className="max-w-full h-auto" />
+      )}
+      {artifact.kind === 'document' && <DocumentArtifact artifact={artifact} />}
+    </>
+  )
+})
 
 export function ArtifactViewer({ artifact, onClose }: ArtifactViewerProps) {
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -49,7 +81,7 @@ export function ArtifactViewer({ artifact, onClose }: ArtifactViewerProps) {
   }
 
   return (
-    <div className="flex h-full w-full flex-col">
+    <div className={cn('flex h-full w-full flex-col', isFullscreen && 'fixed inset-0 z-[100] bg-background')}>
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-muted">
         <div className="flex-1 min-w-0">
@@ -89,7 +121,11 @@ export function ArtifactViewer({ artifact, onClose }: ArtifactViewerProps) {
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="text-muted-foreground hover:text-foreground"
           >
-            <Maximize2 className="w-4 h-4" aria-hidden="true" />
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="w-4 h-4" aria-hidden="true" />
+            )}
           </Button>
           <Button aria-label="Close artifact viewer"
             variant="ghost"
@@ -105,30 +141,7 @@ export function ArtifactViewer({ artifact, onClose }: ArtifactViewerProps) {
       {/* Content */}
       <div className="flex-1 overflow-y-scroll">
         <div className="px-6 py-8">
-          {artifact.kind === 'code' && (
-            <CodeArtifact
-              content={artifact.content}
-              language={artifact.language || 'javascript'}
-              metadata={artifact.metadata}
-            />
-          )}
-          {artifact.kind === 'text' && (
-            <TextArtifact
-              content={artifact.content}
-              metadata={artifact.metadata}
-            />
-          )}
-          {artifact.kind === 'sheet' && <SheetClarifications metadata={artifact.metadata} />}
-          {artifact.kind === 'sheet' && (
-            <SheetArtifact
-              content={artifact.content}
-              metadata={artifact.metadata}
-            />
-          )}
-          {artifact.kind === 'image' && (
-            <img src={artifact.content} alt={artifact.title} className="max-w-full h-auto" />
-          )}
-          {artifact.kind === 'document' && <DocumentArtifact artifact={artifact} />}
+          <ArtifactContent artifact={artifact} />
         </div>
       </div>
 

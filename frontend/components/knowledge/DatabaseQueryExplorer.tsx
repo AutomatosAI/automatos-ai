@@ -30,6 +30,7 @@ import {
 import { toast } from 'sonner'
 import apiClient from '@/lib/api-client'
 
+import { csvOf } from './csv'
 import { DeleteDatabaseQuestion } from './delete-questions'
 // Use simple CSS-based visualization (no SSR issues)
 import { SimpleDataVisualization } from './SimpleDataVisualization'
@@ -168,22 +169,8 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       return
     }
 
-    // Convert results to CSV
-    const headers = Object.keys(queryResult[0])
-    const csvContent = [
-      headers.join(','),
-      ...queryResult.map((row: any) => 
-        headers.map(header => {
-          const value = row[header]
-          // Escape quotes and wrap in quotes if contains comma
-          const escaped = String(value || '').replace(/"/g, '""')
-          return escaped.includes(',') ? `"${escaped}"` : escaped
-        }).join(',')
-      )
-    ].join('\n')
-
     // Download CSV
-    const blob = new Blob([csvContent], { type: 'text/csv' })
+    const blob = new Blob([csvOf(queryResult)], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

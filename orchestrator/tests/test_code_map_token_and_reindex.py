@@ -7,6 +7,8 @@
   fails, the old map stays.
 - That transaction is the write's own: a run cancelled meanwhile leaves the whole old map or the whole
   new one. Writes of one project take turns, and hold up nothing else that updates its row.
+- A run of the changed files keeps the links that unchanged files have into them, and leaves out what the
+  project was added without. A push re-indexes the projects of its own branch.
 - An embedding model with another vector size: every project can be indexed again, and until then it
   keeps its symbols and says that it needs it.
 - The git bridge reads the workspace's GitHub App as the real lookup returns it.
@@ -147,15 +149,20 @@ async def _by_agent_reindex(new_session, ws, _pid):
     await handlers_codegraph.codegraph_reindex(new_session(), uuid.UUID(ws), {"project": "shop"})
 
 
-async def _by_push_webhook(_new_session, _ws, _pid):
-    push = json.dumps({"repository": {"clone_url": REPO + ".git"}}).encode()
+async def _push(branch):
+    """A push to ``branch`` of the repository; the projects it re-indexes."""
+    push = json.dumps({"ref": f"refs/heads/{branch}", "repository": {"clone_url": REPO + ".git"}}).encode()
 
     async def body():
         return push
 
     answer = await codegraph_api.github_push_webhook(NS(body=body), x_hub_signature_256="", x_github_event="push")
-    assert "shop" in answer["reindexed"]
     await _background_done()
+    return answer["reindexed"]
+
+
+async def _by_push_webhook(_new_session, _ws, _pid):
+    assert "shop" in await _push("main")
 
 
 DOORS = {"first index": _by_first_index, "re-index": _reindex, "agent index": _by_agent_index,
@@ -264,6 +271,7 @@ def test_a_playbook_step_gets_the_installs_token_only_in_the_installs_workspace(
     monkeypatch.setattr(type(config), "GITHUB_PAT", INSTALL_TOKEN)
     monkeypatch.setattr(type(config), "PLATFORM_KEY_WORKSPACE_ID",
                         str(playbook.WS if install_is_this_workspace else uuid.uuid4()))
+    monkeypatch.setattr(type(config), "GITHUB_REPO_NAME", "shop")  # the install's own repository
     command = "cd repos/shop && git pull"
     steps = [{**playbook.MONDAY_DISPATCH[0], "pre_exec": command}]
     playbook.run_playbook(monkeypatch, outcomes=[playbook.done("Pulled.")], step_seconds=1, exec_config={}, steps=steps)
@@ -341,6 +349,7 @@ def repository(monkeypatch, tmp_path):
             folder = tmp_path / uuid.uuid4().hex
             folder.mkdir()
             for name, code in files.items():
+                (folder / name).parent.mkdir(exist_ok=True)
                 (folder / name).write_text(code)
             return str(folder)
 
@@ -375,7 +384,7 @@ def test_a_re_index_that_fails_after_the_clone_keeps_the_old_map(new_session, sp
 
 
 def test_a_re_index_that_reads_no_file_keeps_the_old_map(new_session, spaces, repository, monkeypatch):
-    async def unreadable(self, file_path, repo_root):
+    def unreadable(self, file_path, repo_root):
         return None
 
     repository(APP, NEW_VECTOR)
@@ -479,7 +488,8 @@ def test_a_run_that_changed_nothing_does_not_hide_that_another_run_cleared_its_v
 
     map_store.write_map(map_store.MapChange(
         project_id=theirs, files=[], symbols=[], vectors=[], vector_size=len(OLD_VECTOR), relationships=[],
-        gone_paths=[], total_files=1, started_at=0.0, replace_all=False))
+        gone_paths=[], total_files=1, started_at=0.0, replace_all=False,
+        settings=map_store.ProjectSettings(REPO, "main", [])))
     assert _map(new_session, theirs).status == "pending" and _without_vector(new_session, theirs) == 2
 
 
@@ -618,6 +628,92 @@ def test_links_the_database_refuses(new_session, spaces, repository, embedding_c
                     {"w": spaces.other}).scalar()
     s.close()
     assert _map(new_session, pid) == NS(**{**vars(NEW_MAP), "links": 0})
+
+
+# ---------------------------------------------------------------------------
+# A run of the changed files
+# ---------------------------------------------------------------------------
+
+
+def _links(new_session, pid):
+    """The stored links: which symbol, what kind, and which symbol it leads to (None: outside the map)."""
+    s = new_session()
+    found = s.execute(text(
+        "SELECT source.name, r.relationship_type, target.name FROM codegraph_relationships r "
+        "JOIN codegraph_symbols source ON source.id = r.from_symbol_id "
+        "LEFT JOIN codegraph_symbols target ON target.id = r.to_symbol_id WHERE r.project_id = :p"), {"p": pid}).all()
+    s.close()
+    return [tuple(row) for row in found]
+
+
+def test_an_unchanged_file_keeps_its_links_into_a_file_that_changes(new_session, spaces, repository, embedding_column):
+    pid = _project(new_session, spaces.other)
+    caller = {"a.py": "def caller():\n    return helper()\n"}  # never changes
+
+    def links_after(files):
+        repository({**caller, **files}, NEW_VECTOR)
+        asyncio.run(DOORS["agent re-index"](new_session, spaces.other, pid))
+        return _links(new_session, pid)
+
+    called, outside = [("caller", "calls", "helper")], [("caller", "external_reference", None)]
+    assert links_after({"b.py": "def helper():\n    return 1\n"}) == called
+    assert links_after({"b.py": "def helper():\n    return 2\n"}) == called
+    assert links_after({"b.py": "def renamed():\n    return 2\n"}) == outside
+    assert links_after({"c.py": "def helper():\n    return 3\n"}) == called  # back, in another file
+    assert links_after({}) == outside
+
+
+def test_a_call_on_another_object_never_becomes_a_link_to_the_projects_own_method(
+        new_session, spaces, repository, embedding_column):
+    pid = _project(new_session, spaces.other)
+    caller = {"a.py": "def run(rows, cache):\n    rows.get()\n    cache.load()\n"}  # never changes
+    for answer in (1, 2):
+        repository({**caller, "b.py": "class Cache:\n    def get(self):\n        return self.load()\n\n"
+                                      f"    def load(self):\n        return {answer}\n"}, NEW_VECTOR)
+        asyncio.run(DOORS["agent re-index"](new_session, spaces.other, pid))
+        assert set(_links(new_session, pid)) == {
+            ("run", "external_reference", None), ("run", "calls", "load"), ("get", "calls", "load")}
+
+
+def test_a_push_to_another_branch_re_indexes_nothing(new_session, spaces, repository, monkeypatch):
+    monkeypatch.setattr(codegraph_api, "require_github_signature", lambda *_a: None)
+    repository(APP, None)
+    _project(new_session, spaces.other)
+    assert "shop" not in asyncio.run(_push("feature/new-page"))
+    assert "shop" in asyncio.run(_push("main"))
+
+
+WITH_DOCS = {**APP, "docs/conf.py": "def configure():\n    return 1\n"}
+
+
+async def _added_on_the_page(new_session, ws):
+    await codegraph_api.index_github_repository(
+        request=codegraph_api.IndexGitHubRequest(project_name="shop", github_url=REPO, exclude_patterns=["docs"]),
+        ctx=NS(workspace_id=uuid.UUID(ws), user=None), service=CodeGraphService(new_session()))
+    await _background_done()
+
+
+async def _added_by_an_agent(new_session, ws):
+    answer = await handlers_codegraph.codegraph_index(
+        new_session(), uuid.UUID(ws), {"project": "shop", "github_url": REPO, "exclude_patterns": ["docs"]})
+    assert answer["success"] is True, answer
+
+
+@pytest.mark.parametrize("add", [_added_on_the_page, _added_by_an_agent])
+def test_every_later_run_leaves_out_what_the_project_was_added_without(
+        new_session, spaces, repository, embedding_column, monkeypatch, add):
+    monkeypatch.setattr(codegraph_api, "require_github_signature", lambda *_a: None)
+    repository(WITH_DOCS, NEW_VECTOR)
+    asyncio.run(add(new_session, spaces.other))
+    s = new_session()
+    pid = s.execute(text("UPDATE codegraph_projects SET auto_reindex = true WHERE workspace_id = CAST(:w AS uuid) "
+                         "RETURNING id"), {"w": spaces.other}).scalar()
+    s.commit()
+    s.close()
+    assert _map(new_session, pid) == NEW_MAP
+    for door in ("re-index", "agent re-index", "push webhook"):
+        asyncio.run(DOORS[door](new_session, spaces.other, pid))
+        assert _map(new_session, pid) == NEW_MAP, door
 
 
 def test_an_agents_search_finds_the_map_a_failed_run_kept(new_session, spaces):

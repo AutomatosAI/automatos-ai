@@ -429,14 +429,6 @@ async def test_heartbeat_commits_before_each_generate(monkeypatch):
 
     monkeypatch.setattr("core.llm.manager.LLMManager", _FakeLLM)
 
-    class _FakeExecutor:
-        def __init__(self, _db, _ws):
-            pass
-
-    monkeypatch.setattr(
-        "modules.tools.discovery.platform_executor.PlatformActionExecutor", _FakeExecutor
-    )
-
     from services.heartbeat_service import HeartbeatService
 
     svc = HeartbeatService()

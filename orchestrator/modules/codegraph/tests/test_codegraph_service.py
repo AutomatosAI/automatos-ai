@@ -6,8 +6,9 @@ Tests for CodeGraphService core functionality.
 """
 
 import pytest
-from pathlib import Path
-from modules.codegraph import CodeGraphService
+from modules.codegraph.repository_scan import discover_files
+
+CODE_EXTENSIONS = {'.py', '.ts', '.js'}
 
 
 class TestServiceInitialization:
@@ -41,20 +42,14 @@ class TestFileDiscovery:
     
     def test_discover_python_files(self, codegraph_service, test_repo_path):
         """Test discovering Python files"""
-        files = list(codegraph_service._discover_files(
-            test_repo_path, 
-            codegraph_service.default_excludes
-        ))
+        files = discover_files(str(test_repo_path), CODE_EXTENSIONS, codegraph_service.default_excludes)
         
         python_files = [f for f in files if f.endswith('.py')]
         assert len(python_files) == 3  # auth.py, models.py, utils.py
     
     def test_discover_typescript_files(self, codegraph_service, test_repo_path):
         """Test discovering TypeScript files"""
-        files = list(codegraph_service._discover_files(
-            test_repo_path,
-            codegraph_service.default_excludes
-        ))
+        files = discover_files(str(test_repo_path), CODE_EXTENSIONS, codegraph_service.default_excludes)
         
         ts_files = [f for f in files if f.endswith('.ts')]
         assert len(ts_files) == 2  # api.ts, types.ts
@@ -65,10 +60,7 @@ class TestFileDiscovery:
         (test_repo_path / "node_modules").mkdir()
         (test_repo_path / "node_modules" / "test.js").write_text("// test")
         
-        files = list(codegraph_service._discover_files(
-            test_repo_path,
-            codegraph_service.default_excludes
-        ))
+        files = discover_files(str(test_repo_path), CODE_EXTENSIONS, codegraph_service.default_excludes)
         
         # node_modules files should be excluded
         assert not any('node_modules' in str(f) for f in files)
@@ -77,12 +69,11 @@ class TestFileDiscovery:
 class TestSymbolExtraction:
     """Test symbol extraction from code"""
     
-    @pytest.mark.asyncio
-    async def test_extract_python_functions(self, codegraph_service, test_repo_path):
+    def test_extract_python_functions(self, codegraph_service, test_repo_path):
         """Test extracting Python functions"""
         auth_file = test_repo_path / "python" / "auth.py"
         
-        result = await codegraph_service._parse_file(str(auth_file), str(test_repo_path))
+        result = codegraph_service._parse_file(str(auth_file), str(test_repo_path))
         
         assert result is not None
         assert len(result.symbols) >= 3  # login, logout, authenticate
@@ -93,12 +84,11 @@ class TestSymbolExtraction:
         assert 'logout' in function_names
         assert 'authenticate' in function_names
     
-    @pytest.mark.asyncio
-    async def test_extract_python_classes(self, codegraph_service, test_repo_path):
+    def test_extract_python_classes(self, codegraph_service, test_repo_path):
         """Test extracting Python classes"""
         models_file = test_repo_path / "python" / "models.py"
         
-        result = await codegraph_service._parse_file(str(models_file), str(test_repo_path))
+        result = codegraph_service._parse_file(str(models_file), str(test_repo_path))
         
         assert result is not None
         
@@ -107,24 +97,22 @@ class TestSymbolExtraction:
         assert 'User' in class_names
         assert 'Session' in class_names
     
-    @pytest.mark.asyncio
-    async def test_extract_python_methods(self, codegraph_service, test_repo_path):
+    def test_extract_python_methods(self, codegraph_service, test_repo_path):
         """Test extracting Python class methods"""
         models_file = test_repo_path / "python" / "models.py"
         
-        result = await codegraph_service._parse_file(str(models_file), str(test_repo_path))
+        result = codegraph_service._parse_file(str(models_file), str(test_repo_path))
         
         # Check for methods - they appear in qualified_name
         qualified_names = [s.qualified_name for s in result.symbols]
         assert any('save' in qn for qn in qualified_names), f"'save' method not found in {qualified_names}"
         assert any('invalidate' in qn for qn in qualified_names), f"'invalidate' method not found in {qualified_names}"
     
-    @pytest.mark.asyncio
-    async def test_extract_docstrings(self, codegraph_service, test_repo_path):
+    def test_extract_docstrings(self, codegraph_service, test_repo_path):
         """Test that docstrings are extracted"""
         auth_file = test_repo_path / "python" / "auth.py"
         
-        result = await codegraph_service._parse_file(str(auth_file), str(test_repo_path))
+        result = codegraph_service._parse_file(str(auth_file), str(test_repo_path))
         
         # Find login function
         login_symbol = next((s for s in result.symbols if s.name == 'login'), None)

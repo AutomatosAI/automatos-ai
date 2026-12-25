@@ -6,12 +6,8 @@ import {
   Upload,
   FileArchive,
   Shield,
-  ShieldCheck,
-  ShieldAlert,
-  ShieldX,
   CheckCircle2,
   XCircle,
-  AlertTriangle,
   Loader2,
   Link2,
   ArrowLeft,
@@ -19,6 +15,7 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import { RejectPluginsQuestion } from '@/components/admin/plugins/reject-plugins-question'
+import { LlmFindingRow, StaticFindingRow, VerdictBadge, type ScanResult } from '@/components/admin/plugins/scan-parts'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -28,40 +25,11 @@ import { Progress } from '@/components/ui/progress'
 import { PageHeader } from '@/components/shared'
 import { usePageAPI } from '@/hooks/use-page-api'
 import { apiClient } from '@/lib/api-client'
+import { formatFileSize } from '@/lib/utils'
 
 // ===================================================================
 // Types
 // ===================================================================
-
-interface ScanFinding {
-  type?: string
-  category?: string
-  severity: string
-  file?: string
-  line?: number
-  pattern?: string
-  matched_text?: string
-  description?: string
-  evidence?: string
-}
-
-interface ScanResult {
-  id: string
-  plugin_slug: string
-  plugin_version: string
-  static_scan_status: string | null
-  static_findings: ScanFinding[] | null
-  blocked_patterns_found: string[] | null
-  llm_scan_status: string | null
-  llm_risk_score: number | null
-  llm_findings: ScanFinding[] | null
-  llm_summary: string | null
-  llm_model_used: string | null
-  llm_tokens_used: number | null
-  overall_verdict: string | null
-  scanned_at: string | null
-  scanned_by: string | null
-}
 
 interface UploadResult {
   plugin_id: string
@@ -109,64 +77,6 @@ const PHASE_PROGRESS: Record<ScanPhase, number> = {
   uploading_s3: 90,
   complete: 100,
   error: 0,
-}
-
-// ===================================================================
-// Helpers
-// ===================================================================
-
-function verdictBadge(verdict: string | null) {
-  switch (verdict) {
-    case 'safe':
-      return (
-        <Badge className="bg-success/10 text-success border-success/20">
-          <ShieldCheck className="h-3 w-3 mr-1" />
-          Safe
-        </Badge>
-      )
-    case 'review_required':
-      return (
-        <Badge className="bg-warning/10 text-warning border-warning/20">
-          <ShieldAlert className="h-3 w-3 mr-1" />
-          Review Required
-        </Badge>
-      )
-    case 'blocked':
-      return (
-        <Badge className="bg-destructive/20 text-destructive border-destructive/30">
-          <ShieldX className="h-3 w-3 mr-1" />
-          Blocked
-        </Badge>
-      )
-    default:
-      return (
-        <Badge className="bg-secondary/50 text-muted-foreground border-border/30">
-          <Shield className="h-3 w-3 mr-1" />
-          Pending
-        </Badge>
-      )
-  }
-}
-
-function severityColor(severity: string) {
-  switch (severity) {
-    case 'critical':
-      return 'text-destructive'
-    case 'high':
-      return 'text-primary'
-    case 'medium':
-      return 'text-warning'
-    case 'low':
-      return 'text-info'
-    default:
-      return 'text-muted-foreground'
-  }
-}
-
-function formatFileSize(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
 }
 
 // ===================================================================
@@ -536,7 +446,7 @@ export default function AdminPluginUploadPage() {
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-lg">Plugin Info</CardTitle>
-                    {verdictBadge(scanResult?.overall_verdict || null)}
+                    <VerdictBadge verdict={scanResult?.overall_verdict || null} />
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -663,35 +573,7 @@ export default function AdminPluginUploadPage() {
                     </CardHeader>
                     {showStaticFindings && (
                       <CardContent className="space-y-2 max-h-64 overflow-y-auto">
-                        {scanResult.static_findings.map((finding, idx) => (
-                          <div
-                            key={idx}
-                            className="p-2 rounded bg-secondary/50 border border-secondary text-sm"
-                          >
-                            <div className="flex items-center gap-2 mb-1">
-                              <AlertTriangle
-                                className={`h-3 w-3 ${severityColor(finding.severity)}`}
-                              />
-                              <span className={`font-medium ${severityColor(finding.severity)}`}>
-                                {finding.severity}
-                              </span>
-                              <span className="text-muted-foreground">|</span>
-                              <span className="text-foreground/90">{finding.type || finding.category}</span>
-                            </div>
-                            <p className="text-foreground/90">{finding.description}</p>
-                            {finding.file && (
-                              <p className="text-xs text-muted-foreground mt-1 font-mono">
-                                {finding.file}
-                                {finding.line ? `:${finding.line}` : ''}
-                              </p>
-                            )}
-                            {finding.matched_text && (
-                              <p className="text-xs text-muted-foreground mt-1 font-mono truncate">
-                                Match: {finding.matched_text}
-                              </p>
-                            )}
-                          </div>
-                        ))}
+                        {scanResult.static_findings.map((finding, idx) => <StaticFindingRow key={idx} finding={finding} />)}
                       </CardContent>
                     )}
                   </Card>
@@ -717,36 +599,7 @@ export default function AdminPluginUploadPage() {
                     </CardHeader>
                     {showLlmFindings && (
                       <CardContent className="space-y-2 max-h-64 overflow-y-auto">
-                        {scanResult.llm_findings.map((finding, idx) => (
-                          <div
-                            key={idx}
-                            className="p-2 rounded bg-secondary/50 border border-secondary text-sm"
-                          >
-                            <div className="flex items-center gap-2 mb-1">
-                              <AlertTriangle
-                                className={`h-3 w-3 ${severityColor(finding.severity)}`}
-                              />
-                              <span className={`font-medium ${severityColor(finding.severity)}`}>
-                                {finding.severity}
-                              </span>
-                              <span className="text-muted-foreground">|</span>
-                              <span className="text-foreground/90">
-                                {finding.category || finding.type}
-                              </span>
-                            </div>
-                            <p className="text-foreground/90">{finding.description}</p>
-                            {finding.file && (
-                              <p className="text-xs text-muted-foreground mt-1 font-mono">
-                                {finding.file}
-                              </p>
-                            )}
-                            {finding.evidence && (
-                              <p className="text-xs text-muted-foreground mt-1 font-mono truncate">
-                                Evidence: {finding.evidence}
-                              </p>
-                            )}
-                          </div>
-                        ))}
+                        {scanResult.llm_findings.map((finding, idx) => <LlmFindingRow key={idx} finding={finding} />)}
                       </CardContent>
                     )}
                   </Card>

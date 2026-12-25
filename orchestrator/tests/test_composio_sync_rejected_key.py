@@ -8,7 +8,7 @@ page listed nothing and gave no reason, so the operator kept pressing Sync.
 Locked here:
 * the SDK's 401 on the toolkits list fails the job: ``failed``, one error, the key
   message in ``error_details`` and in the result the Sync button reads;
-* the bulk tools fetch raises on 401/403 too; other callers of
+* the bulk tools fetch raises on 401/403 and on any other failure; other callers of
   ``get_available_apps`` still get ``[]``;
 * the boot sync logs and records the failure, never "finished";
 * the status endpoint carries the reason for the Tools page, and only that one;
@@ -38,6 +38,7 @@ from composio_client import AuthenticationError  # noqa: E402
 
 import core.composio.bootstrap as bs  # noqa: E402
 import core.composio.client as cc  # noqa: E402
+from core.composio.catalog_fetch import CatalogFetchError  # noqa: E402
 from core.composio.key_rejection import ComposioAuthError  # noqa: E402
 from core.models.composio_cache import ComposioSyncJob  # noqa: E402
 
@@ -103,11 +104,12 @@ def test_the_bulk_tools_fetch_raises_on_a_rejected_key(monkeypatch, status_code)
         cc.ComposioClient(api_key="test-key-not-a-secret").get_all_actions_bulk()
 
 
-def test_the_bulk_tools_fetch_keeps_stopping_quietly_on_other_errors(monkeypatch):
-    page = SimpleNamespace(status_code=500, text="upstream error", json=lambda: {})
+def test_the_bulk_tools_fetch_raises_on_other_errors_too(monkeypatch):
+    page = SimpleNamespace(status_code=400, text="bad request", json=lambda: {})
     monkeypatch.setattr("requests.get", MagicMock(return_value=page))
 
-    assert cc.ComposioClient(api_key="test-key-not-a-secret").get_all_actions_bulk() == []
+    with pytest.raises(CatalogFetchError):
+        cc.ComposioClient(api_key="test-key-not-a-secret").get_all_actions_bulk()
 
 
 # ---------------------------------------------------------------------------

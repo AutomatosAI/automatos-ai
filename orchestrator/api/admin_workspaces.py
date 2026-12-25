@@ -139,6 +139,34 @@ def _list_workspaces_query(db: Session, include_deleted: bool, include_paused: b
     return q
 
 
+# The sorts on a figure of another table: what is added up per workspace, and the figure. The same
+# figures as _list_workspaces_counts shows in the list, or the order would not match the numbers.
+_FIGURE_SORTS = {
+    "storage_bytes": (Document.workspace_id, func.sum(Document.file_size)),
+    "agents_count": (Agent.workspace_id, func.count(Agent.id)),
+}
+
+
+def _in_order(db: Session, query, sort: str, order: str):
+    """``query`` ordered over every matching workspace, before a page is cut from it.
+
+    A workspace with no documents or agents counts as 0. Equal figures fall back to the newest
+    workspace, then the id, so a workspace is on one page only.
+    """
+    if sort in _FIGURE_SORTS:
+        workspace_column, figure = _FIGURE_SORTS[sort]
+        figures = (
+            db.query(workspace_column.label("workspace_id"), figure.label("figure"))
+            .group_by(workspace_column)
+            .subquery()
+        )
+        query = query.outerjoin(figures, figures.c.workspace_id == Workspace.id)
+        key = func.coalesce(figures.c.figure, 0)
+    else:
+        key = getattr(Workspace, sort)
+    return query.order_by(desc(key) if order == "desc" else key, desc(Workspace.created_at), Workspace.id)
+
+
 def _list_workspaces_counts(db: Session, workspaces: list, workspace_ids: list) -> _WorkspaceCounts:
     """Batched agent, document, chat, member and owner lookups for the page of workspaces."""
     # Batched count queries (one per metric, not N+1)
@@ -259,26 +287,13 @@ def list_workspaces(
 
         total = q.count()
 
-        # Sort on DB columns only (counts are computed post-query)
-        if sort in ("created_at", "name"):
-            col = getattr(Workspace, sort)
-            q = q.order_by(desc(col) if order == "desc" else col)
-        else:
-            q = q.order_by(desc(Workspace.created_at))
-
+        q = _in_order(db, q, sort, order)
         workspaces = q.offset((page - 1) * limit).limit(limit).all()
         workspace_ids = [w.id for w in workspaces]
 
         counts = _list_workspaces_counts(db, workspaces, workspace_ids)
 
         items = _list_workspaces_items(workspaces, counts)
-
-        # Optional client-side sorts (storage/agents) — applied post count join
-        if sort in ("storage_bytes", "agents_count"):
-            items.sort(
-                key=lambda i: getattr(i, sort),
-                reverse=(order == "desc"),
-            )
 
         return {
             "items": [i.model_dump() for i in items],

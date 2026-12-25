@@ -11,7 +11,8 @@ Security contract (unchanged, now enforced structurally):
   * Table allowlist — every base table must be in the connection's schema
     metadata (PRD-160 S2: "table allowlist from connection scope").
   * Cross-schema references (``other_schema.table``) are rejected; only the
-    default schema (public/dbo/main) is allowed.
+    default schema (public/dbo/main) is allowed, and a schema the metadata
+    itself lists that very table in.
   * LIMIT is injected when missing and capped when above ``max_limit``.
 """
 import logging
@@ -128,6 +129,18 @@ def _own_schemas(dialect: Optional[str], schema_metadata: Dict[str, Any]) -> Set
     return {(t.get("schema") or "").lower() for t in (schema_metadata.get("tables") or [])}
 
 
+def _listed_in_its_schema(table: "exp.Table", schema_metadata: Dict[str, Any]) -> bool:
+    """Whether the source lists ``table`` in the very schema the statement writes before it.
+    Names are compared as Postgres compares them. A name that reaches into another database, or
+    into a system schema, is never one of the source's own tables."""
+    schema, name = _folded(table.args.get("db"), None), _folded(table.this, None)
+    if table.args.get("catalog") or schema == "information_schema" or schema.startswith("pg_"):
+        return False
+    return any(
+        (t.get("schema"), t.get("name")) == (schema, name) for t in (schema_metadata.get("tables") or [])
+    )
+
+
 def _refuse_locking_reads(tree: "exp.Expression") -> None:
     """``FOR UPDATE`` and ``FOR SHARE`` hold row locks that make the owner's writers wait."""
     if any(node.args.get("locks") for node in tree.find_all(exp.Query)):
@@ -200,14 +213,26 @@ class SQLValidator:
 
     # -- helpers ----------------------------------------------------------------
 
-    def _build_column_map(self, schema_metadata: Dict[str, Any]) -> Dict[str, Set[str]]:
-        """table_name -> set(column_names), lower-cased, from schema metadata."""
-        column_map: Dict[str, Set[str]] = {}
+    def _build_column_map(self, schema_metadata: Dict[str, Any]) -> Dict[Tuple[str, str], Set[str]]:
+        """(schema, table) -> set(column_names), lower-cased, from schema metadata. The key
+        ("", table) holds the columns of every table of that name, whatever its schema: what a
+        statement that writes no schema may mean."""
+        column_map: Dict[Tuple[str, str], Set[str]] = {}
         for table in (schema_metadata.get("tables") or []):
             name = (table.get("name") or "").lower()
-            cols = {(c.get("name") or "").lower() for c in (table.get("columns") or [])}
-            column_map[name] = {c for c in cols if c}
+            cols = {(c.get("name") or "").lower() for c in (table.get("columns") or [])} - {""}
+            for key in {((table.get("schema") or "").lower(), name), ("", name)}:
+                column_map[key] = column_map.get(key, set()) | cols
         return column_map
+
+    def _listed_names(self, schema_metadata: Dict[str, Any]) -> List[str]:
+        """The source's tables as a statement may write them, for the error the writer reads."""
+        own_schemas = _own_schemas(self.dialect, schema_metadata)
+        return sorted(
+            t.get("name") or "" if (t.get("schema") or "").lower() in own_schemas
+            else f"{t['schema']}.{t.get('name') or ''}"
+            for t in (schema_metadata.get("tables") or [])
+        )
 
     def _check_tables(
         self,
@@ -228,12 +253,27 @@ class SQLValidator:
             if name not in allowed:
                 raise SQLValidationError(
                     f"Reference to unknown table: '{name}'. "
-                    f"Available tables: {', '.join(sorted(list(allowed))[:10])}"
+                    f"Available tables: {', '.join(self._listed_names(schema_metadata)[:10])}"
                 )
-            if schema_qual and schema_qual not in own_schemas:
+            if schema_qual and schema_qual not in own_schemas and not _listed_in_its_schema(tbl, schema_metadata):
                 raise SQLValidationError(
                     f"Cross-schema reference not allowed: '{schema_qual}.{name}'"
                 )
+
+    @staticmethod
+    def _columns_as_referred_to(
+        tree: exp.Expression, column_map: Dict[Tuple[str, str], Set[str]]
+    ) -> Dict[Tuple[str, str], Set[str]]:
+        """What a column may write before its name, (schema, table) or ("", table or alias),
+        -> the columns of the table that means. A CTE's name has none."""
+        named: Dict[Tuple[str, str], Set[str]] = {}
+        for tbl in tree.find_all(exp.Table):
+            schema, base = (tbl.db or "").lower(), (tbl.name or "").lower()
+            columns = column_map.get((schema, base)) or column_map.get(("", base)) or set()
+            named[(schema, base)] = named[("", base)] = columns
+            if tbl.alias:
+                named[("", tbl.alias.lower())] = columns
+        return named
 
     def _check_columns(
         self,
@@ -251,33 +291,21 @@ class SQLValidator:
         if not any(column_map.values()):
             return  # no column metadata anywhere → nothing to validate
 
-        # alias / table-name -> base table name
-        alias_to_table: Dict[str, str] = {}
-        for tbl in tree.find_all(exp.Table):
-            base = (tbl.name or "").lower()
-            alias_to_table[base] = base
-            if tbl.alias:
-                alias_to_table[tbl.alias.lower()] = base
-
+        named = self._columns_as_referred_to(tree, column_map)
         invalid: List[str] = []
         for col in tree.find_all(exp.Column):
             tref = (col.table or "").lower()
             cname = (col.name or "").lower()
             if not tref or cname == "*":
                 continue
-            base = alias_to_table.get(tref)
-            if not base:
-                continue  # subquery/CTE alias — not a base table
-            known = column_map.get(base)
+            # Nothing known: a subquery or CTE alias, or a table with no declared columns.
+            known = named.get(((col.db or "").lower(), tref)) or named.get(("", tref))
             if known and cname not in known:
                 invalid.append(f"{tref}.{cname}")
 
         if invalid:
-            sample: List[str] = []
-            for cols in column_map.values():
-                sample.extend(sorted(cols)[:5])
-                if len(sample) >= 10:
-                    break
+            # Every column is under some ("", table) key; five of each table are enough to show.
+            sample = [c for (schema, _), cols in column_map.items() if not schema for c in sorted(cols)[:5]]
             raise SQLValidationError(
                 f"Reference to unknown column(s): {', '.join(sorted(set(invalid)))}. "
                 f"Valid columns include: {', '.join(sample[:10])}"

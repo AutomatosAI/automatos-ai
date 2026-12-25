@@ -14,6 +14,7 @@ Two ways it did not:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from types import SimpleNamespace as NS
 
 import pytest
@@ -57,12 +58,12 @@ def test_an_unknown_name_says_which_real_tools_are_nearest(executor):
 
 # ── the search route ────────────────────────────────────────────────────────
 
-def _funnel(monkeypatch, chunks, sources_map):
+def _funnel(monkeypatch, chunks):
     seen = {}
 
     async def retrieve(self, **kw):
         seen.update(kw)
-        return NS(chunks=chunks, sources_map=sources_map)
+        return NS(chunks=chunks, sources=[])
 
     monkeypatch.setattr("modules.rag.service.RAGService.__init__", lambda self, *a, **k: None)
     monkeypatch.setattr("modules.rag.service.RAGService.retrieve", retrieve)
@@ -73,11 +74,12 @@ def test_the_route_takes_its_hits_from_the_retrieval_funnel(monkeypatch):
     from api.documents import _retrieval_hits
 
     chunks = [
-        {"document_id": 724, "source_file": "q2-2026-numbers.csv", "content": "| The Salt Loft | 12 kg |", "chunk_index": 3},
+        {"document_id": 724, "source_file": "q2-2026-numbers.csv", "content": "| The Salt Loft | 12 kg |", "chunk_index": 3,
+         "similarity": 0.52},
         {"metadata": {"document_id": 885, "file_name": "wholesale-accounts.md", "chunk_index": 0},
          "content": "The Salt Loft pays on 30 days.", "similarity": 0.41},
     ]
-    seen = _funnel(monkeypatch, chunks, [{"document_id": 724, "score": 0.52}])
+    seen = _funnel(monkeypatch, chunks)
     hits = asyncio.run(_retrieval_hits("The Salt Loft", 30, "ws-1", None))
     assert [(h["metadata"]["document_id"], h["file_name"], h["score"]) for h in hits] == [
         (724, "q2-2026-numbers.csv", 0.52), (885, "wholesale-accounts.md", 0.41)]
@@ -87,9 +89,20 @@ def test_the_route_takes_its_hits_from_the_retrieval_funnel(monkeypatch):
         _retrieval_hits("The Salt Loft", 30, "ws-1", None, floor=0.5))] == [724]
 
 
-def test_the_route_no_longer_carries_its_own_vector_search():
-    import inspect
+def test_two_passages_of_one_document_each_show_their_own_score(monkeypatch):
+    from api.documents import _retrieval_hits
+    from modules.tools.discovery.handlers_documents import search_documents
 
+    _funnel(monkeypatch, [
+        {"document_id": 724, "source_file": "numbers.csv", "content": "The Salt Loft, 12 kg", "similarity": 0.81},
+        {"document_id": 724, "source_file": "numbers.csv", "content": "Delivery days", "similarity": 0.34}])
+    hits = asyncio.run(_retrieval_hits("The Salt Loft", 30, "ws-1", None))
+    assert [hit["score"] for hit in hits] == [0.81, 0.34]
+    found = asyncio.run(inspect.unwrap(search_documents)(None, "ws-1", {"query": "The Salt Loft"}))
+    assert [passage["score"] for passage in found["results"]] == [0.81, 0.34]
+
+
+def test_the_route_no_longer_carries_its_own_vector_search():
     import api.documents as documents
 
     source = inspect.getsource(documents.semantic_search)

@@ -25,7 +25,7 @@ const SKILL = {
 
 async function askToDelete() {
   const onClose = vi.fn()
-  render(<SkillEditorModal open mode="view" skillId={7} onClose={onClose} />)
+  render(<SkillEditorModal open mode="view" skillId={7} onClose={onClose} onAssigned={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
   const question = await screen.findByRole('alertdialog', { name: 'Delete the skill weekly-report?' })
   return { onClose, question }

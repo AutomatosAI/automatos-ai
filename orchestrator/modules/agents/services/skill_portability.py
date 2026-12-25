@@ -47,6 +47,15 @@ _L3_RESOURCE_DIRS = ("scripts", "examples", "data", "resources", "references", "
 _STRUCTURED_KEYS = {"name", "description", "version", "tags", "category", "type", "skill_type"}
 
 
+def tag_list(value: Any) -> Optional[List[str]]:
+    """The tags in ``value`` as strings, or None when it is not a list: one word is not a list of its letters.
+
+    YAML reads ``2026`` as a number, so a number is kept as its text; anything else that is not text is left out."""
+    if not isinstance(value, list):
+        return None
+    return [str(tag) for tag in value if isinstance(tag, (str, int, float)) and not isinstance(tag, bool)]
+
+
 # ---------------------------------------------------------------------------
 # Scan verdict (S4 rides this path) — thin wrapper over the existing scanner.
 # ---------------------------------------------------------------------------
@@ -227,6 +236,8 @@ async def import_standard_skill_folder(
         "scanned_by": actor,
     }
 
+    file_tags = tag_list(yaml_data.get("tags"))
+
     existing = (
         db.query(Skill)
         .filter(
@@ -241,7 +252,7 @@ async def import_standard_skill_folder(
         existing.description = description
         existing.prompt_template = body
         existing.skill_version = str(yaml_data.get("version", existing.skill_version or "1.0.0"))
-        existing.tags = yaml_data.get("tags", existing.tags)
+        existing.tags = file_tags if file_tags is not None else tag_list(existing.tags)
         existing.category = yaml_data.get("category") or existing.category or "general"
         existing.filesystem_path = str(folder)
         existing.skill_metadata = skill_metadata
@@ -257,7 +268,7 @@ async def import_standard_skill_folder(
             skill_source=skill_source,
             prompt_template=body,
             filesystem_path=str(folder),
-            tags=yaml_data.get("tags", []),
+            tags=file_tags or [],
             skill_metadata=skill_metadata,
             workspace_id=workspace_id,
             is_active=True,
@@ -330,9 +341,9 @@ def _build_frontmatter(skill) -> Dict[str, Any]:
     version = getattr(skill, "skill_version", None)
     if version:
         fm["version"] = version
-    tags = getattr(skill, "tags", None)
+    tags = tag_list(getattr(skill, "tags", None))
     if tags:
-        fm["tags"] = list(tags)
+        fm["tags"] = tags
     category = getattr(skill, "category", None)
     if category:
         fm["category"] = category

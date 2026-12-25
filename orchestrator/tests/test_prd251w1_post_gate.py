@@ -215,9 +215,9 @@ READ_FAILURES = [
 
 class _Agent:
     """ComposioToolExecutor as the agent paths call it, with everything past the
-    gates stubbed: the workspace's Composio entity, file uploads, entity
-    extraction, the LinkedIn image workaround and the SDK (behind the real
-    ComposioClient, which checks the deny list again)."""
+    gates stubbed: the workspace's Composio entity, file uploads, the LinkedIn
+    image workaround and the SDK (behind the real ComposioClient, which checks
+    the deny list again)."""
 
     def __init__(self, monkeypatch):
         import core.composio.linkedin_image_workaround as lw
@@ -236,7 +236,6 @@ class _Agent:
         )
         monkeypatch.setattr(self.executor, "get_entity_for_workspace", self.entity)
         monkeypatch.setattr(self.executor, "_resolve_file_uploads", self.uploads)
-        monkeypatch.setattr(self.executor, "_extract_and_store_entities", MagicMock(name="_extract_and_store_entities"))
         monkeypatch.setattr(lw, "execute_linkedin_image_post", self.linkedin)
 
     def validates(self, cached_name, app):
@@ -729,8 +728,6 @@ NOT_AGENT_POSTING_PATHS = {
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"): "cloud file download",
     ("services/composio_api_service.py", "ComposioAPIService.execute_action"): "v2 REST service; no importers",
     ("api/workspace_github.py", "list_github_repos"): "lists the workspace's GitHub repos",
-    ("modules/tools/composio_tool_router.py", "ComposioToolRouter.execute_tool"):
-        "the Tool Router meta-tool path; UnifiedToolExecutor never dispatches to it",
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"): "no callers",
 }
 

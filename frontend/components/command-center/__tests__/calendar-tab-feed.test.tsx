@@ -14,19 +14,17 @@ import path from 'path'
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import { KIND_META } from '../calendar-kinds'
 
-const feed = vi.hoisted(() => ({ items: [] as unknown[] }))
+const feed = vi.hoisted(() => ({ items: [] as unknown[], range: '', days: undefined as number | undefined }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/hooks/use-activity-api', () => ({
   activityQueryKeys: { all: ['activity'] },
-  useActivitySchedule: () => ({
-    data: { scheduled: feed.items },
-    isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
-  }),
+  useActivitySchedule: (range: string, days?: number) => {
+    Object.assign(feed, { range, days })
+    return { data: { scheduled: feed.items }, isLoading: false, isError: false, refetch: vi.fn() }
+  },
   useSchedulerHealth: () => ({ data: { healthy: null, last_fired_at: null } }),
 }))
 vi.mock('@/hooks/use-socials-api', () => ({ useInvalidateSocials: () => vi.fn(async () => []) }))
@@ -124,6 +122,32 @@ describe('CalendarTab — feed-only data contract', () => {
     expect(evt!.textContent).toContain('Fix the calendar')
     expect(evt!.textContent).toMatch(/DUE|OVERDUE/)
     expect(screen.getByText('Next up')).toBeInTheDocument()
+  })
+})
+
+describe('CalendarTab — moving to later periods', () => {
+  it('asks for a range that reaches the week on screen, so what is due there is shown', () => {
+    feed.items = []
+    render(<CalendarTab />)
+    expect(feed.range).toBe('7d')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(feed.range).toBe('14d')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(feed.range).toBe('30d')
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(feed.range).toBe('7d')
+  })
+
+  it('asks for the days themselves once the week on screen is past the longest range', () => {
+    feed.items = []
+    render(<CalendarTab />)
+    expect(feed.days).toBeUndefined()
+    for (let week = 0; week < 5; week++) fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // The end of the week five weeks on is 35 to 42 days away, whatever day this runs.
+    expect(feed.days).toBeGreaterThanOrEqual(35)
+    expect(feed.days).toBeLessThanOrEqual(43)
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+    expect(feed.days).toBeUndefined()
   })
 })
 

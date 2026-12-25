@@ -7,7 +7,9 @@ This endpoint stays honest:
 * ALL 8 primitives are ALWAYS returned (chat, memory, rag, nl2sql, graph,
   missions, playbooks, channels — the closed set pinned in W3-S1).
 * Each primitive's status is the LATEST ``primitive_check`` finding written
-  by the W3-S1 ``emit_primitive_finding`` helper (ORDER BY created_at DESC).
+  by the W3-S1 ``emit_primitive_finding`` helper (ORDER BY created_at DESC,
+  one row per primitive: tests/test_hot_reads_use_their_indexes.py reads it
+  from Postgres).
 * A primitive with NO finding renders as ``{status: "unknown",
   last_checked: null}`` — never a fake green (AC#3, W3-S1 AC#4).
 * The query is workspace-scoped (``WHERE workspace_id = :ws_id``) so
@@ -269,6 +271,10 @@ def test_workspace_isolation():
     assert "created_at" in stmt and "DESC" in stmt.upper(), (
         "query must ORDER BY created_at DESC so latest finding wins"
     )
+
+    # A check is added on every chat turn: one row is read per primitive, never the whole history.
+    assert "LIMIT 1" in stmt.upper(), f"query must read one row per primitive; got {stmt!r}"
+    assert set(params["names"]) == EXPECTED_PRIMITIVES
 
     # Bind: the workspace_id param is the caller's ctx, not a hardcoded value.
     assert "ws_id" in params, f"expected ws_id bind param; got {params!r}"

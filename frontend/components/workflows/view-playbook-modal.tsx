@@ -469,15 +469,7 @@ export function ViewPlaybookModal({
                   analysis_count: recipe.learning_data?.analyses?.length || 0,
                 }}
                 playbookName={recipe.name}
-                onApplyPromptRewrite={(suggestion) => {
-                  onEdit?.()
-                }}
-                onApplyModelUpgrade={(suggestion) => {
-                  console.log('Apply model upgrade:', suggestion)
-                }}
-                onApplyToolAddition={(suggestion) => {
-                  console.log('Apply tool addition:', suggestion)
-                }}
+                onApplyPromptRewrite={() => onEdit?.()}
               />
             )}
           </CardContent>

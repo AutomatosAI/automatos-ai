@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 SOURCE_ID = "47"
 WORKSPACE = "febae41b-374b-4580-a5ef-f698bdd382e4"
+TODAY = "2026-09-30"  # the day the shop's last orders were recorded
 
 SHOP_SCHEMA: Dict[str, Any] = {
     "tables": [
@@ -94,15 +95,17 @@ class FakeShopService:
 
 
 def use_shop(monkeypatch, answer: Any, *, schema: Optional[Dict[str, Any]] = SHOP_SCHEMA,
-             facts: Optional[Dict[str, Any]] = None) -> FakeShopService:
-    """Wire the fake service, the source row (``schema``; None = not readable) and the
-    facts already read for source 47 (``facts``; None = none read)."""
+             facts: Optional[Dict[str, Any]] = None, today: str = TODAY) -> FakeShopService:
+    """Wire the fake service, the source row (``schema``; None = not readable), the
+    facts already read for source 47 (``facts``; None = none read) and the day it is."""
     from modules.nl2sql import agent_answer
     from modules.nl2sql.schema import grounding
 
     service = FakeShopService(answer)
     monkeypatch.setattr("modules.nl2sql.get_database_knowledge_service", lambda: service)
     monkeypatch.setattr(grounding, "_FACTS", {})
+    monkeypatch.setattr(agent_answer, "today", lambda zone: today)
+    monkeypatch.setattr(agent_answer, "load_zone", lambda workspace_id: agent_answer.UTC)
     if facts is not None:
         grounding.remember_facts(SOURCE_ID, facts)
     row = SimpleNamespace(id=int(SOURCE_ID), dialect="postgresql", schema_metadata=schema) if schema else None

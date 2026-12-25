@@ -314,12 +314,13 @@ def test_sla_breach_flags_overdue_task_once(seeded, new_session):
     assert flagged is True
 
 
-def test_sla_breach_ignores_terminal_tasks(seeded, new_session):
+@pytest.mark.parametrize("ended", ["done", "failed", "cancelled", "closed"])
+def test_sla_breach_ignores_terminal_tasks(seeded, new_session, ended):
     ws_id, agent_id = seeded
     s = new_session()
     past = datetime.now(timezone.utc) - timedelta(hours=1)
     t = BoardTask(
-        workspace_id=ws_id, title="done-overdue", status="done",
+        workspace_id=ws_id, title=f"{ended}-overdue", status=ended,
         priority="medium", assigned_agent_id=agent_id, source_type="user",
         sla_deadline=past,
     )

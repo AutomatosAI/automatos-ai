@@ -29,15 +29,14 @@ from __future__ import annotations
 
 import copy
 import json
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Tuple
 
 from core.models.module_host import ModulePackage
 from services.a2ui_pages.catalogue import DOCUMENT_MAX_BYTES
 from services.a2ui_pages.document import PageRefused, digest_of
+from services.module_host.bounded_map import BoundedMap
 from services.module_host.errors import ManifestRefused, shown
 from services.module_host.manifest import Manifest, Page
 from services.module_host.manifest_cache import parsed_manifest
@@ -126,38 +125,7 @@ class _Kept:
     pages: Mapping[str, DefaultPage]
 
 
-class _DefaultsCache:
-    """A bounded map of module id to the defaults of its last stored manifest, safe across threadpool workers."""
-
-    def __init__(self, size: int) -> None:
-        self._size = size
-        self._items: "OrderedDict[str, _Kept]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, module_id: str, manifest: Mapping[str, Any]) -> Optional[Mapping[str, DefaultPage]]:
-        """The defaults read for ``module_id`` from ``manifest``, or None when they were not, or not from this one."""
-        with self._lock:
-            kept = self._items.get(module_id)
-            if kept is None or kept.manifest != manifest:
-                return None
-            self._items.move_to_end(module_id)
-            return kept.pages
-
-    def put(self, module_id: str, kept: _Kept) -> None:
-        """Keep ``kept`` as the module's defaults; the least recently used goes when the map is full."""
-        with self._lock:
-            self._items[module_id] = kept
-            self._items.move_to_end(module_id)
-            while len(self._items) > self._size:
-                self._items.popitem(last=False)
-
-    def clear(self) -> None:
-        """Forget every module's defaults."""
-        with self._lock:
-            self._items.clear()
-
-
-_cache = _DefaultsCache(DEFAULTS_CACHE_SIZE)
+_cache: BoundedMap[str, _Kept] = BoundedMap(DEFAULTS_CACHE_SIZE)
 
 
 def default_pages_for(package: ModulePackage) -> Dict[str, DefaultPage]:
@@ -167,8 +135,10 @@ def default_pages_for(package: ModulePackage) -> Dict[str, DefaultPage]:
     if not package.all_files_stored:
         return {}
     stored = package.manifest or {}
-    pages = _cache.get(package.module_id, stored)
-    if pages is None:
+    kept = _cache.get(package.module_id)
+    if kept is not None and kept.manifest == stored:
+        pages = kept.pages
+    else:
         pages = _read_stored(package, stored)
         _cache.put(package.module_id, _Kept(manifest=copy.deepcopy(dict(stored)), pages=pages))
     return {page_id: replace(entry, document=copy.deepcopy(entry.document)) for page_id, entry in pages.items()}

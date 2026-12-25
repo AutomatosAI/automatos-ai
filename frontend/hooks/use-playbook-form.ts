@@ -70,6 +70,21 @@ export function formStepsFromApi(steps: readonly ApiPlaybookStep[] | null | unde
   }))
 }
 
+/** An inputs or outputs schema as the editor holds it, in JSON text; undefined when the text is no object. */
+function schemaOf(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a schema names anything. */
+function namesAny(schema: Record<string, unknown> | null | undefined): boolean {
+  return schema != null && Object.keys(schema).length > 0
+}
+
 /**
  * Transforms frontend PlaybookFormValues into the API request body
  * expected by POST /api/workflow-recipes
@@ -82,27 +97,8 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
     .replace(/^-|-$/g, '')
     + '-' + Date.now().toString(36)
 
-  // Parse JSON string fields into objects
-  let inputs: Record<string, unknown> | undefined
-  let outputs: Record<string, unknown> | undefined
-
-  try {
-    const parsed = JSON.parse(data.inputs)
-    if (parsed && Object.keys(parsed).length > 0) {
-      inputs = parsed
-    }
-  } catch {
-    // inputs stays undefined if invalid/empty
-  }
-
-  try {
-    const parsed = JSON.parse(data.outputs)
-    if (parsed && Object.keys(parsed).length > 0) {
-      outputs = parsed
-    }
-  } catch {
-    // outputs stays undefined if invalid/empty
-  }
+  const inputs = schemaOf(data.inputs)
+  const outputs = schemaOf(data.outputs)
 
   // Build steps array with required fields
   const steps = data.steps.map(apiStepOf)
@@ -141,8 +137,8 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
     description: data.description.trim(),
     template_definition: templateDefinition,
     steps,
-    ...(inputs ? { inputs } : {}),
-    ...(outputs ? { outputs } : {}),
+    ...(namesAny(inputs) ? { inputs } : {}),
+    ...(namesAny(outputs) ? { outputs } : {}),
     execution_config: executionConfig,
     schedule_config: scheduleConfig,
     tags: [],
@@ -150,8 +146,10 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
   }
 }
 
-/** The stored settings an edit is laid over (GET /api/workflow-recipes/{id}). */
-interface StoredPlaybookConfigs {
+/** What an edit is laid over: the stored Playbook (GET /api/workflow-recipes/{id}). */
+interface StoredPlaybook {
+  inputs?: Record<string, unknown> | null
+  outputs?: Record<string, unknown> | null
   execution_config?: Record<string, unknown> | null
   schedule_config?: Record<string, unknown> | null
 }
@@ -164,16 +162,21 @@ interface StoredPlaybookConfigs {
  * (execution_config.wait_for_me), switched a timer that was off back on
  * (schedule_config.enabled) and lost its timezone. It also sent a fresh
  * template_id, emptied the tags and made the playbook public again.
+ *
+ * The server keeps a field an edit does not name, so inputs that were all removed are sent as an empty schema. A
+ * Playbook that has none stored is sent none: the editor holds "{}" for it, which is nothing the person removed.
  */
-function editPayload(data: PlaybookFormValues, stored: StoredPlaybookConfigs | null) {
+function editPayload(data: PlaybookFormValues, stored: StoredPlaybook | null) {
   const made = transformFormToApiPayload(data)
+  const inputs = schemaOf(data.inputs)
+  const outputs = schemaOf(data.outputs)
   return {
     name: made.name,
     description: made.description,
     template_definition: made.template_definition,
     steps: made.steps,
-    ...(made.inputs ? { inputs: made.inputs } : {}),
-    ...(made.outputs ? { outputs: made.outputs } : {}),
+    ...(inputs && (namesAny(inputs) || namesAny(stored?.inputs)) ? { inputs } : {}),
+    ...(outputs && (namesAny(outputs) || namesAny(stored?.outputs)) ? { outputs } : {}),
     execution_config: { ...(stored?.execution_config ?? {}), ...made.execution_config },
     schedule_config: { ...(stored?.schedule_config ?? {}), ...made.schedule_config },
   }
@@ -360,7 +363,7 @@ export function usePlaybookForm(open = true): UsePlaybookFormReturn {
   const updatePlaybook = useCallback(
     (playbookId: string, data: PlaybookFormValues, onSuccess?: Saved) =>
       save(data, async () => {
-        const stored = (await apiClient.getWorkflowRecipeById(playbookId)) as StoredPlaybookConfigs | null
+        const stored = (await apiClient.getWorkflowRecipeById(playbookId)) as StoredPlaybook | null
         return updatePlaybookMutation.mutateAsync({ playbookId, playbookData: editPayload(data, stored) })
       }, UPDATED, keepWebhookId, onSuccess),
     [updatePlaybookMutation, save, keepWebhookId]

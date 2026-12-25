@@ -7,16 +7,17 @@ identical in shape to the Telegram polling adapter.
 
 For v1 the driver supports outbound message send via the REST API
 (``channels/{id}/messages``) and exposes ``verify`` against
-``users/@me`` so the Connect form can confirm the bot token works. The
-gateway adapter is intentionally not wired up here — most workspaces
-won't need inbound Discord. When they do, implement ``start_polling``
-along the same lines as ``telegram.py`` and gate behind the import.
+``users/@me`` so the Connect form can confirm the bot token works. It
+offers no polling mode, so the gateway adapter, ``channels/discord_adapter.py``
+beside ``channels/telegram_adapter.py``, is never started — most workspaces
+won't need inbound Discord.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 from typing import Any, Mapping, Optional
 
 import httpx
@@ -29,11 +30,13 @@ from .base import (
     SendResult,
     VerifyResult,
 )
+from .message_parts import send_in_parts
 
 logger = logging.getLogger(__name__)
 
 _API_BASE = "https://discord.com/api/v10"
 _HTTP_TIMEOUT = 15.0
+MAX_MESSAGE_CHARS = 2000  # Discord refuses a longer message whole
 
 
 class DiscordDriver(ChannelDriver):
@@ -86,7 +89,10 @@ class DiscordDriver(ChannelDriver):
                 error="discord send requires a channel id",
                 retryable=False,
             )
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, target))
 
+    async def _post_text(self, token: str, target: str, text: str) -> SendResult:
+        """Posts one message Discord takes whole."""
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:

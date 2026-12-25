@@ -13,7 +13,8 @@ import { cssRules } from '@/lib/__tests__/css-cascade'
 
 const chatApi = vi.hoisted(() => ({ getChat: vi.fn(), getChatMessages: vi.fn(), getChatHistory: vi.fn() }))
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
-vi.mock('@/hooks/use-auto-now', () => ({ AUTO_NOW_RAIL_MIN_WIDTH: 1280, useAutoNow: () => ({ questionCount: 0, needsYouTotal: 0 }) }))
+vi.mock('@/hooks/use-auto-now', () => ({ AUTO_NOW_RAIL_MIN_WIDTH: 1280 }))
+vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: undefined }) }))
 vi.mock('../auto-now-rail', () => ({ AutoNowRail: () => null }))
 vi.mock('@/hooks/use-missions-api', () => ({ useMission: () => ({ data: null, isLoading: false }) }))
 vi.mock('@/lib/chat/api', () => chatApi)

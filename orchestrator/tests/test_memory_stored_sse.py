@@ -1,7 +1,9 @@
-"""PRD-159 S1/S5 — what a turn writes to the durable tier.
+"""What a chat turn stores, and that nothing of it is left on the shared memory manager.
 
-Only the facts distilled from it, each in one tier: a turn with nothing durable, or
-whose distilling failed, writes none.
+One ``SmartMemoryManager`` serves every workspace of the process, and a turn's facts are stored after
+its reply. A count or a tier kept on the manager was read by whichever turn came next, another
+workspace's included, so the manager keeps nothing of a turn. A turn with nothing durable, or a
+distiller that fails, stores no fact; ordinary messages go to the workspace's tier alone.
 """
 import os
 import sys
@@ -53,7 +55,7 @@ def _patch(monkeypatch, content):
 
 
 @pytest.mark.asyncio
-async def test_no_facts_writes_nothing_durable(monkeypatch):
+async def test_a_turn_with_nothing_durable_stores_no_fact(monkeypatch):
     _patch(monkeypatch, "[]")          # nothing durable
     mgr = SmartMemoryManager()
     service = mgr._unified_service = _FakeUnified()
@@ -66,7 +68,7 @@ async def test_no_facts_writes_nothing_durable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_fact_is_written_once_in_one_tier(monkeypatch):
+async def test_a_stored_turn_leaves_nothing_on_the_shared_manager(monkeypatch):
     _patch(
         monkeypatch,
         '[{"fact": "User prefers concise posts.", "type": "preference", '
@@ -74,6 +76,7 @@ async def test_a_fact_is_written_once_in_one_tier(monkeypatch):
     )
     mgr = SmartMemoryManager()
     service = mgr._unified_service = _FakeUnified()
+    before = dict(vars(mgr))
     await mgr.store_conversation(
         workspace_id="ws1", agent_id=3,
         user_message="keep my posts concise please",
@@ -82,11 +85,11 @@ async def test_a_fact_is_written_once_in_one_tier(monkeypatch):
     [write] = service.two_tier_calls
     assert write["tier"] == "global"
     assert write["messages"] == [{"role": "user", "content": "User prefers concise posts."}]
+    assert vars(mgr) == before
 
 
 @pytest.mark.asyncio
-async def test_distill_failure_writes_nothing_durable(monkeypatch):
-    # LLM raises → distill returns None → S1 stores nothing.
+async def test_a_failed_distill_stores_no_fact(monkeypatch):
     def _raise(**kw):
         class _Boom:
             async def generate_response(self, *a, **k):

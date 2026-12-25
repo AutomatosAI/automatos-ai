@@ -284,10 +284,6 @@ def _validate_fields(
     except QueryScopeRefused as exc:
         raise PageProblem(UNFIT, str(exc)) from None
     clean_url = (base_url or "").strip().rstrip("/")
-    try:
-        resolve_telemetry_target(clean_url)
-    except TelemetryUrlRefused as exc:
-        raise PageProblem(UNFIT, str(exc)) from None
     floor = telemetry_min_interval_seconds()
     clean_min: Optional[int] = None
     if min_interval_seconds is not None:
@@ -297,6 +293,14 @@ def _validate_fields(
             raise PageProblem(UNFIT, f"min_interval_seconds must be between {floor} and {EVERY_MAX_SECONDS}.")
         clean_min = min_interval_seconds
     return clean_name, clean_engine, clean_url, clean_auth, clean_label, list(clean_values), clean_min
+
+
+def _check_address(base_url: str) -> None:
+    """Refuse an address that does not resolve now, or that this install may not call."""
+    try:
+        resolve_telemetry_target(base_url)
+    except TelemetryUrlRefused as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
 
 
 def _get_row(db: Session, workspace_id: Any, datasource_id: Any, *, locked: bool = False) -> TelemetryDatasource:
@@ -372,6 +376,7 @@ def _validated_create_fields(
         tenant_label=spec.tenant_label, tenant_values=spec.tenant_values,
         min_interval_seconds=spec.min_interval_seconds,
     )
+    _check_address(base_url)
     if auth_mode == "cluster_proxy":
         base_url, label, values = validate_cluster_proxy_binding(
             workspace_id, engine=engine, base_url=base_url, tenant_label=label, tenant_values=values,
@@ -562,12 +567,29 @@ def _apply_credential_patch(
     return True
 
 
+def _reads_elsewhere(
+    row: TelemetryDatasource, patch: Mapping[str, Any], base_url: str, auth_mode: str, label: str, values: List[str]
+) -> bool:
+    """Whether a change makes the datasource read somewhere or something new: its address, auth mode or scope differs
+    from the row's, it is switched on, or a cluster datasource is given a credential (which it may not have)."""
+    if bool(patch.get("is_enabled")) and not row.is_enabled:
+        return True
+    if (base_url, auth_mode, label, values) != (
+            row.base_url, row.auth_mode, row.tenant_label, list(row.tenant_values or [])):
+        return True
+    given = patch.get("credential_id") is not None or bool(str(patch.get("credential") or "").strip())
+    return auth_mode == "cluster_proxy" and given
+
+
 def _validate_update_fields(
     row: TelemetryDatasource,
     patch: Mapping[str, Any],
     workspace_id: Any,
     cluster_defaults: Optional[Dict[str, Any]],
 ) -> Tuple[str, str, str, str, List[str], Optional[int]]:
+    """The row's fields after ``patch``. The address and a cluster datasource's namespaces are checked only when the
+    change reads somewhere new (``_reads_elsewhere``): one whose server is gone can still be renamed or switched off,
+    and every run checks both again."""
     name, _eng, base_url, auth_mode, label, values, min_iv = _validate_fields(
         name=patch.get("name") if patch.get("name") is not None else row.name,
         engine=row.engine,
@@ -577,6 +599,9 @@ def _validate_update_fields(
         tenant_values=patch.get("tenant_values") if patch.get("tenant_values") is not None else row.tenant_values,
         min_interval_seconds=patch["min_interval_seconds"] if "min_interval_seconds" in patch else row.min_interval_seconds,
     )
+    if not _reads_elsewhere(row, patch, base_url, auth_mode, label, values):
+        return name, base_url, auth_mode, label, values, min_iv
+    _check_address(base_url)
     if auth_mode == "cluster_proxy":
         base_url, label, values = validate_cluster_proxy_binding(
             workspace_id,

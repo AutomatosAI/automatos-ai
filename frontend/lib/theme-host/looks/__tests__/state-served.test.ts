@@ -75,6 +75,28 @@ describe("the server's copy", () => {
   })
 })
 
+describe("the server's copy met after a change was made here (joined)", () => {
+  const joined = (active: ThemeLook | null, saved: readonly ThemeLook[], scope = SCOPE): LookAction => ({
+    type: 'joined', themeId: HELLO_THEME_ID, scope, active, saved,
+  })
+  const mine = myLook({ id: 'look-7', name: 'Only here' })
+
+  it("puts the server's saved looks first, then this tab's, keeps the look picked here and marks both for writing", () => {
+    const state = run([loaded(), { type: 'set', look: PAPER }, { type: 'save', look: mine }, joined(INK, [myLook()])])
+    expect(state).toMatchObject({ look: PAPER, saved: [myLook(), mine], lookChanged: true, savedChanged: true })
+  })
+
+  it('takes the look it is given when none was picked here, and keeps the look when it is given none', () => {
+    expect(run([loaded(), { type: 'save', look: mine }, joined(INK, [])])).toMatchObject({ look: INK, saved: [mine] })
+    expect(run([loaded(), { type: 'save', look: mine }, joined(null, [])]).look).toEqual(DUSK)
+  })
+
+  it('is ignored for another scope', () => {
+    const state = run([loaded()])
+    expect(lookReducer(state, joined(INK, [], 'ws-1:user-b'))).toBe(state)
+  })
+})
+
 describe('one theme per set', () => {
   it("another theme's read in the same scope replaces the looks; another tab's for another theme is ignored", () => {
     const hello = run([loaded(HELLO_THEME_ID, DUSK, [myLook()]), { type: 'set', look: INK }])

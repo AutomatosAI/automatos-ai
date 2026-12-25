@@ -39,7 +39,9 @@ const STORED = {
   schedule_config: { type: 'cron', cron_expression: '25 20 * * *', timezone: 'Europe/London', enabled: false },
 }
 
-const server = vi.hoisted(() => ({ saves: [] as Array<Record<string, any>>, refuse: null as string | null }))
+const server = vi.hoisted(() => ({
+  saves: [] as Array<Record<string, any>>, refuse: null as string | null, declared: {} as Record<string, unknown>,
+}))
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -55,7 +57,7 @@ async function backend(url: string, init?: RequestInit): Promise<Response> {
     server.saves.push(body)
     return answer({ message: 'Recipe updated successfully.', recipe: { ...STORED, ...body } })
   }
-  return answer(STORED)
+  return answer({ ...STORED, ...server.declared })
 }
 
 /** Playbook 113 in the editor, the way the Playbooks tab's Edit fills it in. */
@@ -98,6 +100,7 @@ async function saved(values: PlaybookFormValues) {
 beforeEach(() => {
   server.saves = []
   server.refuse = null
+  server.declared = {}
   vi.mocked(toast.error).mockClear()
   vi.stubGlobal('fetch', vi.fn(backend))
 })
@@ -126,6 +129,34 @@ describe('an edit keeps what the editor does not show', () => {
 
     expect(body.execution_config).toMatchObject({ max_retries: 1, wait_for_me: true })
     expect(body.schedule_config).toMatchObject({ cron_expression: '0 9 * * 1', timezone: 'Europe/London', enabled: false })
+  })
+})
+
+/** The server keeps a field an edit does not name, so what was all removed has to be sent as empty. */
+describe('the inputs in an edit', () => {
+  it.each(['inputs', 'outputs'])('are sent empty once every one is removed (%s)', async (field) => {
+    server.declared = { [field]: { topic: { type: 'string' } } }
+    const body = await saved(inTheEditor({ [field]: '{}' }))
+    expect(body[field]).toEqual({})
+  })
+
+  it.each([[null], [undefined]])('are not sent for a Playbook that never declared any (%s)', async (none) => {
+    server.declared = { inputs: none, outputs: none }
+    const body = await saved(inTheEditor({ description: 'Three captions a week.' }))
+    expect(body.description).toBe('Three captions a week.')
+    expect(body).not.toHaveProperty('inputs')
+    expect(body).not.toHaveProperty('outputs')
+  })
+
+  it('are sent as the editor holds them', async () => {
+    const inputs = { topic: { type: 'string', description: 'What about', required: true } }
+    const body = await saved(inTheEditor({ inputs: JSON.stringify(inputs) }))
+    expect(body.inputs).toEqual(inputs)
+  })
+
+  it('are not sent when the editor holds no text for them', async () => {
+    const body = await saved(inTheEditor({ inputs: '' }))
+    expect(body).not.toHaveProperty('inputs')
   })
 })
 

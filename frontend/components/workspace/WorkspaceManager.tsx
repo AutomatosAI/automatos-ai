@@ -40,6 +40,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { formatRelative } from '@/lib/format-relative'
 import { cn } from '@/lib/utils'
 import {
   LayoutGrid,
@@ -66,27 +67,6 @@ const LAYOUT_MODE_ICONS: Record<string, React.ComponentType<{ className?: string
 function LayoutModeIcon({ mode, className }: { mode: string; className?: string }) {
   const Icon = LAYOUT_MODE_ICONS[mode] || LayoutGrid
   return <Icon className={className} />
-}
-
-// ── Relative time helper ─────────────────────────────────────────────
-
-function relativeTime(dateStr: string | null | undefined): string {
-  if (!dateStr) return ''
-
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffSec = Math.floor(diffMs / 1000)
-  const diffMin = Math.floor(diffSec / 60)
-  const diffHr = Math.floor(diffMin / 60)
-  const diffDay = Math.floor(diffHr / 24)
-
-  if (diffSec < 60) return 'just now'
-  if (diffMin < 60) return `${diffMin}m ago`
-  if (diffHr < 24) return `${diffHr}h ago`
-  if (diffDay < 7) return `${diffDay}d ago`
-  if (diffDay < 30) return `${Math.floor(diffDay / 7)}w ago`
-  return date.toLocaleDateString()
 }
 
 // ── WorkspaceManager ─────────────────────────────────────────────────
@@ -257,7 +237,7 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
 
           {/* Relative time */}
           <span className="text-xs text-muted-foreground flex-shrink-0 hidden sm:block">
-            {relativeTime(ws.updated_at)}
+            {ws.updated_at ? formatRelative(ws.updated_at) : ''}
           </span>
         </button>
 

@@ -64,7 +64,8 @@ async def new_run(db: Any, workspace_id: Any, playbook: Any, input_data: Dict[st
 
 
 async def _at_its_limit(db: Any, workspace_id: Any) -> Optional[Dict[str, Any]]:
-    """The answer when the workspace is at capacity, else None."""
+    """The answer when the workspace is at capacity, else None. It says ``success`` False, which is how a
+    call that did nothing is known: the owner's single-use yes is given back, and no receipt says it ran."""
     from services.concurrency_guard import check_concurrency
 
     concurrency = await check_concurrency(workspace_id, db)
@@ -72,7 +73,7 @@ async def _at_its_limit(db: Any, workspace_id: Any) -> Optional[Dict[str, Any]]:
         return None
     logger.warning("[PlatformExecutor] Concurrency limit reached for workspace %s: %s",
                    workspace_id, concurrency.reason)
-    return {"status": "error", "error": concurrency.refusal}
+    return {"success": False, "status": "error", "error": concurrency.refusal}
 
 
 def keys_context(workspace_id: Any) -> Any:

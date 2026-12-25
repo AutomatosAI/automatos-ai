@@ -345,7 +345,6 @@ SEND_BODY_PARAMS: Mapping[str, Optional[str]] = MappingProxyType({
     # Email
     "GMAIL_SEND_EMAIL": "body",
     "GMAIL_REPLY_TO_THREAD": "message_body",
-    "GMAIL_REPLY_TO_EMAIL": "body",
     "GMAIL_FORWARD_MESSAGE": "additional_text",
     "OUTLOOK_SEND_EMAIL": "body",
     "OUTLOOK_REPLY_EMAIL": "comment",

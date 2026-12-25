@@ -1,9 +1,9 @@
 """Request bodies counted on the wire, as the route reads them (PRD-261 W-C1, M4).
 
-``main.py``'s ``limit_request_body`` reads only the ``Content-Length`` header, so a body sent
-chunked (no length) is not held by it, and FastAPI reads a whole form or JSON body before any
-dependency, the auth gates included, runs. This pure ASGI middleware counts such bodies as they
-arrive.
+``DeclaredBodyLimitMiddleware`` (``core.middleware.declared_body``) reads only the
+``Content-Length`` header, so a body sent chunked (no length) is not held by it, and FastAPI reads a
+whole form or JSON body before any dependency, the auth gates included, runs. This pure ASGI
+middleware counts such bodies as they arrive.
 
 On the capped paths (``main.PATH_BODY_LIMITS``: brand logo and fonts, theme import, submit and
 publish, Stripe's unauthenticated webhook, Auto's speech, the connector webhook and the git proxy),
@@ -18,8 +18,8 @@ On every other http request, when ``chunked_limit_for`` is given (``main.py`` pa
 ``_body_limit_for``), a body sent with ``Transfer-Encoding: chunked`` is counted against
 ``chunked_limit_for(path)``: the limit a declared ``Content-Length`` on that path is held to (the
 upload limit on an upload path, the default limit elsewhere). A request without chunking passes
-straight through: one with a declared length is ``limit_request_body``'s, and one with neither
-header (a GET, a POST with no body) is never refused here.
+straight through: one with a declared length is ``DeclaredBodyLimitMiddleware``'s, and one with
+neither header (a GET, a POST with no body) is never refused here.
 
 Counting: the body passes straight to the app, message by message as the app reads it, while this
 middleware counts it. Nothing is buffered here: Starlette's multipart parser spools a file part to

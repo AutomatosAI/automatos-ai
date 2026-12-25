@@ -112,7 +112,7 @@ def _rgb_function(name: str, args: str) -> Optional[RGB]:
         sat, light = (float(p.rstrip("%")) / 100.0 for p in parts[1:3])
         r, g, b = colorsys.hls_to_rgb(hue % 1.0, light, sat)
         return round(r * 255), round(g * 255), round(b * 255)
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: a number too large to round, such as 1e999
         return None
 
 

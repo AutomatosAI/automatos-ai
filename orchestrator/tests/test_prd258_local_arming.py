@@ -41,7 +41,7 @@ def _admin_ctx():
     )
 
 
-def _arm_env(monkeypatch, *, agent_id, host=_TUNNEL_HOST, edition="saas"):
+def _arm_env(monkeypatch, *, agent_id, host=_TUNNEL_HOST, edition="saas", webhook_secret="sec_k"):
     """Recorders for the arm route's collaborators; no DB, no Retell."""
     import api.voice_retell as vr
     from config import config
@@ -49,11 +49,13 @@ def _arm_env(monkeypatch, *, agent_id, host=_TUNNEL_HOST, edition="saas"):
 
     monkeypatch.setattr(config, "PUBLIC_API_HOST", host)
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
-    monkeypatch.setattr(vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: None)
+    calls = {"create": [], "patch": [], "written": {}}
     monkeypatch.setattr(
-        vr.live_settings, "retell_credentials", lambda: RetellCredentials("key_k", "sec_k", agent_id)
+        vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: calls["written"].update({k: v})
     )
-    calls = {"create": [], "patch": []}
+    monkeypatch.setattr(
+        vr.live_settings, "retell_credentials", lambda: RetellCredentials("key_k", webhook_secret, agent_id)
+    )
 
     async def fake_create(api_key, **kwargs):
         calls["create"].append(kwargs)
@@ -69,10 +71,10 @@ def _arm_env(monkeypatch, *, agent_id, host=_TUNNEL_HOST, edition="saas"):
     return vr, calls, db
 
 
-def _arm(vr, db):
+def _arm(vr, db, api_key=None):
     from api.voice_retell import ArmVoiceRequest
 
-    return asyncio.run(vr.arm_voice_live(ArmVoiceRequest(), ctx=_admin_ctx(), db=db))
+    return asyncio.run(vr.arm_voice_live(ArmVoiceRequest(api_key=api_key), ctx=_admin_ctx(), db=db))
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +155,52 @@ def test_a_failing_rearm_patch_still_arms(monkeypatch):
     out = _arm(vr, db)
     assert out == {"armed": True, "platform_enabled": True, "agent_id": "agent_existing"}
     assert db.commit.called
+
+
+def test_a_new_key_that_retell_refuses_is_not_stored(monkeypatch):
+    from fastapi import HTTPException
+
+    from modules.voice.retell_api import RetellApiError
+
+    vr, calls, db = _arm_env(monkeypatch, agent_id="agent_existing", webhook_secret="key_k")
+    tried = []
+
+    async def refuse(api_key, agent_id, settings):
+        tried.append(api_key)
+        raise RetellApiError("Retell refused the agent update (HTTP 401)")
+
+    monkeypatch.setattr(vr.retell_api, "update_agent", refuse)
+    with pytest.raises(HTTPException) as exc:
+        _arm(vr, db, api_key="key_mistyped")
+    assert exc.value.status_code == 502
+    assert "not saved" in exc.value.detail and "HTTP 401" in exc.value.detail
+    assert tried == ["key_mistyped"]
+    assert calls["written"] == {} and not db.commit.called
+
+    # The stored key, pasted again, is not a new one: the re-arm goes on as with no key.
+    assert _arm(vr, db, api_key="key_k")["armed"] is True
+
+
+@pytest.mark.parametrize("stored", ["key_k", ""])
+def test_a_new_key_also_becomes_the_webhook_secret_that_was_the_old_key(monkeypatch, stored):
+    """Retell signs the call webhooks with the API key: checked against the old one, each is refused."""
+    vr, calls, db = _arm_env(monkeypatch, agent_id="agent_existing", webhook_secret=stored)
+    _arm(vr, db, api_key="key_new")
+    assert calls["written"]["retell_api_key"] == "key_new"
+    assert calls["written"]["retell_webhook_secret"] == "key_new"
+
+
+@pytest.mark.parametrize("secret, old_key, takes", [
+    (None, None, True),  # settings rows never filled
+    ("", "key_k", True),
+    ("key_k ", "key_k", True),  # as pasted on a screen
+    ("sec_k", "key_k", False),
+    ("sec_k", None, False),
+])
+def test_only_an_empty_webhook_secret_or_the_old_key_takes_the_new_key(secret, old_key, takes):
+    from modules.voice.arming import webhook_secret_takes_new_key
+
+    assert webhook_secret_takes_new_key(secret, old_key) is takes
 
 
 def test_a_bad_public_host_rearms_with_the_tuning_alone(monkeypatch):

@@ -39,6 +39,12 @@ vi.mock('@/hooks/use-missions-api', async (importOriginal) => ({
   useCancelMission: () => ({ mutate: vi.fn() }),
   useDeleteMission: () => ({ mutateAsync: vi.fn() }),
 }))
+vi.mock('@/components/missions/use-mission-rows', () => ({
+  useMissionRows: () => ({
+    missions: data.missions, total: data.missions.length, loading: false, searchingOlder: false, failed: false,
+    hasMore: false, loadingMore: false, showMore: vi.fn(), refetch: vi.fn(),
+  }),
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: calls.push }),
   useSearchParams: () => new URLSearchParams(),

@@ -24,6 +24,7 @@ import type { DescribeFn } from '@/components/dashboards/draft/__tests__/draft-f
 const api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
   getDashboardData: vi.fn(),
+  getDashboardVersion: vi.fn(),
   saveDashboardVersion: vi.fn(),
   draftDashboard: vi.fn(),
   changeDashboard: vi.fn(),
@@ -544,6 +545,32 @@ describe('a version someone else saves while this one is edited', () => {
     await client.invalidateQueries()
     expect(await screen.findByText(NEWER_WHILE_EDITING)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+  })
+
+  it('is not saved over by a sentence to Auto: the change stays held as made from the version the editor started from', async () => {
+    const turn = holdTurn(describeTurn)
+    api.getDashboardVersion.mockResolvedValue({ version: SHOWN_VERSION, status: 'replaced', document: WORKED_DOCUMENT })
+    const { client } = renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
+    fireEvent.click(await screen.findByRole('button', { name: EDIT }))
+    await screen.findByTestId('frame-orders_count')
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
+    await expectMarked('Orders this week')
+    const theirs = setLabel(WORKED_DOCUMENT, 'tasks_chart', 'Tasks, as Ben has them').message
+    api.getDashboard.mockResolvedValue(readOf({ shown_version: 'v-theirs', document: theirs }))
+    await client.invalidateQueries()
+    await screen.findByText(NEWER_WHILE_EDITING)
+
+    say('Show the top 5 only')
+    await waitFor(() => expect(turn.requests()).toHaveLength(1))
+    const byHand = useDraftStore.getState().held
+    expect(byHand?.baseVersion).toBe(SHOWN_VERSION)
+    if (byHand === null) throw new Error('the change made by hand is not held')
+
+    const draft = { ...byHand.draft, document: setTableLimit(byHand.draft.document, 'latest', 5).message }
+    await turn.play((handlers) => handlers.onDraft(draft))
+    await turn.end({ kind: 'drafted', draft })
+    expect(useDraftStore.getState().held?.draft.document).toEqual(draft.document)
+    expect(useDraftStore.getState().held?.baseVersion).toBe(SHOWN_VERSION)
   })
 })
 

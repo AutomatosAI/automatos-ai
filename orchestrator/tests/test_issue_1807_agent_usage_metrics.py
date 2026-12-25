@@ -64,7 +64,7 @@ class TestPerformanceOfAverages:
             performance_metrics={"success_rate": 0.75, "total_tasks_executed": 4},
             model_usage_stats={"total_tokens": 1001, "total_cost": 0.25, "total_requests": 8},
         )
-        answer = performance_of(1, agent, {})
+        answer = performance_of(1, agent)
         assert answer["average_tokens_per_task"] == 250
         assert answer["average_response_time"] == 0
 
@@ -81,7 +81,7 @@ class TestPerformanceOfAverages:
             },
             model_usage_stats={"total_tokens": 5000, "total_cost": 0.5, "total_requests": 5},
         )
-        answer = performance_of(2, agent, {})
+        answer = performance_of(2, agent)
         assert answer["average_tokens_per_task"] == 612
         assert answer["average_response_time"] == 2.35
 
@@ -93,7 +93,7 @@ class TestPerformanceOfAverages:
             performance_metrics={"success_rate": 0, "total_tasks_executed": 0, "avg_execution_time_ms": -50},
             model_usage_stats={"total_tokens": 500},
         )
-        answer = performance_of(3, no_tasks, {})
+        answer = performance_of(3, no_tasks)
         assert answer["average_tokens_per_task"] == 0
         assert answer["average_response_time"] == 0
 
@@ -103,7 +103,7 @@ class TestPerformanceOfAverages:
             performance_metrics={"success_rate": 1.0, "total_tasks_executed": 3, "avg_tokens_per_task": 0},
             model_usage_stats={"total_tokens": 0},
         )
-        assert performance_of(4, zero_tokens, {})["average_tokens_per_task"] == 0
+        assert performance_of(4, zero_tokens)["average_tokens_per_task"] == 0
 
 
 class TestRecordTaskMetrics:
@@ -213,7 +213,7 @@ class TestRecordTaskMetrics:
             performance_metrics={"success_rate": "0.5", "total_tasks_executed": float("nan"), "avg_execution_time_ms": float("inf")},
             model_usage_stats="not-a-mapping",
         )
-        answer = performance_of(9, bad_agent, {})
+        answer = performance_of(9, bad_agent)
         assert answer["success_rate"] == 0
         assert answer["total_tasks"] == 0
         assert answer["average_response_time"] == 0

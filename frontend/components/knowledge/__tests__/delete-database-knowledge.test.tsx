@@ -6,8 +6,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const request = vi.hoisted(() => vi.fn())
+const read = vi.hoisted(() => vi.fn())
+const remove = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn() }))
-vi.mock('@/lib/api-client', () => ({ default: { request }, apiClient: { request } }))
+vi.mock('@/lib/api-client', () => ({ default: { request }, apiClient: { get: read, delete: remove } }))
 vi.mock('sonner', () => ({ toast }))
 vi.mock('../SimpleDataVisualization', () => ({ SimpleDataVisualization: () => null }))
 
@@ -25,13 +27,10 @@ const STATS = { total_examples: 1, verified_count: 1, unverified_count: 0, auto_
 const question = (name: string) => within(screen.getByRole('alertdialog', { name }))
 
 beforeEach(() => {
-  request.mockReset()
+  for (const call of [request, read, remove]) call.mockReset()
   Object.values(toast).forEach((said) => said.mockReset())
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
+afterEach(cleanup)
 
 describe('deleting a database source', () => {
   const TITLE = 'Delete the database source Orders?'
@@ -74,35 +73,31 @@ describe('deleting a database source', () => {
 describe('deleting a training example', () => {
   const TITLE = 'Delete the training example “How many orders today?”?'
 
-  /** The section reads and deletes with fetch; `status` answers the delete. */
-  async function askToDelete(status: number) {
-    const send = vi.fn(async (url: string, init?: { method?: string }) => {
-      if (init?.method === 'DELETE') return new Response(null, { status })
-      return new Response(JSON.stringify(url.endsWith('/stats') ? STATS : [EXAMPLE]), { status: 200 })
-    })
-    vi.stubGlobal('fetch', send)
+  async function askToDelete() {
+    read.mockImplementation(async (path: string) => (path.endsWith('/stats') ? STATS : [EXAMPLE]))
     render(<TrainingExamplesManager sourceId={4} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-    return () => send.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => url)
   }
 
   it('names it; Cancel deletes nothing', async () => {
-    const deletes = await askToDelete(200)
+    await askToDelete()
     fireEvent.click(question(TITLE).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(deletes()).toEqual([])
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('deletes it once confirmed, and closes', async () => {
-    const deletes = await askToDelete(200)
+    remove.mockResolvedValue({ success: true, deleted_id: 9 })
+    await askToDelete()
     fireEvent.click(question(TITLE).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(deletes()).toEqual([`${EXAMPLES_PATH}/9`])
+    expect(remove.mock.calls).toEqual([[`${EXAMPLES_PATH}/9`]])
     expect(toast.success).toHaveBeenCalledWith('Example deleted')
   })
 
   it('says it was not deleted and stays open when the server refuses', async () => {
-    await askToDelete(500)
+    remove.mockRejectedValue(new Error('refused'))
+    await askToDelete()
     fireEvent.click(question(TITLE).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to delete example'))
     await waitFor(() => expect(question(TITLE).getByRole('button', { name: 'Delete' })).toBeEnabled())

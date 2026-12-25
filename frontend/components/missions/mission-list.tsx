@@ -9,8 +9,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MissionCard } from './mission-card'
 import { CreateMissionModal } from './create-mission-modal'
+import { useMissionRows, type MissionRows } from './use-mission-rows'
 import { cn } from '@/lib/utils'
-import { useMissions, type MissionFilters } from '@/hooks/use-missions-api'
 import { useWorkspace } from '@/components/workspace-provider'
 import type { RunState } from '@/types/missions'
 import { needsYouFirst } from '@/lib/proactive/row-status'
@@ -41,31 +41,9 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
   const [search, setSearch] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
 
-  // Build query filters
-  const filters: MissionFilters = {}
-  const selectedFilter = FILTERS.find((f) => f.value === activeFilter)
-  // Note: Backend only supports single state filter, so we filter client-side for multi-state groups
-  if (selectedFilter?.states?.length === 1) {
-    filters.state = selectedFilter.states[0]
-  }
-
-  const { data, isLoading, isError, refetch } = useMissions(filters)
-  const failed = isError && !data
-  const missions = data?.missions ?? []
-
-  // Client-side filtering for multi-state groups and search
-  const filtered = missions.filter((m) => {
-    // State filter
-    if (selectedFilter?.states && selectedFilter.states.length > 1) {
-      if (!selectedFilter.states.includes(m.state)) return false
-    }
-    // Search
-    if (search) {
-      const q = search.toLowerCase()
-      return m.goal.toLowerCase().includes(q)
-    }
-    return true
-  })
+  const rows = useMissionRows(FILTERS.find((f) => f.value === activeFilter)?.states, search)
+  const { missions, failed, refetch } = rows
+  const waiting = rows.loading || (rows.searchingOlder && missions.length === 0)
 
   return (
     <div className="space-y-4">
@@ -103,7 +81,7 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
             variant="outline"
             size="sm"
             className="shrink-0"
-            onClick={() => refetch()}
+            onClick={refetch}
           >
             <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             <span className="hidden sm:inline">Refresh</span>
@@ -122,7 +100,7 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
       </div>
 
       {/* Loading state */}
-      {isLoading && (
+      {waiting && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {Array.from({ length: 3 }).map((_, i) => (
             <Skeleton key={i} className="h-48 rounded-xl" />
@@ -131,24 +109,26 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
       )}
 
       {/* Mission grid */}
-      {!isLoading && filtered.length > 0 && (
+      {missions.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {needsYouFirst(filtered).map((mission, i) => (
+          {needsYouFirst(missions).map((mission, i) => (
             <MissionCard key={mission.id} mission={mission} index={i} />
           ))}
         </div>
       )}
 
+      {!waiting && <MoreMissions rows={rows} />}
+
       {failed && (
         <ErrorState
           title="Missions did not load"
           description="Nothing was changed. Check your connection, then try again."
-          onRetry={() => void refetch()}
+          onRetry={refetch}
         />
       )}
 
       {/* Empty state */}
-      {!isLoading && !failed && filtered.length === 0 && (
+      {!waiting && !failed && missions.length === 0 && (
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -186,6 +166,25 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
       )}
 
       <CreateMissionModal open={showCreateModal} onOpenChange={setShowCreateModal} />
+    </div>
+  )
+}
+
+/** Below the cards: how many of the Missions they are and the button for the next ones, or that a search still reads. */
+function MoreMissions({ rows }: { rows: MissionRows }) {
+  if (!rows.hasMore && !rows.searchingOlder) return null
+  return (
+    <div className="flex flex-col items-center gap-2 pt-2">
+      <p role="status" className="text-sm text-muted-foreground">
+        {rows.searchingOlder
+          ? 'Searching the older Missions…'
+          : `${rows.missions.length.toLocaleString()} of ${rows.total.toLocaleString()} shown`}
+      </p>
+      {rows.hasMore && (
+        <Button variant="outline" size="sm" onClick={rows.showMore} disabled={rows.loadingMore}>
+          {rows.loadingMore ? 'Loading…' : 'Show more'}
+        </Button>
+      )}
     </div>
   )
 }

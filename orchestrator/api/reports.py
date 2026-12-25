@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from api.content_disposition import content_disposition
 from core.database.database import get_db
 from core.auth.clerk_person import clerk_person_row
 from core.auth.hybrid import get_request_context_hybrid
@@ -120,7 +121,7 @@ async def download_report(
     return Response(
         content=content.encode("utf-8"),
         media_type="text/markdown",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": content_disposition("attachment", filename)},
     )
 
 

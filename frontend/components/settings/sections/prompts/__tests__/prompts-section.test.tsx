@@ -314,6 +314,32 @@ describe('an opened prompt, after a draft is saved and the versions cannot be re
   })
 })
 
+describe('an opened prompt, after a draft saved here is deleted', () => {
+  const SAVED_TEXT = 'You are {agent_name} of {workspace_name}. Be kind.'
+  const V14 = { ...versionsWith(null)[0], id: 'v14', version_number: 14, content: SAVED_TEXT }
+  const ARCHIVED = versionsWith(null).map((v) => (v.id === 'v13' ? { ...v, status: 'archived' as const } : v))
+
+  it('shows the live text again, with nothing waiting for the versions', async () => {
+    api.saveDraft.mockResolvedValue(V14)
+    const actions = await openIdentity()
+    fireEvent.change(screen.getByLabelText('Text'), { target: { value: SAVED_TEXT } })
+    api.listVersions.mockResolvedValue([V14, ...ARCHIVED])
+    await act(async () => { fireEvent.click(actions.getByRole('button', { name: 'Save as draft' })) })
+
+    const draft = within(await screen.findByTestId('version-14'))
+    fireEvent.click(draft.getByRole('button', { name: 'Delete draft' }))
+    const box = within(await screen.findByTestId('confirm-with-tick'))
+    fireEvent.click(box.getByRole('checkbox'))
+    api.deleteDraft.mockResolvedValue(null)
+    api.listVersions.mockResolvedValue(ARCHIVED)
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete draft' })) })
+
+    await waitFor(() => expect(api.deleteDraft).toHaveBeenCalledWith('p1', 'v14'))
+    await waitFor(() => expect(screen.getByLabelText('Text')).toHaveValue(IDENTITY.active_content))
+    expect(screen.queryByText(/wait until the versions are read again/)).toBeNull()
+  })
+})
+
 describe('Make live, Roll back and the reason', () => {
   it('shows the latest run on that version and sends the reason', async () => {
     const actions = await openIdentity()
@@ -430,6 +456,17 @@ describe('Test', () => {
     await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Start the test' })) })
     await waitFor(() => expect(api.startTestRun).toHaveBeenCalledWith('p1', 'v13'))
     expect(nav.replace).toHaveBeenCalledWith('/settings/prompts?prompt=auto-identity&run=r9')
+  })
+
+  it('reads the runs and the versions again once a run has started', async () => {
+    const actions = await openIdentity()
+    fireEvent.click(actions.getByRole('button', { name: 'Test' }))
+    const dialog = within(await screen.findByTestId('test-start-dialog'))
+    await dialog.findByTestId('test-estimate')
+    const before = { runs: api.listTestRuns.mock.calls.length, versions: api.listVersions.mock.calls.length }
+    await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Start the test' })) })
+    await waitFor(() => expect(api.listTestRuns.mock.calls.length).toBeGreaterThan(before.runs))
+    await waitFor(() => expect(api.listVersions.mock.calls.length).toBeGreaterThan(before.versions))
   })
 
   it('opens the prompt and the run from a ticket’s address', async () => {

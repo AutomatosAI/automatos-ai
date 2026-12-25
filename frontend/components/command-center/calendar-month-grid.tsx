@@ -10,7 +10,7 @@
  */
 import { Fragment, type ReactNode } from 'react'
 
-import { buildEventActions, isPausedItem, stoppedWord, type EventActionDeps } from './calendar-actions'
+import { buildEventActions, isPausedItem, skippedNote, stoppedWord, type EventActionDeps } from './calendar-actions'
 import { EventMenu } from './calendar-event-menu'
 import { PAUSED_OPACITY, timeLabel, type CalEvent, type DayCell } from './calendar-model'
 import type { SocialReschedule } from './calendar-social-reschedule'
@@ -36,7 +36,7 @@ function MonthChip({ evt, past, actionDeps, social }: { evt: CalEvent; past: boo
   // A past day's chip fades; a paused one (PRD-266 D27) is at most its own dimness.
   const opacity = Math.min(past && !evt.due ? 0.5 : 1, paused ? PAUSED_OPACITY : 1)
   return (
-    <EventMenu actions={buildEventActions(evt.item, actionDeps)}>
+    <EventMenu actions={buildEventActions(evt.item, actionDeps)} note={skippedNote(evt.item)}>
       <button
         type="button"
         {...social?.dragProps(evt.item)}

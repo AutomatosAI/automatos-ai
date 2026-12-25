@@ -47,15 +47,32 @@ export function useAgentChoices(): AgentChoice[] {
 /** Assign for one ticket, saying what happened. Cancel asks first (./cancel-ticket.tsx). */
 export function useTicketActions(task: BoardTask) {
   const update = useUpdateTask()
-  const assignTo = (agent: AgentChoice) =>
-    update.mutate({ taskId: task.id, payload: { assigned_agent_id: agent.id } }, {
-      onSuccess: (answer) => {
-        toast.success(`${ticketCalled(task, true)} is assigned to ${agent.name}.`)
-        toastAssignmentWarning(answer)  // PRD-256 F430: what a CLI-session agent cannot call
-      },
-      onError: (err) => toast.error(failure(err, 'Could not assign the ticket')),
-    })
+  // Awaited here, not through mutate's callbacks: those are dropped when the menu that asked has closed.
+  const assignTo = async (agent: AgentChoice) => {
+    try {
+      const answer = await update.mutateAsync({ taskId: task.id, payload: { assigned_agent_id: agent.id } })
+      toast.success(`${ticketCalled(task, true)} is assigned to ${agent.name}.`)
+      toastAssignmentWarning(answer)  // PRD-256 F430: what a CLI-session agent cannot call
+    } catch (err) {
+      toast.error(failure(err, 'Could not assign the ticket'))
+    }
+  }
   return { assignTo, busy: update.isLoading }
+}
+
+/** The agents to assign the ticket to. Drawn only in an open menu, so a board of cards holds no list of its own. */
+function AssignChoices({ task }: { task: BoardTask }) {
+  const agents = useAgentChoices()
+  const actions = useTicketActions(task)
+  return (
+    <>
+      {agents.map((agent) => (
+        <DropdownMenuItem key={agent.id} disabled={actions.busy} onSelect={() => void actions.assignTo(agent)}>
+          {agent.name}
+        </DropdownMenuItem>
+      ))}
+    </>
+  )
 }
 
 /**
@@ -63,9 +80,8 @@ export function useTicketActions(task: BoardTask) {
  * (PRD-292 §4.10): Assign and Cancel change the ticket, and the card itself opens the mission's link in its viewer.
  */
 export function TicketActionsMenu({ task, className = 'cc-kb-menu' }: { task: BoardTask; className?: string }) {
-  const agents = useAgentChoices()
-  const actions = useTicketActions(task)
-  const [cancelling, setCancelling] = useState(false)
+  // Null until Cancel is first chosen: the question is drawn only on a card that asked it.
+  const [cancelling, setCancelling] = useState<boolean | null>(null)
   const canAct = useCanAct()
   const mission = isMissionTicket(task)
   if (!canAct) return null
@@ -89,11 +105,7 @@ export function TicketActionsMenu({ task, className = 'cc-kb-menu' }: { task: Bo
             <DropdownMenuSub>
               <DropdownMenuSubTrigger><UserPlus className="w-3.5 h-3.5 mr-2" /> Assign to</DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
-                {agents.map((agent) => (
-                  <DropdownMenuItem key={agent.id} disabled={actions.busy} onSelect={() => actions.assignTo(agent)}>
-                    {agent.name}
-                  </DropdownMenuItem>
-                ))}
+                <AssignChoices task={task} />
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           )}
@@ -104,7 +116,9 @@ export function TicketActionsMenu({ task, className = 'cc-kb-menu' }: { task: Bo
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {canCancel(task) && <CancelTicketConfirm task={task} open={cancelling} onOpenChange={setCancelling} />}
+      {cancelling !== null && canCancel(task) && (
+        <CancelTicketConfirm task={task} open={cancelling} onOpenChange={setCancelling} />
+      )}
     </>
   )
 }

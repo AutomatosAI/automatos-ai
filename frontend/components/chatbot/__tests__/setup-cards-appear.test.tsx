@@ -27,9 +27,6 @@ const workspaceStoreState = {
   addWidget: vi.fn(),
   clearWidgets: vi.fn(),
   setActiveWidget: vi.fn(),
-  dispatchMemoryInjected: vi.fn(),
-  dispatchMemoryStored: vi.fn(),
-  dispatchWorkflowUpdate: vi.fn(),
 }
 
 vi.mock('@/lib/chat/use-studio-chat', () => ({ useStudioChat: () => studioChatState }))

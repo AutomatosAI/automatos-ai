@@ -79,6 +79,28 @@ def test_digest_regenerates_on_hash_change(monkeypatch):
     assert llm.calls == 2
 
 
+def test_a_digest_told_of_an_unread_count_is_not_served_once_it_is_read(monkeypatch):
+    items = [{"id": "1", "type": "mission", "status": "running", "name": "X"}]
+    redis, sent = _FakeRedis(), []
+
+    class _Listener:
+        async def generate_response(self, messages):
+            sent.append(messages[1]["content"])
+            return MagicMock(content=f"Read {len(sent)}")
+
+    def read():
+        return _run(ds.generate_digest(MagicMock(), "ws-a", redis_client=redis, llm_factory=_Listener))["text"]
+
+    monkeypatch.setattr(ds, "live_prompt", lambda _slug: MagicMock(text="Summarise the workspace."))
+    _mock_snapshot(monkeypatch, items, stats={"completed_today": 0, "needs_attention": 0, "channels_live": 0})
+    assert (read(), read()) == ("Read 1", "Read 1")  # one call while the count stays unread
+    assert '"working_now":"could not be read just now"' in sent[0]
+
+    _mock_snapshot(monkeypatch, items)
+    assert read() == "Read 2"
+    assert '"working_now":1' in sent[1]
+
+
 def test_digest_llm_failure_falls_back_never_500(monkeypatch):
     _mock_snapshot(
         monkeypatch,

@@ -131,8 +131,9 @@ class RateLimitStore:
     shared across every process/worker pointing at the same Redis — the
     property the deleted in-memory dict could never have. Same idiom as
     ``core/security/rate_limiter.py`` (zremrangebyscore → zcard → zadd →
-    expire in one pipeline; a denied request still marks the window, so
-    hammering keeps the window hot rather than resetting it).
+    expire in one pipeline), except for a denied request: here it still marks
+    the window, so hammering keeps the window hot rather than resetting it,
+    while ``rate_limiter.py`` takes it back out.
     """
 
     def __init__(self, redis_factory=None) -> None:

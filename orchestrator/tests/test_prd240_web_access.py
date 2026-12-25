@@ -187,14 +187,13 @@ def test_malformed_port_and_failed_dns_are_refusals_not_exceptions(monkeypatch, 
     assert not ok and "DNS" in reason
 
 
-def test_webhook_validator_shares_the_fix():
-    from core.security.url_validator import blocked_network_for, validate_webhook_url
+def test_the_blocked_range_of_an_address_is_named():
+    from core.security.url_validator import blocked_network_for
 
     assert blocked_network_for("10.2.3.4") == "10.0.0.0/8"
     assert blocked_network_for("169.254.169.254") == "169.254.0.0/16"
     assert blocked_network_for(PUBLIC_IP) is None
     assert blocked_network_for("not-an-ip") == "invalid"
-    assert validate_webhook_url("http://example.com:abc/hook") == (False, "Malformed port in URL")
 
 
 # ---------------------------------------------------------------------------

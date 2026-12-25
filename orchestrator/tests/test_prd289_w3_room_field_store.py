@@ -12,7 +12,7 @@ here, over a Qdrant that applies filters as Qdrant does (``tests/helpers_prd289_
   for the room's own id: a Mission's query, the workspace recall (the field tools outside a room, the
   ``field_memory`` section, match signals, the field digest), the Mission field's view and the workspace
   view (``get_patterns``, ``get_workspace_patterns``: the Missions API and the promotion job), the Mission
-  export and scroll, ``context_exists``, ``measure_stability``; and nothing that writes by those keys
+  scroll, ``context_exists``, ``measure_stability``; and nothing that writes by those keys
   (``destroy_context``, ``archive_into_workspace``, ``erase_subject``) touches a room's entry;
 * a workspace's erase, its GDPR export and its move carry its rooms' entries as they carry its Missions',
   and no other workspace's;
@@ -35,7 +35,7 @@ import pytest
 
 from config import config
 from modules.context.adapters import vector_field
-from modules.context.adapters.room_field import (KIND_FINDING, KIND_SUMMARY, RoomFieldEntry, export_with_rooms)
+from modules.context.adapters.room_field import (KIND_FINDING, KIND_SUMMARY, RoomFieldEntry)
 from modules.context.adapters.vector_field import SHARED_COLLECTION
 from tests.helpers_prd289_field import FakeQdrant, StoreDown, adapter, quiet_telemetry, rooms
 
@@ -164,7 +164,6 @@ READS = {
     "the Mission field's view": lambda inner: inner.get_patterns(MISSION_FIELD),
     "the view naming the room's id": lambda inner: inner.get_patterns(ROOM_A),
     "the workspace view": lambda inner: inner.get_workspace_patterns(WS),
-    "the Mission export": lambda inner: inner.export_workspace(WS),
     "the stability naming the room's id": lambda inner: inner.measure_stability(ROOM_A),
     "the field's existence naming the room's id": lambda inner: inner.context_exists(ROOM_A),
 }
@@ -218,18 +217,7 @@ def test_a_workspaces_erase_deletes_its_rooms_entries_and_no_other_workspaces(se
     assert [p["room_id"] for p in client.payloads()] == [ROOM_AWAY]
 
 
-def test_a_workspaces_export_carries_its_rooms_entries_after_its_missions(seeded):
-    _, inner, _ = seeded
-
-    lines = run(export_with_rooms(inner, WS))
-
-    assert lines[0]["value"] == "launch plan for the shop" and "room_id" not in lines[0]
-    assert sorted((line["room_id"], line["kind"]) for line in lines[1:]) == [(ROOM_A, KIND_FINDING),
-                                                                              (ROOM_B, KIND_FINDING)]
-    assert not {"field_id", "workspace_id", "subject_id", "content_hash"} & set(lines[1])
-
-
-def test_the_gdpr_export_reads_the_rooms_entries_with_the_missions(seeded, monkeypatch):
+def test_the_gdpr_export_reads_the_rooms_entries_after_the_missions(seeded, monkeypatch):
     from services import gdpr_service
 
     _, inner, _ = seeded
@@ -238,7 +226,10 @@ def test_the_gdpr_export_reads_the_rooms_entries_with_the_missions(seeded, monke
 
     lines = gdpr_service._export_field_memory(WS)
 
-    assert {line.get("room_id") for line in lines} == {None, ROOM_A, ROOM_B}
+    assert lines[0]["value"] == "launch plan for the shop" and "room_id" not in lines[0]
+    assert sorted((line["room_id"], line["kind"]) for line in lines[1:]) == [(ROOM_A, KIND_FINDING),
+                                                                              (ROOM_B, KIND_FINDING)]
+    assert not {"field_id", "workspace_id", "subject_id", "content_hash"} & set(lines[1])
 
 
 def test_a_workspaces_move_carries_its_rooms_entries_after_its_missions(seeded, monkeypatch):
@@ -287,7 +278,7 @@ def test_a_missions_field_writes_reads_and_exports_as_before_beside_room_entries
     found = run(inner.query(MISSION_FIELD, "launch plan", agent_id=3))
     assert sorted(row["value"] for row in found) == ["launch plan for the shop", "launch plan prices"]
     assert [c["filter"].must[0].key for c in client.named("query_points")] == ["field_id"]
-    assert sorted(line["key"] for line in run(inner.export_workspace(WS))) == ["launch", "pricing"]
+    assert sorted(line["key"] for line in run(_scrolled(inner))) == ["launch", "pricing"]
 
 
 # ── who asked for an entry (F2) ───────────────────────────────────────────────

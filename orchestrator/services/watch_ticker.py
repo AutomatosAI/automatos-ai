@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy.orm import Session
@@ -71,6 +71,16 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def _next_fire(schedule_config: Dict[str, Any], after: datetime) -> Optional[datetime]:
+    """The first time the schedule fires after ``after``, in UTC, read in the zone
+    the scheduler fires it in: 09:00 in London is 08:00 UTC in summer."""
+    from services.playbook_scheduler import SERVER_ZONE
+    from services.schedule_util import next_run
+
+    return next_run(schedule_config["cron_expression"], now=after,
+                    cron_tz=schedule_config.get("timezone") or SERVER_ZONE)
 
 
 class WatchTicker:
@@ -316,9 +326,9 @@ class WatchTicker:
     async def _check_scheduled_playbook(
         self, db: Session, watch: Watch, now: datetime
     ) -> None:
-        """Missed-run + benched checks for a cron-scheduled playbook."""
+        """Benched, outcome-flip and missed-run checks for a cron-scheduled playbook."""
         from core.models import WorkflowTemplate as WorkflowPlaybook
-        from core.models.core import RecipeExecution
+        from services.playbook_scheduler import is_live_cron
 
         try:
             recipe_id = int(watch.target_id)
@@ -344,47 +354,58 @@ class WatchTicker:
                 )
             return
 
-        sc = playbook.schedule_config or {}
-        cron_expression = sc.get("cron_expression")
-        if sc.get("type") != "cron" or not cron_expression:
-            return  # nothing schedule-shaped to supervise
+        if not is_live_cron(playbook.schedule_config):
+            return  # nothing is due: no cron schedule, or one that is switched off
+        self._note_benched(db, watch, playbook)
+        # PRD-204 S10: a persistent watch reports an OUTCOME FLIP between
+        # consecutive runs (completed <-> failed), never closing on a run
+        # terminal. Before the missed-run check, which ends early while the
+        # schedule runs on time.
+        if watch.policy == WatchPolicy.PERSISTENT.value:
+            from services.watch_decider import get_watch_decider
 
-        # --- Benched: breaker open -> record on the watch timeline. The
-        # latest terminal execution id keys the event: while the breaker is
-        # open the scheduler creates no new rows, so the key is stable for
-        # the whole open period -> exactly one benched event per period.
-        # The playbook_benched NOTIFICATION is owned by the scheduler skip
-        # path (S4) -- see module docstring.
+            await get_watch_decider().observe_scheduled(db, watch, playbook, now)
+        await self._note_missed_run(db, watch, playbook, now)
+
+    @staticmethod
+    def _note_benched(db: Session, watch: Watch, playbook: Any) -> None:
+        """Breaker open -> record it on the watch timeline. The latest terminal
+        execution id keys the event: while the breaker is open the scheduler
+        creates no new rows, so the key is stable for the whole open period ->
+        exactly one benched event per period. The playbook_benched NOTIFICATION
+        is owned by the scheduler skip path (S4) -- see module docstring."""
+        from core.models.core import RecipeExecution
         from services.playbook_breaker import breaker_is_open
 
-        if breaker_is_open(db, playbook.id):
-            latest_terminal = (
-                db.query(RecipeExecution.id)
-                .filter(
-                    RecipeExecution.recipe_id == playbook.id,
-                    RecipeExecution.status.in_(("completed", "failed")),
-                )
-                .order_by(RecipeExecution.started_at.desc())
-                .first()
+        if not breaker_is_open(db, playbook.id):
+            return
+        latest_terminal = (
+            db.query(RecipeExecution.id)
+            .filter(
+                RecipeExecution.recipe_id == playbook.id,
+                RecipeExecution.status.in_(("completed", "failed")),
             )
-            bench_key = (
-                f"benched:{latest_terminal[0]}" if latest_terminal else "benched:none"
-            )
-            WatchService.ingest(
-                db,
-                watch,
-                event_type=WatchEventType.BENCHED.value,
-                event_key=bench_key,
-                summary=(
-                    f"Playbook '{playbook.name}' is benched: the repeated-"
-                    f"failure breaker is open, scheduled runs are paused"
-                ),
-                requires_attention=True,
-            )
+            .order_by(RecipeExecution.started_at.desc())
+            .first()
+        )
+        WatchService.ingest(
+            db,
+            watch,
+            event_type=WatchEventType.BENCHED.value,
+            event_key=f"benched:{latest_terminal[0]}" if latest_terminal else "benched:none",
+            summary=(
+                f"Playbook '{playbook.name}' is benched: the repeated-"
+                f"failure breaker is open, scheduled runs are paused"
+            ),
+            requires_attention=True,
+        )
 
-        # --- Missed run: expected fire (croniter, via the single source of
-        # truth schedule_util.next_run) vs the latest execution row.
-        from services.schedule_util import next_run
+    async def _note_missed_run(
+        self, db: Session, watch: Watch, playbook: Any, now: datetime
+    ) -> None:
+        """The first fire due after the newest run (croniter, via the single
+        source of truth schedule_util.next_run) has passed and nothing ran."""
+        from core.models.core import RecipeExecution
 
         latest = (
             db.query(RecipeExecution.started_at)
@@ -393,27 +414,9 @@ class WatchTicker:
             .first()
         )
         baseline = _aware(latest[0]) if latest else _aware(watch.created_at)
-        if baseline is None:
-            return
-
-        expected = next_run(cron_expression, now=baseline)
-        if expected is None:
-            return
-        overdue_by = (now - expected).total_seconds()
-        if overdue_by < MISSED_RUN_GRACE_SECONDS:
+        expected = _next_fire(playbook.schedule_config, baseline) if baseline else None
+        if expected is None or (now - expected).total_seconds() < MISSED_RUN_GRACE_SECONDS:
             return  # not due yet, or within launch-jitter grace
-
-        # Did anything actually run at/after the expected fire?
-        ran = (
-            db.query(RecipeExecution.id)
-            .filter(
-                RecipeExecution.recipe_id == playbook.id,
-                RecipeExecution.started_at >= expected.replace(tzinfo=None),
-            )
-            .first()
-        )
-        if ran is not None:
-            return
 
         event = WatchService.ingest(
             db,
@@ -439,14 +442,6 @@ class WatchTicker:
                 ),
                 status="warning",
             )
-
-        # PRD-204 S10: persistent watches also report OUTCOME FLIPS between
-        # consecutive runs (completed <-> failed) -- notify on meaningful
-        # change, never close on a run terminal.
-        if watch.policy == WatchPolicy.PERSISTENT.value:
-            from services.watch_decider import get_watch_decider
-
-            await get_watch_decider().observe_scheduled(db, watch, playbook, now)
 
     # ------------------------------------------------------------------
     # Notification seam (mirrors coordinator_service._dispatch_mission_event)

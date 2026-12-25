@@ -15,6 +15,11 @@ interface MissionStore {
   setMissionMode: (on: boolean) => void
   activePlanningMissionId: string | null
   setActivePlanningMissionId: (id: string | null) => void
+  /** The Mission last made in each chat, by the chat's id: its card comes back with the chat (use-chat-mission.ts). */
+  chatMissions: Readonly<Record<string, string>>
+  /** Null: the chat has no Mission any more. */
+  keepChatMission: (chatId: string, missionId: string | null) => void
+  forgetChatMissions: () => void
 
   // ── Plan review ──
   selectedTaskId: string | null
@@ -42,6 +47,14 @@ export const useMissionStore = create<MissionStore>((set) => ({
   })),
   activePlanningMissionId: null,
   setActivePlanningMissionId: (id) => set({ activePlanningMissionId: id }),
+  chatMissions: {},
+  keepChatMission: (chatId, missionId) =>
+    set((state) => {
+      if ((state.chatMissions[chatId] ?? null) === missionId) return state
+      const { [chatId]: _, ...others } = state.chatMissions
+      return { chatMissions: missionId === null ? others : { ...others, [chatId]: missionId } }
+    }),
+  forgetChatMissions: () => set({ chatMissions: {} }),
 
   // ── Plan review ──
   selectedTaskId: null,

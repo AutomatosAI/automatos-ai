@@ -272,7 +272,7 @@ describe('PRD-318 US-302.1, 302.2, 302.3 — Tools page cards, details, disconne
     )
 
     await waitFor(() => expect(screen.getByTestId('post-connect-agents-dialog')).toBeInTheDocument())
-    expect(screen.getByText(/uses every connected app/i)).toBeInTheDocument()
+    expect(await screen.findByText(/uses every connected app/i)).toBeInTheDocument()
     const restrictedBox = screen.getByRole('checkbox', { name: /Restricted/i })
     expect(restrictedBox).not.toBeChecked()
     fireEvent.click(restrictedBox)
@@ -285,6 +285,14 @@ describe('PRD-318 US-302.1, 302.2, 302.3 — Tools page cards, details, disconne
       }),
     )
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('PostConnectAgentsDialog offers every agent of a workspace with more than 100', async () => {
+    const roster = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, name: `Agent ${i + 1}`, app_access_mode: 'selected', tools: [] }))
+    state.getAgents.mockImplementation(async (skip: number, limit: number) => roster.slice(skip, skip + limit))
+    render(<PostConnectAgentsDialog target={{ appName: 'SLACK', label: 'Slack' }} connectedApp={slackApp} onClose={vi.fn()} />, { wrapper })
+
+    expect(await screen.findByTestId('post-connect-agent-101')).toHaveTextContent('Agent 101')
   })
 
   it('PostConnectAgentsDialog keeps ticks when connectedApp refetches and shows error + Retry on load failure', async () => {

@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import React from 'react'
 
 import { parseSSEFrames, useBoardEventStream } from '@/hooks/use-board-event-stream'
@@ -134,6 +134,84 @@ describe('useBoardEventStream', () => {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['board'] }),
     )
     stream.close()
+  })
+
+  const connected = (body: ReadableStream<Uint8Array>) => ({ ok: true, body }) as unknown as Response
+  const SYNC = 'event: board_changed\ndata: {"workspace_id":"ws-1"}\n\n'
+  const changed = (id: number, status: string) => `event: board_changed\ndata: {"task_id":${id},"status":"${status}"}\n\n`
+
+  /** Everything `automatos:<name>` told the page until the returned `stop` is called. */
+  function hear(name: string) {
+    const heard: unknown[] = []
+    const listener = (event: Event) => void heard.push((event as CustomEvent).detail)
+    window.addEventListener(`automatos:${name}`, listener)
+    return { heard, stop: () => window.removeEventListener(`automatos:${name}`, listener) }
+  }
+
+  it('reads the board once for a burst of changes, and tells each ticket once, with its last change', async () => {
+    const stream = makeFakeStream()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(connected(stream.body)))
+    const client = new QueryClient()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    const { heard, stop } = hear('board-changed')
+    const { unmount } = renderHook(() => useBoardEventStream(true), { wrapper: wrapper(client) })
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+
+    stream.emit(changed(7, 'assigned') + changed(8, 'assigned') + changed(7, 'in_progress'))
+
+    await waitFor(() => expect(heard).toHaveLength(2))
+    expect(heard).toEqual([{ task_id: 7, status: 'in_progress' }, { task_id: 8, status: 'assigned' }])
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+    stop()
+    unmount()
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+    stream.close()
+  })
+
+  it.each([
+    ['skips the opening frame when the page has just read the board', 0, 0],
+    ['reads the board on the opening frame when what it shows is older', 20_000, 1],
+  ])('%s', async (_name, age, reads) => {
+    const stream = makeFakeStream()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(connected(stream.body)))
+    const client = new QueryClient()
+    client.setQueryData(['board', 'tasks', {}], { tasks: [] }, { updatedAt: Date.now() - age })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    const suggestions = hear('suggestion-changed')
+    const { unmount } = renderHook(() => {
+      useQuery({ queryKey: ['board', 'tasks', {}], queryFn: async () => ({ tasks: [] }), staleTime: Infinity })
+      useBoardEventStream(true)
+    }, { wrapper: wrapper(client) })
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+
+    stream.emit(`${SYNC}event: suggestion_changed\ndata: {}\n\n`)
+    await waitFor(() => expect(suggestions.heard).toHaveLength(1))  // both frames are read
+    unmount()  // what is held is told at once
+    expect(invalidateSpy).toHaveBeenCalledTimes(reads)
+    suggestions.stop()
+    stream.close()
+  })
+
+  it('says the stream resumed after a break, and reads the board again however fresh it is', async () => {
+    const first = makeFakeStream()
+    const second = makeFakeStream()
+    const fetchMock = vi.fn().mockResolvedValueOnce(connected(first.body)).mockResolvedValue(connected(second.body))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    const resumed = hear('stream-resumed')
+    const { unmount } = renderHook(() => useBoardEventStream(true), { wrapper: wrapper(client) })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(resumed.heard).toHaveLength(0)
+
+    first.close()
+    await waitFor(() => expect(resumed.heard).toHaveLength(1), { timeout: 3000 })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    second.emit(SYNC)
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['board'] }), { timeout: 2000 })
+    resumed.stop()
+    unmount()
+    second.close()
   })
 
   it('does not subscribe when disabled', async () => {

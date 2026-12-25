@@ -275,6 +275,25 @@ describe('Settings → Widget, the callback', () => {
     })
   })
 
+  it('the switch and a new destination keep what the form does not show', async () => {
+    nav.search = '?open=s1'
+    const hidden = { sla_hours: 24, rate_limit_per_hour: 10 }
+    const hook = { platform: 'webhook' as const, webhook_url: 'https://example.com/hook' }
+    const telegram = { platform: 'telegram' as const, chat_id: '-100123' }
+    const stored = { ...hidden, enabled: true, destinations: [telegram, hook] }
+    api.listSites.mockResolvedValue([aSite({ settings: { callback: stored } })])
+    api.updateSiteSettings.mockResolvedValue(aSite({ settings: { callback: stored } }))
+    renderSection()
+    const enabled = within(await screen.findByTestId('callback-enabled')).getByRole('switch')
+    await act(async () => { fireEvent.click(enabled) })
+    expect(api.updateSiteSettings).toHaveBeenLastCalledWith('s1', { callback: { ...stored, enabled: false } })
+    fireEvent.change(within(screen.getByTestId('callback-chat_id')).getByRole('textbox'), { target: { value: '-100999' } })
+    await pressSave()
+    expect(api.updateSiteSettings).toHaveBeenLastCalledWith('s1', {
+      callback: { ...stored, destinations: [{ ...telegram, chat_id: '-100999' }, hook] },
+    })
+  })
+
   it('sends a test through the saved destination and lists each result in words', async () => {
     nav.search = '?open=s1'
     api.sendCallbackTest.mockResolvedValue({

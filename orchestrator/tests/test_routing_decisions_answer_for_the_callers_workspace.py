@@ -10,7 +10,6 @@ nor corrected.
 """
 from __future__ import annotations
 
-import asyncio
 import fnmatch
 from types import SimpleNamespace as NS
 from uuid import UUID, uuid4
@@ -103,9 +102,16 @@ class _FakeRedis:
 
     def __init__(self):
         self.values = {}
+        self.got = []  # the keys read one at a time
+        self.many = []  # and those read together, a list per read
 
     def get(self, key):
+        self.got.append(key)
         return self.values.get(key)
+
+    def mget(self, keys):
+        self.many.append(list(keys))
+        return [self.values.get(key) for key in keys]
 
     def setex(self, key, _ttl, value):
         self.values[key] = value
@@ -114,7 +120,7 @@ class _FakeRedis:
         self.values[key] = int(self.values.get(key, 0)) + 1
         return self.values[key]
 
-    def scan_iter(self, pattern):
+    def scan_iter(self, pattern, count=None):
         return [key for key in list(self.values) if fnmatch.fnmatchcase(key, pattern)]
 
 
@@ -133,7 +139,28 @@ def test_the_cache_figures_count_only_the_callers_workspace(monkeypatch):
     assert cache.get(theirs, "opening hours?", ChannelSource.WEBHOOK) is None
     monkeypatch.setattr(routing, "get_routing_cache", lambda: cache)
 
-    stats = asyncio.run(routing.get_cache_stats(ctx=NS(workspace_id=ours)))
+    stats = routing.get_cache_stats(ctx=NS(workspace_id=ours))
 
     assert stats == {"size": 1, "hits": 1, "misses": 0, "hit_rate": 1.0,
                      "top_routes": [{"agent_id": 7, "count": 1}]}
+
+
+def test_the_cached_decisions_are_read_together_and_an_unreadable_one_names_no_agent(monkeypatch):
+    from core.models.routing import ChannelSource, RoutingDecision
+    from core.routing import cache as cache_module
+
+    fake = _FakeRedis()
+    monkeypatch.setattr(cache_module.RoutingCache, "_get_redis", staticmethod(lambda: fake))
+    cache, ws = cache_module.RoutingCache(ttl_seconds=60), uuid4()
+    for question, agent_id in (("menu?", 7), ("hours?", 7), ("prices?", 9)):
+        cache.put(ws, question, ChannelSource.WEBHOOK, RoutingDecision(route_type="agent", agent_id=agent_id))
+    decisions = sorted(fake.values)
+    broken = f"{decisions[0].rsplit(':', 1)[0]}:broken"
+    fake.values[broken] = "not a decision"
+    fake.got.clear()
+
+    stats = cache.stats(ws)
+
+    assert (stats["size"], stats["top_routes"]) == (4, [{"agent_id": 7, "count": 2}, {"agent_id": 9, "count": 1}])
+    assert [sorted(keys) for keys in fake.many] == [sorted([*decisions, broken])]
+    assert not set(fake.got) & {*decisions, broken}

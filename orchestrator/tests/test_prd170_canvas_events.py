@@ -8,6 +8,7 @@ DUCK-TYPED fake SDK messages (SimpleNamespace) — the serializer never imports
 Guarantees:
   * assistant text -> canvas.assistant.text; a tool_use -> canvas.tool.call;
     a file-mutating tool ALSO emits canvas.file.edit (so the tree refreshes);
+    a tool result (it comes in a user message) -> canvas.tool.result;
     a result -> canvas.turn.complete.
   * every emitted event_type is inside the CLOSED CANVAS_EVENT_TYPES vocabulary
     and carries the current schema_version (drift guard — the frontend vitest
@@ -125,6 +126,29 @@ def test_result_message_maps_to_turn_complete():
     assert events[0]["event_type"] == ce.EVENT_TURN_COMPLETE
     assert events[0]["data"]["is_error"] is False
     assert events[0]["data"]["num_turns"] == 3
+
+
+def test_a_tool_result_in_a_user_message_maps_to_a_tool_result_event():
+    result = SimpleNamespace(type="tool_result", tool_use_id="tu_1", is_error=True)
+    events = ce.serialize_sdk_message(WS, SimpleNamespace(role="user", content=[_text_block("echo"), result]))
+    assert len(events) == 1
+    _assert_envelope(events[0])
+    assert events[0]["event_type"] == ce.EVENT_TOOL_RESULT
+    assert events[0]["data"] == {"tool_id": "tu_1", "is_error": True}
+
+
+def test_a_tool_result_is_known_by_the_sdks_class_names():
+    # The SDK's own messages carry no role and its blocks no type: the class name says what they are.
+    block = type("ToolResultBlock", (), {"tool_use_id": "tu_2", "content": "ok", "is_error": None})()
+    message = type("UserMessage", (), {"content": [block]})()
+    (event,) = ce.serialize_sdk_message(WS, message)
+    assert event["event_type"] == ce.EVENT_TOOL_RESULT
+    assert event["data"] == {"tool_id": "tu_2", "is_error": False}
+
+
+@pytest.mark.parametrize("content", ["Write the README", [_text_block("Write the README")], None])
+def test_a_user_messages_text_is_skipped(content):
+    assert ce.serialize_sdk_message(WS, SimpleNamespace(role="user", content=content)) == []
 
 
 def test_init_system_message_is_skipped():

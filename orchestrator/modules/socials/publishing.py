@@ -116,9 +116,8 @@ async def _run(job: PublishJob, work: List[TargetWork], rt: Runtime, factory: Ca
         logger.warning("[Socials] the publish of post %s ran out of time", job.post_id)
         return await asyncio.to_thread(finish, factory, job, TIMED_OUT, held)
     except Exception:
+        # The post still ends, and run_publish tells the workspace how.
         logger.exception("[Socials] the publish of post %s failed unexpectedly", job.post_id)
-        await asyncio.to_thread(finish, factory, job, UNEXPECTED, held)
-        raise
     return await asyncio.to_thread(finish, factory, job, UNEXPECTED, held)
 
 

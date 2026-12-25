@@ -31,9 +31,9 @@ URGENT_CASCADE_THRESHOLD = 3
 
 # A finished task is NOT blocked behind the ask and does not propagate blocking,
 # so terminal descendants are excluded from the cascade (P225-RVW-4). Canonical
-# board-task terminals are done/failed (api/board_tasks.py VALID_STATUSES);
-# 'cancelled' is included defensively.
-_TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled"})
+# board-task terminals are done, failed, cancelled and closed (api/board_tasks.py
+# VALID_STATUSES).
+_TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled", "closed"})
 
 
 def reachable_from(adjacency: Mapping[Any, Iterable[Any]], root: Any) -> list:
@@ -77,7 +77,7 @@ def _board_children(db: Any, workspace_id: Any, parent: Any) -> list:
     def _add(task: Any) -> None:
         if task is None:
             return
-        # A terminal (done/failed/cancelled) descendant isn't blocked behind the
+        # A terminal (done/failed/cancelled/closed) descendant isn't blocked behind the
         # ask, and doesn't propagate blocking — skip it AND its subtree so a
         # mission-level ask over N finished steps + 1 live one counts 1, not N
         # (P225-RVW-4). Flat mission siblings make this the common case.

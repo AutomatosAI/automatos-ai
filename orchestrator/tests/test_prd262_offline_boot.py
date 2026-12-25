@@ -2,16 +2,14 @@
 
 tiktoken downloads an encoding it has no cached copy of, through ``requests.get`` with
 no timeout, into a temp directory no new container keeps. Three modules loaded an
-encoder at import (``modules/rag/service.py``, ``context_optimizer.py`` and
-``core/context_guard.py``), two of them with the fallback outside any ``try``. So
-refused egress killed ``import main``, and egress that drops packets hung it for about
-two minutes per attempt. Now:
+encoder at import (``modules/rag/service.py``, ``core/context_guard.py`` and one since
+deleted), two of them with the fallback outside any ``try``. So refused egress killed ``import main``,
+and egress that drops packets hung it for about two minutes per attempt. Now:
 
 * ``core.context_guard.get_tokenizer()`` is the one cached getter: the encoding loads on
   the first count, once, and a failure is logged once and estimated (~4 characters per
   token) instead of retried on every count;
-* the RAG service and the context optimizer count through ``core.context_guard``, and
-  nothing else in orchestrator/ imports tiktoken;
+* the RAG service counts through ``core.context_guard``, and nothing else in orchestrator/ imports tiktoken;
 * nothing in orchestrator/ loads an encoding at import (this file's AST walk);
 * the image fetches every encoding the code requests into ``TIKTOKEN_CACHE_DIR`` at
   build time, in the stage both servers start from, and proves the cache serves them
@@ -37,9 +35,8 @@ import pytest
 ORCH = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ORCH / "Dockerfile").read_text(encoding="utf-8")
 CONTEXT_GUARD = ORCH / "core" / "context_guard.py"
-# The modules whose import-time encoders US-033 replaced with the shared counter.
-COUNTER_USERS = (ORCH / "modules" / "rag" / "service.py",
-                 ORCH / "modules" / "search" / "optimization" / "context_optimizer.py")
+# Its import-time encoder was replaced with the shared counter.
+RAG_SERVICE = ORCH / "modules" / "rag" / "service.py"
 # tiktoken's calls that load an encoding, and the getter and counters that call them.
 LOADS_AN_ENCODING = frozenset({
     "get_encoding", "encoding_for_model",
@@ -229,12 +226,11 @@ def test_only_the_context_guard_imports_tiktoken():
     assert importers == ["core/context_guard.py"]
 
 
-@pytest.mark.parametrize("path", COUNTER_USERS, ids=lambda path: path.name)
-def test_the_rag_service_and_the_optimizer_count_through_the_context_guard(path):
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def test_the_rag_service_counts_through_the_context_guard():
+    tree = ast.parse(RAG_SERVICE.read_text(encoding="utf-8"))
     imported = {alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
                 and node.module == "core.context_guard" for alias in node.names}
-    assert "count_tokens" in imported, f"{path.name} must count with core.context_guard.count_tokens"
+    assert "count_tokens" in imported, "the RAG service must count with core.context_guard.count_tokens"
 
 
 def test_every_encoding_the_code_requests_is_fetched_into_the_image():

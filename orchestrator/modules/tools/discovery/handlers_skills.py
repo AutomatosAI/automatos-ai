@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 _BLOCKING_SEVERITIES = {"critical"}
 _WARNING_SEVERITIES = {"high"}
 _LIKE_ESCAPE = "\\"
+NOT_A_TAG_LIST = "tags must be a list of strings"
 SCANNER_UNAVAILABLE = "The skill's content could not be checked, so it was not saved. Try again in a moment."
 
 
@@ -79,9 +80,24 @@ def _scan(content: str, filename: str, acknowledge_warnings: bool) -> Dict[str, 
     return {"status": "ok", "findings": _findings_to_payload(warnings)}
 
 
+def _tags_are_strings(params: Dict[str, Any]) -> bool:
+    """Whether the call's tags are a list of strings, or not sent: a skill with any other tags cannot be listed."""
+    tags = params.get("tags")
+    return tags is None or (isinstance(tags, list) and all(isinstance(tag, str) for tag in tags))
+
+
+def _update_refusal(params: Dict[str, Any]) -> Optional[str]:
+    """Why an update cannot start, or None: a value it needs is missing, or its tags are not a list of strings."""
+    for needed in ("skill_id", "content"):
+        if not params.get(needed):
+            return f"Missing required parameter: {needed}"
+    return None if _tags_are_strings(params) else NOT_A_TAG_LIST
+
+
 def _apply_frontmatter(skill, content: str, params: Dict[str, Any]) -> None:
     """Parse SKILL.md frontmatter and overlay onto the skill record."""
     from modules.agents.services.skill_loader import parse_yaml_frontmatter
+    from modules.agents.services.skill_portability import tag_list
 
     yaml_data, _ = parse_yaml_frontmatter(content)
     yaml_data = yaml_data or {}
@@ -97,7 +113,7 @@ def _apply_frontmatter(skill, content: str, params: Dict[str, Any]) -> None:
 
     incoming_tags = params.get("tags")
     if incoming_tags is None:
-        incoming_tags = yaml_data.get("tags")
+        incoming_tags = tag_list(yaml_data.get("tags"))
     if incoming_tags is not None:
         skill.tags = incoming_tags
 
@@ -187,6 +203,7 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
     """Read full SKILL.md content. Workspace can read its own skills + any marketplace skill enabled for it."""
     from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from modules.agents.services.skill_portability import tag_list
 
     skill_id = params.get("skill_id")
     skill_name = params.get("skill_name")
@@ -230,7 +247,7 @@ async def get_skill_content(db: Session, workspace_id: UUID, params: Dict[str, A
         "name": skill.name,
         "description": skill.description,
         "category": skill.category,
-        "tags": skill.tags or [],
+        "tags": tag_list(skill.tags) or [],
         "skill_version": skill.skill_version,
         "skill_source": skill.skill_source,
         "content": skill.prompt_template or "",
@@ -254,6 +271,8 @@ async def create_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
         return {"success": False, "error": "Missing required parameter: content"}
     if len(name) > 255:
         return {"success": False, "error": "Skill name exceeds 255 characters"}
+    if not _tags_are_strings(params):
+        return {"success": False, "error": NOT_A_TAG_LIST}
 
     acknowledge_warnings = bool(params.get("acknowledge_warnings", False))
     scan_result = _scan(content, filename=f"{name}.md", acknowledge_warnings=acknowledge_warnings)
@@ -330,13 +349,12 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     from sqlalchemy import and_
     from core.models.core import Agent, Skill, agent_skills as agent_skills_table
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from modules.agents.services.skill_portability import tag_list
 
-    skill_id = params.get("skill_id")
-    content = params.get("content") or ""
-    if not skill_id:
-        return {"success": False, "error": "Missing required parameter: skill_id"}
-    if not content:
-        return {"success": False, "error": "Missing required parameter: content"}
+    refusal = _update_refusal(params)
+    if refusal:
+        return {"success": False, "error": refusal}
+    skill_id, content = params["skill_id"], params["content"]
 
     target = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).first()
     if not target:
@@ -385,7 +403,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
             description=target.description,
             skill_type=target.skill_type,
             category=target.category,
-            tags=list(target.tags) if target.tags else None,
+            tags=tag_list(target.tags),
             prompt_template=content,
             skill_source="workspace-fork",
             skill_version=target.skill_version,
@@ -420,7 +438,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
                         )
                     ))
                     db.execute(agent_skills_table.insert().values(
-                        agent_id=row.agent_id, skill_id=fork.id,
+                        agent_id=row.agent_id, skill_id=fork.id, priority=row.priority,
                     ))
                     migrated += 1
 

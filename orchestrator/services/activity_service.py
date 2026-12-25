@@ -10,15 +10,16 @@ Command Centre page.
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 # How many agents the reports panel falls back to when the caller pins none.
 RECENT_REPORTING_AGENTS = 12
 from uuid import UUID
 
-from sqlalchemy import desc, exists, func, text
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, desc, exists, func, or_, text
+from sqlalchemy.orm import Session, aliased
 
+from channels.facts import ACTIVE as CHANNEL_ACTIVE
 from core.models.core import (
     Agent,
     BoardTask,
@@ -27,6 +28,7 @@ from core.models.core import (
     RecipeExecution,
     WorkflowTemplate,
 )
+from core.utils.timestamps import utc_iso
 from services.activity_agent_filter import (
     agent_feed_types, chat_agent_filter, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
 )
@@ -38,18 +40,52 @@ from services.activity_status_filter import (
     COMPLETED, FAILED_ONLY, TICKET_STATUS, Wanted, routine_params, run_filter, takes, ticket_statuses, wanted_statuses,
 )
 from services import agent_latest_deliverable
+from services.board_cancel import FINISHED
+from services.cli_ticket_lane import source_id_for
+from services.heartbeats.active_hours import ActiveHours
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
 from services.schedule_state import timers_to_show
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
 from services.tool_call_markup import as_written
 
-# Board tasks in these states are closed: their SLA deadline is history, not a
-# due time the calendar should show. Mirrors api.board_tasks.VALID_STATUSES.
-_BOARD_CLOSED_STATUSES = ("done", "failed", "cancelled")
-_BOARD_CLOSED_SQL = ", ".join(f"'{status}'" for status in _BOARD_CLOSED_STATUSES)
+# A finished board task's SLA deadline is history, not a due time the calendar should show.
+_BOARD_CLOSED_SQL = ", ".join(f"'{status}'" for status in FINISHED)
+
+# heartbeat_results also holds health rows, written as the platform's parts are used: their first finding is of
+# this type. They are no heartbeat, so neither the routines nor the finished work include them.
+HEALTH_FINDING = "primitive_check"
+
+PLAYBOOK_CARD, MISSION_CARD, HEARTBEAT_TICKET = "recipe", "orchestration", "heartbeat"  # source types on the board
+
+# The counts ``get_stats`` answers with.
+STAT_COUNTS = ("working_now", "channels_live", "completed_today", "needs_attention", "agents_active", "tasks_in_queue")
 
 logger = logging.getLogger(__name__)
+
+
+def unread_counts(stats: Dict[str, Any]) -> List[str]:
+    """The counts ``ActivityService.get_stats`` could not read, by name."""
+    return [name for name in STAT_COUNTS if name not in stats]
+
+
+def _finished_elsewhere() -> Any:
+    """The done cards that stand for work counted elsewhere: a Playbook run (its run is counted), a Mission's own
+    card (its steps are) and the ticket of an agent's heartbeat (its heartbeat is). Auto's review of a heartbeat
+    has the heartbeat's source type too, but is work of its own."""
+    heartbeat = and_(BoardTask.source_type == HEARTBEAT_TICKET,
+                     func.coalesce(BoardTask.source_id, "").startswith(source_id_for("agent", "")))
+    return or_(BoardTask.source_type.in_((PLAYBOOK_CARD, MISSION_CARD)), heartbeat)
+
+
+def _running_elsewhere() -> Any:
+    """The cards in progress that stand for work counted elsewhere: a Playbook run and its steps (the run is
+    counted), and a Mission's own card while one of its steps is in progress. Between two steps, as it plans again
+    or checks the work, the Mission's card is what says it is working."""
+    step = aliased(BoardTask)
+    a_step_runs = exists().where(step.workspace_id == BoardTask.workspace_id, step.parent_task_id == BoardTask.id,
+                                 step.status == "in_progress")
+    return or_(BoardTask.source_type == PLAYBOOK_CARD, and_(BoardTask.source_type == MISSION_CARD, a_step_runs))
 
 
 def _coerce_int(value: Any, *, default: int) -> int:
@@ -217,26 +253,31 @@ class ActivityService:
         Returns working_now, channels_live, completed_today, needs_attention.
         ``answers``: which asks the reader may answer, questions and approval
         grants each by its own rule (PRD-252 R5, PRD-266 D16, PRD-292).
+        A count that cannot be read is left out, never answered as 0 (``unread_counts`` names it), so a reader that
+        has more to say than the counts can still say it.
         """
         since = self._period_start(period)
-
-        working_now = self._count_working_now()
-        channels_live = self._count_channels_live()
-        completed_today = self._count_completed(since)
-        needs_attention = self._count_needs_attention(answers=answers)
-
-        return {
-            "working_now": working_now,
-            "channels_live": channels_live,
-            "completed_today": completed_today,
-            "needs_attention": needs_attention,
+        counts = {
+            "working_now": self._read_count(self._count_working_now),
+            "channels_live": self._read_count(self._count_channels_live),
+            "completed_today": self._read_count(lambda: self._count_completed(since)),
+            "needs_attention": self._read_count(lambda: self._count_needs_attention(answers=answers)),
             # The stats-strip, the shell and the Auto rail all read these two
             # and they were never in the payload — the AGENTS and QUEUE tiles
             # rendered blank by construction, not because nothing was running.
-            "agents_active": self._count_agents_active(),
-            "tasks_in_queue": self._count_tasks_in_queue(),
-            "period": period,
+            "agents_active": self._read_count(self._count_agents_active),
+            "tasks_in_queue": self._read_count(self._count_tasks_in_queue),
         }
+        return {**{name: count for name, count in counts.items() if count is not None}, "period": period}
+
+    def _read_count(self, count: Callable[[], int]) -> Optional[int]:
+        """What ``count`` answers; None when it cannot be read, with the session left usable."""
+        try:
+            return count()
+        except Exception:
+            logger.exception("An activity count could not be read")
+            self.db.rollback()
+            return None
 
     # ── Chat Fetching ─────────────────────────────────────────────
 
@@ -259,19 +300,10 @@ class ActivityService:
                 .all()
             )
 
+            first_messages = self._first_user_messages([chat.id for chat in chats])
             items: List[Dict[str, Any]] = []
             for chat in chats:
-                # Get first user message for summary
-                first_msg = (
-                    self.db.query(Message)
-                    .filter(
-                        Message.chat_id == chat.id,
-                        Message.role == "user",
-                    )
-                    .order_by(Message.created_at)
-                    .first()
-                )
-                summary = self._extract_message_text(first_msg)
+                summary = self._extract_message_text(first_messages.get(chat.id))
 
                 # The agent that answered last (services.chat_answered_by records it in last_context)
                 agent_info = self._agent_from_chat_context(chat.last_context)
@@ -297,6 +329,19 @@ class ActivityService:
             self.db.rollback()
             return []
 
+    def _first_user_messages(self, chat_ids: List[UUID]) -> Dict[UUID, Any]:
+        """Each chat's first message from a person, by chat id, in one query."""
+        if not chat_ids:
+            return {}
+        rows = (
+            self.db.query(Message.chat_id, Message.parts)
+            .filter(Message.chat_id.in_(chat_ids), Message.role == "user")
+            .distinct(Message.chat_id)
+            .order_by(Message.chat_id, Message.created_at, Message.id)
+            .all()
+        )
+        return {row.chat_id: row for row in rows}
+
     # ── Routine (Heartbeat) Fetching ──────────────────────────────
 
     def _fetch_routines(self, since: datetime, max_rows: int, agent_id: Optional[int] = None,
@@ -304,7 +349,7 @@ class ActivityService:
         """Fetch recent heartbeat executions as routine activity items (one agent's, given ``agent_id``)."""
         try:
             rows = self.db.execute(
-                text("""
+                text(r"""
                     SELECT hr.id, hr.source_id, hr.source_type, hr.status, hr.findings,
                            hr.tokens_used, hr.created_at,
                            a.name AS agent_name, a.marketplace_icon AS agent_icon,
@@ -320,6 +365,7 @@ class ActivityService:
                                         ELSE NULL END
                     WHERE hr.workspace_id = :ws_id
                       AND hr.source_type IN ('agent', 'orchestrator')
+                      AND hr.findings->0->>'finding_type' IS DISTINCT FROM :health_finding
                       AND hr.created_at >= :since
                       AND (CAST(:agent_id AS text) IS NULL
                            OR (hr.source_type = 'agent' AND hr.source_id = CAST(:agent_id AS text)))
@@ -327,7 +373,7 @@ class ActivityService:
                     ORDER BY hr.created_at DESC
                     LIMIT :lim
                 """),
-                {"ws_id": self._ws_str, "since": since, "lim": max_rows,
+                {"ws_id": self._ws_str, "since": since, "lim": max_rows, "health_finding": HEALTH_FINDING,
                  "agent_id": routine_agent_param(agent_id), **routine_params(wanted)},
             ).fetchall()
 
@@ -562,36 +608,18 @@ class ActivityService:
     # ── Stats Helpers ─────────────────────────────────────────────
 
     def _count_working_now(self) -> int:
-        """How much work is in flight right now: running recipe executions AND
-        board tickets an agent currently holds.
+        """How much work is in flight right now, each piece once: running recipe
+        executions AND board tickets an agent currently holds (see ``_running_elsewhere``).
 
         Night 1 (2026-09-18): this counted only ``RecipeExecution.running``, so
         the header read "0 agents working" with six tickets in progress — the
         whole night's work went through the board, not through recipes.
         """
-        try:
-            recipe_running = (
-                self.db.query(func.count(RecipeExecution.id))
-                .filter(
-                    RecipeExecution.workspace_id == self.workspace_id,
-                    RecipeExecution.status == "running",
-                )
-                .scalar()
-                or 0
-            )
-            tickets_row = self.db.execute(
-                text("""
-                    SELECT COUNT(*) AS cnt
-                    FROM board_tasks
-                    WHERE workspace_id = :ws_id AND status = 'in_progress'
-                """),
-                {"ws_id": self._ws_str},
-            ).fetchone()
-            tickets_running = tickets_row.cnt if tickets_row else 0
-            return recipe_running + tickets_running
-        except Exception as e:
-            logger.error("Failed to count working_now: %s", e)
-            return 0
+        recipe_running = self.db.query(func.count(RecipeExecution.id)).filter(
+            RecipeExecution.workspace_id == self.workspace_id,
+            RecipeExecution.status == "running",
+        ).scalar() or 0
+        return recipe_running + self._count_tickets(BoardTask.status == "in_progress", ~_running_elsewhere())
 
     def _count_agents_active(self) -> int:
         """Distinct agents holding work right now — what the AGENTS tile means.
@@ -599,85 +627,53 @@ class ActivityService:
         The stats payload never carried this key, so the tile that reads it was
         structurally blank no matter what the workspace was doing.
         """
-        try:
-            row = self.db.execute(
-                text("""
-                    SELECT COUNT(DISTINCT assigned_agent_id) AS cnt
-                    FROM board_tasks
-                    WHERE workspace_id = :ws_id
-                      AND status = 'in_progress'
-                      AND assigned_agent_id IS NOT NULL
-                """),
-                {"ws_id": self._ws_str},
-            ).fetchone()
-            return row.cnt if row else 0
-        except Exception as e:
-            logger.error("Failed to count agents_active: %s", e)
-            return 0
+        return self.db.query(func.count(func.distinct(BoardTask.assigned_agent_id))).filter(
+            BoardTask.workspace_id == self.workspace_id,
+            BoardTask.status == "in_progress",
+        ).scalar() or 0
 
     def _count_tasks_in_queue(self) -> int:
         """Tickets waiting to be picked up — the QUEUE tile, likewise never sent."""
-        try:
-            row = self.db.execute(
-                text("""
-                    SELECT COUNT(*) AS cnt
-                    FROM board_tasks
-                    WHERE workspace_id = :ws_id AND status IN ('inbox', 'assigned')
-                """),
-                {"ws_id": self._ws_str},
-            ).fetchone()
-            return row.cnt if row else 0
-        except Exception as e:
-            logger.error("Failed to count tasks_in_queue: %s", e)
-            return 0
+        return self._count_tickets(BoardTask.status.in_(("inbox", "assigned")))
+
+    def _count_tickets(self, *wanted: Any) -> int:
+        """How many of the workspace's tickets meet the ``wanted`` conditions."""
+        return self.db.query(func.count(BoardTask.id)).filter(
+            BoardTask.workspace_id == self.workspace_id, *wanted,
+        ).scalar() or 0
 
     def _count_channels_live(self) -> int:
-        """Count connected channel_connections for this workspace."""
-        try:
-            row = self.db.execute(
-                text("""
-                    SELECT COUNT(*) AS cnt
-                    FROM channel_connections
-                    WHERE workspace_id = :ws_id AND status = 'connected'
-                """),
-                {"ws_id": self._ws_str},
-            ).fetchone()
-            return row.cnt if row else 0
-        except Exception as e:
-            # Table may not exist in all environments
-            logger.debug("Failed to count channels_live: %s", e)
-            return 0
+        """How many of the workspace's channels work: the rows whose status is active."""
+        return self.db.execute(
+            text("SELECT COUNT(*) FROM channel_connections WHERE workspace_id = :ws_id AND status = :active"),
+            {"ws_id": self._ws_str, "active": CHANNEL_ACTIVE}).scalar() or 0
 
     def _count_completed(self, since: datetime) -> int:
-        """Count completed executions within the period."""
-        try:
-            recipe_done = (
-                self.db.query(func.count(RecipeExecution.id))
-                .filter(
-                    RecipeExecution.workspace_id == self.workspace_id,
-                    RecipeExecution.status == "completed",
-                    RecipeExecution.completed_at >= since,
-                )
-                .scalar()
-                or 0
-            )
-
-            hb_done_row = self.db.execute(
-                text("""
-                    SELECT COUNT(*) AS cnt
-                    FROM heartbeat_results
-                    WHERE workspace_id = :ws_id
-                      AND status = 'success'
-                      AND created_at >= :since
-                """),
-                {"ws_id": self._ws_str, "since": since},
-            ).fetchone()
-            hb_done = hb_done_row.cnt if hb_done_row else 0
-
-            return recipe_done + hb_done
-        except Exception as e:
-            logger.error("Failed to count completed: %s", e)
-            return 0
+        """The work finished since ``since``, each piece once: Playbook runs that completed, heartbeats that
+        succeeded, and the tickets done (a Mission's steps among them, see ``_finished_elsewhere``)."""
+        recipe_done = self.db.query(func.count(RecipeExecution.id)).filter(
+            RecipeExecution.workspace_id == self.workspace_id,
+            RecipeExecution.status == "completed",
+            RecipeExecution.completed_at >= since,
+        ).scalar() or 0
+        heartbeats_done = self.db.execute(
+            text("""
+                SELECT COUNT(*)
+                FROM heartbeat_results
+                WHERE workspace_id = :ws_id
+                  AND source_type IN ('agent', 'orchestrator')
+                  AND findings->0->>'finding_type' IS DISTINCT FROM :health_finding
+                  AND status = 'success'
+                  AND created_at >= :since
+            """),
+            {"ws_id": self._ws_str, "since": since, "health_finding": HEALTH_FINDING},
+        ).scalar() or 0
+        tickets_done = self._count_tickets(
+            BoardTask.status == "done",
+            BoardTask.completed_at >= since,
+            ~_finished_elsewhere(),
+        )
+        return recipe_done + heartbeats_done + tickets_done
 
     def _count_needs_attention(self, *, answers: Answers) -> int:
         """PRD-252 R5: ATTENTION is the Needs-you number (services/needs_you.py).
@@ -688,12 +684,7 @@ class ActivityService:
         owner's. Now it is the number the Board tab, Needs you and Auto show,
         for any period (F246: what waits for the owner has no window).
         """
-        try:
-            return needs_you_counts(self.db, self.workspace_id, answers=answers)["total"]
-        except Exception:
-            logger.exception("Failed to count needs_attention")
-            self.db.rollback()
-            return 0
+        return needs_you_counts(self.db, self.workspace_id, answers=answers)["total"]
 
     # ── Feed Item Builder ─────────────────────────────────────────
 
@@ -728,8 +719,8 @@ class ActivityService:
             "type": item_type,
             "name": name,
             "status": status,
-            "started_at": started_at.isoformat() if started_at else None,
-            "completed_at": completed_at.isoformat() if completed_at else None,
+            "started_at": utc_iso(started_at),
+            "completed_at": utc_iso(completed_at),
             "duration_seconds": round(duration_seconds, 1) if duration_seconds else None,
             "agent": agent,
             "agents": [agent] if agent else [],
@@ -945,6 +936,7 @@ class ActivityService:
                      AND hr.source_type = 'agent'
                      AND hr.source_id ~ '^[0-9]+$'
                      AND a.id = CAST(hr.source_id AS INTEGER)
+                    WHERE hr.workspace_id = :ws
                     """
                 ),
                 {"ws": self._ws_str},
@@ -1011,6 +1003,7 @@ class ActivityService:
             .filter(Agent.workspace_id == self.workspace_id)
             .all()
         )
+        hours = ActiveHours(self.db, self.workspace_id)
         items: List[Dict[str, Any]] = []
         for agent in agents:
             cfg = agent.configuration if isinstance(agent.configuration, dict) else {}
@@ -1022,11 +1015,10 @@ class ActivityService:
             if not isinstance(hb, dict) or not hb.get("enabled"):
                 continue
             interval = _coerce_int(hb.get("interval_minutes"), default=60)
-            tz = hb.get("timezone") or "UTC"
-            active_hours = hb.get("active_hours")
+            active_hours, tz = hours.of(hb)
             cron = interval_to_cron(interval)
-            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours)
-            if nxt is None or nxt > horizon:
+            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours, until=horizon)
+            if nxt is None:
                 continue
             items.append({
                 "id": f"routine-{agent.id}",
@@ -1065,8 +1057,8 @@ class ActivityService:
                 continue
             tz = sc.get("timezone") or "UTC"
             active_hours = sc.get("active_hours")
-            nxt = next_run(cron, now=now, tz=tz, active_hours=active_hours)
-            if nxt is None or nxt > horizon:
+            nxt = next_run(cron, now=now, cron_tz=tz, tz=tz, active_hours=active_hours, until=horizon)
+            if nxt is None:
                 continue
             items.append({
                 "id": f"recipe-{tpl.id}",
@@ -1088,7 +1080,7 @@ class ActivityService:
         return items
 
     def _scheduled_task_items(self, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:
-        """PRD-266 D27 (US-018a): active and paused scheduled tasks (services/activity_scheduled_task_items.py)."""
+        """PRD-266 D27 (US-018a): scheduled tasks still to run or skipped (services/activity_scheduled_task_items.py)."""
         return scheduled_task_items(self.db, self.workspace_id, now, horizon)
 
     def _social_post_items(self, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:
@@ -1202,7 +1194,7 @@ class ActivityService:
                 if row:
                     status = "completed" if row.status == "success" else "failed"
                     summary = self._routine_summary(row.findings)
-                    last_run = row.created_at.isoformat() if row.created_at else None
+                    last_run = utc_iso(row.created_at)
                     execution_id = str(row.id)
 
                 # The latest deliverable's file_path, in a savepoint: a failed read costs only this path

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Search, Filter, Bot } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { PremiumIcon } from '@/components/shared'
@@ -15,6 +15,9 @@ import { useAssignableAgents } from '@/hooks/use-agent-api'
 import type { BoardFilters } from '@/hooks/use-board-tasks'
 import { cn } from '@/lib/utils'
 import { FROM_SUGGESTIONS_LABEL } from './from-suggestions'
+
+/** How long the typing stops before the board is searched. */
+export const SEARCH_DELAY_MS = 300
 
 /** "From suggestions", on or off; pressed, it keeps only the tickets a suggestion's Start filed. */
 export function FromSuggestionsToggle({ on, onChange }: { readonly on: boolean; readonly onChange: (on: boolean) => void }) {
@@ -56,13 +59,18 @@ export function BoardFiltersBar({
   const { data: rawAgents } = useAssignableAgents()
   const agents = (rawAgents as any[]) ?? []
 
+  // The search is applied to the filters as they are when the typing stops, not as they were at the last key.
+  const latest = useRef({ filters, onFiltersChange })
+  latest.current = { filters, onFiltersChange }
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(searchTimer.current), [])
+
   const handleSearch = (value: string) => {
     setSearchValue(value)
-    // Debounce the actual filter update
-    clearTimeout((window as any).__boardSearchTimeout)
-    ;(window as any).__boardSearchTimeout = setTimeout(() => {
-      onFiltersChange({ ...filters, search: value || null })
-    }, 300)
+    clearTimeout(searchTimer.current)
+    searchTimer.current = setTimeout(() => {
+      latest.current.onFiltersChange({ ...latest.current.filters, search: value || null })
+    }, SEARCH_DELAY_MS)
   }
 
   return (

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from api import recipe_executor as rex
 from core.models import Agent
@@ -18,7 +18,7 @@ from core.models.core import BoardTask, RecipeExecution, WorkflowTemplate
 from core.models.workspaces import Workspace
 from modules.tools.discovery import handlers_asks
 from services import board_task_bridge
-from tests.helpers_playbook_run import LOG, WS, _Session, patch_edges
+from tests.helpers_playbook_run import LOG, WS, _Pad, _Session, patch_edges
 
 BUILD = "Write the change."
 TEST = "Run the tests on the change."
@@ -56,11 +56,13 @@ def build_then_review(max_loops: Optional[int] = 2) -> List[Dict[str, Any]]:
 
 
 def run_gated(monkeypatch, *, steps: List[Dict[str, Any]], outcomes: List[Dict[str, Any]],
-              exec_config: Optional[Dict[str, Any]] = None, step_seconds: int = 5) -> SimpleNamespace:
+              exec_config: Optional[Dict[str, Any]] = None, step_seconds: int = 5, pad: type = _Pad,
+              on_call: Optional[Callable[[Dict[str, Any]], None]] = None) -> SimpleNamespace:
     """Run ``steps`` through the real loop; each agent call takes the next of
     ``outcomes``. Returns the execution, its card, every call's kwargs, every
     card progress ``(current, total)``, every question staged for the owner and
-    every step log stored ``(order, run)``."""
+    every step log stored ``(order, run)``. ``on_call`` is called inside each agent
+    call, ``pad`` is the scratchpad class."""
     clock, results, calls, progress, questions, logs = [1_000_000.0], iter(outcomes), [], [], [], []
 
     def _log(workspace_id, execution_id, order, log, run=1):
@@ -70,6 +72,8 @@ def run_gated(monkeypatch, *, steps: List[Dict[str, Any]], outcomes: List[Dict[s
     async def _step(**kwargs):
         clock[0] += step_seconds
         calls.append(kwargs)
+        if on_call is not None:
+            on_call(kwargs)
         return next(results)
 
     async def _stage(db, workspace_id, **kwargs):
@@ -92,7 +96,7 @@ def run_gated(monkeypatch, *, steps: List[Dict[str, Any]], outcomes: List[Dict[s
         Agent: [SimpleNamespace(id=7, name="BUILDER", configuration={}, status="active")],
         BoardTask: [card],
     })
-    patch_edges(monkeypatch, session=session, step=_step, clock=clock)
+    patch_edges(monkeypatch, session=session, step=_step, pad=pad, clock=clock)
     monkeypatch.setattr(board_task_bridge, "update_recipe_board_task_progress",
                         lambda db, execution_id, current, total: progress.append((current, total)))
     monkeypatch.setattr(handlers_asks, "stage_question", _stage)

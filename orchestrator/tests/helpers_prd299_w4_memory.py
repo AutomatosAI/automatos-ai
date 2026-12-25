@@ -3,8 +3,8 @@
 - ``ensure_end_user_tables``: the ``end_users`` table and its erase mark, on a test database built before them
   (as tests/test_afp_w3_end_user_subject.py makes them);
 - ``FakeStore``: the durable memory store the end-user service reads and writes, in memory, recording each call
-  (patched in as ``api.widget_memory._get_memory_service``); its ``get_all`` raises when the store fails, and its
-  ``get_all_memories_scoped`` answers none then, as the service's wrapper does;
+  (patched in as ``api.widget_memory._get_memory_service``); its ``get_all`` and ``get_newest`` raise when the
+  store fails, and its ``get_all_memories_scoped`` answers none then, as the service's wrapper does;
 - ``seed`` / ``drop``: two workspaces, end users with consent, people with workspace roles, and conversations;
   everything the tests leave, children first;
 - ``as_a_key``: a block run on a server key's turn, as the run after a person's yes enters a handler;
@@ -69,6 +69,17 @@ class FakeStore:
             raise ConnectionError("store at 10.0.0.9 refused the read")
         return self._held(user_id)[:limit]
 
+    async def get_newest(self, user_id, limit, also_namespaces=(), any_of=None, none_of=None):
+        """The newest facts that hold one of ``any_of``'s values (``{"metadata.type": ["decision"]}``)."""
+        self.calls.append(("newest", user_id, limit))
+        if self.fails:
+            raise ConnectionError("store at 10.0.0.9 refused the read")
+        rows = [row for ns in (user_id, *also_namespaces) for row in self._held(ns)]
+        if any_of:
+            rows = [row for row in rows if any(
+                row["metadata"].get(key.removeprefix("metadata.")) in values for key, values in any_of.items())]
+        return sorted(rows, key=lambda row: str(row.get("created_at") or ""), reverse=True)[:limit]
+
     async def get_all_memories_scoped(self, user_id, limit=100, workspace_id=None):
         """As the service's wrapper does: a read that fails is logged and answered with none."""
         try:
@@ -107,7 +118,7 @@ class FakeStore:
         return MemoryNamespace(workspace_id)
 
     def of(self, kind: str) -> List[tuple]:
-        """The calls of one kind (``store``, ``list``, ``search``, ``get``, ``delete``, ``erase``)."""
+        """The calls of one kind (``store``, ``list``, ``newest``, ``search``, ``get``, ``delete``, ``erase``)."""
         return [call for call in self.calls if call[0] == kind]
 
 

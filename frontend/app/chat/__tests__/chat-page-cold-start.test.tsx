@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
 const nav = vi.hoisted(() => ({ search: '', push: vi.fn(), replace: vi.fn() }))
@@ -121,7 +122,7 @@ function newestConversationPending() {
 
 /** The page is up on a fresh device: the blank chat is on screen and the cold start is asking. */
 async function blankChatWhileAsking(): Promise<HTMLElement> {
-  render(<ChatPage />)
+  renderPage()
   const box = await screen.findByPlaceholderText(PLACEHOLDER)
   await waitFor(() => expect(api.getChatHistory).toHaveBeenCalledWith(1))
   expect(screen.getByTestId('chat')).toHaveAttribute('data-id', '')
@@ -129,6 +130,14 @@ async function blankChatWhileAsking(): Promise<HTMLElement> {
 }
 
 const session = () => useChatSessionStore.getState().session
+
+function renderPage(queryClient = new QueryClient()) {
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ChatPage />
+    </QueryClientProvider>,
+  )
+}
 
 beforeEach(() => {
   localStorage.clear()

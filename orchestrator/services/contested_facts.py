@@ -15,8 +15,9 @@ The ranking, here and nowhere else, with no list of facts:
   date its name gives, else the day it was uploaded: ``dated``), is listed newest first and
   says whether it is the newest or older (``ranked``). A passage dated before the owner's
   newest standing rule says so.
-- Ties never fall to arrival order: score, then document, then text (``in_score_order``, which
-  also decides which passages a prompt's top few hold), so ten identical asks read one context.
+- Ties never fall to arrival order: the search's own order where a passage says its place in it,
+  else score, then document, then text (``in_score_order``, which also decides which passages a
+  prompt's top few hold), so ten identical asks read one context.
 - Auto answers with the winning value and names the conflict in one line (``RANKING_RULE``).
 """
 from __future__ import annotations
@@ -31,6 +32,9 @@ Handler = Callable[[Any, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
 # A passage's dating rides its ``metadata``: the result formatter keeps that dict whole.
 DATE_KEY = "document_date"
+# A passage's place in the search's own order, best first from 0 (AgentPlatformTools and
+# ``dates_and_ranks`` set it): the order the reranker gave, which ``similarity`` does not show.
+PLACE_KEY = "search_place"
 STANDING_KEY = "standing"
 RULES_STATED_KEY = "rules_stated"
 NEWEST = "newest"
@@ -90,20 +94,24 @@ def _score(passage: Dict[str, Any]) -> float:
 
 
 def _order(passage: Dict[str, Any]) -> tuple:
-    """Newest document first (undated last), then score, then document, then text."""
+    """Newest document first (undated last), then as ``_by_score``."""
     found = passage_date(passage)
     newest_first = -date.fromisoformat(found).toordinal() if found else 0
     return (found is None, newest_first, *_by_score(passage))
 
 
 def _by_score(passage: Dict[str, Any]) -> tuple:
-    return (-_score(passage), str(passage.get("document_id") or ""),
+    """The search's own order where the passage says its place in it, else the score; ties by document, then text."""
+    place = _meta(passage).get(PLACE_KEY)
+    placed = isinstance(place, int)
+    return (not placed, place if placed else 0, -_score(passage), str(passage.get("document_id") or ""),
             str(passage.get("content") or passage.get("excerpt") or ""))
 
 
 def in_score_order(passages: Iterable[Any]) -> List[Any]:
-    """The passages by score, ties by document then text, never by arrival order: which of them
-    a prompt's top few holds is the same on every identical ask."""
+    """The passages best first, by the search's own place where a passage has one, else by score; ties by
+    document then text, never by arrival order: which of them a prompt's top few holds is the same on
+    every identical ask."""
     items = list(passages)
     return sorted((p for p in items if isinstance(p, dict)), key=_by_score) + [p for p in items if not isinstance(p, dict)]
 
@@ -180,8 +188,8 @@ def dated(db: Any, workspace_id: Any, result: Any, key: str = "results") -> Any:
 
 
 def dated_for_agent(db: Any, result: Any, agent_id: Any) -> Any:
-    """A search_knowledge result dated in the searching agent's workspace, its passages in
-    score order (``in_score_order``)."""
+    """A search_knowledge result dated in the searching agent's workspace, its passages best
+    first (``in_score_order``)."""
     from core.models import Agent
 
     found = result.get("results") if isinstance(result, dict) else None
@@ -192,13 +200,24 @@ def dated_for_agent(db: Any, result: Any, agent_id: Any) -> Any:
     return dated(db, workspace_id, ordered)
 
 
+def _in_the_order_found(result: Any, key: str) -> Any:
+    """``result`` with each passage under ``key`` saying its place in the order the search listed them."""
+    found = result.get(key) if isinstance(result, dict) else None
+    if not isinstance(found, list):
+        return result
+    return {**result, key: [_with_meta(p, **{PLACE_KEY: place}) if isinstance(p, dict) else p
+                            for place, p in enumerate(found)]}
+
+
 def dates_and_ranks(key: str) -> Callable[[Handler], Handler]:
-    """Wrap a platform document search handler ``(db, workspace_id, params)``: its passages
-    under ``key`` are dated and listed newest first, each with its standing."""
+    """Wrap a platform document search handler ``(db, workspace_id, params)`` that lists its passages
+    best first: those under ``key`` are dated and listed newest first, each with its standing, and in
+    the search's own order where their dates do not tell them apart."""
     def wrap(handler: Handler) -> Handler:
         @functools.wraps(handler)
         async def wrapped(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-            result = dated(db, workspace_id, await handler(db, workspace_id, params), key)
+            found_by_search = _in_the_order_found(await handler(db, workspace_id, params), key)
+            result = dated(db, workspace_id, found_by_search, key)
             found = result.get(key) if isinstance(result, dict) else None
             return {**result, key: ranked(found)} if isinstance(found, list) and found else result
         return wrapped

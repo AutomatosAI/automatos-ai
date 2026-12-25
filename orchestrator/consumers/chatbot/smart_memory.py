@@ -8,7 +8,6 @@ Features:
 - Proper Mem0 integration with correct user scoping
 - Smart retrieval based on intent classification
 - Extracts user facts (name, preferences) from memories
-- Caches recent memories for fast access
 - Background storage to not block responses
 """
 
@@ -17,7 +16,7 @@ import json
 import logging
 import re
 import time
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -89,16 +88,14 @@ class SmartMemoryManager:
     1. Consistent user_id scoping (workspace + agent)
     2. Smart retrieval based on intent
     3. User fact extraction (name, preferences)
-    4. Memory caching for performance
-    5. Background storage to not block responses
+    4. Background storage to not block responses
+
+    One manager serves every workspace of the process, so it keeps nothing of a turn. Searches are
+    cached where they are made (``modules.memory.search_cache``), shared by every worker.
     """
 
     def __init__(self):
         self._unified_service = None
-        self._cache: Dict[str, Tuple[float, MemoryResult]] = {}
-        self._cache_ttl = 120  # 2 minutes
-        self._storage_queue: List[Tuple] = []
-        self._storage_task = None
 
     @property
     def unified_service(self):
@@ -153,29 +150,6 @@ class SmartMemoryManager:
         # Everything else → single workspace namespace. No double-write.
         return "global"
 
-    def _get_cache_key(
-        self,
-        workspace_id: str,
-        agent_id: Optional[int],
-        query: str,
-        viewer_subject_id: Optional[str] = None,
-        lane: str = "chat",
-    ) -> str:
-        """Cache key for memory lookups. Includes the agent AND the viewer —
-        the Q7 private-scope guard filters per viewer, so two users sharing a
-        cache entry would leak one user's private rows to the other — and the
-        lane (F182): a widget's agent-only lookup, or autonomous work's lookup
-        without chat transcripts, is never served a chat turn's result. And the run's
-        memory reader (Wave 4b): a labelled agent's lookup is never another reader's. And the turn's
-        end user (PRD-274 W3): their lookup reads their own facts, never served to another's.
-        And lean status (PRD-274 W2): lean turns format memories plain, without earlier-conversation labels."""
-        from core.security.end_user_turn import end_user_key
-        from core.security.lean_grants import lean_turn
-        from core.security.memory_audience import reader_key
-
-        lean_tag = ":lean" if lean_turn() else ""
-        return f"{workspace_id}:{agent_id}:{viewer_subject_id}:{lane}{reader_key()}{end_user_key()}{lean_tag}:{query[:50]}"
-
     async def retrieve_memories(
         self,
         workspace_id: str,
@@ -201,14 +175,6 @@ class SmartMemoryManager:
             MemoryResult with memories and extracted context
         """
         start_time = time.time()
-
-        # Check cache first
-        lane = "widget" if widget_mode else ("chat" if chat_transcripts else "work")
-        cache_key = self._get_cache_key(workspace_id, agent_id, query, viewer_subject_id, lane)
-        cached = self._cache.get(cache_key)
-        if cached and (time.time() - cached[0]) < self._cache_ttl:
-            logger.debug("[SmartMemory] Using cached memory result")
-            return cached[1]
 
         memories = []
         user_context = UserContext()
@@ -246,10 +212,7 @@ class SmartMemoryManager:
 
                 # Combine with global first, agent-specific second
                 # Mark agent-specific memories so we can format them differently
-                for mem in agent_memories:
-                    mem["_tier"] = "agent"
-
-                memories = global_memories + agent_memories
+                memories = [*global_memories, *({**mem, "_tier": "agent"} for mem in agent_memories)]
 
                 # PRD-185 S11: assembly-side guard — never inject sub-floor or
                 # noise-typed (heartbeat/playbook-summary) memories into the prompt.
@@ -319,9 +282,6 @@ class SmartMemoryManager:
             formatted_context=formatted,
             retrieval_time_ms=retrieval_time
         )
-
-        # Cache result
-        self._cache[cache_key] = (time.time(), result)
 
         # Track memory access for analytics (fire-and-forget)
         try:
@@ -583,8 +543,6 @@ class SmartMemoryManager:
                     logger.info("[SmartMemory] Stored distilled facts in tiers: %s", tiers_stored)
                 else:
                     logger.info("[SmartMemory] No durable facts — L3 skipped; transcript kept in L2")
-                # Invalidate cache
-                self._invalidate_cache(workspace_id, agent_id)
                 return True
             else:
                 if l3_raised:
@@ -909,7 +867,7 @@ class SmartMemoryManager:
             target_dates = {today_str, yesterday_str}
 
             all_memories = await self.unified_service.get_all_daily_logs(
-                workspace_id=workspace_id, limit=50,
+                workspace_id=workspace_id, limit=50, days=2,
             )
 
             if not all_memories:
@@ -967,78 +925,6 @@ class SmartMemoryManager:
         except Exception as e:
             logger.error("[SmartMemory] get_daily_logs failed: %s", e)
             return ""
-
-    async def cleanup_old_daily_logs(
-        self,
-        workspace_id: str,
-        retention_days: int = 7,
-    ) -> int:
-        """
-        Delete daily logs older than retention_days.
-
-        Intended to be called by the heartbeat service cleanup job.
-
-        Args:
-            workspace_id: Workspace ID for scoping
-            retention_days: Number of days to retain (default 7)
-
-        Returns:
-            Number of deleted log entries
-        """
-        try:
-            if not self.unified_service:
-                return 0
-
-            cutoff = datetime.utcnow() - timedelta(days=retention_days)
-            cutoff_str = cutoff.strftime("%Y-%m-%d")
-
-            all_memories = await self.unified_service.get_all_daily_logs(
-                workspace_id=workspace_id, limit=100,
-            )
-
-            if not all_memories:
-                return 0
-
-            deleted = 0
-            for mem in all_memories:
-                meta = mem.get("metadata") or mem.get("metadata_") or {}
-                if meta.get("type") not in ("daily_log", "daily_log_entry"):
-                    continue
-                date_val = meta.get("date", "")
-                mem_id = mem.get("id")
-                if date_val and date_val < cutoff_str and mem_id:
-                    success = await self.unified_service.delete_memory(mem_id)
-                    if success:
-                        deleted += 1
-                        logger.info(
-                            "[SmartMemory] Deleted old daily log: date=%s id=%s",
-                            date_val, mem_id,
-                        )
-
-            logger.info(
-                "[SmartMemory] Daily log cleanup: deleted %d entries older than %s",
-                deleted, cutoff_str,
-            )
-            return deleted
-
-        except Exception as e:
-            logger.error("[SmartMemory] cleanup_old_daily_logs failed: %s", e, exc_info=True)
-            return 0
-
-    def _invalidate_cache(self, workspace_id: str, agent_id: Optional[int]):
-        """Invalidate cached memories for a user."""
-        prefix = f"{workspace_id}:{agent_id}:"
-        keys_to_remove = [k for k in self._cache.keys() if k.startswith(prefix)]
-        for key in keys_to_remove:
-            del self._cache[key]
-
-    def get_user_name(self, memories_result: MemoryResult) -> Optional[str]:
-        """Quick helper to get user's name from memory result."""
-        return memories_result.user_context.name if memories_result else None
-
-    def clear_cache(self):
-        """Clear all cached memories."""
-        self._cache.clear()
 
 
 # Module-level singleton

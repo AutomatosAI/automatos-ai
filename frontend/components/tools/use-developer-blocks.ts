@@ -37,11 +37,13 @@ function startOf(cardId: string): CardsStart {
 
 /**
  * The card id for this visit, set when the block is first drawn: null while it is not. It then stays, so putting a
- * fault right in an open card does not swap it for one that starts closed.
+ * fault right in an open card does not swap it for one that starts closed. A block that reads for another workspace
+ * starts again: its faults are that workspace's.
  */
-function useCardIdOfVisit(block: string, shown: boolean, faults: readonly string[]): string | null {
+function useCardIdOfVisit(block: string, reading: boolean, shown: boolean, faults: readonly string[]): string | null {
   const first = useRef<string | null>(null)
-  if (shown && first.current === null) first.current = cardIdOf(block, faults)
+  if (reading) first.current = null
+  else if (shown && first.current === null) first.current = cardIdOf(block, faults)
   return shown ? first.current : null
 }
 
@@ -59,10 +61,14 @@ export function useDeveloperBlocks(partnerToolsEnabled: boolean | null | undefin
   const datasourcesFaults = datasources.loadError ? ['load-error'] : faultyDatasources(datasources.datasources)
   const sandboxesFaults = sandboxes.loadError ? ['load-error'] : failedSandboxes(sandboxes.status?.sessions ?? [])
 
-  const connectorsCard = useCardIdOfVisit(DEVELOPER_BLOCKS.connectors, connectors.available === true, connectorsFaults)
-  const serversCard = useCardIdOfVisit(DEVELOPER_BLOCKS.servers, servers.available === true, serversFaults)
-  const datasourcesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.datasources, datasources.available === true, datasourcesFaults)
-  const sandboxesCard = useCardIdOfVisit(DEVELOPER_BLOCKS.sandboxes, sandboxes.status !== null || sandboxes.loadError !== null, sandboxesFaults)
+  const connectorsCard = useCardIdOfVisit(DEVELOPER_BLOCKS.connectors, connectors.available === null, connectors.available === true, connectorsFaults)
+  const serversCard = useCardIdOfVisit(DEVELOPER_BLOCKS.servers, servers.available === null, servers.available === true, serversFaults)
+  const datasourcesCard = useCardIdOfVisit(
+    DEVELOPER_BLOCKS.datasources, datasources.available === null, datasources.available === true, datasourcesFaults,
+  )
+  const sandboxesCard = useCardIdOfVisit(
+    DEVELOPER_BLOCKS.sandboxes, !sandboxes.settled, sandboxes.status !== null || sandboxes.loadError !== null, sandboxesFaults,
+  )
   const shown = useMemo(
     () => [connectorsCard, serversCard, datasourcesCard, sandboxesCard].filter((id): id is string => id !== null),
     [connectorsCard, serversCard, datasourcesCard, sandboxesCard],

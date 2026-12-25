@@ -24,14 +24,21 @@ import asyncio
 import hashlib
 import json
 import logging
-from dataclasses import asdict, dataclass, field, fields
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from core.security.end_user_turn import sessions_while_consented, shared_with_no_end_user, skipped_log
+from modules.memory import search_cache
 from modules.memory.failed_read import FailedRead
+from modules.memory.memory_tool import MEMORY_TOOL_CATEGORY
 
 logger = logging.getLogger(__name__)
+
+# The most memories one consolidation compares: it weighs every pair of them.
+CONSOLIDATED_MEMORIES = 200
+# What it never compares: a memory tool's files. Two that read alike are still two files.
+NEVER_CONSOLIDATED = {"metadata.category": [MEMORY_TOOL_CATEGORY]}
 
 
 # ---------------------------------------------------------------------------
@@ -93,18 +100,17 @@ class MemoryNamespace:
 
     # --- L3 Cache (Redis) namespaces ---
 
-    def cache_key(self, agent_id: Optional[int], query_hash: str, with_workspace: bool = False) -> str:
-        """Cache key for L3 search results; ``with_workspace`` marks a search that also read the workspace."""
+    def cache_key(self, agent_id: Optional[int], query_hash: str, with_workspace: bool = False,
+                  limit: Optional[int] = None) -> str:
+        """Cache key for L3 search results; ``with_workspace`` marks a search that also read the workspace,
+        and ``limit`` how many it asked for (a shorter answer is no answer to a longer search)."""
         from core.security.end_user_turn import end_user_key
         from core.security.memory_audience import reader_key
 
         scope = (str(agent_id) if agent_id is not None else "global") + ("+workspace" if with_workspace else "")
         # Wave 4b: per reader; Wave 3: per end user, whose own facts a workspace search reads too
-        return f"mem:cache:{self.workspace_id}:{scope}{reader_key()}{end_user_key()}:{query_hash}"
-
-    def cache_pattern(self) -> str:
-        """Pattern to match all cache keys for this workspace (for invalidation)."""
-        return f"mem:cache:{self.workspace_id}:*"
+        return f"mem:cache:{self.workspace_id}:{scope}{reader_key()}{end_user_key()}:{query_hash}" + (
+            f":{limit}" if limit is not None else "")
 
     # --- Awareness cache ---
 
@@ -232,101 +238,6 @@ class UnifiedMemoryService:
         return MemoryNamespace(workspace_id=str(workspace_id))
 
     # ------------------------------------------------------------------
-    # L3 Cache Helpers (Redis-backed, 5-min TTL)
-    # ------------------------------------------------------------------
-
-    async def _get_cached_search(self, cache_key: str) -> Optional[List[Dict[str, Any]]]:
-        """Read cached L3 search results from Redis. Returns None on miss or error."""
-        redis_client = self._get_redis()
-        if redis_client is None:
-            return None
-        try:
-            loop = asyncio.get_event_loop()
-            conn = redis_client.get_redis()
-            raw: Optional[str] = await loop.run_in_executor(None, conn.get, cache_key)
-            if raw is None:
-                return None
-            return json.loads(raw)
-        except Exception:
-            logger.debug(
-                "[UnifiedMemoryService] _get_cached_search failed key=%s",
-                cache_key,
-                exc_info=True,
-            )
-            return None
-
-    async def _set_cached_search(self, cache_key: str, results: List[Dict[str, Any]]) -> None:
-        """Write L3 search results to Redis with configured TTL."""
-        from config import config
-
-        redis_client = self._get_redis()
-        if redis_client is None:
-            return
-        try:
-            loop = asyncio.get_event_loop()
-            conn = redis_client.get_redis()
-            payload = json.dumps(results)
-            ttl = config.MEMORY_CACHE_TTL_SECONDS
-            await loop.run_in_executor(
-                None,
-                lambda: conn.setex(cache_key, ttl, payload),
-            )
-            logger.debug(
-                "[UnifiedMemoryService] _set_cached_search key=%s ttl=%ds items=%d",
-                cache_key,
-                ttl,
-                len(results),
-            )
-        except Exception:
-            logger.debug(
-                "[UnifiedMemoryService] _set_cached_search failed key=%s",
-                cache_key,
-                exc_info=True,
-            )
-
-    async def _invalidate_search_cache(self, workspace_id: str) -> None:
-        """
-        Delete all cached search results for a workspace.
-
-        Uses SCAN (not KEYS) for production safety — avoids blocking Redis
-        on large keyspaces.
-        """
-        redis_client = self._get_redis()
-        if redis_client is None:
-            return
-        ns = self.namespace(workspace_id)
-        pattern = ns.cache_pattern()
-        try:
-            loop = asyncio.get_event_loop()
-            conn = redis_client.get_redis()
-
-            def _scan_and_delete():
-                deleted = 0
-                cursor = 0
-                while True:
-                    cursor, keys = conn.scan(cursor=cursor, match=pattern, count=100)
-                    if keys:
-                        conn.delete(*keys)
-                        deleted += len(keys)
-                    if cursor == 0:
-                        break
-                return deleted
-
-            deleted = await loop.run_in_executor(None, _scan_and_delete)
-            if deleted > 0:
-                logger.info(
-                    "[UnifiedMemoryService] _invalidate_search_cache pattern=%s deleted=%d",
-                    pattern,
-                    deleted,
-                )
-        except Exception:
-            logger.debug(
-                "[UnifiedMemoryService] _invalidate_search_cache failed pattern=%s",
-                pattern,
-                exc_info=True,
-            )
-
-    # ------------------------------------------------------------------
     # L3: Long-term Memory (durable store)
     # ------------------------------------------------------------------
 
@@ -371,8 +282,6 @@ class UnifiedMemoryService:
                 user_id,
                 len(content),
             )
-            # Invalidate search cache for this workspace (fire-and-forget)
-            asyncio.ensure_future(self._invalidate_search_cache(workspace_id))
             return result
         except Exception:
             logger.error(
@@ -393,9 +302,10 @@ class UnifiedMemoryService:
         """
         Search L3 long-term memory (durable store semantic search).
 
-        Checks Redis cache first (5-min TTL). On cache miss, queries the
-        durable store and caches the result. Cache key:
-        ``mem:cache:{workspace_id}:{agent_id|global}[+workspace]:{sha256(query)[:16]}``
+        Checks the Redis cache first (``modules.memory.search_cache``: an answer
+        counts only until a memory of the workspace changes, in any worker). On a
+        miss, queries the durable store and caches the result. Cache key:
+        ``mem:cache:{workspace_id}:{agent_id|global}[+workspace]:{sha256(query)[:16]}:{limit}``
 
         Args:
             workspace_id: Workspace scope.
@@ -413,14 +323,15 @@ class UnifiedMemoryService:
 
         # --- Check Redis cache first ---
         query_hash = hashlib.sha256(query.encode()).hexdigest()[:16]
-        cache_key = ns.cache_key(agent_id, query_hash, with_workspace=bool(also))
-        cached = await self._get_cached_search(cache_key)
-        if cached is not None:
+        cache_key = ns.cache_key(agent_id, query_hash, with_workspace=bool(also), limit=limit)
+        redis_client = self._get_redis()
+        cached = await search_cache.read(redis_client, workspace_id, cache_key)
+        if cached.rows is not None:
             logger.debug(
                 "[UnifiedMemoryService] search_long_term CACHE HIT key=%s",
                 cache_key,
             )
-            return cached
+            return cached.rows
 
         # --- Cache miss: query the durable store ---
         try:
@@ -431,8 +342,7 @@ class UnifiedMemoryService:
                 query[:60],
                 len(results),
             )
-            # Cache the results (fire-and-forget — cache failure is non-fatal)
-            asyncio.ensure_future(self._set_cached_search(cache_key, results))
+            await search_cache.keep(redis_client, cache_key, cached.version, results)
             return results
         except Exception:
             logger.error(
@@ -477,6 +387,47 @@ class UnifiedMemoryService:
                 exc_info=True,
             )
             return FailedRead()
+
+    async def get_newest_memories(self, workspace_id: str, agent_id: Optional[int] = None, limit: int = 100,
+                                  any_of: Optional[Dict[str, List[str]]] = None,
+                                  none_of: Optional[Dict[str, List[str]]] = None) -> List[Dict[str, Any]]:
+        """The ``limit`` most recent L3 memories of a workspace or agent, newest first; ``any_of`` keeps the
+        kinds asked for and ``none_of`` leaves kinds out (``DurableMemoryStore.get_newest``). When the store
+        fails, an empty ``FailedRead`` (the error is logged)."""
+        user_id = self.namespace(workspace_id).resolve(agent_id)
+        try:
+            return await self._durable.get_newest(user_id, limit, any_of=any_of, none_of=none_of)
+        except Exception:  # noqa: BLE001 — logged; the empty answer says it failed (FailedRead)
+            logger.exception("[UnifiedMemoryService] get_newest_memories failed for user_id=%s", user_id)
+            return FailedRead()
+
+    async def read_every_scope(self, workspace_id: str, agent_ids: List[int], limit: int,
+                               query: Optional[str] = None) -> List[Dict[str, Any]]:
+        """The workspace's own memories, its agents' and its daily log's: the best matches for ``query`` (one
+        embedding), or without one the newest. ``limit`` is per scope, so a workspace with more agents may
+        answer more rows; the daily log, which grows with every chat turn, has its own, so it never crowds the
+        memories out. Each row carries its ``namespace``. When the store fails, an empty ``FailedRead`` (the
+        error is logged)."""
+        ns = self.namespace(workspace_id)
+        agents = tuple(ns.agent(agent_id) for agent_id in agent_ids)
+        try:
+            if query:
+                return await self._durable.search(query, ns.workspace(), limit=limit * (len(agents) + 2),
+                                                  workspace_id=str(workspace_id), also_namespaces=(*agents, ns.daily()))
+            memories, logged = await asyncio.gather(
+                self._durable.get_newest(ns.workspace(), limit * (len(agents) + 1), also_namespaces=agents),
+                self._durable.get_newest(ns.daily(), limit))
+            return [*memories, *logged]
+        except Exception:  # noqa: BLE001 — logged; the empty answer says it failed (FailedRead)
+            logger.exception("[UnifiedMemoryService] read_every_scope failed for ws=%s", workspace_id)
+            return FailedRead()
+
+    async def read_by_ids(self, workspace_id: str, agent_ids: List[int], memory_ids: List[str]) -> List[Dict[str, Any]]:
+        """The memories with these ids among those ``read_every_scope`` reads, however old. A store that
+        cannot be read raises."""
+        ns = self.namespace(workspace_id)
+        scopes = [ns.workspace(), ns.daily(), *(ns.agent(agent_id) for agent_id in agent_ids)]
+        return await self._durable.get_many(memory_ids, scopes)
 
     async def delete_memory(
         self,
@@ -550,7 +501,7 @@ class UnifiedMemoryService:
             return False
 
     # ------------------------------------------------------------------
-    # GDPR erasure / export (PRD-181 S3/S4)
+    # GDPR erasure (PRD-181 S3/S4)
     # ------------------------------------------------------------------
 
     async def erase_workspace_memories(self, workspace_id: str, db: Any = None) -> int:
@@ -597,19 +548,6 @@ class UnifiedMemoryService:
             total, subject_id, workspace_id,
         )
         return total
-
-    async def export_workspace_memories(self, workspace_id: str, db: Any = None) -> List[Dict[str, Any]]:
-        """GDPR export — every durable memory for a workspace as plain dicts
-        (one workspace-filter scroll; each item carries its ``namespace``).
-        ``db`` is accepted for signature stability but unused."""
-        try:
-            return await self._durable.export_workspace(str(workspace_id))
-        except Exception:
-            logger.error(
-                "[UnifiedMemoryService] durable export failed for ws=%s",
-                workspace_id, exc_info=True,
-            )
-            return []
 
     # ------------------------------------------------------------------
     # L3: Scoped storage (for consumers with custom namespaces)
@@ -782,39 +720,26 @@ class UnifiedMemoryService:
         self,
         workspace_id: str,
         limit: int = 50,
+        days: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Retrieve all daily log entries from the durable store for a workspace.
+        The workspace's most recent daily log entries, newest first.
 
         Args:
             workspace_id: Workspace scope.
             limit: Maximum items.
+            days: Only entries dated today or in the days before it, this many in all.
 
         Returns:
-            List of memory item dicts.
+            List of memory item dicts (empty when the store fails; the error is logged).
         """
-        ns = self.namespace(workspace_id)
-        user_id = ns.daily()
-
+        user_id = self.namespace(workspace_id).daily()
+        today = datetime.now(timezone.utc).date()
+        dated = {"metadata.date": [(today - timedelta(days=n)).isoformat() for n in range(days)]} if days else None
         try:
-            results = await self._durable.get_all(user_id=user_id, limit=limit, workspace_id=workspace_id)
-            # PRD-159 S3: daily logs are time-ordered (newest first) and bounded,
-            # not an arbitrary first-N slice — recall surfaces the most recent
-            # operational activity deterministically.
-            results.sort(key=lambda m: (m or {}).get("created_at") or "", reverse=True)
-            results = results[:limit]
-            logger.debug(
-                "[UnifiedMemoryService] get_all_daily_logs user_id=%s → %d items",
-                user_id,
-                len(results),
-            )
-            return results
-        except Exception:
-            logger.error(
-                "[UnifiedMemoryService] get_all_daily_logs failed for user_id=%s",
-                user_id,
-                exc_info=True,
-            )
+            return await self._durable.get_newest(user_id, limit, any_of=dated)
+        except Exception:  # noqa: BLE001 — logged; a turn goes on without its recent activity
+            logger.exception("[UnifiedMemoryService] get_all_daily_logs failed for user_id=%s", user_id)
             return []
 
     # ------------------------------------------------------------------
@@ -1078,11 +1003,7 @@ class UnifiedMemoryService:
         rows = rows[:limit]
 
         # Recall bumps access_count — the promotion signal (PRD-154 S3 posture).
-        if rows:
-            await asyncio.gather(
-                *(self.touch_short_term(r["id"]) for r in rows if r.get("id")),
-                return_exceptions=True,
-            )
+        await self.touch_short_term(workspace_id, [r["id"] for r in rows if r.get("id")])
         logger.debug(
             "[UnifiedMemoryService] semantic L2 recall ws=%s query=%r → %d rows",
             workspace_id, query[:60], len(rows),
@@ -1214,14 +1135,8 @@ class UnifiedMemoryService:
                 days,
                 len(results),
             )
-            # PRD-154 S3: touch each recalled row so access_count climbs toward the
-            # L2->L3 promotion threshold (touch_short_term had zero callers before).
-            # Best-effort: a touch failure must never fail the recall.
-            if results:
-                await asyncio.gather(
-                    *(self.touch_short_term(r["id"]) for r in results if r.get("id")),
-                    return_exceptions=True,
-                )
+            # PRD-154 S3: a recalled row counts its recalls.
+            await self.touch_short_term(workspace_id, [r["id"] for r in results if r.get("id")])
             return results
         except Exception:
             logger.error(
@@ -1237,21 +1152,29 @@ class UnifiedMemoryService:
         start_date: datetime,
         end_date: datetime,
         limit: int,
+        except_conversation: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Query memory_short_term by time range (synchronous).
+        Query memory_short_term by time range (synchronous). The operational noise no prompt may
+        carry (heartbeats, run summaries) and the turns of ``except_conversation`` are left out
+        here, so they do not use up the limit.
         """
         from core.database.database import get_db_session
+        from modules.memory.injection_filter import EXCLUDED_INJECTION_CONTENT_TYPES
         from modules.memory.models import MemoryShortTerm
 
+        conversation = MemoryShortTerm.metadata_["conversation_id"].astext  # NULL on a row of no conversation
+        elsewhere = [conversation.is_distinct_from(str(except_conversation))] if except_conversation else []
         with get_db_session() as db:
             rows = (
                 db.query(MemoryShortTerm)
                 .filter(
+                    *elsewhere,
                     MemoryShortTerm.workspace_id == workspace_id,
                     MemoryShortTerm.created_at >= start_date,
                     MemoryShortTerm.created_at <= end_date,
                     MemoryShortTerm.archived_at.is_(None),
+                    MemoryShortTerm.content_type.notin_(EXCLUDED_INJECTION_CONTENT_TYPES),
                 )
                 .order_by(MemoryShortTerm.created_at.desc())
                 .limit(limit)
@@ -1278,6 +1201,7 @@ class UnifiedMemoryService:
         start_date: datetime,
         end_date: datetime,
         limit: int = 50,
+        except_conversation: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve L2 short-term memories within a time range.
@@ -1290,6 +1214,8 @@ class UnifiedMemoryService:
             start_date: Start of time window (inclusive).
             end_date: End of time window (inclusive).
             limit: Maximum results (default 50).
+            except_conversation: A conversation whose own turns are left out
+                (the one asking: it already has them).
 
         Returns:
             List of memory item dicts ordered by created_at DESC.
@@ -1303,6 +1229,7 @@ class UnifiedMemoryService:
                 start_date,
                 end_date,
                 limit,
+                except_conversation,
             )
             logger.debug(
                 "[UnifiedMemoryService] get_short_term_by_time ws=%s range=%s→%s → %d results",
@@ -1311,6 +1238,7 @@ class UnifiedMemoryService:
                 end_date.isoformat(),
                 len(results),
             )
+            await self.touch_short_term(workspace_id, [r["id"] for r in results if r.get("id")])
             return results
         except Exception:
             logger.error(
@@ -1321,137 +1249,46 @@ class UnifiedMemoryService:
             return []
 
     @staticmethod
-    def _touch_short_term_sync(memory_id: str) -> bool:
-        """
-        Increment access_count and update last_accessed_at (synchronous).
-        """
+    def _touch_short_term_sync(workspace_id: str, row_ids: List[str]) -> None:
+        """Count one more recall on each row (synchronous, one statement)."""
         from core.database.database import get_db_session
-        from modules.memory.models import MemoryShortTerm
+        from modules.memory.short_term_upkeep import mark_recalled
 
         with get_db_session() as db:
-            row = (
-                db.query(MemoryShortTerm)
-                .filter(MemoryShortTerm.id == memory_id)
-                .first()
-            )
-            if row is None:
-                return False
-            row.access_count = (row.access_count or 0) + 1
-            row.last_accessed_at = datetime.now(timezone.utc)
-            return True
+            mark_recalled(db, workspace_id, row_ids, datetime.now(timezone.utc))
 
-    async def touch_short_term(self, memory_id: str) -> bool:
+    async def touch_short_term(self, workspace_id: str, row_ids: List[str]) -> None:
         """
-        Touch an L2 memory: increment access_count and update last_accessed_at.
-
-        This boosts the item's retention score in the Ebbinghaus decay
-        calculation, making frequently-accessed items persist longer.
-
-        Args:
-            memory_id: UUID of the memory_short_term row.
-
-        Returns:
-            True if the row was found and updated, False otherwise.
+        Count a recall on these L2 rows of the workspace: access_count goes up by one
+        and last_accessed_at is now, which keeps what is often recalled for longer.
+        A failure is logged and never fails the recall.
         """
+        if not row_ids:
+            return
         try:
-            loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(
-                None,
-                self._touch_short_term_sync,
-                memory_id,
-            )
-            if result:
-                logger.debug(
-                    "[UnifiedMemoryService] touch_short_term id=%s",
-                    memory_id,
-                )
-            return result
-        except Exception:
-            logger.error(
-                "[UnifiedMemoryService] touch_short_term failed id=%s",
-                memory_id,
-                exc_info=True,
-            )
-            return False
+            await asyncio.to_thread(self._touch_short_term_sync, workspace_id, row_ids)
+        except Exception:  # noqa: BLE001 — logged; the rows were read, only their count is behind
+            logger.exception("[UnifiedMemoryService] touch_short_term failed for ws=%s", workspace_id)
 
     # ------------------------------------------------------------------
     # L2: Ebbinghaus Decay & Archival
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _run_decay_for_workspace_sync(
-        workspace_id: str,
-        decay_rate: float,
-        archive_threshold: float,
-        batch_size: int,
-    ) -> Dict[str, int]:
+    def _run_decay_for_workspace_sync(workspace_id: str, decay_rate: float, archive_threshold: float) -> Dict[str, int]:
         """
-        Calculate Ebbinghaus retention scores and archive expired L2 items
-        for a single workspace (synchronous, runs in executor).
-
-        Formula:
-            retention = exp(-decay_rate * hours_elapsed)
-                        * (1 + 0.5*importance + 0.1*min(access_count, 10))
+        Score one workspace's live L2 rows and archive the expired ones
+        (synchronous, runs in a thread; ``modules.memory.short_term_upkeep.decay``).
 
         Returns:
             {"decayed": N, "archived": M} counts.
         """
-        import math
         from core.database.database import get_db_session
-        from modules.memory.models import MemoryShortTerm
-
-        now = datetime.now(timezone.utc)
-        decayed = 0
-        archived = 0
+        from modules.memory.short_term_upkeep import decay
 
         with get_db_session() as db:
-            # Process in batches using offset pagination.
-            # The partial index ix_mem_st_ws_decay covers
-            # (workspace_id, decay_score) WHERE archived_at IS NULL.
-            offset = 0
-            while True:
-                rows = (
-                    db.query(MemoryShortTerm)
-                    .filter(
-                        MemoryShortTerm.workspace_id == workspace_id,
-                        MemoryShortTerm.archived_at.is_(None),
-                    )
-                    .order_by(MemoryShortTerm.created_at)
-                    .offset(offset)
-                    .limit(batch_size)
-                    .all()
-                )
-                if not rows:
-                    break
-
-                for row in rows:
-                    created = row.created_at
-                    if created is None:
-                        continue
-                    # Ensure timezone-aware comparison
-                    if created.tzinfo is None:
-                        created = created.replace(tzinfo=timezone.utc)
-                    hours_elapsed = max(
-                        (now - created).total_seconds() / 3600.0, 0.0
-                    )
-                    importance = row.importance or 0.0
-                    access_count = row.access_count or 0
-
-                    retention = math.exp(-decay_rate * hours_elapsed) * (
-                        1.0 + 0.5 * importance + 0.1 * min(access_count, 10)
-                    )
-
-                    row.decay_score = retention
-                    decayed += 1
-
-                    if retention < archive_threshold:
-                        row.archived_at = now
-                        archived += 1
-
-                db.flush()
-                offset += batch_size
-
-        return {"decayed": decayed, "archived": archived}
+            return decay(db, workspace_id, rate=decay_rate, archive_threshold=archive_threshold,
+                         now=datetime.now(timezone.utc))
 
     async def run_decay(self, workspace_id: str) -> Dict[str, int]:
         """
@@ -1477,7 +1314,6 @@ class UnifiedMemoryService:
                 workspace_id,
                 config.MEMORY_DECAY_RATE,
                 config.MEMORY_DECAY_ARCHIVE_THRESHOLD,
-                config.MEMORY_DECAY_BATCH_SIZE,
             )
             logger.info(
                 "[UnifiedMemoryService] run_decay ws=%s decayed=%d archived=%d",
@@ -1735,7 +1571,8 @@ class UnifiedMemoryService:
             return []
 
     async def _consolidate_workspace(self, ws_id: str) -> Tuple[int, int]:
-        """Plan and apply one workspace's consolidation: (merged, superseded).
+        """Plan and apply one workspace's consolidation, over its newest memories but never a memory
+        tool's files: (merged, superseded).
 
         The plan compares every memory with every other one in pure Python
         (difflib), seconds of CPU for a few hundred memories. It runs in a worker
@@ -1743,7 +1580,7 @@ class UnifiedMemoryService:
         (VPS logs, 13 Nov 2026, ``loop-watchdog``)."""
         from modules.memory.operations.contradiction import plan_consolidation
 
-        memories = await self.get_all_memories(ws_id, limit=200)
+        memories = await self.get_newest_memories(ws_id, limit=CONSOLIDATED_MEMORIES, none_of=NEVER_CONSOLIDATED)
         if not memories:
             return 0, 0
         plan = await asyncio.to_thread(plan_consolidation, memories)

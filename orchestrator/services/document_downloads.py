@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional, Union
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi.responses import RedirectResponse
 
+from api.content_disposition import content_disposition
 from config import config
 from core.storage import get_public_s3_client, get_s3_client, is_storage_configured
 
@@ -70,7 +71,7 @@ def stored_object_link(document: Any, filename: str, mode: str) -> Optional[Link
         url = get_public_s3_client().generate_presigned_url(
             "get_object",
             Params={"Bucket": bucket, "Key": key,
-                    "ResponseContentDisposition": f'attachment; filename="{filename}"'},
+                    "ResponseContentDisposition": content_disposition("attachment", filename)},
             ExpiresIn=PRESIGNED_URL_TTL_SECONDS,
         )
     except (BotoCoreError, ClientError) as exc:

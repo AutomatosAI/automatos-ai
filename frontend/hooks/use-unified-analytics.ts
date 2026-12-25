@@ -8,14 +8,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import {
   agentRuntimeFacts,
-  cacheShare,
   mergeAgentUsage,
   meteredCost,
   routeLabel,
   type ProviderUsage,
   type UsageGroup,
 } from '@/lib/analytics-usage'
+import { costHeadline } from './unified-analytics/cost-headline'
 import { readParts } from './unified-analytics/read-parts'
+import { readRoster } from './unified-analytics/roster'
 import { periodFor, unifiedAnalyticsKeys, wsScope } from './unified-analytics/shared'
 
 export { unifiedAnalyticsKeys }
@@ -38,12 +39,13 @@ interface AgentMemoryStats {
 }
 
 export function useAgentAnalytics(days: number = 30) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: unifiedAnalyticsKeys.agents(days),
     queryFn: async () => {
       const period = periodFor(days)
       const { data: read, failed, someFailed } = await readParts({
-        agents: () => apiClient.getAgents(),
+        agents: () => readRoster(queryClient),
         stats: () => apiClient.getSystemAgentStatistics(),
         memory: () => apiClient.request<AgentMemoryStats[]>('/api/v1/memory/stats/agents'),
         // The period's spend per agent from llm_usage — the cumulative
@@ -117,6 +119,7 @@ export function useAgentAnalytics(days: number = 30) {
 
 // ============= LLM & COSTS =============
 export function useCostAnalyticsUnified(days: number = 30) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: unifiedAnalyticsKeys.costs(days),
     queryFn: async () => {
@@ -130,7 +133,7 @@ export function useCostAnalyticsUnified(days: number = 30) {
         providers: usageBy('provider'),
         byAgent: usageBy('agent'),
         lanes: usageBy('request_type'),
-        agents: () => apiClient.getAgents(),
+        agents: () => readRoster(queryClient),
       })
 
       const summary = read.summary
@@ -141,9 +144,8 @@ export function useCostAnalyticsUnified(days: number = 30) {
       const byAgent = mergeAgentUsage(agentList, Array.isArray(read.byAgent) ? read.byAgent : [])
       const providers: ProviderUsage[] = Array.isArray(summary?.by_provider) ? summary.by_provider : []
 
-      const totalTokens = summary?.total_tokens || 0
-      const totalCost = summary?.total_cost || 0
-      const totalRequests = summary?.total_requests || 0
+      const headline = costHeadline(summary, routeRows)
+      const { totalCost, totalRequests } = headline.summary
 
       const byModel = routeRows.map((row) => ({
         key: row.key,
@@ -190,16 +192,11 @@ export function useCostAnalyticsUnified(days: number = 30) {
       return {
         failed,
         someFailed,
-        // PRD-292 §4.7: a failed summary is null here, which would read as "no spend"; this says it failed, so a
-        // reader can show a dash instead of a 0.
-        summaryFailed: summary === null,
+        summaryFailed: headline.summaryFailed,
         summary: {
-          totalTokens,
-          totalCost,
-          totalRequests,
+          ...headline.summary,
+          totalTokens: summary?.total_tokens || 0,
           meteredCost: meteredCost(providers),
-          cacheReadTokens: summary?.cache_read_tokens || 0,
-          cacheShare: cacheShare(routeRows),
           errorRate: summary?.error_rate || 0,
           avgLatencyMs: summary?.avg_latency_ms ?? null,
           costPerTask: totalRequests > 0 ? totalCost / totalRequests : 0,
@@ -215,10 +212,7 @@ export function useCostAnalyticsUnified(days: number = 30) {
         byProvider,
         byLane,
         byAgent,
-        costTrend: (summary?.cost_trend || []).map((t: any) => ({
-          date: t.date,
-          total_cost: t.cost,
-        })),
+        costTrend: headline.costTrend,
       }
     },
     staleTime: 60000,
@@ -604,6 +598,7 @@ interface AdminCostAnalyticsData {
 }
 
 export function useAdminCostAnalytics(period: string = '30d', options?: { enabled?: boolean }) {
+  const queryClient = useQueryClient()
   return useQuery<AdminCostAnalyticsData>({
     queryKey: ['unified-analytics', wsScope(), 'admin', 'costs', period],
     enabled: options?.enabled ?? true,
@@ -619,7 +614,7 @@ export function useAdminCostAnalytics(period: string = '30d', options?: { enable
       }
 
       // No cost booked: build from agent model_usage_stats
-      const agents = await apiClient.getAgents().catch(() => null)
+      const agents = await readRoster(queryClient).catch(() => null)
       if (!Array.isArray(agents)) return backendData
       const agentList = agents
       const totalCost = agentList.reduce((sum: number, a: any) => sum + (a.model_usage_stats?.total_cost || 0), 0)

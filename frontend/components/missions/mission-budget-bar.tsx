@@ -98,9 +98,6 @@ export function MissionBudgetBar({
         </div>
         <span className={cn('font-mono font-medium', styles.text)}>
           {tokensUsed.toLocaleString()} {finished ? 'of an estimated' : '/'} {tokenBudgetEstimate.toLocaleString()} ({percentage}%)
-          <span className="ml-2 text-muted-foreground">
-            ~${((tokensUsed / 1_000_000) * 4).toFixed(2)}
-          </span>
         </span>
       </div>
 

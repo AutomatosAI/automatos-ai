@@ -16,8 +16,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/core/database/migrations/010_vector_dimensions_4096.sql](orchestrator/core/database/migrations/010_vector_dimensions_4096.sql)
 - [orchestrator/core/redis/client.py](orchestrator/core/redis/client.py)
 - [orchestrator/evals/retrieval_recall.py](orchestrator/evals/retrieval_recall.py)
-- [orchestrator/modules/rag/ingestion/pipeline.py](orchestrator/modules/rag/ingestion/pipeline.py)
-- [orchestrator/modules/rag/ingestion/processor.py](orchestrator/modules/rag/ingestion/processor.py)
 - [orchestrator/modules/search/__init__.py](orchestrator/modules/search/__init__.py)
 - [orchestrator/modules/search/vector_store/__init__.py](orchestrator/modules/search/vector_store/__init__.py)
 - [orchestrator/modules/search/vector_store/backends/pgvector_local_backend.py](orchestrator/modules/search/vector_store/backends/pgvector_local_backend.py)

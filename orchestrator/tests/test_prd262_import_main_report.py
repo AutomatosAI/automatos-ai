@@ -56,7 +56,7 @@ import time:      1500 |      55500 | main
 def test_the_forbidden_list_is_fr6():
     assert report.FR6_MODULES == (
         "camelot", "cv2", "matplotlib", "pandas", "nltk", "google.generativeai", "google.genai",
-        "googleapiclient")
+        "googleapiclient", "pdfplumber", "docx")
     assert report.TOP_IMPORTS == 25
 
 

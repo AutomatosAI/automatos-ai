@@ -28,6 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { apiClient } from '@/lib/api-client'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -56,28 +57,6 @@ interface DeveloperAnalytics {
 // ---------------------------------------------------------------------------
 // Constants & helpers
 // ---------------------------------------------------------------------------
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
-
-function getWorkspaceHeaders(): Record<string, string> {
-  const workspaceId =
-    typeof window !== 'undefined'
-      ? localStorage.getItem('last_active_workspace') ||
-        localStorage.getItem('last_active_org')
-      : null
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (workspaceId) headers['X-Workspace-ID'] = workspaceId
-  return headers
-}
-
-async function apiFetch<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: getWorkspaceHeaders(),
-    credentials: 'include',
-  })
-  if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`)
-  return res.json()
-}
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -199,7 +178,7 @@ export default function DeveloperDashboardPage() {
 
     async function fetchWidgets() {
       try {
-        const data = await apiFetch<DeveloperWidget[]>(
+        const data = await apiClient.get<DeveloperWidget[]>(
           '/api/widget-marketplace/developer/widgets',
         )
         if (!cancelled) setWidgets(data)
@@ -213,7 +192,7 @@ export default function DeveloperDashboardPage() {
 
     async function fetchAnalytics() {
       try {
-        const data = await apiFetch<DeveloperAnalytics>(
+        const data = await apiClient.get<DeveloperAnalytics>(
           '/api/widget-marketplace/developer/analytics',
         )
         if (!cancelled) setAnalytics(data)

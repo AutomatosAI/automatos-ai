@@ -1,15 +1,17 @@
 /**
  * PRD-315 5.2 — the agent picker: pinned agents are its first group and are pinned and unpinned there, a pinned agent
- * is listed once, and the picked agent's tools are in the menu, not in the message box's row.
+ * is listed once, and the picked agent's tools are in the menu, not in the message box's row. Its agents are the
+ * active ones of the roster the chat reads, never a read of its own.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MAX_PINNED } from '@/hooks/use-pinned-agents'
 
-const { request } = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock('@/lib/api-client', () => ({ apiClient: { request } }))
+const { getAgents } = vi.hoisted(() => ({ getAgents: vi.fn() }))
+vi.mock('@/lib/api-client', () => ({ apiClient: { getAgents, getSystemConfigKey: async () => ({ config_value: {} }) } }))
 vi.mock('@/components/workspace-provider', () => {
   const workspace = { id: 'ws-1' }
   return { useWorkspace: () => ({ workspace, isLoading: false }) }
@@ -31,8 +33,14 @@ const BUILDER = agent(3, 'Auto CTO', { is_system_agent: true, slug: 'auto-cto' }
 
 function draw(props: Partial<React.ComponentProps<typeof AgentSelector>> = {}) {
   const onAgentChange = vi.fn()
-  const view = render(<AgentSelector selectedAgentId={null} onAgentChange={onAgentChange} {...props} />)
-  return { ...view, onAgentChange }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const picker = (key: string) => (
+    <QueryClientProvider client={client}>
+      <AgentSelector key={key} selectedAgentId={null} onAgentChange={onAgentChange} {...props} />
+    </QueryClientProvider>
+  )
+  const view = render(picker('first chat'))
+  return { ...view, onAgentChange, switchChat: () => view.rerender(picker('next chat')) }
 }
 
 /** Opens the picker from the keyboard, once its agents are in. */
@@ -51,12 +59,12 @@ const groupNames = (menu: HTMLElement) => within(menu).getAllByRole('group').map
 
 beforeEach(() => {
   window.localStorage.clear()
-  request.mockResolvedValue([RESEARCH, WRITER, BUILDER])
+  getAgents.mockResolvedValue([RESEARCH, WRITER, BUILDER])
 })
 
 afterEach(() => {
   cleanup()
-  request.mockReset()
+  getAgents.mockReset()
 })
 
 describe('the agent picker', () => {
@@ -67,6 +75,22 @@ describe('the agent picker', () => {
     expect(groupNames(menu)).toEqual(['Platform Builder', 'Workspace Agents'])
     choose(within(menu).getByRole('menuitemradio', { name: /^Writer/ }))
     expect(onAgentChange).toHaveBeenCalledWith(WRITER.id)
+  })
+
+  it('is ready at once in the next chat, without reading the agents again', async () => {
+    const { switchChat } = draw()
+    await screen.findByRole('button', { name: 'Select agent' })
+    switchChat()
+    expect(screen.getByRole('button', { name: 'Select agent' })).toBeInTheDocument()
+    expect(getAgents).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers only the active agents', async () => {
+    getAgents.mockResolvedValue([WRITER, agent(4, 'Resting', { status: 'inactive' })])
+    draw()
+    const menu = await openPicker()
+    expect(within(menu).getByRole('menuitemradio', { name: /^Writer/ })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitemradio', { name: /^Resting/ })).toBeNull()
   })
 
   it('pins an agent without closing: it moves to the first group and is listed once', async () => {
@@ -99,7 +123,7 @@ describe('the agent picker', () => {
 
   it('says when every pin is taken, and holds the other pins back', async () => {
     const many = Array.from({ length: MAX_PINNED + 1 }, (_, index) => agent(index + 1, `Agent ${index + 1}`))
-    request.mockResolvedValue(many)
+    getAgents.mockResolvedValue(many)
     window.localStorage.setItem(PINS_KEY, JSON.stringify(many.slice(0, MAX_PINNED).map(({ id }) => id)))
     draw()
     const menu = await openPicker()

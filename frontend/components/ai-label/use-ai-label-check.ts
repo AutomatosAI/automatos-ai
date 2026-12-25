@@ -9,7 +9,8 @@ import { type AiLabelHiddenReason, aiLabelHiddenReason } from '@/lib/ai-label/vi
  * PRD-264 EUAI-11a — checks that the AI label can be seen, and says so whenever the answer may
  * have changed: on mount; when the theme changes (the style and the tone are classes and
  * attributes on <html>, and a theme's stylesheet is an element in <head>); when the window is
- * resized; and every RECHECK_INTERVAL_MS, for a stylesheet that finishes loading later.
+ * resized; and every RECHECK_INTERVAL_MS, for a stylesheet that finishes loading later. In a hidden
+ * tab the interval checks nothing (each check reads every stylesheet); the tab's return checks at once.
  *
  * A label that can't be seen is drawn again in the host's own layer (protected-caption.tsx), and
  * the first check that finds it hidden, or hidden another way, logs a theme-host warning that
@@ -95,13 +96,18 @@ export function useAiLabelCheck(
     }
     const cancelFirst = firstCheck(check, firstCheckDelayMs)
     const stopObserving = observeThemeChanges(check)
-    const timer = window.setInterval(check, RECHECK_INTERVAL_MS)
+    const checkIfTabShows = () => {
+      if (!document.hidden) check()
+    }
+    const timer = window.setInterval(checkIfTabShows, RECHECK_INTERVAL_MS)
     window.addEventListener('resize', check)
+    document.addEventListener('visibilitychange', checkIfTabShows)
     return () => {
       cancelFirst()
       stopObserving()
       window.clearInterval(timer)
       window.removeEventListener('resize', check)
+      document.removeEventListener('visibilitychange', checkIfTabShows)
     }
   }, [ref, label, onHiddenChange, firstCheckDelayMs])
 }

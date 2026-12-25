@@ -8,6 +8,7 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query'
 import { useAuth } from '@/lib/auth-hooks'
 import { apiClient } from '@/lib/api-client'
+import { useWorkspace } from '@/hooks/use-workspace'
 import type { CatalogueApp, CataloguePage, ConnectedApp, NeedsConnectingApp, WorkspaceAppsAnswer } from '@/lib/tools/app-types'
 import { toast } from 'sonner'
 
@@ -28,6 +29,9 @@ export const CATALOGUE_PAGE_SIZE = 60
 export const CATALOGUE_MAX_PAGE_SIZE = 1000
 const WORKSPACE_APPS_STALE_MS = 30 * 1000
 const CATALOGUE_STALE_MS = 5 * 60 * 1000
+const TOOLS_STATS_KEY = ['tools', 'stats'] as const
+const CATEGORIES_SHOWN = 15
+const CATEGORIES_STALE_MS = 10 * 60 * 1000
 
 function listOf<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
@@ -112,11 +116,44 @@ export function useToolsCatalogue(query: CatalogueQuery) {
   })
 }
 
-export function useToolsStats() {
+/** `GET /api/tools/stats`: the catalogue's size, its last sync, and how many apps each category holds. */
+interface ToolsStatsAnswer {
+  readonly total_apps?: number
+  readonly last_synced?: string | null
+  readonly categories?: Readonly<Record<string, number>> | null
+}
+
+export interface ToolsStats {
+  readonly total_tools: number
+  readonly last_synced: string | null
+}
+
+export interface ToolCategory {
+  readonly id: string
+  readonly name: string
+  readonly count: number
+}
+
+function statsOf(answer: ToolsStatsAnswer | null): ToolsStats {
+  return { total_tools: answer?.total_apps ?? 0, last_synced: answer?.last_synced ?? null }
+}
+
+/** The categories with the most apps, largest first. The catalogue has hundreds: search still finds every app. */
+function categoriesOf(answer: ToolsStatsAnswer | null): ToolCategory[] {
+  return Object.entries(answer?.categories ?? {})
+    .map(([name, count]) => ({ id: name, name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, CATEGORIES_SHOWN)
+}
+
+/** One read for everything taken from the stats: hooks that ask together share it, each with its own `select`. */
+function useToolsStatsAnswer<T>(select: (answer: ToolsStatsAnswer | null) => T, options: { readonly staleTime?: number } = {}) {
   const { isLoaded, isSignedIn } = useAuth()
   return useQuery({
-    queryKey: ['tools', 'stats'],
-    queryFn: () => apiClient.getToolsStats(),
+    queryKey: TOOLS_STATS_KEY,
+    queryFn: () => apiClient.get<ToolsStatsAnswer | null>('/api/tools/stats'),
+    select,
+    ...options,
     // Avoid polling storms; rely on manual refresh + invalidations.
     refetchInterval: false,
     enabled: isLoaded && isSignedIn,
@@ -126,17 +163,14 @@ export function useToolsStats() {
   })
 }
 
+/** The catalogue's size and when it was last synced. */
+export function useToolsStats() {
+  return useToolsStatsAnswer(statsOf)
+}
+
+/** The category pills of the catalogue. */
 export function useToolCategories() {
-  const { isLoaded, isSignedIn } = useAuth()
-  return useQuery({
-    queryKey: ['tools', 'categories'],
-    queryFn: () => apiClient.getToolCategories(),
-    staleTime: 10 * 60 * 1000, // 10 minutes
-    enabled: isLoaded && isSignedIn,
-    retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
+  return useToolsStatsAnswer(categoriesOf, { staleTime: CATEGORIES_STALE_MS })
 }
 
 export type ToolsSyncResult = Awaited<ReturnType<typeof apiClient.syncToolsCache>>
@@ -168,8 +202,6 @@ export function useSyncToolsCache() {
     mutationFn: (syncType: 'full' | 'incremental' = 'full') => apiClient.syncToolsCache(syncType),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['tools'] })
-      queryClient.invalidateQueries({ queryKey: ['tools', 'stats'] })
-      queryClient.invalidateQueries({ queryKey: ['tools', 'categories'] })
       announceSyncResult(result)
     },
     onError: (error: any) => {
@@ -185,14 +217,18 @@ export type IntegrationsStatus = Awaited<ReturnType<typeof apiClient.getIntegrat
  * "integrations disabled" card on the Tools page; `available` is the same
  * predicate the backend tool router uses, so the UI never claims more than
  * the agents can actually reach.
+ *
+ * The workspace is in the key so that a switch leaves no answer to act on until the new one lands: the custom
+ * connectors wait for `partner_tools_enabled`, and would otherwise be read once with the old answer and once again.
  */
 export function useIntegrationsStatus() {
   const { isLoaded, isSignedIn } = useAuth()
+  const { workspaceId, loading } = useWorkspace()
   return useQuery({
-    queryKey: ['tools', 'integrations-status'],
+    queryKey: ['tools', 'integrations-status', workspaceId],
     queryFn: () => apiClient.getIntegrationsStatus(),
     staleTime: 5 * 60 * 1000, // 5 minutes — flips only on a backend restart
-    enabled: isLoaded && isSignedIn,
+    enabled: isLoaded && isSignedIn && !loading,
     retry: (failureCount, error) => shouldRetry(error) && failureCount < 1,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

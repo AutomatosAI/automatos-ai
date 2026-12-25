@@ -5,17 +5,16 @@ of the per-test setup already in ``test_widget_proactive.py``:
 
 1. The US-004 fixture files (synthetic INBUILD graph, two page contexts,
    two expected opener strings) loaded into Python objects.
-2. A ``GraphifyService`` stub whose ``load_graph`` returns the fixture
-   graph regardless of workspace id — the lifted resolvers look it up
-   lazily so we have to inject it before the helpers run.
+2. A graph service whose ``load_graph`` returns the fixture graph regardless
+   of workspace id.
 
 After PRD-141 US-008 every proactive helper
 (``_resolve_graph_related_products``, ``_resolve_cart_recommendations``,
 ``_build_proactive_opener_message``, ``_build_cart_idle_opener_message``)
 lives in :mod:`integrations.shopify.widget_proactive`. The fixture
 imports them directly — no more AST extraction from chat.py, and no
-more ``api.widgets.chat`` injection into ``sys.modules``. Only the
-``GraphifyService`` stub is still needed.
+more ``api.widgets.chat`` injection into ``sys.modules``. Only the graph
+read is still replaced.
 
 Synthetic-fixture caveat: the graph is hand-crafted to exercise the
 same code branches the production INBUILD data exercises. The
@@ -27,9 +26,8 @@ See ``fixtures/README.md`` for the full rationale.
 from __future__ import annotations
 
 import json
-import sys
-import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import networkx as nx
 import pytest
@@ -47,7 +45,7 @@ def _node_link_graph_nx31(data: dict) -> nx.Graph:
     default). On 3.1, ``node_link_graph`` accepts no ``edges=`` kwarg and
     reads the ``"links"`` key, so normalise ``edges`` -> ``links`` first —
     exactly as the production loader does in
-    ``modules.knowledge.graph_service._normalize_node_link_data`` — then call
+    ``modules.knowledge.current_graphs.normalize_node_link_data`` — then call
     ``node_link_graph(data)`` with no kwarg.
     """
     if "links" not in data and "edges" in data:
@@ -98,41 +96,16 @@ def expected_cart_idle_opener() -> str:
 
 @pytest.fixture
 def real_chat_with_graph(monkeypatch, inbuild_graph):
-    """Inject a fixture-bound ``GraphifyService`` for the lifted resolvers.
+    """Serve the US-004 fixture graph to the resolvers.
 
-    The Shopify plugin's resolvers (``_resolve_graph_related_products``,
-    ``_resolve_cart_recommendations``) do ``from
-    modules.knowledge.graph_service import GraphifyService`` lazily at
-    call time. This fixture replaces that import with a deterministic
-    stub returning the US-004 fixture graph, so the snapshot tests
-    exercise the exact production code path with one — and only one —
-    side-channel: the graph source.
-
-    Fixture name kept for git-history continuity through the Phase 1
-    lift (US-005/006/007/008/010). After US-008 there is no longer any
-    chat.py injection — the plugin calls local builders directly — so
-    "real chat" in the name is now historical.
+    ``_resolve_graph_related_products`` and ``_resolve_cart_recommendations``
+    read the graph through the shared graph service. Only that read is
+    replaced, so the snapshot tests run the production code path from there on.
     """
-    fake_graph_service_mod = types.ModuleType("modules.knowledge.graph_service")
+    async def _fixture_graph(_workspace_id):
+        return inbuild_graph
 
-    class _FixtureGraphifyService:
-        async def load_graph(self, workspace_id):  # noqa: D401, ARG002
-            return inbuild_graph
-
-    fake_graph_service_mod.GraphifyService = _FixtureGraphifyService
-
-    # Parent packages must exist for `from modules.knowledge.graph_service
-    # import GraphifyService` to walk the chain. ``monkeypatch.setitem``
-    # adds-or-replaces and restores cleanly after the test, regardless of
-    # whether the parent was already in sys.modules.
-    for parent in ("modules", "modules.knowledge"):
-        monkeypatch.setitem(
-            sys.modules, parent, sys.modules.get(parent, types.ModuleType(parent))
-        )
-    monkeypatch.setitem(
-        sys.modules, "modules.knowledge.graph_service", fake_graph_service_mod
+    monkeypatch.setattr(
+        "modules.knowledge.graph_service.get_graph_service",
+        lambda: SimpleNamespace(load_graph=_fixture_graph),
     )
-
-    return {
-        "graph_service": fake_graph_service_mod,
-    }

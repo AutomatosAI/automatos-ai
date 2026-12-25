@@ -24,8 +24,6 @@ const api = vi.hoisted(() => ({
   delete: vi.fn(),
   request: vi.fn(),
   getAgents: vi.fn(),
-  getToolCategories: vi.fn(),
-  getToolsStats: vi.fn(),
   syncToolsCache: vi.fn(),
   getIntegrationsStatus: vi.fn(),
 }))
@@ -34,6 +32,7 @@ vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { role: ws.role }, isLoading: false }) }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false, error: null }) }))
 vi.mock('@/contexts/role-context', () => {
   const role = () => ({ systemRole: 'user', isAdmin: false, isLoading: false })
   return { useSystemRoleOptional: role, useSystemRole: role }
@@ -96,11 +95,10 @@ function wireDashboardMocks({
     key_configured: !editionDisabled,
     apps_cached: editionDisabled ? 0 : 10,
   })
-  api.getToolsStats.mockResolvedValue({ total_tools: editionDisabled ? 0 : 10, last_synced: null })
-  api.getToolCategories.mockResolvedValue([])
   api.getAgents.mockResolvedValue([])
   api.get.mockImplementation(async (path: string) => {
     if (path === '/api/tools/connected') return { apps: connectedApps, total: connectedApps.length, needs_connecting: [] }
+    if (path === '/api/tools/stats') return { total_apps: editionDisabled ? 0 : 10, last_synced: null, categories: {} }
     if (path.startsWith('/api/tools/marketplace')) return { apps: [], total_apps: 0 }
     if (path === '/api/partner-packs') {
       if (!partnerToolsEnabled) throw Object.assign(new Error('404'), { status: 404 })

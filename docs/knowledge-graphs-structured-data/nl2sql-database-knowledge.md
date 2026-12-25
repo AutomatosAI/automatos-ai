@@ -62,7 +62,7 @@ Sources: [orchestrator/api/database_knowledge.py:15-58](), [orchestrator/api/dat
 
 ## 2. NL2SQL Service & Query Pipeline
 
-`DatabaseKnowledgeService` is the source-management and query-service layer. Its constructor accepts a credential resolver, LLM provider, RAG service, context-engineering service, and audit service; it also initializes a schema cache and a PandasAI analytics service. `NaturalLanguageToSQLService` generates SQL from a natural-language question and schema metadata. [orchestrator/modules/nl2sql/service.py:60-80](), [orchestrator/modules/nl2sql/query/nl2sql_service.py:63-76]()
+`DatabaseKnowledgeService` is the source-management and query-service layer. Its constructor accepts a credential resolver, LLM provider, and RAG service; it also initializes a schema cache. `NaturalLanguageToSQLService` generates SQL from a natural-language question and schema metadata. [orchestrator/modules/nl2sql/service.py:60-80](), [orchestrator/modules/nl2sql/query/nl2sql_service.py:63-76]()
 
 ### Natural Language Space to Code Entity Space Mapping
 

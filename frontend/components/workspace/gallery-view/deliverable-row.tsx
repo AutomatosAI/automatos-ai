@@ -7,7 +7,6 @@
  */
 
 import { memo } from 'react'
-import { formatDistanceToNow } from 'date-fns'
 import {
   Archive,
   Bot,
@@ -22,7 +21,8 @@ import {
   Zap,
 } from 'lucide-react'
 
-import { cn } from '@/lib/utils'
+import { formatRelative } from '@/lib/format-relative'
+import { cn, formatFileSize } from '@/lib/utils'
 import {
   DELIVERABLE_ACCENTS,
   DeliverableIcon,
@@ -67,26 +67,6 @@ const SOURCE_ICONS: Record<string, LucideIcon> = {
   playbook: FileText,
   trigger: Zap,
   upload: Upload,
-}
-
-// ============= HELPERS =============
-
-function formatFileSize(bytes: number | null): string {
-  if (bytes === null || bytes === undefined) return ''
-  if (bytes === 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const size = bytes / Math.pow(1024, i)
-  const rounded = size >= 10 || i === 0 ? Math.round(size) : Math.round(size * 10) / 10
-  return `${rounded} ${units[i]}`
-}
-
-function formatTimeAgo(iso: string): string {
-  try {
-    return formatDistanceToNow(new Date(iso), { addSuffix: true })
-  } catch {
-    return ''
-  }
 }
 
 // ============= COMPONENT =============
@@ -164,12 +144,12 @@ function DeliverableRowImpl({ deliverable, onClick, className }: DeliverableRowP
 
       {/* Date */}
       <span className="hidden shrink-0 text-xs text-muted-foreground md:block">
-        {formatTimeAgo(created_at)}
+        {created_at ? formatRelative(created_at) : ''}
       </span>
 
       {/* Size */}
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-        {formatFileSize(file_size_bytes)}
+        {file_size_bytes == null ? '' : formatFileSize(file_size_bytes)}
       </span>
     </div>
   )

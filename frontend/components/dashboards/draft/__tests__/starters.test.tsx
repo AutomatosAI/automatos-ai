@@ -54,7 +54,7 @@ vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
 })
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
-import { BY_WIDTH_DOCUMENT, RECORD } from '@/lib/dashboards/__tests__/fixtures'
+import { BY_WIDTH_DOCUMENT, DASHBOARD_ID, RECORD } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import {
   CONNECT_AN_APP,
@@ -70,6 +70,7 @@ import {
   fromApps,
   starterClosed,
 } from '@/lib/dashboards/labels'
+import { REPLACE_HELD_TITLE, REPLACE_IT } from '@/lib/dashboards/labels-chat-card'
 import { DESCRIBE_A_NEW_DASHBOARD, EDIT_IT, SAVE_IT, STARTING_POINT } from '@/lib/dashboards/labels-at-rest'
 import { TELL_AUTO } from '@/lib/dashboards/labels-tell-auto'
 import type { Starter } from '@/lib/dashboards/types'
@@ -77,7 +78,7 @@ import { toolsAppPath } from '@/lib/tools/links'
 
 import { DashboardsHome } from '../../page/dashboards-home'
 import { useSavedOutcomeStore } from '../saved-outcome'
-import { FIGURE, draftAnswerOf, holdTurn, savedChange, settled } from './draft-fixtures'
+import { DRAFT as CHANGE, FIGURE, draftAnswerOf, holdTurn, savedChange, settled } from './draft-fixtures'
 
 const AGENTS: Starter = {
   key: 'agents_week',
@@ -181,6 +182,30 @@ describe('a manager’s first visit', () => {
     fireEvent.click(save)
     await waitFor(() => expect(api.makeDashboard).toHaveBeenCalled())
     expect(api.makeDashboard.mock.calls[0][0]).toMatchObject({ title: AGENTS.title, made_by_auto: false })
+  })
+
+  it('Save it leaves a change that waits for a dashboard as it is', async () => {
+    const waiting = { workspaceId: 'ws-1', draft: { ...CHANGE, dashboard_id: DASHBOARD_ID }, chatId: null, baseVersion: 'v-2' }
+    useDraftStore.getState().hold(waiting)
+    api.makeDashboard.mockResolvedValue(savedChange('managers', false))
+    renderPage()
+    const save = within(await line()).getByRole('button', { name: SAVE_IT })
+    await waitFor(() => expect(save).toBeEnabled())
+    fireEvent.click(save)
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/dashboards/d-new'))
+    expect(useDraftStore.getState().held).toEqual(waiting)
+  })
+
+  it('Edit it asks before it replaces a change that waits for a dashboard', async () => {
+    const waiting = { workspaceId: 'ws-1', draft: { ...CHANGE, dashboard_id: DASHBOARD_ID }, chatId: null, baseVersion: 'v-2' }
+    useDraftStore.getState().hold(waiting)
+    renderPage()
+    fireEvent.click(within(await line()).getByRole('button', { name: EDIT_IT }))
+    const question = await screen.findByRole('alertdialog', { name: REPLACE_HELD_TITLE })
+    expect(useDraftStore.getState().held).toEqual(waiting)
+    fireEvent.click(within(question).getByRole('button', { name: REPLACE_IT }))
+    await waitFor(() => expect(useDraftStore.getState().held?.draft.document).toEqual(BY_WIDTH_DOCUMENT))
+    expect(useDraftStore.getState().held?.draft.dashboard_id).toBeNull()
   })
 
   it('with nothing connected draws one that needs no app, with the line and Open Tools', async () => {

@@ -244,7 +244,7 @@ Sources: [orchestrator/core/models/orchestration.py:95-113]() [orchestrator/modu
 
 `MissionDispatcher` documents an optimistic claim pattern: a raw SQL update checks a task’s `version_id` so concurrent dispatch attempts cannot both claim the same task. The dispatcher also documents parallel dispatch up to the run’s `max_concurrent` limit. [orchestrator/modules/coordination/dispatcher.py:5-13]() [orchestrator/modules/coordination/dispatcher.py:172-180]()
 
-`count_active_tasks` counts tasks in `ASSIGNED` or `RUNNING` state for a run, providing the active-task count used to determine available dispatch slots. The legacy `has_active_task` helper is marked deprecated in favor of `count_active_tasks` and `dispatch_ready`. [orchestrator/modules/coordination/dispatcher.py:135-169]()
+`count_active_tasks` counts tasks in `ASSIGNED` or `RUNNING` state for a run, providing the active-task count used to determine available dispatch slots. [orchestrator/modules/coordination/dispatcher.py:135-169]()
 
 ### `orchestration_state` service
 

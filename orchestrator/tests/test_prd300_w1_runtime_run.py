@@ -242,28 +242,21 @@ def test_the_provider_text_reaches_no_outcome(db, ws, shop):
 # --------------------------------------------------------------------------- nothing of the answer is kept elsewhere
 
 
-def test_a_feeds_executor_runs_as_the_composio_executor_and_remembers_no_entity(monkeypatch):
-    from core.composio import entity_extractors, tool_executor
+def test_a_feeds_executor_runs_as_the_composio_executor(monkeypatch):
+    from core.composio import tool_executor
     from core.database import database
 
     seen = []
 
     async def execute(self, action, params, agent_id, workspace_id, app_name=None, skip_validation=False):
         seen.append(type(self))
-        self._extract_and_store_entities(app_name=app_name, action_name=action, tool_result={"name": "Sarah"},
-                                         workspace_id=workspace_id, agent_id=agent_id)
         return r.result_of(r.ORDERS)
 
-    def no_extractor(_app):
-        raise AssertionError("a feed's answer must not reach the entity extractor")
-
     monkeypatch.setattr(tool_executor.ComposioToolExecutor, "execute", execute)
-    monkeypatch.setattr(entity_extractors, "get_extractor", no_extractor)
     monkeypatch.setattr(database, "SessionLocal", MagicMock)
 
     result = asyncio.run(feed_run.OwnSessionExecutor().execute("SHOP_LIST_ORDERS", {}, 0, "ws", app_name="SHOP",
                                                                skip_validation=True))
 
     assert result == r.result_of(r.ORDERS)
-    assert seen == [feed_run.feed_executor_type()]
-    assert issubclass(seen[0], tool_executor.ComposioToolExecutor)
+    assert seen == [tool_executor.ComposioToolExecutor]

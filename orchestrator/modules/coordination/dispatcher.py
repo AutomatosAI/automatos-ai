@@ -19,7 +19,6 @@ Source: PRD-82A Sections 4.4 (claim pattern), 8 (failure codes), 9 (budget track
 
 import logging
 from dataclasses import dataclass
-import warnings
 from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID
 
@@ -42,6 +41,8 @@ from core.models.orchestration_enums import (
     TaskState,
     TaskType,
 )
+from modules.coordination.criteria import as_criteria
+from modules.coordination.revision_prompt import revision_parts
 from modules.coordination.step_inputs import with_its_inputs
 from modules.coordination.owner_note import a_steps_prompt_carries_the_owners_note
 from modules.coordination.agent_matcher import AgentMatcher, MatchResult
@@ -155,21 +156,6 @@ class MissionDispatcher:
         )
 
     @staticmethod
-    def has_active_task(db: Session, run_id: UUID) -> bool:
-        """
-        Check if any task for this run is currently ASSIGNED or RUNNING.
-
-        .. deprecated:: 82C
-            Use :meth:`count_active_tasks` with :meth:`dispatch_ready` instead.
-        """
-        warnings.warn(
-            "has_active_task() is deprecated, use count_active_tasks() + dispatch_ready()",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return MissionDispatcher.count_active_tasks(db, run_id) > 0
-
-    @staticmethod
     def claim_task(
         db: Session,
         task: OrchestrationTask,
@@ -229,73 +215,6 @@ class MissionDispatcher:
             )
 
         return claimed
-
-    @staticmethod
-    def dispatch_next(
-        db: Session,
-        run: OrchestrationRun,
-        agents: Sequence[Agent],
-    ) -> DispatchResult:
-        """
-        Find and dispatch the next queued task for a mission run.
-
-        .. deprecated:: 82C
-            Use :meth:`dispatch_ready` for parallel dispatch.
-
-        Enforces sequential execution: if any task is ASSIGNED or RUNNING,
-        returns without dispatching.
-
-        Args:
-            db: SQLAlchemy session (caller manages transaction).
-            run: The OrchestrationRun to dispatch for.
-            agents: Candidate roster agents for the workspace.
-
-        Returns:
-            DispatchResult with dispatch outcome.
-        """
-        warnings.warn(
-            "dispatch_next() is deprecated, use dispatch_ready() for parallel dispatch",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        run_id = run.id
-
-        # --- Sequential enforcement (legacy behavior) ---
-        if MissionDispatcher.count_active_tasks(db, run_id) > 0:
-            return DispatchResult(
-                dispatched=False,
-                skipped_reason="active_task_exists",
-            )
-
-        # --- Find already-queued or retrying tasks first ---
-        actionable = (
-            db.query(OrchestrationTask)
-            .filter(
-                and_(
-                    OrchestrationTask.run_id == run_id,
-                    OrchestrationTask.state.in_([
-                        TaskState.QUEUED.value,
-                        TaskState.RETRYING.value,
-                    ]),
-                )
-            )
-            .order_by(OrchestrationTask.sequence_number)
-            .first()
-        )
-
-        if actionable:
-            task = actionable
-        else:
-            # --- Find ready tasks (pending with all deps met) ---
-            ready_tasks = DependencyResolver.get_ready_tasks(db, run_id)
-            if not ready_tasks:
-                return DispatchResult(
-                    dispatched=False,
-                    skipped_reason="no_ready_tasks",
-                )
-            task = ready_tasks[0]
-
-        return MissionDispatcher._dispatch_single(db, run, task, agents)
 
     @staticmethod
     def _no_agent_fits(
@@ -377,9 +296,6 @@ class MissionDispatcher:
     ) -> DispatchResult:
         """
         Dispatch a single task: transition to queued, match agent, claim, emit event.
-
-        Extracted from dispatch_next() so both dispatch_next() and dispatch_ready()
-        share identical dispatch logic.
 
         Args:
             db: SQLAlchemy session (caller manages transaction).
@@ -838,6 +754,21 @@ class MissionDispatcher:
         ]
 
     @staticmethod
+    def _fail_step(db: Session, task: OrchestrationTask, error: str, why: str) -> None:
+        """The step fails for good on its agent's error; ``why`` says why it is not queued again."""
+        task.failure_reason_code = FailureReasonCode.AGENT_ERROR.value
+        task.failure_detail = error[:2000]
+        transition_task(
+            db=db,
+            task=task,
+            new_state=TaskState.FAILED,
+            actor_type=ActorType.AGENT,
+            actor_id=str(task.assigned_agent_id),
+            reason=f"{why}: {error[:200]}",
+        )
+        logger.warning("Task %s failed. %s: %s", task.id, why, error[:200])
+
+    @staticmethod
     @runs_again_after_a_redo  # F286 (night 8): a run built from a step sent back meanwhile runs again
     @pauses_when_credit_runs_out  # F247: a step stopped by the credit pauses its mission, attempt unspent
     @a_mission_steps_answer_is_on_brand  # brand kit at generation (night 9b): the kit's sign-off, banned words said
@@ -857,7 +788,10 @@ class MissionDispatcher:
             task: The OrchestrationTask that completed.
             result: The dict returned by execute_with_prompt().
         """
+        from services.clarification_ladder import pending_ask_id
+
         status = result.get("status", "error")
+        held_ask_id = pending_ask_id(task)
 
         if status == "success":
             # PRD-229 (P229-RVW-6): a task that parked itself mid-run to await a
@@ -873,9 +807,6 @@ class MissionDispatcher:
             # the answer→resume BRIDGE (apply_answered_clarification on 225's answer
             # path) + the resume re-dispatch are US-005's (Gerard-authorized) — not
             # wired blind here (US-003 AC5 flagged the dispatch-loop interactions).
-            from services.clarification_ladder import pending_ask_id
-
-            held_ask_id = pending_ask_id(task)
             if held_ask_id is not None:
                 exec_meta = result.get("execution", {}) or {}
                 task.output_metadata = {
@@ -930,7 +861,7 @@ class MissionDispatcher:
                 tokens,
             )
         else:
-            # Agent error — retry if attempts remain, else fail permanently
+            # Agent error — retry if attempts remain and a retry repeats nothing, else fail permanently
             error_msg = result.get("error", "Unknown error")
             max_retries = task.max_retries or Config.COORDINATOR_MAX_TASK_RETRIES
             current_attempt = (task.attempt_number or 0) + 1
@@ -942,23 +873,15 @@ class MissionDispatcher:
             # beside the first (night 1, finding 21). Fail the mission task once,
             # naming the ticket, and never spawn a duplicate.
             if result.get("timed_out") and result.get("still_running"):
-                task.failure_reason_code = FailureReasonCode.AGENT_ERROR.value
-                task.failure_detail = error_msg[:2000]
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.FAILED,
-                    actor_type=ActorType.AGENT,
-                    actor_id=str(task.assigned_agent_id),
-                    reason=f"Session still running past the wait; not retried: {error_msg[:200]}",
-                )
-                logger.warning(
-                    "Task %s: session ticket still running past the wait — failed without a "
-                    "retry so no second session is spawned: %s", task.id, error_msg[:200],
-                )
+                MissionDispatcher._fail_step(db, task, error_msg, "Session still running past the wait; not retried")
                 # F094: the step's card stays the session's; it says the mission stopped waiting.
                 note_open_step_cards(db, orchestration_task_id=task.id,
                                      note_for=stopped_waiting_note(result.get("waited_s")))
+            elif result.get("stopped_part_way") and held_ask_id is None:
+                # The run had called a tool that may have changed something. A retry starts the step
+                # from its beginning, so it could send the same email or file the same ticket twice.
+                # A step that waits for a person's answer stays held: the answer runs it again.
+                MissionDispatcher._fail_step(db, task, error_msg, "Stopped part-way after it had acted; not retried")
             elif current_attempt < max_retries:
                 # Re-queue for retry
                 task.assigned_agent_id = None
@@ -977,20 +900,7 @@ class MissionDispatcher:
                 )
             else:
                 # Retries exhausted
-                task.failure_reason_code = FailureReasonCode.AGENT_ERROR.value
-                task.failure_detail = error_msg[:2000]
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.FAILED,
-                    actor_type=ActorType.AGENT,
-                    actor_id=str(task.assigned_agent_id),
-                    reason=f"Agent error after {current_attempt} attempts: {error_msg[:200]}",
-                )
-                logger.warning(
-                    "Task %s failed after %d attempts: %s",
-                    task.id, current_attempt, error_msg[:200],
-                )
+                MissionDispatcher._fail_step(db, task, error_msg, f"Agent error after {current_attempt} attempts")
 
         sync_board_status(db, task)
 
@@ -1048,29 +958,11 @@ class MissionDispatcher:
         # Include input context (dispatch digest, retry feedback, etc.)
         if isinstance(task.input_context, dict):
             # Check if this is a revision retry (has previous output)
-            previous_output = task.input_context.get("previous_output")
-            verification_feedback = task.input_context.get("verification_feedback")
-
-            if previous_output and verification_feedback:
+            revision = revision_parts(task)
+            if revision:
                 # REVISION MODE: Give the LLM its own output back with
                 # targeted feedback. Much cheaper than a full rewrite.
-                failures = verification_feedback.get("failures", [])
-                reasoning = verification_feedback.get("reasoning", "Unknown")
-                attempt = verification_feedback.get("attempt", "?")
-
-                parts = [
-                    f"# Revision Request: {task.title}",
-                    f"\nYour previous output (attempt {attempt}) needs revision. "
-                    f"Do NOT rewrite from scratch — revise the content below to address the feedback.",
-                    f"\n## Issues to Fix\n{reasoning}",
-                ]
-                if failures:
-                    parts.append(
-                        "Failed checks: " + ", ".join(failures)
-                    )
-                parts.append(
-                    f"\n## Your Previous Output (revise this)\n\n{previous_output}"
-                )
+                parts = revision
             else:
                 # FIRST ATTEMPT: Standard prompt construction
                 retry_feedback = task.input_context.get("retry_feedback")
@@ -1135,19 +1027,17 @@ class MissionDispatcher:
             )
 
         # Inject required output format from verification_criteria
-        vc = task.verification_criteria if hasattr(task, 'verification_criteria') else None
-        if isinstance(vc, list):
-            section_checks = [
-                c for c in vc
-                if c.get("type") == "required_sections" and isinstance(c.get("value"), list)
-            ]
-            if section_checks:
-                sections = section_checks[0]["value"]
-                parts.append(
-                    "\n## Required Output Format\n"
-                    "Your response MUST include these markdown sections:\n"
-                    + "\n".join(f"- {s}" for s in sections)
-                    + "\n\nWrite comprehensive, detailed content under each section."
-                )
+        section_checks = [
+            c for c in as_criteria(getattr(task, "verification_criteria", None))
+            if c.get("type") == "required_sections" and isinstance(c.get("value"), list)
+        ]
+        if section_checks:
+            sections = section_checks[0]["value"]
+            parts.append(
+                "\n## Required Output Format\n"
+                "Your response MUST include these markdown sections:\n"
+                + "\n".join(f"- {s}" for s in sections)
+                + "\n\nWrite comprehensive, detailed content under each section."
+            )
 
         return "\n".join(parts)

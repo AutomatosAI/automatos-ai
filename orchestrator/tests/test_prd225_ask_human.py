@@ -218,7 +218,7 @@ async def test_board_task_not_found_is_rejected(dispatched):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("terminal", ["done", "failed", "cancelled"])
+@pytest.mark.parametrize("terminal", ["done", "failed", "cancelled", "closed"])
 async def test_terminal_board_task_is_rejected_not_parked(dispatched, terminal):
     """Asking against a finished task is refused honestly — no grant row, no
     'Parked' confirmation, no dispatch, status untouched. Answering later would

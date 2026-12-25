@@ -49,7 +49,7 @@ Unlike keyword matching, which relies on exact string patterns, semantic similar
 
 ## Routing Tier Sequence
 
-Tier 2.5 executes **after** pattern-based tiers (2a, 2b) but **before** keyword matching (2c) and LLM classification (Tier 3). This positioning is intentional: semantic matching is more nuanced than keyword matching but faster than full LLM classification calls.
+Tier 2.5 executes **after** the pattern-based tiers (2a, 2b) and the cache (1) but **before** keyword matching (2c) and LLM classification (Tier 3). This positioning is intentional: semantic matching is more nuanced than keyword matching but faster than full LLM classification calls.
 
 ### UniversalRouter Execution Flow
 
@@ -58,16 +58,16 @@ Title: "UniversalRouterTieredLogic"
 flowchart TD
     Start["RequestEnvelope"] --> T0["Tier0Override"]
     T0 -->|"override_agent_id set"| Decision1["ReturnRoutingDecision"]
-    T0 -->|"no override"| T1["Tier1Cache"]
+    T0 -->|"no override"| T2a["Tier2aRules"]
     
-    T1 -->|"cache hit"| Decision2["ReturnRoutingDecision"]
-    T1 -->|"cache miss"| T2a["Tier2aRules"]
-    
-    T2a -->|"rule matched"| Decision3["ReturnRoutingDecision"]
+    T2a -->|"rule matched"| Decision2["ReturnRoutingDecision"]
     T2a -->|"no match"| T2b["Tier2bTrigger"]
     
-    T2b -->|"trigger matched"| Decision4["ReturnRoutingDecision"]
-    T2b -->|"no match"| T25["Tier25Semantic"]
+    T2b -->|"trigger matched"| Decision3["ReturnRoutingDecision"]
+    T2b -->|"no match"| T1["Tier1Cache"]
+
+    T1 -->|"cache hit"| Decision4["ReturnRoutingDecision"]
+    T1 -->|"cache miss"| T25["Tier25Semantic"]
     
     T25 -->|"confidence >= DIRECT_ROUTE"| CachePut["CacheDecision"]
     CachePut --> Decision5["ReturnRoutingDecision"]

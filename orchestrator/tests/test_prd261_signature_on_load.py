@@ -371,6 +371,26 @@ def test_a_stored_disable_keeps_its_reason_and_a_stored_warn_gives_way_to_the_si
     assert revoked == {"installId": str(install.id), "level": "disable", "reason": "Withdrawn by its publisher."}
 
 
+def test_the_active_answer_reads_the_revocations_once(world):
+    row = _row(world)
+    _install_and_choose(world, row)
+    world.db.add(ThemeRevocation(digest=row.digest, level="warn", reason="Known to flicker."))
+    world.db.commit()
+    engine, reads = world.db.get_bind(), []
+
+    def note(_conn, _cursor, statement, *_rest):
+        if "FROM theme_revocations" in statement:
+            reads.append(statement)
+
+    sa.event.listen(engine, "before_cursor_execute", note)
+    try:
+        active = _ok(world.client.get("/api/themes/active"))
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", note)
+    assert active["theme"]["revoked"] == {"level": "warn", "reason": "Known to flicker."}
+    assert len(reads) == 1
+
+
 def test_fifty_file_requests_verify_once_and_a_new_key_set_verifies_again(world, monkeypatch):
     row = _row(world)
     calls = _count_verifies(monkeypatch)

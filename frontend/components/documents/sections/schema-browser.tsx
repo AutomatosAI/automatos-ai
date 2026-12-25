@@ -18,12 +18,15 @@ export function SchemaBrowser({ sourceId, getSchemaMetadata }: { sourceId?: numb
 
   useEffect(() => {
     if (!sourceId) return
+    // An answer that lands after another source was chosen is not shown as that source's.
+    let current = true
     setLoading(true)
     setError(null)
     getSchemaMetadata(sourceId)
-      .then((data) => setSchema(data))
-      .catch((err) => setError(err?.message || 'Failed to load schema'))
-      .finally(() => setLoading(false))
+      .then((data) => { if (current) setSchema(data) })
+      .catch((err) => { if (current) setError(err?.message || 'Failed to load schema') })
+      .finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
   }, [sourceId])
 
   if (!sourceId) {

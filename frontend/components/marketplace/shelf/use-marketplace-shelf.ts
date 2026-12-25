@@ -38,15 +38,23 @@ export interface MarketplaceShelfState {
   readonly onOpenChange: (open: boolean) => void
 }
 
-/** "Recommended for You" signed in; signed out, Popular (the most installed besides the featured). */
-function useRecommended(featured: readonly MarketplaceItem[] | undefined): readonly MarketplaceItem[] {
+/**
+ * "Recommended for You" signed in; signed out, Popular (the most installed besides the featured). Read once the featured
+ * items are known, or could not be read (`featuredSettled`), and an answer for an earlier list of them is dropped.
+ */
+function useRecommended(
+  featured: readonly MarketplaceItem[] | undefined, featuredSettled: boolean,
+): readonly MarketplaceItem[] {
   const { source } = useMarketplaceAccess()
   const [items, setItems] = useState<readonly MarketplaceItem[]>(NO_ITEMS)
   useEffect(() => {
+    if (!featuredSettled) return
+    let latest = true
     source.popular(featured ?? NO_ITEMS)
-      .then(setItems)
+      .then((read) => { if (latest) setItems(read) })
       .catch((error) => console.warn('[marketplace] the recommendations could not be read', error))
-  }, [featured, source])
+    return () => { latest = false }
+  }, [featured, featuredSettled, source])
   return items
 }
 
@@ -58,8 +66,8 @@ function labelOf(hasFeatured: boolean, hasRecommended: boolean, signedIn: boolea
 
 export function useMarketplaceShelf(searchQuery: string): MarketplaceShelfState {
   const { signedIn } = useMarketplaceAccess()
-  const { data } = useFeaturedItems(FEATURED_SHOWN)
-  const recommended = useRecommended(data)
+  const { data, isLoading } = useFeaturedItems(FEATURED_SHOWN)
+  const recommended = useRecommended(data, !isLoading)
   const cards = useCardState(SHELF_IDS, 'closed', KEPT_AS)
   const featured = data ?? NO_ITEMS
   return {

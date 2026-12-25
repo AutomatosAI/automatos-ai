@@ -26,9 +26,11 @@ Usage:
 import asyncio
 import re
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+from core.security.memory_audience import current_reader
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,13 @@ _CONTEXT_BUDGET_WEIGHTS: Dict[str, float] = {
     "system_prompt": 0.12,
 }
 _USABLE_WINDOW_FRACTION = 0.80
+
+# What a turn reads of the short-term rows its question's time window holds, and of the daily log.
+_TEMPORAL_ROWS = 20
+_DAILY_ENTRIES = 10
+_DAILY_DAYS = 7
+# A document in either of these states can be searched.
+_READY_DOCUMENT = ("completed", "processed")
 
 
 async def _nothing() -> None:
@@ -422,7 +431,8 @@ class ContextRouter:
     @staticmethod
     def _memories_to_text(memories: List[Dict[str, Any]], token_budget: int) -> Tuple[List[Dict[str, Any]], str]:
         """
-        Convert memory dicts to a text block and trim to fit *token_budget*.
+        Convert memory dicts to a text block and trim to fit *token_budget*. A first memory longer
+        than the whole budget (a conversation's transcript) is kept cut, not dropped with all the rest.
 
         Returns (kept_memories, text_block).
         """
@@ -433,12 +443,16 @@ class ContextRouter:
         char_budget = token_budget * 4
         total = 0
         for mem in memories:
-            content = mem.get("memory") or mem.get("content") or ""
+            key = "memory" if mem.get("memory") else "content"
+            content = mem.get(key) or ""
             if not content:
                 continue
             line = f"- {content}"
             if total + len(line) > char_budget:
-                break
+                if kept or char_budget <= 2:
+                    break
+                line = line[:char_budget]
+                mem = {**mem, key: line[2:]}
             lines.append(line)
             kept.append(mem)
             total += len(line) + 1  # +1 for newline
@@ -458,7 +472,7 @@ class ContextRouter:
 
         Fetch strategy (driven by ``analyze_query`` signals):
           - **session_continuation** or default with conversation_id → L1 session
-          - **temporal** → L2 short-term with time filter (window'd listing)
+          - **temporal** → L2 short-term with time filter (window'd listing, this conversation left out)
           - every other non-live-data turn → L2 SEMANTIC recall (PRD-187 S3 —
             the always-on path; matching is by meaning, never gated behind the
             temporal regex)
@@ -510,7 +524,8 @@ class ContextRouter:
     @staticmethod
     def _fetch_plan(signals: ContextSignals, conversation_id: Optional[str]) -> Dict[str, bool]:
         """Which layers a turn fetches, from its signals."""
-        fetch_temporal = signals.is_temporal and signals.temporal_window is not None
+        # Short-term rows carry no audience, only their semantic mirror does: a run with a reader searches that.
+        fetch_temporal = signals.temporal_window is not None and current_reader() is None
         return {
             "session": conversation_id is not None and (
                 signals.is_session_continuation
@@ -518,17 +533,13 @@ class ContextRouter:
             ),
             # PRD-159 S3: operational memories (tool_outcome / task_learning /
             # playbook_pattern / …) live in L3 and must be recallable for ANY
-            # query — including temporal ("why did the deploy mission fail?") and
-            # knowledge queries — not gated behind the temporal-regex signal. The
-            # server-side relevance floor in search_long_term keeps irrelevant junk
-            # out instead of this coarse signal gate. Live-data queries (weather,
-            # prices) still skip memory.
+            # query, temporal ("why did the deploy mission fail?") and knowledge
+            # ones too: search_long_term's relevance floor keeps irrelevant junk
+            # out. Live-data queries (weather, prices) still skip memory.
             "long_term": not signals.is_live_data,
             "temporal": fetch_temporal,
             # PRD-187 S3: L2 recall is ALWAYS-ON. Temporal queries keep the
-            # window'd listing; every other non-live-data turn gets semantic L2
-            # recall — "what did we learn about the Shopify sync?" matched zero
-            # rows by construction under the old ILIKE-behind-a-temporal-regex.
+            # window'd listing; every other non-live-data turn gets semantic L2 recall.
             "l2_semantic": not fetch_temporal and not signals.is_live_data,
             # Daily logs on default path (no strong signal)
             "daily": not any([
@@ -561,14 +572,16 @@ class ContextRouter:
         if plan["temporal"]:
             temporal_task = self._safe_fetch(
                 "L2 temporal",
-                service.search_short_term(workspace_id, query, days=self._window_days(signals.temporal_window)),
+                service.get_short_term_by_time(workspace_id, *signals.temporal_window, limit=_TEMPORAL_ROWS,
+                                               except_conversation=conversation_id),
             )
         elif plan["l2_semantic"]:
             temporal_task = self._safe_fetch("L2 semantic", service.search_short_term_semantic(workspace_id, query))
         else:
             temporal_task = _nothing()
         daily_task = (
-            self._safe_fetch("daily logs", service.get_all_daily_logs(workspace_id, limit=10))
+            self._safe_fetch("daily logs", service.get_all_daily_logs(
+                workspace_id, limit=_DAILY_ENTRIES, days=_DAILY_DAYS))
             if plan["daily"] else _nothing()
         )
         return await asyncio.gather(session_task, long_term_task, temporal_task, daily_task)
@@ -611,21 +624,8 @@ class ContextRouter:
         try:
             return await coro
         except Exception:
-            logger.warning(
-                "[ContextRouter] %s fetch failed — skipping",
-                label,
-                exc_info=True,
-            )
+            logger.warning("[ContextRouter] %s fetch failed — skipping", label, exc_info=True)
             return None
-
-    @staticmethod
-    def _window_days(window: Optional[Tuple[datetime, datetime]]) -> int:
-        """Convert a temporal window to a number-of-days value for search_short_term."""
-        if window is None:
-            return 7
-        start, end = window
-        delta = end - start
-        return max(1, delta.days + 1)
 
     @staticmethod
     def _build_fallback_awareness(signals: ContextSignals) -> str:
@@ -741,7 +741,7 @@ class ContextRouter:
                         db.query(func.count(Document.id))
                         .filter(
                             Document.workspace_id == workspace_id,
-                            Document.status == "processed",
+                            Document.status.in_(_READY_DOCUMENT),
                         )
                         .scalar()
                     ) or 0

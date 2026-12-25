@@ -1,7 +1,7 @@
 """Memory-consolidation eval: what folding keeps, and what it loses (PRD-274 Wave 0).
 
 Consolidation (``UnifiedMemoryService.run_sleep_time_consolidation``, PRD-159 S4, on the
-hourly memory job) plans over a workspace's first 200 long-term rows: near-duplicates
+hourly memory job) plans over a workspace's newest 200 long-term rows: near-duplicates
 (text similarity ≥ 0.82) fold into one, and "contradictions" (the same subject, each
 asserting a token the other lacks) lose their older or less confident side. Both are pure
 text rules, so this eval runs them exactly, offline, on the real service over
@@ -20,9 +20,7 @@ Scenarios:
   * per-tenant                  each tenant's facts and restatements in its own workspace;
   * per-tenant + look-alikes     the same with look-alikes beside them;
   * one workspace, over 200      every tenant's, look-alikes included, in one workspace,
-                                 past the 200 rows consolidation reads. The offline store
-                                 scrolls in the order rows were written (restatements last);
-                                 Qdrant scrolls by point id, so a live run reads a random 200.
+                                 past the newest 200 rows, which are what consolidation reads.
 
 Published, never a gate (exit 0).
 
@@ -47,7 +45,7 @@ from evals.memory_recall import MemoryDoc, load_corpus
 
 KINDS = ("exact", "light", "reworded")
 LOOKALIKES = 8
-ROWS_READ = 200  # what run_sleep_time_consolidation reads per workspace (get_all_memories(limit=200))
+ROWS_READ = 200  # what run_sleep_time_consolidation reads per workspace (get_newest_memories, CONSOLIDATED_MEMORIES)
 _SYNONYMS = {
     "every": "each", "must": "has to", "prefers": "likes", "immediately": "right away", "starts": "begins",
     "all": "every one of the", "wants": "would like", "after": "once", "before": "ahead of",

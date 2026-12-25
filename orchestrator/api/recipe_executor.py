@@ -26,13 +26,14 @@ import time
 import uuid as uuid_mod
 from contextlib import ExitStack
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
 from core.database.database import get_db, SessionLocal
+from core.database.read_release import release_if_read_only
 from core.database.tls import create_app_engine as create_engine
 from core.utils.background_tasks import on_the_event_loop
 from core.models import Agent
@@ -40,14 +41,19 @@ from core.models.core import PLAYBOOK_DOCUMENT_STEP, RecipeExecution, WorkflowTe
 from core.playbook_review_gate import RECORD_KEYS as REVIEW_KEYS, GatedRun, answer_for_owner_check, error_handling_of, latest_per_step
 from core.security.surface import keyed_turn, origin_surface, widget_scopes, widget_turn
 from core.security.widget_scopes import widget_tool_surface
-from core.services.playbook_placeholders import step_prompt, unresolved_input_placeholders
+from core.services.playbook_placeholders import step_prompt
 from core.services.playbook_step_refs import resolve_step_references, step_values
 from services.install_checkout import refresh_install_checkout
+from services.playbook_missing_inputs import inputs_not_given
+from services.run_cancel import FINISHED_RUN_STATUSES
 from services.step_lessons import a_playbook_step_carries_its_lessons
 from services.playbook_usage import books_spend_to_the_run, books_the_step_to_its_agent  # F321
 from services.brand_hooks import a_playbook_step_is_on_brand
 from services.budgets.errors import is_spending_stop  # PRD-307
 from modules.tools.execution.held_context import acts_for_its_run  # P256-FIX-RVW-2
+from api.recipe_model_calls import StepModelCalls
+from api.recipe_run_state import (
+    claim_run, end_run, ended_status, kept_alive, progress_stamped, stopped_step_text)
 from api.recipe_step_outcome import (  # P256-FIX-T6: a call waiting on the owner's click
     call_summary, is_waiting, normalize_tool_calls as _normalize_tool_calls, records_the_wait, waiting_on, with_the_wait)
 
@@ -125,6 +131,7 @@ async def _dispatch_playbook_event(
             recipe_execution_id,
             exc_info=True,
         )
+        db.rollback()  # every caller has saved its own work: the session must stay usable for what follows
         return frozenset()
 
 
@@ -283,43 +290,6 @@ def _step_deadline(step_timeout_sec: float, session_step: bool, cfg) -> float:
     return max(float(step_timeout_sec), float(getattr(cfg, "CLI_LANE_STEP_TIMEOUT_SECONDS", 1800)))
 
 
-def _progress_stamped(metadata) -> Dict[str, Any]:
-    """``metadata`` with the run's last progress time (naive UTC, like started_at):
-    a new dict. The reconciler's stall rule reads it."""
-    from datetime import datetime as _dt
-
-    return {**dict(metadata or {}), "last_progress_at": _dt.utcnow().replace(microsecond=0).isoformat()}
-
-
-def _stamp_progress(db, execution) -> None:
-    """Record that the run is alive (execution_metadata.last_progress_at). Rebuild
-    the JSONB, never mutate; a failure to stamp must never end the step."""
-    try:
-        execution.execution_metadata = _progress_stamped(getattr(execution, "execution_metadata", None))
-        db.commit()
-    except Exception:  # noqa: BLE001
-        logger.debug("[recipe_direct] progress stamp failed", exc_info=True)
-
-
-async def _stamping_progress(work: Awaitable[Any], stamp: Callable[[], None], every_seconds: float) -> Any:
-    """Await ``work``, calling ``stamp`` every ``every_seconds`` while it runs.
-
-    A fixed generate_document step waits on media-render for minutes (PRD-251
-    US-120): without a fresh stamp the reconciler fails the run as stalled after
-    TASK_STALL_TIMEOUT_SECONDS and starts it again, render and all.
-    """
-    async def beat() -> None:
-        while True:
-            await asyncio.sleep(every_seconds)
-            stamp()
-
-    beating = asyncio.ensure_future(beat())
-    try:
-        return await work
-    finally:
-        beating.cancel()
-
-
 def _cli_step_title(recipe_name: str, step_order: int, clean_prompt: str) -> str:
     """The ticket title for a playbook step a session agent works (PRD-239 S3)."""
     first = next((line.strip() for line in (clean_prompt or "").splitlines() if line.strip()), "")
@@ -356,8 +326,8 @@ async def _execute_step(
     recipe_name: str = "",
     total_steps: int = 1,
     recipe_execution_id: Optional[str] = None,
-    progress: Optional[Callable[[], None]] = None,
     calls_made: Optional[List[dict]] = None,
+    tokens_spent: Optional[List[int]] = None,
 ) -> dict:
     """
     Execute a single recipe step using the chatbot's exact component path.
@@ -380,6 +350,8 @@ async def _execute_step(
             system_settings recipe.default_max_iterations.
         calls_made: The list the step's tool calls are recorded on, so the caller still has
             them when the step raises (PRD-307).
+        tokens_spent: The list the tokens of the step's model calls are recorded on, one entry
+            per call, for the same reason.
 
     Returns:
         Dict with status, result, and execution metadata.
@@ -415,9 +387,8 @@ async def _execute_step(
             source_type=RECIPE_SOURCE_TYPE,
             source_id=f"{RECIPE_SOURCE_TYPE}:{recipe_execution_id or _uuid.uuid4().hex}:{step_order}",
             tags=["playbook"],
-            # S3b: the run keeps marking progress while the session works, so the
-            # stall watchdog (started_at + 300 s) does not fail a live playbook.
-            on_poll=(lambda _ticket: progress()) if progress is not None else None,
+            # A session works for many minutes: each look at its ticket ends its own transaction.
+            on_poll=lambda _ticket: release_if_read_only(db),
         )
 
     # Lazy imports to avoid circular deps
@@ -443,11 +414,12 @@ async def _execute_step(
 
     # 0. Activate agent via factory — gives us the agent's LLM manager
     factory = AgentFactory(db_session=db)
-    agent_runtime = await factory.activate_agent(agent.id)
+    agent_id = agent.id  # read once: a read of `agent` between two model calls would take a connection again
+    agent_runtime = await factory.activate_agent(agent_id)
     if not agent_runtime:
         return {
             "status": "error",
-            "error": f"Agent {agent.id} could not be activated",
+            "error": f"Agent {agent_id} could not be activated",
             "execution": {"tokens_used": 0, "tool_calls": [], "messages": []},
         }
 
@@ -483,18 +455,17 @@ async def _execute_step(
     #    (core.composio.off_loop), so they read nothing through `agent`.
     composio_result = None
     composio_timed_out = False
-    lookup_agent_id = agent.id
     lookup_prompt = prompt_for_hints or clean_prompt
     _composio_enabled = composio_allowed()
     if not keyed_turn() and _composio_enabled:
         try:
             composio_result = await composio_lookup(
                 lambda session: ComposioToolService(session).get_tools_for_step(
-                    agent_id=lookup_agent_id,
+                    agent_id=agent_id,
                     workspace_id=workspace_id,
                     task_prompt=lookup_prompt,
                 ),
-                step=f"playbook step (agent {lookup_agent_id}): tool search",
+                step=f"playbook step (agent {agent_id}): tool search",
             )
         except ComposioLookupTimeout:
             composio_timed_out = True  # warned where it gave up; the hints would wait on the same SDK
@@ -516,12 +487,12 @@ async def _execute_step(
         try:
             hint_result = await composio_lookup(
                 lambda session: ComposioHintService(session).build_hints(
-                    agent_id=lookup_agent_id,
+                    agent_id=agent_id,
                     prompt=lookup_prompt,
                     workspace_id=workspace_id,
                     recipe_mode=True,
                 ),
-                step=f"playbook step (agent {lookup_agent_id}): action hints",
+                step=f"playbook step (agent {agent_id}): action hints",
             )
             if hint_result.hint_lines:
                 messages.append({"role": "system", "content": "\n".join(hint_result.hint_lines)})
@@ -584,6 +555,9 @@ async def _execute_step(
     # 7. Generate + tool loop
     tool_router = get_tool_router()
     all_tool_calls = calls_made if calls_made is not None else []
+    tokens_spent = tokens_spent if tokens_spent is not None else []
+    model_calls = StepModelCalls(db, llm, tokens_spent=tokens_spent, step_order=step_order,
+                                 execution_id=recipe_execution_id)
     _composio_call_cache: Dict[str, str] = {}  # dedup: "ACTION|args_hash" → cached result
     response = None
     owner_ask: Optional[Dict[str, Any]] = None  # F140: the step's question to the owner
@@ -594,70 +568,20 @@ async def _execute_step(
             cancel_status = db.query(RecipeExecution.status).filter(
                 RecipeExecution.execution_id == recipe_execution_id
             ).scalar()
-            if cancel_status == "cancelled":
+            if cancel_status in FINISHED_RUN_STATUSES:
                 logger.info(
-                    "[recipe_direct] Step %d cancelled mid-flight at iteration %d (execution=%s)",
-                    step_order, iteration, recipe_execution_id,
+                    "[recipe_direct] Step %d stopped mid-flight at iteration %d: its run is %s (execution=%s)",
+                    step_order, iteration, cancel_status, recipe_execution_id,
                 )
+                said = stopped_step_text(cancel_status)
                 return {
                     "status": "cancelled",
-                    "result": "Cancelled by user",
-                    "error": "Cancelled by user",
-                    "execution": {"tool_calls": all_tool_calls, "messages": messages, "tokens_used": 0},
+                    "result": said,
+                    "error": said,
+                    "execution": {"tool_calls": all_tool_calls, "messages": messages, "tokens_used": sum(tokens_spent)},
                 }
 
-        response = await llm.generate_response(messages=messages, tools=tools)
-
-        # Detect empty-choices responses (OpenRouter intermittency): the call
-        # returns successfully but with no content AND no tool_calls. Without
-        # retry, the tool loop below would treat empty as "LLM done" and the
-        # step would finish without ever emitting its final tool call (e.g.
-        # platform_submit_report). Retry with backoff, then swap to a fallback
-        # model if the agent's primary model is in a sustained empty-choices
-        # window (e.g. Gemini 2.5 Pro degradation).
-        if response and not response.tool_calls and not (response.content or "").strip():
-            from config import config as _app_config
-            empty_retry_budget = _app_config.RECIPE_EMPTY_COMPLETION_RETRY_BUDGET
-            for retry_idx in range(empty_retry_budget):
-                backoff_s = min(0.5 * (2 ** retry_idx), 4.0)
-                logger.warning(
-                    "[recipe_direct] Empty completion at step %d iter %d (retry %d/%d, backoff=%.1fs) "
-                    "— content+tool_calls both empty, retrying",
-                    step_order, iteration, retry_idx + 1, empty_retry_budget, backoff_s,
-                )
-                await asyncio.sleep(backoff_s)
-                response = await llm.generate_response(messages=messages, tools=tools)
-                if response and (response.tool_calls or (response.content or "").strip()):
-                    break  # got a real response
-
-            # If still empty after same-model retries, swap to fallback model
-            # for one final attempt. This survives sustained per-model provider
-            # degradation that affects the primary model only.
-            if response and not response.tool_calls and not (response.content or "").strip():
-                fallback_model = _app_config.RECIPE_EMPTY_COMPLETION_FALLBACK_MODEL
-                if fallback_model:
-                    logger.warning(
-                        "[recipe_direct] Empty completion persists at step %d iter %d after %d retries "
-                        "— swapping to fallback model %s",
-                        step_order, iteration, empty_retry_budget, fallback_model,
-                    )
-                    try:
-                        from core.llm.manager import create_llm_manager
-                        fallback_llm = create_llm_manager(
-                            service_name="orchestrator",
-                            model=fallback_model,
-                            request_type="recipe_fallback",
-                        )
-                        if recipe_execution_id and hasattr(fallback_llm, "_tracking_ctx"):
-                            fallback_llm._tracking_ctx["execution_id"] = recipe_execution_id
-                        response = await fallback_llm.generate_response(messages=messages, tools=tools)
-                    except Exception as fallback_exc:
-                        if is_spending_stop(fallback_exc):
-                            raise
-                        logger.error(
-                            "[recipe_direct] Fallback model %s also failed at step %d iter %d: %s",
-                            fallback_model, step_order, iteration, fallback_exc,
-                        )
+        response = await model_calls.answer(messages, tools)
 
         if not response or not response.tool_calls:
             break  # LLM done, has final text
@@ -802,7 +726,7 @@ async def _execute_step(
                         spine_result = await tool_router.execute_and_format(
                             tool_name="composio_execute",
                             tool_args={"action": tool_name, "params": tool_args},
-                            agent_id=agent.id,
+                            agent_id=agent_id,
                             workspace_id=workspace_id,
                             original_intent=clean_prompt,
                             caller_context={
@@ -861,7 +785,7 @@ async def _execute_step(
             result = await tool_router.execute_and_format(
                 tool_name,
                 tool_args,
-                agent_id=agent.id,
+                agent_id=agent_id,
                 workspace_id=workspace_id,
                 original_intent=clean_prompt,
             )
@@ -885,9 +809,6 @@ async def _execute_step(
 
     # 8. Return with full message history for S3 logging
     content = (response.content or "") if response else ""
-    tokens = 0
-    if response and hasattr(response, 'usage') and response.usage:
-        tokens = response.usage.get("total_tokens", 0) if isinstance(response.usage, dict) else 0
 
     # Composio metrics for tracking
     composio_metrics = {}
@@ -906,7 +827,7 @@ async def _execute_step(
         "result": content,
         "owner_ask": owner_ask,
         "execution": {
-            "tokens_used": tokens,
+            "tokens_used": sum(tokens_spent),
             "tool_calls": all_tool_calls,
             "messages": messages,
             **composio_metrics,
@@ -1104,28 +1025,31 @@ async def execute_recipe_direct(
     if current_task is not None:
         _running_executions[recipe_execution_id] = current_task
 
-    async with semaphore:
+    # The run says it is alive from here to its end, while it waits for its turn too.
+    alive = kept_alive(recipe_execution_id, SessionLocal, app_config.PLAYBOOK_PROGRESS_STAMP_SECONDS)
+    try:
+        async with alive, semaphore:
+            logger.info(
+                "[recipe_direct] Semaphore ACQUIRED for %s (execution=%s, recipe=%s, was_waiting=%s)",
+                workspace_id, recipe_execution_id, recipe_id, waiting,
+            )
+            try:
+                await _execute_recipe_inner(
+                    recipe_execution_id, recipe_id, workspace_id, input_data, db_url,
+                )
+            except asyncio.CancelledError:
+                logger.info(
+                    "[recipe_direct] CancelledError received — execution %s aborted mid-flight",
+                    recipe_execution_id,
+                )
+                await _mark_execution_cancelled(recipe_execution_id, db_url)
+                # Do not re-raise — we've handled it cleanly. Task can complete.
+    finally:
+        _running_executions.pop(recipe_execution_id, None)
         logger.info(
-            "[recipe_direct] Semaphore ACQUIRED for %s (execution=%s, recipe=%s, was_waiting=%s)",
-            workspace_id, recipe_execution_id, recipe_id, waiting,
+            "[recipe_direct] Semaphore RELEASED for %s (execution=%s)",
+            workspace_id, recipe_execution_id,
         )
-        try:
-            await _execute_recipe_inner(
-                recipe_execution_id, recipe_id, workspace_id, input_data, db_url,
-            )
-        except asyncio.CancelledError:
-            logger.info(
-                "[recipe_direct] CancelledError received — execution %s aborted mid-flight",
-                recipe_execution_id,
-            )
-            await _mark_execution_cancelled(recipe_execution_id, db_url)
-            # Do not re-raise — we've handled it cleanly. Task can complete.
-        finally:
-            _running_executions.pop(recipe_execution_id, None)
-            logger.info(
-                "[recipe_direct] Semaphore RELEASED for %s (execution=%s)",
-                workspace_id, recipe_execution_id,
-            )
 
 
 async def _mark_execution_cancelled(execution_id: str, db_url: Optional[str]) -> None:
@@ -1144,14 +1068,10 @@ async def _mark_execution_cancelled(execution_id: str, db_url: Optional[str]) ->
             execution = db.query(RecipeExecution).filter(
                 RecipeExecution.execution_id == execution_id
             ).first()
-            if execution and execution.status not in ("completed", "failed", "cancelled"):
-                # The cancel endpoint writes its row before it signals the task, so
-                # a run still open here was stopped by something else — a shutdown.
-                # (``sa_func`` was never imported here: until now this NameError'd
-                # into the warning below and the run stayed 'running'.)
-                execution.status = "cancelled"
-                execution.error_message = execution.error_message or RUN_STOPPED_TEXT
-                execution.completed_at = datetime.now(timezone.utc)
+            # The cancel endpoint writes its row before it signals the task, so a run
+            # still open here was stopped by something else: a shutdown.
+            if execution and end_run(db, execution, "cancelled",
+                                     error_message=execution.error_message or RUN_STOPPED_TEXT):
                 from services.board_cancel import PLAYBOOK_RUN_BY, RUN_DIED_REASON, stop_run_step_tickets
                 stop_run_step_tickets(db, execution_id, by=PLAYBOOK_RUN_BY, reason=RUN_DIED_REASON)   # F224
                 db.commit()
@@ -1208,6 +1128,8 @@ async def _execute_recipe_inner(
     origin = ExitStack()
     try:
         logger.info(f"[recipe_direct] Starting execution {recipe_execution_id} for recipe {recipe_id}")
+        if not claim_run(db, recipe_execution_id):  # cancelled, or failed and started again, while it waited
+            return
 
         # F113: whatever the trigger stored (a string from a tool call, a retried
         # row), the steps read key-value pairs.
@@ -1259,12 +1181,6 @@ async def _execute_recipe_inner(
                 "Workspace is disabled. Contact an administrator.",
             )
             return
-
-        # Mark as running
-        execution.status = 'running'
-        execution.current_step = 0
-        execution.step_results = []
-        db.commit()
 
         # Create board task for this execution
         try:
@@ -1396,14 +1312,11 @@ async def _execute_recipe_inner(
         execution_start = time.time()
 
         for idx, step in gated:
-            # Cancellation check — re-read execution row to detect external cancel
-            db.expire(execution)
-            db.refresh(execution)
-            if execution.status == "cancelled":
-                logger.info(
-                    "[recipe_direct] Cancelled before step %d (execution=%s)",
-                    idx + 1, recipe_execution_id,
-                )
+            # Re-read the run's row: a cancel, or the reconciler, may have ended it on another worker.
+            ended = ended_status(db, execution)
+            if ended:
+                logger.info("[recipe_direct] The run was %s before step %d (execution=%s)",
+                            ended, idx + 1, recipe_execution_id)
                 _persist_step_results(db, execution, step_results)
                 return
 
@@ -1497,18 +1410,14 @@ async def _execute_recipe_inner(
             # Update execution progress. The stamp tells the reconciler the run is
             # alive: a run of several steps outlives TASK_STALL_TIMEOUT_SECONDS.
             execution.current_step = idx + 1
-            execution.execution_metadata = _progress_stamped(execution.execution_metadata)
+            execution.execution_metadata = progress_stamped(execution.execution_metadata)
             db.commit()
 
             # PRD-239 S3b: a session agent's step is a Claude Code session on the
             # operator's machine — minutes, not seconds. It gets its own bound and
-            # the total budget grows by the same allowance; while it waits, the run
-            # stamps progress so the stall watchdog leaves it alone.
+            # the total budget grows by the same allowance.
             step_deadline = _step_deadline(step_timeout_sec, _is_session_step(db, agent), app_config)
             total_timeout_sec += max(0.0, step_deadline - step_timeout_sec)
-
-            def _mark_progress(_execution=execution) -> None:
-                _stamp_progress(db, _execution)
 
             step_start = time.time()
             step_result: Dict[str, Any] = {
@@ -1546,17 +1455,13 @@ async def _execute_recipe_inner(
                     gen_title, gen_data = _resolved_document_step(gen, finished_steps)
 
                     gen_service = DocumentGenerationService(db, workspace_id)
-                    gen_result = await _stamping_progress(
-                        gen_service.generate(
-                            title=gen_title,
-                            format=gen["format"],
-                            data=gen_data,
-                            workspace_id=workspace_id,
-                            template_name=gen["template_name"],
-                            template_id=gen["template_id"],
-                        ),
-                        _mark_progress,
-                        app_config.PLAYBOOK_PROGRESS_STAMP_SECONDS,
+                    gen_result = await gen_service.generate(
+                        title=gen_title,
+                        format=gen["format"],
+                        data=gen_data,
+                        workspace_id=workspace_id,
+                        template_name=gen["template_name"],
+                        template_id=gen["template_id"],
                     )
                     # PRD-242 S4: a playbook-rendered document is a Deliverable —
                     # it used to live only inside the step's output JSON.
@@ -1589,7 +1494,6 @@ async def _execute_recipe_inner(
                             step_order=step_order,
                             tool_calls=[],
                             agent_output=step_result["output"],
-                            agent_exports={},
                         )
                     finished_steps[step_order] = step_values(step_result["output"])
 
@@ -1606,16 +1510,15 @@ async def _execute_recipe_inner(
                     step_result["completed_at"] = datetime.now(timezone.utc).isoformat()
                     logger.error(f"[recipe_direct] generate_document step failed: {e}", exc_info=True)
 
-                    if error_handling == "stop":
-                        step_results.append(_build_compact_step_result(step_result))
-                        _persist_step_results(db, execution, step_results)
-                        await _fail_execution(db, recipe_execution_id, f"Document generation step failed: {owner_error_text(e)}", step_results=step_results)
-                        return
-                    elif error_handling == "skip":
-                        step_results.append(_build_compact_step_result(step_result))
-                        _persist_step_results(db, execution, step_results)
+                    step_results.append(_build_compact_step_result(step_result))
+                    _persist_step_results(db, execution, step_results)
+                    if error_handling == "skip":
                         continue
+                    # Anything else ends the run here: the step has no agent for the path below.
+                    await _fail_execution(db, recipe_execution_id, f"Document generation step failed: {owner_error_text(e)}", step_results=step_results)
+                    return
 
+            release_if_read_only(db)  # the commands below may run for minutes: hold no connection meanwhile
             await refresh_install_checkout(workspace_id, step.get("pre_exec") or "", step_order)
 
             # Pre-exec: run deterministic workspace command before the LLM loop.
@@ -1705,8 +1608,9 @@ async def _execute_recipe_inner(
             # a document and asked — but it should never have been handed a
             # template variable to puzzle over. The step fails, saying which
             # placeholder and why, so the owner can fix the playbook or rerun it
-            # with input.
-            missing_input = unresolved_input_placeholders(clean_step_prompt)
+            # with input. Asked of the step's own words: the finished prompt also holds
+            # a command's output and earlier answers, whose braces are not blanks.
+            missing_input = inputs_not_given(prompt_template, input_data)
             if missing_input:
                 reason = (
                     f"Step {step_order} uses {', '.join(missing_input)}, but this run was "
@@ -1738,13 +1642,17 @@ async def _execute_recipe_inner(
             owner_ask = None
             limit_stop: Optional[str] = None  # PRD-307: the spending limit stopped the step, in its words
             calls_by_attempt: List[List[dict]] = []
+            tokens_by_attempt: List[List[int]] = []
 
             while attempt <= max_retries and not success:
                 if attempt > 0:
+                    if ended_status(db, execution):
+                        break
                     logger.info(f"[recipe_direct] Retrying step {step_order}, attempt {attempt + 1}")
                     step_result["retries"] = attempt
 
                 calls_by_attempt.append([])
+                tokens_by_attempt.append([])
                 try:
                     result = await asyncio.wait_for(
                         _execute_step(
@@ -1761,11 +1669,14 @@ async def _execute_recipe_inner(
                             recipe_name=recipe.name,
                             total_steps=total_steps,
                             recipe_execution_id=recipe_execution_id,
-                            progress=_mark_progress,
                             calls_made=calls_by_attempt[-1],
+                            tokens_spent=tokens_by_attempt[-1],
                         ),
                         timeout=step_deadline,
                     )
+                    # What the attempt says it used: a session step reports it only here.
+                    tokens_by_attempt[-1] = [(result.get("execution") or {}).get("tokens_used") or 0]
+                    step_result["tokens_used"] = sum(map(sum, tokens_by_attempt))
 
                     if result.get("status") == "cancelled":
                         logger.info(
@@ -1773,7 +1684,7 @@ async def _execute_recipe_inner(
                             step_order, recipe_execution_id,
                         )
                         step_result["status"] = "cancelled"
-                        step_result["error"] = "Cancelled by user"
+                        step_result["error"] = stopped_step_text(ended_status(db, execution))
                         step_result["duration_ms"] = int((time.time() - step_start) * 1000)
                         step_result["completed_at"] = datetime.now(timezone.utc).isoformat()
                         step_results.append(_build_compact_step_result(step_result))
@@ -1789,7 +1700,6 @@ async def _execute_recipe_inner(
                             step_result["output"] = str(raw_output)
                         else:
                             step_result["output"] = ""
-                        step_result["tokens_used"] = result.get("execution", {}).get("tokens_used", 0)
 
                         tool_calls_raw = result.get("execution", {}).get("tool_calls", [])
                         step_result["tool_calls"] = _normalize_tool_calls(tool_calls_raw)
@@ -1813,17 +1723,15 @@ async def _execute_recipe_inner(
                         step_result["status"] = "completed"
                         success = True
 
-                        # Write to scratchpad (auto-extract). The step's own saved keys
-                        # first: write_step_results replaces them with every export so far.
+                        # Write to scratchpad (auto-extract). What the step saved with
+                        # scratchpad_write is there already, under its own step.
                         finished_steps[step_order] = step_values(
                             step_result["output"], scratchpad.step_exports(step_order) if scratchpad else {}
                         )
-                        agent_exports = scratchpad.get_exports() if scratchpad else {}
                         scratchpad.write_step_results(
                             step_order=step_order,
                             tool_calls=step_result["tool_calls"],
                             agent_output=step_result["output"],
-                            agent_exports=agent_exports,
                         )
 
                         answers[output_key] = step_result["output"]
@@ -1847,6 +1755,17 @@ async def _execute_recipe_inner(
             # Finalize step result
             step_result["duration_ms"] = int((time.time() - step_start) * 1000)
             step_result["completed_at"] = datetime.now(timezone.utc).isoformat()
+            step_result["tokens_used"] = sum(map(sum, tokens_by_attempt))  # an attempt that timed out counts too
+
+            ended = ended_status(db, execution)
+            if ended:  # somebody ended the run while the step worked: keep the step's record, and do no more
+                logger.info("[recipe_direct] The run was %s during step %d (execution=%s)",
+                            ended, step_order, recipe_execution_id)
+            if ended and not success:
+                step_result.update(status="cancelled", error=stopped_step_text(ended))
+                step_results.append(_build_compact_step_result(step_result))
+                _persist_step_results(db, execution, step_results)
+                return
 
             if limit_stop is not None:
                 from services.budgets.playbook_holds import hold_run
@@ -1911,11 +1830,15 @@ async def _execute_recipe_inner(
                 "tokens_used": step_result.get("tokens_used", 0),
                 "duration_ms": step_result.get("duration_ms", 0),
             }
-            log_url = _upload_step_log_to_s3(workspace_id, recipe_execution_id, step_order, full_log, run=gated.runs_of(idx))
+            log_url = await asyncio.to_thread(
+                _upload_step_log_to_s3, workspace_id, recipe_execution_id, step_order, full_log, run=gated.runs_of(idx))
 
             # --- DB: store compact summary ---
             compact = _build_compact_step_result(step_result, log_url=log_url)
             step_results.append(compact)
+            if ended:  # the step finished all the same: its whole answer is in its log
+                _persist_step_results(db, execution, step_results)
+                return
 
             # PRD-128: dispatch playbook_step_complete (default pref silent)
             await _dispatch_playbook_event(
@@ -1938,7 +1861,8 @@ async def _execute_recipe_inner(
                 update_recipe_board_task_progress(db, recipe_execution_id, idx + 1, total_steps)  # never past total
             except Exception:
                 db.rollback()
-            if review is not None and review.ask:  # PRD-298 §4.5: the gate stops the run for the owner
+            # PRD-298 §4.5: the gate stops the run for the owner (one that has ended meanwhile stops above)
+            if review is not None and review.ask and not ended_status(db, execution):
                 await ask_owner_or_fail(db, execution=execution, recipe=recipe, step_result=step_result, ask=review.ask,
                                         step_results=step_results, step_calls=[], fail=_fail_execution)
                 return
@@ -1951,15 +1875,25 @@ async def _execute_recipe_inner(
         # (step_results are compact, but we still have the last step_result dict in scope)
         final_output = _final_output(step_results, step_result)
 
-        execution.status = 'completed'
-        execution.completed_at = datetime.now(timezone.utc)
-        execution.step_results = step_results
-        execution.output_data = {
+        # A run cancelled during its last step stays cancelled: nothing below announces it as complete.
+        if not end_run(db, execution, "completed", step_results=step_results, output_data={
             "final_output": final_output,
             "total_duration_ms": total_duration,
             "total_tokens": total_tokens,
             "steps_completed": len(step_results),
-        }
+        }):
+            return
+
+        # PRD-204 S3: playbook terminal choke point (success) -- joins the
+        # same transaction as the status update; fail-soft.
+        _ingest_playbook_terminal_watch(
+            db,
+            execution,
+            terminal_state="completed",
+            summary=f"{len(step_results)} steps completed in {total_duration // 1000}s",
+        )
+        # Saved before anything is awaited: a cancel meets a finished run, never a locked row.
+        db.commit()
 
         # PRD-142 W3-S12: playbooks primitive heartbeat at the COMPLETED
         # boundary. tick is a one-shot terminal transition; the wrapper
@@ -1975,9 +1909,7 @@ async def _execute_recipe_inner(
             ),
         )
 
-        # PRD-128: dispatch playbook_complete before final commit so the
-        # notification row persists in the same transaction as the status
-        # update.
+        # PRD-128: the owner is told once the run is saved as complete.
         told = await _dispatch_playbook_event(
             db=db,
             workspace_id=workspace_id,
@@ -1989,16 +1921,6 @@ async def _execute_recipe_inner(
             ),
             status="ok",
         )
-
-        # PRD-204 S3: playbook terminal choke point (success) -- joins the
-        # same transaction as the status update; fail-soft.
-        _ingest_playbook_terminal_watch(
-            db,
-            execution,
-            terminal_state="completed",
-            summary=f"{len(step_results)} steps completed in {total_duration // 1000}s",
-        )
-
         db.commit()
 
         # Complete the board task
@@ -2252,7 +2174,7 @@ async def _fail_execution(
     step_results: Optional[List[dict]] = None,
     review_card: Optional[str] = None,
 ):
-    """Mark an execution as failed with an error message. ``review_card`` is
+    """Mark an execution as failed with an error message, unless it has already ended. ``review_card`` is
     the finished work a budget stop leaves (F123): the board card goes to review
     with it instead of failed."""
     try:
@@ -2270,11 +2192,9 @@ async def _fail_execution(
                 error_message = plain_failure(error_message, scheduled=mark_for_rerun(execution))
             else:
                 error_message = plain_failure(error_message)
-            execution.status = 'failed'
-            execution.error_message = error_message
-            execution.completed_at = datetime.now(timezone.utc)
-            if step_results is not None:
-                execution.step_results = step_results
+            results = {} if step_results is None else {"step_results": step_results}
+            if not end_run(db, execution, "failed", error_message=error_message, **results):
+                return  # cancelled, or already failed: its card and its notices are the first ending's
 
             # PRD-204 S3: playbook terminal choke point (failure) -- joins the
             # failure-status transaction below; fail-soft.

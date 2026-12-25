@@ -8,6 +8,7 @@ only Done, Cancelled and Closed.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -60,7 +61,7 @@ def _list(board, new_session, **over):
     params = dict(status=None, agent_id=None, priority=None, search=None, parent_task_id=None,
                   limit=100, offset=0, finished_limit=None)
     params.update(over)
-    out = list_tasks(ctx=NS(workspace_id=board.ws), db=new_session(), **params)
+    out = json.loads(list_tasks(ctx=NS(workspace_id=board.ws), db=new_session(), **params).body)
     return [t["title"] for t in out["tasks"]], out["total"]
 
 

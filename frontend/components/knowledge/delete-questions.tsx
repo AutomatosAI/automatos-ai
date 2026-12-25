@@ -1,9 +1,9 @@
 'use client'
 
 /**
- * PRD-315 8.5: what the Knowledge page asks before it deletes a code project, a database source, an example its SQL is
- * learned from, or something extracted from a document, by name. `onDelete` rejects when the server refused, after
- * saying so, which keeps the question open to try again.
+ * PRD-315 8.5: what the Knowledge page asks before it deletes a code project, a database source, or an example its SQL
+ * is learned from, by name. `onDelete` rejects when the server refused, after saying so, which keeps the question
+ * open to try again.
  */
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 
@@ -50,19 +50,6 @@ export function DeleteExampleQuestion<Example extends { readonly question: strin
       onOpenChange={(next) => !next && onClose()}
       title={`Delete the training example “${target.question}”?`}
       description="Its SQL is no longer used to answer questions like it. This cannot be undone."
-      onConfirm={() => onDelete(target)}
-    />
-  )
-}
-
-export function DeleteItemQuestion<Item extends { readonly title: string }>({ target, onClose, onDelete }: QuestionProps<Item>) {
-  if (target === null) return null
-  return (
-    <DeleteConfirmation
-      open
-      onOpenChange={(next) => !next && onClose()}
-      title={`Delete ${target.title}?`}
-      description="It is taken out of your knowledge, and agents can no longer find it. This cannot be undone."
       onConfirm={() => onDelete(target)}
     />
   )

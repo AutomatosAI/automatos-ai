@@ -95,51 +95,16 @@ async def _fetch_all_scoped_memories(
     query: Optional[str] = None,
 ) -> List[Tuple[str, Dict[str, Any]]]:
     """
-    Fetch memories from all scopes (workspace, agent, daily) using
-    UnifiedMemoryService. Returns list of (tier_label, memory_dict) tuples,
-    deduplicated by ID.
+    Every scope's memories (workspace, agents, daily log), as (tier_label, memory_dict)
+    tuples, each row labelled by the namespace it is kept in.
+    ``limit`` is per scope.
     """
     from modules.memory.unified_memory_service import MemoryNamespace
 
-    ws = str(workspace_id)
-    ns = MemoryNamespace(workspace_id=ws)
-
-    tasks: List = []
-    scope_labels: List[str] = []
-
-    if query:
-        tasks.append(service.search_long_term(ws, query, limit=limit))
-        scope_labels.append("global")
-        for aid in agent_ids:
-            tasks.append(service.search_long_term(ws, query, agent_id=aid, limit=limit))
-            scope_labels.append("agent")
-        tasks.append(service.search_long_term_scoped(ns.daily(), query, limit=limit))
-        scope_labels.append("daily")
-    else:
-        tasks.append(service.get_all_memories(ws, limit=limit))
-        scope_labels.append("global")
-        for aid in agent_ids:
-            tasks.append(service.get_all_memories(ws, agent_id=aid, limit=limit))
-            scope_labels.append("agent")
-        tasks.append(service.get_all_daily_logs(ws, limit=limit))
-        scope_labels.append("daily")
-
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    seen_ids: set = set()
-    all_items: List[Tuple[str, Dict[str, Any]]] = []
-    for label, result in zip(scope_labels, results):
-        if isinstance(result, Exception):
-            logger.warning("[memory_stats] Fetch for scope %s failed: %s", label, result)
-            continue
-        items = result if isinstance(result, list) else []
-        for m in items:
-            mid = str(m.get("id", ""))
-            if mid and mid not in seen_ids:
-                seen_ids.add(mid)
-                all_items.append((label, m))
-
-    return all_items
+    ns = MemoryNamespace(workspace_id=str(workspace_id))
+    labels = {ns.workspace(): "global", ns.daily(): "daily"}
+    rows = await service.read_every_scope(str(workspace_id), agent_ids, limit=limit, query=query)
+    return [(labels.get(row.get("namespace"), "agent"), row) for row in rows]
 
 
 @router.get("/stats/real")
@@ -818,13 +783,8 @@ async def get_memory_layers(
 
 @one_audience_only  # Wave 4b: never one merged memory from memories for different audiences
 async def _find_targets(service, workspace_id, db: Session, memory_ids: List[str]) -> List[Dict]:
-    """The requested memories, read across every tier of the workspace."""
-    agent_ids = _get_agent_ids(workspace_id, db)
-    scoped_items = await _fetch_all_scoped_memories(
-        service, str(workspace_id), agent_ids, limit=500,
-    )
-    id_set = set(memory_ids)
-    return [m for _, m in scoped_items if str(m.get("id", "")) in id_set]
+    """The requested memories, read by their ids in every tier of the workspace, however old."""
+    return await service.read_by_ids(str(workspace_id), _get_agent_ids(workspace_id, db), memory_ids)
 
 
 _SUMMARISE_PROMPT = (
@@ -881,24 +841,33 @@ async def _consolidated_content(
 
 async def _delete_originals(service, workspace_id: str, targets: List[Dict]) -> int:
     """Delete consolidated originals, each under the namespace it was read
-    from (workspace, agent or daily). Items without one fall back to the
-    workspace scope. Returns how many were deleted."""
-    by_namespace: Dict[Optional[str], List[str]] = {}
+    from (workspace, agent or daily). Returns how many were deleted."""
+    by_namespace: Dict[str, List[str]] = {}
     for m in targets:
-        mid = str(m.get("id", ""))
-        if mid:
-            by_namespace.setdefault(m.get("namespace"), []).append(mid)
+        by_namespace.setdefault(m["namespace"], []).append(m["id"])
 
     deleted = 0
     for namespace, ids in by_namespace.items():
-        if namespace:
-            if await service.delete_memories_scoped(ids, namespace, workspace_id):
-                deleted += len(ids)
-            continue
-        for mid in ids:
-            if await service.delete_memory(mid, workspace_id=workspace_id):
-                deleted += 1
+        if await service.delete_memories_scoped(ids, namespace, workspace_id):
+            deleted += len(ids)
     return deleted
+
+
+async def _store_merged(service, workspace_id: str, content: str, targets: List[Dict]) -> Optional[str]:
+    """Store the memory ``targets`` merge into; its id, or None when it was not kept (logged)."""
+    try:
+        stored = await service.store_long_term(
+            workspace_id=workspace_id,
+            content=content,
+            metadata={"source": "consolidation", "merged_from": len(targets), **shared_audience(targets)},
+        )
+    except Exception:  # noqa: BLE001 — logged; the caller answers a fixed sentence, never the exception's own text
+        logger.exception("Failed to store consolidated memory for workspace %s", workspace_id)
+        return None
+    if not stored.get("success"):  # the store answers a write it did not keep, it does not raise
+        logger.error("Consolidated memory not kept for workspace %s: %s", workspace_id, stored.get("error"))
+        return None
+    return str(stored.get("id"))
 
 
 class ConsolidateRequest(BaseModel):
@@ -952,19 +921,14 @@ async def consolidate_memories(
     except DisallowedModelError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Store the consolidated memory under global tier via UnifiedMemoryService
-    try:
-        await service.store_long_term(
-            workspace_id=str(ctx.workspace_id),
-            content=merged_content,
-            metadata={"source": "consolidation", "merged_from": len(targets), **shared_audience(targets)},
-        )
-    except Exception as e:
-        # CodeQL py/stack-trace-exposure: the exception's text stays in the server log.
-        logger.error("Failed to store consolidated memory: %s", e, exc_info=True)
+    # Stored under the global tier before any original goes.
+    merged_id = await _store_merged(service, str(ctx.workspace_id), merged_content, targets)
+    if merged_id is None:
         return {"success": False, "error": "Failed to store consolidated memory"}
 
-    deleted = await _delete_originals(service, str(ctx.workspace_id), targets)
+    # An original that already says the same is the merged memory: the store answers with its id.
+    originals = [m for m in targets if str(m.get("id", "")) != merged_id]
+    deleted = await _delete_originals(service, str(ctx.workspace_id), originals)
 
     logger.info(
         "Consolidated %d memories (strategy=%s, deleted=%d) for workspace %s",

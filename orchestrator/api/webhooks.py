@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from api.webhook_routing import InboundActions, InboundMessage, route_inbound
+from api.webhook_routing import FAILED_REPLY, InboundActions, InboundMessage, route_inbound
 from api.webhook_signatures import (
     _resolve_slack_signing_secret,
     _verify_slack_signature,
@@ -47,6 +47,8 @@ router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
 # Track background tasks to prevent GC collection
 _background_tasks: Set[asyncio.Task] = set()
+
+NO_PLAYBOOK = "no_recipe_found"  # what a dispatch answers when the Playbook is missing or has no steps
 
 
 # =============================================================================
@@ -320,9 +322,6 @@ async def maybe_answer_polled_telegram_message(
     the adapter holds none. True when the message was consumed as an answer —
     the caller must not route it.
     """
-    from types import SimpleNamespace
-    from uuid import UUID
-
     text = (text or "").strip()
     if not text:
         return False
@@ -651,13 +650,14 @@ async def _deliver_reply(
 # =============================================================================
 
 def _extract_response_text(result: Any) -> str:
-    """Extract a human-readable text response from the agent result."""
-    if stopped_by_limit(result):  # the reply goes to whoever wrote on the channel
+    """What the sender is told of the run's result: never why it failed, which is the workspace's to read."""
+    if stopped_by_limit(result):
         return VISITOR_MESSAGE
     if isinstance(result, str):
         return result
     if isinstance(result, dict):
-        # Common patterns from AgentFactory
+        if result.get("status") == "error":
+            return FAILED_REPLY
         for key in ("response", "output", "result", "message", "text", "answer"):
             if key in result and isinstance(result[key], str):
                 return result[key]
@@ -1026,7 +1026,7 @@ async def _dispatch_workflow_async(
     envelope,
     db: Session,
 ) -> str:
-    """Dispatch a workflow/recipe execution asynchronously, return execution_id."""
+    """Starts the Playbook in the background: its execution id, or ``NO_PLAYBOOK`` when it cannot run."""
     from core.models.core import RecipeExecution
     from core.models import WorkflowTemplate as WorkflowRecipe
     # PRD-142 W3-S12: workspace webhook dispatch goes via the engine seam.
@@ -1039,7 +1039,7 @@ async def _dispatch_workflow_async(
     ).first()
 
     if not recipe or not recipe.steps:
-        return "no_recipe_found"
+        return NO_PLAYBOOK
 
     execution_id = f"ws-webhook-{uuid4().hex[:12]}"
     execution = RecipeExecution(

@@ -265,7 +265,7 @@ def test_exclusion_validator_keeps_benign_content(text):
 
 @pytest.mark.asyncio
 async def test_distill_path_drops_excluded_facts_and_stays_honest(monkeypatch):
-    """An excluded fact is never stored, and the fact beside it still is."""
+    """An excluded fact is never stored; the others of the same turn are."""
     _patch_llm(
         monkeypatch,
         '[{"fact": "The staging db password is hunter2", "type": "business_fact", '

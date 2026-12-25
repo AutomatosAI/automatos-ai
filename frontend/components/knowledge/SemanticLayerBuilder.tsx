@@ -77,28 +77,39 @@ export function SemanticLayerBuilder({
   const [metrics, setMetrics] = useState<MetricRow[]>([]);
   const [dimensions, setDimensions] = useState<DimensionRow[]>([]);
   const [loading, setLoading] = useState(true);
+  /** The source whose stored definitions are in the fields. A save replaces all of them, so nothing else may be saved. */
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  /** Reads the stored definitions into the fields. A `stale` read, of a source no longer open, changes nothing. */
+  const load = useCallback(async (stale: () => boolean) => {
     setLoading(true);
+    setLoadedFor(null);
     setError(null);
     try {
       const doc = await apiClient.get<SemanticDocResponse>(
         `/api/knowledge/sources/database/${sourceId}/semantic`,
       );
+      if (stale()) return;
       setInstructions(doc.instructions ?? '');
       setMetrics(metricsToRows(doc));
       setDimensions(dimensionsToRows(doc));
+      setLoadedFor(sourceId);
     } catch {
+      if (stale()) return;
       setError('Could not load the stored business definitions.');
     }
     setLoading(false);
   }, [sourceId]);
 
   useEffect(() => {
-    void load();
+    let left = false;
+    void load(() => left);
+    return () => {
+      left = true;
+    };
   }, [load]);
 
   const handleSave = async () => {
@@ -141,7 +152,7 @@ export function SemanticLayerBuilder({
                 February&quot;.
               </CardDescription>
             </div>
-            <Button onClick={handleSave} disabled={saving || loading}>
+            <Button onClick={handleSave} disabled={saving || loadedFor !== sourceId}>
               <Save className="w-4 h-4 mr-2" />
               {saving ? 'Saving…' : 'Save'}
             </Button>
@@ -151,7 +162,14 @@ export function SemanticLayerBuilder({
           {error && (
             <Alert variant="destructive">
               <AlertCircle className="w-4 h-4" />
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription className="flex items-center justify-between gap-4">
+                {error}
+                {!loading && loadedFor !== sourceId && (
+                  <Button size="sm" variant="outline" onClick={() => void load(() => false)}>
+                    Try again
+                  </Button>
+                )}
+              </AlertDescription>
             </Alert>
           )}
           {savedAt && !error && (
@@ -172,7 +190,7 @@ export function SemanticLayerBuilder({
                   : 'Business rules, vocabulary, and definitions the generator must follow…'
               }
               rows={10}
-              disabled={loading}
+              disabled={loadedFor !== sourceId}
               className="font-mono text-sm mt-1"
             />
           </div>
@@ -226,6 +244,7 @@ export function SemanticLayerBuilder({
           <Button
             size="sm"
             variant="outline"
+            disabled={loadedFor !== sourceId}
             onClick={() => setMetrics([...metrics, { name: '', sql: '', description: '' }])}
           >
             <Plus className="w-4 h-4 mr-1" /> Add metric
@@ -280,6 +299,7 @@ export function SemanticLayerBuilder({
           <Button
             size="sm"
             variant="outline"
+            disabled={loadedFor !== sourceId}
             onClick={() => setDimensions([...dimensions, { category: '', name: '', sql: '' }])}
           >
             <Plus className="w-4 h-4 mr-1" /> Add dimension

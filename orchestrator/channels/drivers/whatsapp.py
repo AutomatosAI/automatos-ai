@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 from typing import Any, Mapping, Optional
 
 import httpx
@@ -28,11 +29,13 @@ from .base import (
     SendResult,
     VerifyResult,
 )
+from .message_parts import send_in_parts
 
 logger = logging.getLogger(__name__)
 
 _API_BASE = "https://graph.facebook.com/v19.0"
 _HTTP_TIMEOUT = 15.0
+MAX_MESSAGE_CHARS = 4096  # WhatsApp refuses a longer text body whole
 
 
 class WhatsAppDriver(ChannelDriver):
@@ -101,7 +104,10 @@ class WhatsAppDriver(ChannelDriver):
                 error="whatsapp send requires a recipient phone number (E.164)",
                 retryable=False,
             )
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, phone_id, token, target))
 
+    async def _post_text(self, phone_id: str, token: str, target: str, text: str) -> SendResult:
+        """Posts one message WhatsApp takes whole."""
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:

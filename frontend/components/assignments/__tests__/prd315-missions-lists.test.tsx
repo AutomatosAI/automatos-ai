@@ -1,7 +1,7 @@
 /**
  * PRD-315 2.5, 2.6, 2.30, 2.31, 3.5, 3.7: the Missions lists of Assignments.
  * - an owner is a name, never an identifier, and its column cuts a long one;
- * - Paused is a group of its own in Studio and a filter of its own in Classic;
+ * - Paused is a group of its own in Studio (Classic's filter: components/missions/__tests__/mission-list-pages.test.tsx);
  * - the Missions tab counts what the server counts, not the rows it was handed;
  * - every card says Open, because opening is all it does;
  * - a failed read says so and asks again; a workspace with none gets one card with the button that makes one.
@@ -19,7 +19,6 @@ const list = vi.hoisted(() => ({
     isError: boolean
   },
   refetch: vi.fn(),
-  asked: [] as unknown[],
 }))
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
 
@@ -43,10 +42,7 @@ vi.mock('next/dynamic', async () => {
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ user: { id: 'u-1' } }) }))
 vi.mock('@/hooks/use-missions-api', () => ({
-  useMissions: (filters: unknown) => {
-    list.asked.push(filters)
-    return { ...list.answer, refetch: list.refetch }
-  },
+  useMissions: () => ({ ...list.answer, refetch: list.refetch }),
 }))
 vi.mock('@/hooks/use-playbook-api', () => ({
   useWorkflowPlaybooks: () => ({ data: { items: [], total: 12 }, isLoading: false, isError: false, refetch: vi.fn() }),
@@ -61,13 +57,9 @@ vi.mock('@/components/missions/create-mission-modal', () => ({
 }))
 vi.mock('@/components/workflows/create-playbook-modal', () => ({ CreatePlaybookModal: () => null }))
 vi.mock('@/components/activity/board/create-task-dialog', () => ({ CreateTaskDialog: () => null }))
-vi.mock('@/components/missions/mission-card', () => ({
-  MissionCard: ({ mission }: { mission: { goal: string } }) => <div>{mission.goal}</div>,
-}))
 vi.mock('@/components/proactive/row-status', () => ({ RowStatusLabel: () => null }))
 vi.mock('@/components/proactive/use-row-retry', () => ({ missionRetryTarget: () => null }))
 
-import { MissionList } from '@/components/missions/mission-list'
 import { StudioAssignmentsHub } from '../studio/assignments-hub'
 import { MissionsBody } from '../studio/missions-body'
 
@@ -94,7 +86,6 @@ beforeEach(() => {
   localStorage.clear()
   answer([mission()])
   list.refetch.mockReset()
-  list.asked = []
   nav.push.mockReset()
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -139,20 +130,6 @@ describe('Paused is not Running (2.6)', () => {
     expect(within(group('Running')).getByText('Plan the launch')).toBeInTheDocument()
     expect(within(group('Running')).queryByText('Waits for a person')).toBeNull()
   })
-
-  it('has a filter of its own in the Classic list, which asks the server for paused Missions only', () => {
-    render(<MissionList />)
-    fireEvent.click(screen.getByRole('button', { name: 'Paused' }))
-    expect(list.asked[list.asked.length - 1]).toEqual({ state: 'paused' })
-  })
-
-  it('is left out of the Active filter in the Classic list', () => {
-    answer([mission(), mission({ id: 'bbbb', goal: 'Waits for a person', state: 'paused' })])
-    render(<MissionList />)
-    fireEvent.click(screen.getByRole('button', { name: 'Active' }))
-    expect(screen.getByText('Plan the launch')).toBeInTheDocument()
-    expect(screen.queryByText('Waits for a person')).toBeNull()
-  })
 })
 
 describe('the count on the Missions tab (2.30)', () => {
@@ -180,11 +157,8 @@ describe('a Mission card (2.31)', () => {
 describe('a list that could not be read (3.5)', () => {
   beforeEach(() => { list.answer = { data: undefined, isLoading: false, isError: true } })
 
-  it.each([
-    ['Studio', () => <MissionsBody />],
-    ['Classic', () => <MissionList />],
-  ])('says so in %s, and asks again on the button', (_style, page) => {
-    render(page())
+  it('says so, and asks again on the button', () => {
+    render(<MissionsBody />)
     expect(screen.getByRole('alert')).toHaveTextContent('Missions did not load')
     expect(screen.queryByText(/No missions/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))

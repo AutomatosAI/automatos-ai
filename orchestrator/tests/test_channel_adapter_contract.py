@@ -917,6 +917,7 @@ class TestEndToEndHeartbeatShape:
         — and the original error MUST be surfaced (not silently
         swallowed)."""
         adapter = _make_test_adapter(workspace_id="ws-OWN", connection_id="conn-2")
+        noticed = _with_ai_notice(monkeypatch)
 
         # Router raises — simulates an outage anywhere in the pipeline.
         class _BoomRouter:
@@ -973,6 +974,8 @@ class TestEndToEndHeartbeatShape:
                 "the original error MUST be surfaced in the detail "
                 "(visible failure, not silent)"
             )
+            # The person who wrote is told there is no answer, never why.
+            assert adapter.sent == [("c-2", noticed(sys.modules["channels.base"].FAILED_REPLY))]
         finally:
             _restore_modules(installed, saved)
 

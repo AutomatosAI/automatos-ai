@@ -7,7 +7,8 @@ choosing each document.
 
 Which documents: those of the workspace the caller reads, and of those only the ones not being processed now (a
 document a single reprocess or an upload is rebuilding is skipped, not taken over: two rebuilds of one document's
-chunks at once clear each other's):
+chunks at once clear each other's). One whose processing began longer ago than ``document_status.STUCK_AFTER`` was
+left by a stopped worker: it counts, and the loop takes it. What the caller reads:
 
 - a server key's turn, and a room's, reads only what no team limits and no person keeps
   (``services.document_key_access.reachable_by``): a team's or a person's document is never rebuilt and never
@@ -24,6 +25,7 @@ documents it is rebuilding.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import or_, text
@@ -36,6 +38,8 @@ NONE_TO_REPROCESS = "No documents found to reprocess"
 NOT_STARTED = "The documents could not be reprocessed just now; nothing was started. Try again later."
 RULE_UNREAD = "The documents could not be counted just now, so nobody was asked. Try again later."
 STARTED = "Re-processing {count} documents in the background."
+_LEFT_PROCESSING = ("(documents.status = 'processing' "
+                    "AND CAST(documents.doc_metadata->>'processing_since' AS timestamptz) < :cutoff)")
 _TEAM_RULE = "(documents.team_access = '{}' OR :team = ANY(documents.team_access))"
 
 
@@ -53,10 +57,13 @@ def _team(db: Any, params: Dict[str, Any]) -> Optional[str]:
 def documents_to_rebuild(db: Any, workspace_id: Any, params: Dict[str, Any]) -> List[int]:
     """The ids of the documents this call rebuilds (see the module), by id."""
     from core.models import Document
+    from modules.rag.ingestion.document_status import STUCK_AFTER
     from services.document_key_access import reachable_by
 
-    query = db.query(Document.id).filter(Document.workspace_id == workspace_id,
-                                         or_(Document.status.is_(None), Document.status != PROCESSING))
+    left_processing = text(_LEFT_PROCESSING).bindparams(cutoff=datetime.now(timezone.utc) - STUCK_AFTER)
+    query = db.query(Document.id).filter(
+        Document.workspace_id == workspace_id,
+        or_(Document.status.is_(None), Document.status != PROCESSING, left_processing))
     query = reachable_by(query, None)
     team = _team(db, params)
     if team:

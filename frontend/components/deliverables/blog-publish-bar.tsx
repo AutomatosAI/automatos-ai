@@ -28,17 +28,19 @@ import { useSystemRole } from '@/contexts/role-context'
 interface BlogPublishBarProps {
   postId: string | null
   post: BlogPost | undefined
-  slug: string
+  /** Where the post publishes; null when an unsaved new title will change it. */
+  slug: string | null
   /** Saves the form's pending edits to the post (edit mode). */
   saveEdits: () => Promise<void>
   onSave: () => void
+  /** A save is running, or the post being edited is not read yet. */
   isSaving: boolean
 }
 
 function PublishConfirm({ open, onOpenChange, slug, onConfirm }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  slug: string
+  slug: string | null
   onConfirm: () => void
 }) {
   return (
@@ -47,7 +49,9 @@ function PublishConfirm({ open, onOpenChange, slug, onConfirm }: {
         <AlertDialogHeader>
           <AlertDialogTitle>Publish this post?</AlertDialogTitle>
           <AlertDialogDescription>
-            This will make your blog visible at <span className="font-mono text-xs">/blog/{slug || '...'}</span>. Publish?
+            {slug
+              ? <>This will make your blog visible at <span className="font-mono text-xs">/blog/{slug}</span>. Publish?</>
+              : 'This will make your blog visible, at an address made from its new title. Publish?'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -142,7 +146,7 @@ export function BlogPublishBar({ postId, post, slug, saveEdits, onSave, isSaving
       <PublishConfirm
         open={showPublishConfirm}
         onOpenChange={setShowPublishConfirm}
-        slug={slug || post?.slug || ''}
+        slug={slug}
         onConfirm={handleConfirmPublish}
       />
     </div>

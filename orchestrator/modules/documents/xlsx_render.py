@@ -74,8 +74,7 @@ def logo_image(brand: Optional[Mapping[str, Any]], design: Design,
 def _write_cell(worksheet: Any, row: int, col: int, value: Any, formats: Mapping[str, Any], cell: Any = None) -> None:
     """One body cell; ``cell`` is its format when the sheet is branded (F356), else the plain one.
 
-    A missing value is a blank cell and a bool an Excel TRUE/FALSE, as pandas wrote them
-    for create_xlsx before this writer served it (PRD-262 US-025)."""
+    A missing value is a blank cell and a bool an Excel TRUE/FALSE."""
     if value is None:
         worksheet.write_blank(row, col, None, cell or formats["body"])
     elif isinstance(value, bool):

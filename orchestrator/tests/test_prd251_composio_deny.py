@@ -548,8 +548,7 @@ async def test_the_agent_tool_paths_refuse(settings_db):
     sdk.tools.execute.assert_not_called()
 
 
-def test_the_tool_router_and_tool_service_paths_refuse(settings_db, monkeypatch):
-    from modules.tools.composio_tool_router import ComposioToolRouter
+def test_the_tool_service_path_refuses(settings_db, monkeypatch):
     import modules.tools.services.composio_tool_service as tool_service_mod
 
     sdk = _sdk()
@@ -557,14 +556,10 @@ def test_the_tool_router_and_tool_service_paths_refuse(settings_db, monkeypatch)
     monkeypatch.setattr(client_mod, "get_composio_client", lambda: client)
     monkeypatch.setattr(tool_service_mod, "get_composio_client", lambda: client)
 
-    routed = ComposioToolRouter(db_session=MagicMock(), workspace_id=uuid.uuid4(), assigned_apps=[]).execute_tool(
-        PURCHASE, {}, entity_id="entity-1",
-    )
     serviced = tool_service_mod.ComposioToolService(MagicMock()).execute_action(PURCHASE, {}, "entity-1")
 
-    for result in (routed, serviced):
-        assert result["success"] is False
-        _assert_blocked(result["error"])
+    assert serviced["success"] is False
+    _assert_blocked(serviced["error"])
     sdk.tools.execute.assert_not_called()
 
 
@@ -788,8 +783,8 @@ _REST_EXECUTE = re.compile(r"/tools/execute/|/actions/\{[^}]*\}/execute")
 # Every detection below needs one of these tokens in the file's text, so a file
 # without any of them cannot hold a site — only candidates are parsed (a full
 # parse of all ~900 files overran CI's 60 s per-test timeout).
-_CANDIDATE = re.compile(r"tools\s*\.\s*execute|execute_action|execute_linkedin_image_post|_initialize_image_upload|/execute")
-_LINKEDIN_DIRECT = {"execute_linkedin_image_post", "_initialize_image_upload"}
+_CANDIDATE = re.compile(r"tools\s*\.\s*execute|execute_action|execute_linkedin_image_post|_start_image_upload|/execute")
+_LINKEDIN_DIRECT = {"execute_linkedin_image_post", "_start_image_upload"}
 _LINKEDIN_MODULE = "core/composio/linkedin_image_workaround.py"
 
 # Sites that execute (SDK tools.execute, a Composio REST URL, the LinkedIn direct
@@ -807,7 +802,6 @@ DIRECT = {
 # Sites that run an action only through ComposioClient.execute_action (DIRECT).
 VIA_CLIENT = {
     ("api/workspace_github.py", "list_github_repos"),
-    ("modules/tools/composio_tool_router.py", "ComposioToolRouter.execute_tool"),
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"),
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"),
 }

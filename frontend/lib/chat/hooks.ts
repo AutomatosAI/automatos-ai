@@ -1,24 +1,35 @@
 'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
+import { STREAM_RESUMED_EVENT } from '@/hooks/board-changes'
 import { useAuth } from '@/lib/auth-hooks'
 import type { ChatMessage, AppUsage, ToolCall, RoutingInfo } from '@/types'
 import type { PageContext } from '@/lib/page-context'
 // PRD-265: the paused code is credits-based. useChat keeps its local name until it is split under the code-shape limit.
 import { CREDITS_EXHAUSTED_CODE as TRIAL_EXHAUSTED_CODE } from '@/lib/credits'
 import { completeRunningToolCalls, upsertTaskCard, upsertToolCall } from '@/lib/chat/tool-calls'
-import { errorFromDataPayload, parseErrorFrame } from '@/lib/chat/errors'
+import { useAwaitedReply } from '@/lib/chat/awaited-reply'
+import { parseErrorFrame } from '@/lib/chat/errors'
 import { withoutNarration } from '@/lib/chat/narration'
+import type { AskedAgain } from '@/lib/chat/retry'
 import { reportedSessionRefusal } from '@/lib/enterprise/chat-refusal'
 import { generateUUID } from '@/lib/utils'
 import { toast } from 'sonner'
 
-/** PRD-237 S7: the client-side placeholder shown while the server finishes a turn. */
-export const AWAITING_REPLY_ID = 'awaiting-reply'
-/** Give up waiting for a detached reply after this long (the turn itself is capped server-side). */
-const AWAITING_REPLY_GUARD_MS = 5 * 60_000
 /** PRD-238 S4: progress lines kept per message (the newest win). */
 const PROGRESS_LINES_KEPT = 6
+
+/** The API's own reason for refusing a send: the body's `detail`, or that detail's `message`. Null when it gives none. */
+function refusalReason(body: string): string | null {
+  try {
+    const detail = (JSON.parse(body) as { detail?: unknown } | null)?.detail
+    const reason = typeof detail === 'string' ? detail : (detail as { message?: unknown } | null | undefined)?.message
+    return typeof reason === 'string' && reason.trim() ? reason.trim() : null
+  } catch {
+    return null // not JSON: the caller shows the body with its status
+  }
+}
 
 export function useChat({
   id,
@@ -60,29 +71,13 @@ export function useChat({
   const [chatId, setChatId] = useState(id)
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  // PRD-237 S7: a reload mid-reply. The turn finishes detached on the server;
-  // hold a typing placeholder until chat_changed brings the reply (or a guard
-  // gives up). Mirrored in a ref so the merge listener needn't resubscribe.
-  const [awaitingReply, setAwaitingReply] = useState(initialAwaitingReply)
-  const awaitingRef = useRef(initialAwaitingReply)
-  useEffect(() => {
-    awaitingRef.current = awaitingReply
-  }, [awaitingReply])
-  useEffect(() => {
-    if (!initialAwaitingReply) return
-    setMessages((prev) =>
-      prev.some((m) => m.id === AWAITING_REPLY_ID)
-        ? prev
-        : [...prev, { id: AWAITING_REPLY_ID, role: 'assistant', content: '', parts: [] } as ChatMessage],
-    )
-    const guard = setTimeout(() => {
-      awaitingRef.current = false
-      setAwaitingReply(false)
-      setMessages((prev) => prev.filter((m) => m.id !== AWAITING_REPLY_ID))
-    }, AWAITING_REPLY_GUARD_MS)
-    return () => clearTimeout(guard)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // PRD-237 S7: a reload mid-reply. The turn finishes detached on the server; a
+  // typing placeholder stands in until the reply is saved, Stop or a time limit.
+  const { awaitingReply, awaitingRef, stopAwaiting, catchUp } = useAwaitedReply({
+    chatId,
+    initiallyAwaiting: initialAwaitingReply,
+    setMessages,
+  })
 
   // PRD-237 S7: leaving the surface (route change, tab switch) drops the
   // connection on purpose — the server finishes the turn detached and the
@@ -97,6 +92,7 @@ export function useChat({
   }, [id])
 
   const stop = useCallback(() => {
+    stopAwaiting()
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       setIsLoading(false)
@@ -109,44 +105,27 @@ export function useChat({
         .then(({ cancelChatTurn }) => cancelChatTurn(chatId))
         .catch(() => {})
     }
-  }, [chatId])
+  }, [chatId, stopAwaiting])
 
   // PRD-205 S7: a background producer posted into a chat (watcher verdict,
   // scheduled-task output). The SSE lane fans it out as a window event; when
-  // it targets THIS conversation, refetch and merge missing messages by id.
-  // Append-only: an in-flight streaming placeholder has an id the server
-  // doesn't know, so it is never clobbered.
+  // it targets THIS conversation, bring in the messages the screen lacks. Events
+  // sent while the lane was down are lost, so its return brings them in too.
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onChatChanged = (event: Event) => {
       const detail = (event as CustomEvent).detail as { chat_id?: string } | undefined
       if (!detail?.chat_id || !chatId || detail.chat_id !== chatId) return
-      void (async () => {
-        try {
-          const { getChatMessages } = await import('@/lib/chat/api')
-          const serverMessages = await getChatMessages(chatId)
-          const last = serverMessages[serverMessages.length - 1]
-          // PRD-237 S7: the awaited (detached) reply landed — the server list
-          // is the truth now; the placeholder goes with it.
-          if (awaitingRef.current && last?.role === 'assistant') {
-            awaitingRef.current = false
-            setAwaitingReply(false)
-            setMessages(serverMessages)
-            return
-          }
-          setMessages((prev) => {
-            const known = new Set(prev.map((m) => m.id))
-            const missing = serverMessages.filter((m) => !known.has(m.id))
-            return missing.length > 0 ? [...prev, ...missing] : prev
-          })
-        } catch {
-          // Best-effort: the message still appears on next open/reload.
-        }
-      })()
+      void catchUp()
     }
+    const onStreamResumed = () => void catchUp()
     window.addEventListener('automatos:chat-changed', onChatChanged)
-    return () => window.removeEventListener('automatos:chat-changed', onChatChanged)
-  }, [chatId])
+    window.addEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+    return () => {
+      window.removeEventListener('automatos:chat-changed', onChatChanged)
+      window.removeEventListener(STREAM_RESUMED_EVENT, onStreamResumed)
+    }
+  }, [chatId, catchUp])
 
   const sendMessage = useCallback(
     async (message: any) => {
@@ -156,11 +135,17 @@ export function useChat({
         ? { role: 'user', content: message }
         : message
 
-      const userMessage: ChatMessage = {
+      const outgoingParts =
+        Array.isArray(messageObj.parts) && messageObj.parts.length > 0
+          ? messageObj.parts
+          : [{ type: 'text', text: messageObj.content || '' }]
+
+      const userMessage: ChatMessage & AskedAgain = {
         id: generateUUID(),
         role: 'user',
         content: messageObj.content || '',
-        parts: messageObj.parts || [{ type: 'text', text: messageObj.content || '' }],
+        parts: outgoingParts,
+        askedAgain: messageObj.askedAgain,
       }
 
       setMessages(prev => [...prev, userMessage])
@@ -168,15 +153,26 @@ export function useChat({
       setStatus('streaming')
       setErrorCode(null) // clear any prior block before this attempt
 
-      const assistantMessageId = generateUUID()
+      // The reply has an id of its own until the turn says the one it is saved under.
+      let replyId = generateUUID()
       const assistantMessage: ChatMessage = {
-        id: assistantMessageId,
+        id: replyId,
         role: 'assistant',
         content: '',
         parts: [],
       }
 
       setMessages(prev => [...prev, assistantMessage])
+
+      // React runs an updater later, so each one keeps the id the reply had when it was made.
+      const updateReply = (change: (reply: ChatMessage) => ChatMessage) => {
+        const shownId = replyId
+        setMessages((prev) => prev.map((m) => (m.id === shownId ? change(m) : m)))
+      }
+      const removeReply = () => {
+        const shownId = replyId
+        setMessages((prev) => prev.filter((m) => m.id !== shownId))
+      }
 
       try {
         abortControllerRef.current = new AbortController()
@@ -188,11 +184,6 @@ export function useChat({
           ? localStorage.getItem('api_key')
           : null
         
-        const outgoingParts =
-          Array.isArray(messageObj.parts) && messageObj.parts.length > 0
-            ? messageObj.parts
-            : [{ type: 'text', text: messageObj.content || '' }]
-
         const response = await fetch('/api/chat', {
           method: 'POST',
           headers: {
@@ -234,7 +225,7 @@ export function useChat({
             // ignore
           }
           // Remove the empty assistant placeholder to avoid "blank bot bubbles"
-          setMessages((prev) => prev.filter((m) => m.id !== assistantMessageId))
+          removeReply()
           setIsLoading(false)
           setStatus('error')
           // PRD-222 US-014: a spent trial is blocked with a typed code — surface
@@ -242,7 +233,7 @@ export function useChat({
           // refreshes). The gate can trip pre-stream (this non-ok body).
           if (errorText.includes(TRIAL_EXHAUSTED_CODE)) setErrorCode(TRIAL_EXHAUSTED_CODE)
           if (reportedSessionRefusal(response.status, errorText)) return // PRD-277 US-502: the dialog, not a toast
-          toast.error(`Chat request failed (${response.status})${errorText ? `: ${errorText}` : ''}`)
+          toast.error(refusalReason(errorText) ?? `Chat request failed (${response.status})${errorText ? `: ${errorText}` : ''}`)
           return
         }
 
@@ -263,11 +254,7 @@ export function useChat({
             reasoning: routingReasoning || '',
           }
           // Attach routing info to the assistant message immediately
-          setMessages(prev =>
-            prev.map(m =>
-              m.id === assistantMessageId ? { ...m, routingInfo } : m
-            )
-          )
+          updateReply((m) => ({ ...m, routingInfo }))
           if (onRoutingDecision) onRoutingDecision(routingInfo)
         }
 
@@ -294,17 +281,11 @@ export function useChat({
                 const text = JSON.parse(line.slice(2))
                 accumulatedContent += text
 
-                setMessages(prev =>
-                  prev.map(m =>
-                    m.id === assistantMessageId
-                      ? {
-                        ...m,
-                        content: accumulatedContent,
-                        parts: [{ type: 'text', text: accumulatedContent }],
-                      }
-                      : m
-                  )
-                )
+                updateReply((m) => ({
+                  ...m,
+                  content: accumulatedContent,
+                  parts: [{ type: 'text', text: accumulatedContent }],
+                }))
               } catch (e) {
                 // Skip parse errors
               }
@@ -315,6 +296,12 @@ export function useChat({
 
                 // Handle chat-id event - critical for conversation continuity
                 if (data.type === 'chat-id' && data.chatId) {
+                  if (typeof data.messageId === 'string' && data.messageId) {
+                    const savedId = data.messageId
+                    // At once: the frames that follow file their cards under the id on screen.
+                    flushSync(() => updateReply((m) => ({ ...m, id: savedId })))
+                    replyId = savedId
+                  }
                   setChatId(data.chatId)
                   if (onChatIdUpdate) onChatIdUpdate(data.chatId)
                 } else if (data.type === 'tool-start' && data.data?.toolCallId) {
@@ -327,16 +314,7 @@ export function useChat({
                     startedAt: now,
                   }
 
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          toolCalls: upsertToolCall(m.toolCalls, toolCall),
-                        }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({ ...m, toolCalls: upsertToolCall(m.toolCalls, toolCall) }))
 
                   if (onData) onData({ type: 'tool-start', data: data.data })
                 } else if (data.type === 'tool-end' && data.data?.toolCallId) {
@@ -354,36 +332,21 @@ export function useChat({
                     endedAt: now,
                   }
 
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          toolCalls: upsertToolCall(m.toolCalls, toolCall),
-                        }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({ ...m, toolCalls: upsertToolCall(m.toolCalls, toolCall) }))
 
                   if (onData) onData({ type: 'tool-end', data: data.data })
                 } else if (data.type === 'tool-data' && data.data) {
-                  setMessages(prev =>
-                    prev.map(m =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          database_results: data.data.database_results || m.database_results,
-                          documents: data.data.documents || m.documents,
-                          // Convert snake_case from backend to camelCase for frontend
-                          codeSnippets: data.data.code_snippets || m.codeSnippets,
-                          // PRD-238 S6: a ticket card (filed / checked / awaited), one per ticket id
-                          taskCards: data.data.task_card
-                            ? upsertTaskCard(m.taskCards, data.data.task_card)
-                            : m.taskCards,
-                        }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({
+                    ...m,
+                    database_results: data.data.database_results || m.database_results,
+                    documents: data.data.documents || m.documents,
+                    // Convert snake_case from backend to camelCase for frontend
+                    codeSnippets: data.data.code_snippets || m.codeSnippets,
+                    // PRD-238 S6: a ticket card (filed / checked / awaited), one per ticket id
+                    taskCards: data.data.task_card
+                      ? upsertTaskCard(m.taskCards, data.data.task_card)
+                      : m.taskCards,
+                  }))
                   if (onData) onData({ type: 'tool-data', data: data.data })
                 } else if (data.type === 'usage' && data.data) {
                   setUsage({
@@ -397,11 +360,9 @@ export function useChat({
                 else if (data.type === 'agent-info' && data.agent) {
                   if (onData) onData({ type: 'agent-info', data: data.agent })
                 }
-                // US-015: Widget SSE events — forward to onData for workspace store
+                // What the turn remembered and how a workflow moves: installed themes read both from onData.
                 else if (data.type === 'memory-injected' && data.data) {
                   if (onData) onData({ type: 'memory-injected', data: data.data })
-                } else if (data.type === 'memory-stored' && data.data) {
-                  if (onData) onData({ type: 'memory-stored', data: data.data })
                 } else if (data.type === 'workflow-update' && data.data) {
                   if (onData) onData({ type: 'workflow-update', data: data.data })
                 }
@@ -412,11 +373,7 @@ export function useChat({
                 // PRD-238 S1: the thinking channel — shown live, never as the answer.
                 else if (data.type === 'reasoning' && typeof data.data?.delta === 'string') {
                   const delta = data.data.delta as string
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId ? { ...m, reasoning: (m.reasoning ?? '') + delta } : m
-                    )
-                  )
+                  updateReply((m) => ({ ...m, reasoning: (m.reasoning ?? '') + delta }))
                 }
                 // F186: the text just streamed was narration (the round called tools) or,
                 // retracted, a claim F108 nudged. It leaves the answer; narration joins the trail.
@@ -424,42 +381,27 @@ export function useChat({
                   const said = data.data.text as string
                   const retracted = data.data.retracted === true
                   accumulatedContent = withoutNarration(accumulatedContent, said)
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          content: accumulatedContent,
-                          parts: [{ type: 'text', text: accumulatedContent }],
-                          ...(retracted
-                            ? {}
-                            : { progress: [...(m.progress ?? []).slice(-(PROGRESS_LINES_KEPT - 1)), said] }),
-                        }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({
+                    ...m,
+                    content: accumulatedContent,
+                    parts: [{ type: 'text', text: accumulatedContent }],
+                    ...(retracted
+                      ? {}
+                      : { progress: [...(m.progress ?? []).slice(-(PROGRESS_LINES_KEPT - 1)), said] }),
+                  }))
                 }
                 // PRD-238 S4: a progress line from inside a long-running tool call.
                 else if (data.type === 'progress' && typeof data.data?.text === 'string') {
                   const line = data.data.text as string
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? { ...m, progress: [...(m.progress ?? []).slice(-(PROGRESS_LINES_KEPT - 1)), line] }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({
+                    ...m,
+                    progress: [...(m.progress ?? []).slice(-(PROGRESS_LINES_KEPT - 1)), line],
+                  }))
                 }
                 // PRD-238 S3: the turn is over — nothing may keep spinning.
                 else if (data.type === 'finish') {
                   const endedAt = new Date().toISOString()
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? { ...m, toolCalls: completeRunningToolCalls(m.toolCalls, endedAt) }
-                        : m
-                    )
-                  )
+                  updateReply((m) => ({ ...m, toolCalls: completeRunningToolCalls(m.toolCalls, endedAt) }))
                 }
                 // F091-C2: a "no" in chat — offer to withdraw the request still pending.
                 else if (data.type === 'withdraw_offer' && Array.isArray(data.data?.requests)) {
@@ -467,9 +409,7 @@ export function useChat({
                     message: String(data.data.message ?? ''),
                     requests: data.data.requests as Array<{ grant_id: number; action?: string | null; reason?: string | null }>,
                   }
-                  setMessages((prev) =>
-                    prev.map((m) => (m.id === assistantMessageId ? { ...m, withdrawOffer: offer } : m))
-                  )
+                  updateReply((m) => ({ ...m, withdrawOffer: offer }))
                 }
                 // PRD-238 S3: a cap ended the turn — say so instead of going quiet.
                 else if (data.type === 'limit_reached' && data.data?.message) {
@@ -478,73 +418,7 @@ export function useChat({
                     value: Number(data.data.value ?? 0),
                     message: String(data.data.message),
                   }
-                  setMessages((prev) =>
-                    prev.map((m) => (m.id === assistantMessageId ? { ...m, limitReached: limit } : m))
-                  )
-                }
-              } catch (e) {
-                // Skip parse errors
-              }
-            } else if (line.startsWith('data:')) {
-              // Legacy SSE fallback (some backends send `data: {json}\n\n`)
-              try {
-                const payload = JSON.parse(line.replace(/^data:\s*/, ''))
-
-                if (payload.type === 'text-delta' && payload.delta) {
-                  accumulatedContent += payload.delta
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          content: accumulatedContent,
-                          parts: [{ type: 'text', text: accumulatedContent }],
-                        }
-                        : m
-                    )
-                  )
-                } else if (payload.type === 'tool-data' && payload.data) {
-                  setMessages((prev) =>
-                    prev.map((m) =>
-                      m.id === assistantMessageId
-                        ? {
-                          ...m,
-                          database_results: payload.data.database_results || m.database_results,
-                          documents: payload.data.documents || m.documents,
-                          codeSnippets: payload.data.code_snippets || m.codeSnippets,
-                        }
-                        : m
-                    )
-                  )
-                  if (onData) onData({ type: 'tool-data', data: payload.data })
-                } else if (payload.type === 'data-usage' && payload.data) {
-                  setUsage({
-                    promptTokens: payload.data.promptTokens || 0,
-                    completionTokens: payload.data.completionTokens || 0,
-                    totalTokens: payload.data.totalTokens || 0,
-                  })
-                  if (onData) onData({ type: 'data-usage', data: payload.data })
-                } else if (payload.type === 'mission-suggestion' && payload.data) {
-                  if (onData) onData({ type: 'mission-suggestion', data: payload.data })
-                } else if (payload.type === 'error') {
-                  setStatus('error')
-                  // PRD-239 S4: the failure lands in the reply bubble and a toast.
-                  const turnError = errorFromDataPayload(payload)
-                  setMessages((prev) =>
-                    prev.map((m) => (m.id === assistantMessageId ? { ...m, error: turnError } : m))
-                  )
-                  toast.error(turnError.message)
-                  // PRD-222 US-014: mid-stream trial block carries the typed code.
-                  if (
-                    payload.error_code === TRIAL_EXHAUSTED_CODE ||
-                    payload.code === TRIAL_EXHAUSTED_CODE ||
-                    (typeof payload.error === 'string' &&
-                      payload.error.includes(TRIAL_EXHAUSTED_CODE))
-                  ) {
-                    setErrorCode(TRIAL_EXHAUSTED_CODE)
-                  }
-                } else if (payload.type === 'done') {
-                  setStatus('idle')
+                  updateReply((m) => ({ ...m, limitReached: limit }))
                 }
               } catch (e) {
                 // Skip parse errors
@@ -556,9 +430,7 @@ export function useChat({
               const turnError = parseErrorFrame(errLine)
               console.error('[Chat] Error:', errLine)
               setStatus('error')
-              setMessages((prev) =>
-                prev.map((m) => (m.id === assistantMessageId ? { ...m, error: turnError } : m))
-              )
+              updateReply((m) => ({ ...m, error: turnError }))
               toast.error(turnError.message)
               // PRD-222 US-014: mid-stream trial block → typed code for the banner.
               if (turnError.code === TRIAL_EXHAUSTED_CODE || errLine.includes(TRIAL_EXHAUSTED_CODE)) {
@@ -577,11 +449,11 @@ export function useChat({
           toast.error(error?.message || 'Chat failed')
         }
         // Remove the empty assistant placeholder to avoid "blank bot bubbles"
-        setMessages((prev) => prev.filter((m) => m.id !== assistantMessageId))
+        removeReply()
         setIsLoading(false)
       }
     },
-    [chatId, isLoading, selectedAgentId, missionMode, planMode, pageContext, onData, onChatIdUpdate, onRoutingDecision]
+    [chatId, isLoading, awaitingRef, selectedAgentId, missionMode, planMode, pageContext, onData, onChatIdUpdate, onRoutingDecision]
   )
 
   return {

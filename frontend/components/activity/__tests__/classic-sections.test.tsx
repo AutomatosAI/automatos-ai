@@ -5,9 +5,9 @@
  * one marked, with the counts of the sections that ask for action (Summary's Needs-you total, live watches, open
  * questions; none on Board, Calendar or Activity, D2 and D3).
  */
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 
 const nav = vi.hoisted(() => ({ pathname: '/command-center' }))
 const chrome = vi.hoisted(() => ({ subEntriesDrawn: true }))
@@ -22,8 +22,20 @@ vi.mock('next/link', () => ({
     <a href={href} {...rest}>{children}</a>
   ),
 }))
-// Both lazy bodies (Summary's widget grid, the board) draw one marker; Summary also draws Auto's read.
-vi.mock('next/dynamic', () => ({ default: () => () => <div data-testid="lazy-body" /> }))
+// next/dynamic as React.lazy: each section is downloaded when it is opened.
+vi.mock('next/dynamic', async () => {
+  const React = await import('react')
+  return {
+    default: (load: () => Promise<ComponentType<Record<string, unknown>>>) => {
+      const Lazy = React.lazy(async () => ({ default: await load() }))
+      return function Dynamic(props: Record<string, unknown>) {
+        return React.createElement(React.Suspense, { fallback: null }, React.createElement(Lazy, props))
+      }
+    },
+  }
+})
+vi.mock('../widgets/command-centre-dashboard', () => ({ CommandCentreDashboard: () => <div data-testid="body-widgets" /> }))
+vi.mock('../board', () => ({ BoardView: () => <div data-testid="body-board" /> }))
 vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => chrome.subEntriesDrawn }))
 vi.mock('@/components/shared/page-header', () => ({
   PageHeader: ({ title, titleAccent }: { title: string; titleAccent: string }) => <h1>{`${title} ${titleAccent}`}</h1>,
@@ -60,7 +72,7 @@ vi.mock('@/components/command-center/viewer-notice', () => ({ ViewerNotice: () =
 
 import { ActivityPage } from '../activity-page'
 
-const BODIES = ['body-summary', 'body-activity', 'body-calendar', 'body-watchlist', 'body-questions', 'body-governance']
+const BODIES = ['body-summary', 'body-widgets', 'body-board', 'body-activity', 'body-calendar', 'body-watchlist', 'body-questions', 'body-governance']
 const drawnBodies = () => BODIES.filter((id) => screen.queryByTestId(id) !== null)
 
 afterEach(() => {
@@ -71,28 +83,24 @@ afterEach(() => {
 
 describe('the Classic Command Centre reads its section from the address', () => {
   it.each([
-    ['/command-center', ['body-summary']],
+    ['/command-center', ['body-summary', 'body-widgets']],
+    ['/command-center/board', ['body-board']],
     ['/command-center/activity', ['body-activity']],
     ['/command-center/calendar', ['body-calendar']],
     ['/command-center/watchlist', ['body-watchlist']],
     ['/command-center/questions', ['body-questions']],
     ['/command-center/governance', ['body-governance']],
-    ['/command-center/nowhere', ['body-summary']],
-  ])('%s draws %s', (pathname, bodies) => {
+    ['/command-center/nowhere', ['body-summary', 'body-widgets']],
+  ])('%s draws %s', async (pathname, bodies) => {
     nav.pathname = pathname
     render(<ActivityPage />)
-    expect(drawnBodies()).toEqual(bodies)
+    await waitFor(() => expect(drawnBodies()).toEqual(bodies))
   })
 
-  it('draws the board at /command-center/board, and Governance in its classic variant', () => {
-    nav.pathname = '/command-center/board'
-    render(<ActivityPage />)
-    expect(drawnBodies()).toEqual([])
-    expect(screen.getByTestId('lazy-body')).toBeInTheDocument()
-    cleanup()
+  it('draws Governance in its classic variant', async () => {
     nav.pathname = '/command-center/governance'
     render(<ActivityPage />)
-    expect(screen.getByTestId('body-governance')).toHaveTextContent('classic')
+    expect(await screen.findByTestId('body-governance')).toHaveTextContent('classic')
   })
 })
 

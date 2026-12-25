@@ -98,10 +98,16 @@ class _Cursor:
     def execute(self, sql, params=None):
         sql = " ".join(sql.split())
         self.log.append((sql, params))
-        self._row = ("ws-1", []) if sql.startswith("SELECT workspace_id, team_access FROM documents") else None
+        if "RETURNING workspace_id, team_access, filename" in sql:
+            self._row = ("ws-1", [], "plan.md")
+        else:
+            self._row = (9,) if sql.startswith("SELECT id FROM documents") else None
 
     def fetchone(self):
         return self._row
+
+    def fetchall(self):
+        return []
 
     def close(self):
         pass
@@ -131,7 +137,7 @@ def _ingest(monkeypatch, text, chunk_texts):
     log = []
     manager = DocumentManager.__new__(DocumentManager)
     manager.db_config, manager.workspace_id = {}, None
-    manager.enable_multimodal, manager.use_s3_vectors, manager._s3_backend = False, False, None
+    manager.use_s3_vectors, manager._s3_backend = False, None
     manager.processor = NS(
         extract_text_from_file=lambda _path: text,
         chunk_document=lambda _t, _type, _meta: [
@@ -143,11 +149,7 @@ def _ingest(monkeypatch, text, chunk_texts):
     async def embed(texts):
         return [[0.1]] * len(texts)
 
-    async def persist(conn, cursor, **kw):
-        return []
-
     monkeypatch.setattr(manager, "_generate_embeddings_batch", embed)
-    monkeypatch.setattr(manager, "_persist_chunks_and_vectors", persist)
     monkeypatch.setattr(mgr.psycopg2, "connect", lambda **_kw: _Conn(log))
     monkeypatch.setattr(mgr, "_KB_ENTITIES_EXISTS", False)
     monkeypatch.setattr(type(config), "RAG_CONTEXTUAL_ANNOTATIONS_ENABLED", property(lambda _self: False))

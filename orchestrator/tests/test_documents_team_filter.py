@@ -85,6 +85,27 @@ async def test_no_team_param_returns_all(db_session, seed_workspace):
     assert len(everything) == 15   # no team restriction → workspace-wide
 
 
+@pytest.mark.integration
+def test_one_documents_answer_names_its_teams(db_session, seed_workspace):
+    from sqlalchemy import text
+
+    from api.documents import get_document
+
+    ws = seed_workspace()
+    _seed(db_session, ws, 1, "ARRAY['support']")
+    _seed(db_session, ws, 1, "'{}'")
+    db_session.execute(text(
+        "UPDATE documents SET original_filename = filename, file_type = 'markdown' "
+        "WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": ws})
+    db_session.flush()
+    ids = db_session.execute(
+        text("SELECT id FROM documents WHERE workspace_id = CAST(:ws AS uuid) ORDER BY id"), {"ws": ws}).scalars().all()
+
+    ctx = types.SimpleNamespace(workspace_id=uuid.UUID(ws))
+    answers = [get_document(document_id=ident, ctx=ctx, db=db_session) for ident in ids]
+    assert [answer.team_access for answer in answers] == [["support"], []]
+
+
 def _seed_statuses(db, ws, statuses, team_access_sql="'{}'"):
     """One document per given status (None: never written), each with two chunks."""
     from sqlalchemy import text

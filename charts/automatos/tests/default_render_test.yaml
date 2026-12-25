@@ -21,6 +21,9 @@ suite: With no new value set, the chart renders what chart 0.9.0 rendered, but f
 # 6. PRD-313 US-204: both read AUDIT_SIGNING_KEY and AUDIT_SIGNING_KEYS_PREVIOUS from the Secret as optional
 #    keys (without them the audit log's rows are kept and not signed).
 # 7. Both read COMPOSIO_API_KEY from the Secret as an optional key, last (without it no connected app works).
+# 8. The web app's probes ask for /favicon.ico, a static file, not /, which renders a page.
+# 9. A stopping worker gets 60 s, not Kubernetes' 30 s, to finish the tasks and requests it runs.
+# 10. The API sets UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN: a stopping pod gives open connections 5 s.
 # Nothing else differs: WORKER_INTERNAL_TOKEN is required whenever the worker is enabled, and US-203's
 # placement values render nothing while empty.
 # The memory store (US-601) is off by default: its template renders nothing, and the API's
@@ -329,6 +332,7 @@ tests:
                       - {name: DOCUMENT_UPLOAD_DIR, value: /app/data/uploads}
                       - {name: DOCUMENT_STORAGE_DIR, value: /app/data/documents}
                       - {name: HOME, value: /home/automatos}
+                      - {name: UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN, value: "5"}
                       - {name: AUTOMATOS_SKIP_MIGRATIONS, value: "true"}
                     ports:
                       - {name: http, containerPort: 8000}
@@ -483,8 +487,8 @@ tests:
                       - {name: BACKEND_INTERNAL_URL, value: "http://demo-automatos-api:8000"}
                     ports:
                       - {name: http, containerPort: 3000}
-                    readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 10, timeoutSeconds: 5}
-                    livenessProbe: {httpGet: {path: /, port: http}, periodSeconds: 20, timeoutSeconds: 5}
+                    readinessProbe: {httpGet: {path: /favicon.ico, port: http}, periodSeconds: 10, timeoutSeconds: 5}
+                    livenessProbe: {httpGet: {path: /favicon.ico, port: http}, periodSeconds: 20, timeoutSeconds: 5}
                     securityContext:
                       allowPrivilegeEscalation: false
                       readOnlyRootFilesystem: true
@@ -495,7 +499,7 @@ tests:
                       limits: {memory: 512Mi}
 
   # ── the worker ─────────────────────────────────────────────────────────────────
-  - it: renders the worker's Deployment as before, but for US-201's non-root start and no added capability
+  - it: renders the worker's Deployment as before, but for US-201's non-root start and no added capability, and its 60 s to stop
     template: templates/worker.yaml
     documentIndex: 0
     asserts:
@@ -531,6 +535,7 @@ tests:
               spec:
                 serviceAccountName: demo-automatos-worker
                 automountServiceAccountToken: false
+                terminationGracePeriodSeconds: 60
                 # US-201 (deliberate): chart 0.9.0 set no pod securityContext here.
                 securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, fsGroupChangePolicy: OnRootMismatch}
                 containers:

@@ -74,6 +74,16 @@ describe('TaskCard', () => {
     await waitFor(() => expect(screen.getByText(/last tool: Grep/)).toBeInTheDocument())
   })
 
+  it('shows a closed ticket as finished and stops following it', () => {
+    render(<TaskCard card={{ ...card, status: 'closed', completed_at: new Date().toISOString() }} />)
+    expect(screen.getByTestId('task-card-status')).toHaveTextContent('Closed')
+    expect(screen.queryByText(/so far/)).toBeNull()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('automatos:board-changed', { detail: { task_id: 92 } }))
+    })
+    expect(api.request).not.toHaveBeenCalled()
+  })
+
   it('opens the ticket on the board', () => {
     render(<TaskCard card={card} />)
     screen.getByRole('button', { name: /Open on the board/ }).click()

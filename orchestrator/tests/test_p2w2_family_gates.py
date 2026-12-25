@@ -68,6 +68,7 @@ REPRESENTATIVES = [
     ("S5", "api/documents.py", r'"/\{document_id\}"', "documents:delete", "admin"),
     ("S5", "api/knowledge_graph.py", r'"/graph/build"', "knowledge:create", "editor"),
     ("S5", "api/knowledge_graph.py", r'"/graph"', "knowledge:delete", "admin"),
+    ("S5", "api/knowledge_multimodal.py", r'"/items/\{item_id\}"', "knowledge:delete", "admin"),
     ("S5", "api/blog.py", r'"/posts/\{post_id\}/publish"', "documents:update", "editor"),
     # ---- S6 · workspace, admin & config plane ------------------------------
     # Viewer cannot mint API keys, rewire integrations, or edit settings.
