@@ -622,7 +622,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # HARNESS's aim JSONB column on system_prompt_versions; the guard follows it.
     prompt_aim = (versions / "prd317_prompt_version_aim_20261223.py").read_text()
     assert 'down_revision = "prd300_key_minted_by_20261223"' in prompt_aim
-    assert 'EXPECTED_HEAD = "prd317_prompt_version_aim_20261223"' in guard
+    # 2026-12-25 (PRD-320 Wave 1): prd320_w1_workflows_20261225 chains onto prd317_prompt_version_aim_20261223 —
+    # workflows, their versions and their runs; the guard follows it.
+    workflows = (versions / "prd320_w1_workflows_20261225.py").read_text()
+    assert 'down_revision = "prd317_prompt_version_aim_20261223"' in workflows
+    assert 'EXPECTED_HEAD = "prd320_w1_workflows_20261225"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

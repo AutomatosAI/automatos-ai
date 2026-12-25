@@ -47,6 +47,8 @@ _MOVED = (
           "A trigger's webhook id (its URL's only key) and signing secret stay behind.",
           redacted_keys=MappingProxyType({"schedule_config": ("webhook_id", "webhook_secret")})),
     moved("workflows", AGENTS, "Workflow definitions api/workflows.py still serves."),
+    moved("workflow_definitions", AGENTS, "The workspace's workflows (PRD-320)."),
+    child("workflow_versions", "workflow_definitions", "definition_id", AGENTS, "Each saved file of a workflow, word for word."),
     moved("patterns", AGENTS, "Coordination patterns the workspace defined (its routes are gone; old rows may remain)."),
     moved("voice_profiles", AGENTS, "The voices the workspace's agents speak with."),
     child("agent_skills", "agents", "agent_id", AGENTS, "Which skills each agent uses, in priority order."),
@@ -220,6 +222,8 @@ _NOT_MOVED = (
     not_moved("learning_outcomes", _TELEMETRY),
     not_moved("tool_routing_affinities", "Learned tool-routing weights; relearned on the target."),
     not_moved("tool_routing_edges", "Learned tool-routing edges; relearned on the target."),
+    not_moved("workflow_runs", "What each run of a workflow did and who approved it (PRD-320): a record of this install, "
+              "about people and tickets the other one does not have."),
     not_moved("orchestration_runs", "Mission run history (§3)."),
     not_moved("orchestration_archive", "Archived Mission runs (§3)."),
     not_moved("recipe_executions", "Playbook run history (§3)."),

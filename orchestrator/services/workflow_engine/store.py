@@ -1,0 +1,182 @@
+"""PRD-320 US-102: save, read and archive workflows. A saved version is never changed.
+
+Every function is limited to one workspace, and none commits: the caller commits the change with its audit row, or
+neither. A save counts only from a person, which the routes check."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
+from core.workspaces.audit import AuditService
+from services.workflow_engine.checks import SPECS
+from services.workflow_engine.format import BadWorkflow, Parsed, parse
+
+NEW, CHANGED, SAME, ONLY_HERE = "new", "changed", "same", "only here"
+
+
+class NotFound(LookupError):
+    """This workspace has no such workflow."""
+
+
+class NameTaken(ValueError):
+    """Another workflow of this workspace has the name."""
+
+
+class OutOfDate(ValueError):
+    """Someone saved a newer version meanwhile."""
+
+
+@dataclass(frozen=True)
+class FileResult:
+    """What loading one file would do, or did."""
+
+    path: str
+    name: Optional[str]
+    result: str
+    version: Optional[int] = None
+    error: Optional[str] = None
+    line: Optional[int] = None
+
+
+def definitions(db: Session, workspace_id: UUID, *, archived: bool = False) -> List[WorkflowDefinition]:
+    query = db.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == workspace_id)
+    query = query.filter(WorkflowDefinition.archived_at.isnot(None) if archived else WorkflowDefinition.archived_at.is_(None))
+    return query.order_by(WorkflowDefinition.title, WorkflowDefinition.name).all()
+
+
+def definition(db: Session, workspace_id: UUID, definition_id: UUID, *, lock: bool = False) -> WorkflowDefinition:
+    query = db.query(WorkflowDefinition).filter(
+        WorkflowDefinition.id == definition_id, WorkflowDefinition.workspace_id == workspace_id)
+    found = (query.with_for_update() if lock else query).first()
+    if found is None:
+        raise NotFound("There is no such workflow here.")
+    return found
+
+
+def version(db: Session, found: WorkflowDefinition, number: Optional[int] = None) -> WorkflowVersion:
+    row = db.get(WorkflowVersion, (found.id, number or found.latest_version))
+    if row is None:
+        raise NotFound(f"{found.title} has no version {number}.")
+    return row
+
+
+def versions(db: Session, found: WorkflowDefinition) -> List[WorkflowVersion]:
+    return db.query(WorkflowVersion).filter(WorkflowVersion.definition_id == found.id).order_by(
+        WorkflowVersion.version.desc()).all()
+
+
+def create(db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None) -> WorkflowVersion:
+    """Save a new workflow as its version 1."""
+    read = parse(source, SPECS)
+    if _by_name(db, workspace_id, read.body["name"]) is not None:
+        raise NameTaken(f"This workspace already has a workflow called {read.body['name']}.")
+    found = WorkflowDefinition(workspace_id=workspace_id, name=read.body["name"], title=read.body["title"], latest_version=0)
+    db.add(found)
+    db.flush()
+    return _add_version(db, found, read, saved_by, note)
+
+
+def save(
+    db: Session, workspace_id: UUID, definition_id: UUID, source: str, *, saved_by: int, based_on: int,
+    note: Optional[str] = None,
+) -> WorkflowVersion:
+    """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
+    read = parse(source, SPECS)
+    found = definition(db, workspace_id, definition_id, lock=True)
+    if read.body["name"] != found.name:
+        raise BadWorkflow(f"this workflow is called {found.name}. A file with another name is another workflow", 1)
+    if based_on != found.latest_version:
+        raise OutOfDate(f"Version {found.latest_version} was saved after you opened version {based_on}.")
+    latest = version(db, found)
+    if latest.digest == read.digest:
+        return latest
+    return _add_version(db, found, read, saved_by, note)
+
+
+def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived: bool, *, by: int) -> WorkflowDefinition:
+    """An archived workflow starts no run. Its versions and runs stay."""
+    found = definition(db, workspace_id, definition_id, lock=True)
+    if bool(found.archived_at) == archived:
+        return found
+    found.archived_at = datetime.now(timezone.utc) if archived else None
+    if archived:
+        AuditService(db).add(workspace_id, by, "workflow:archived", **_resource(found))
+    else:
+        AuditService(db).add(workspace_id, by, "workflow:restored", **_resource(found))
+    return found
+
+
+def load(
+    db: Session, workspace_id: UUID, files: Sequence[Tuple[str, str]], *, saved_by: int, dry_run: bool,
+) -> Tuple[bool, List[FileResult]]:
+    """Make the saved workflows match ``files``: ``(whether every file is good, what happens to each)``.
+
+    One bad file, and nothing is saved. A workflow with no file is named and left alone, never archived."""
+    read, results = _read_all(files)
+    if any(one.error for one in results):
+        return False, results
+    here = {one.name: one for one in db.query(WorkflowDefinition).filter(
+        WorkflowDefinition.workspace_id == workspace_id).order_by(WorkflowDefinition.id).with_for_update()}
+    done = [_load_one(db, workspace_id, path, one, here.get(one.body["name"]), saved_by, dry_run) for path, one in read]
+    left = [FileResult("", name, ONLY_HERE, found.latest_version) for name, found in sorted(here.items())
+            if found.archived_at is None and name not in {one.body["name"] for _, one in read}]
+    return True, done + left
+
+
+def _read_all(files: Sequence[Tuple[str, str]]) -> Tuple[List[Tuple[str, Parsed]], List[FileResult]]:
+    read: List[Tuple[str, Parsed]] = []
+    results: List[FileResult] = []
+    taken: Dict[str, str] = {}
+    for path, source in files:
+        try:
+            one = parse(source, SPECS)
+        except BadWorkflow as problem:
+            results.append(FileResult(path, None, "refused", error=problem.message, line=problem.line))
+            continue
+        name = one.body["name"]
+        if name in taken:
+            results.append(FileResult(path, name, "refused", error=f"{taken[name]} is also called {name}", line=1))
+            continue
+        taken[name] = path
+        read.append((path, one))
+        results.append(FileResult(path, name, "read"))
+    return read, results
+
+
+def _load_one(
+    db: Session, workspace_id: UUID, path: str, read: Parsed, found: Optional[WorkflowDefinition], saved_by: int, dry_run: bool,
+) -> FileResult:
+    name, note = read.body["name"], f"Loaded from {path}"
+    if found is None:
+        number = 1 if dry_run else create(db, workspace_id, read.text, saved_by=saved_by, note=note).version
+        return FileResult(path, name, NEW, number)
+    if version(db, found).digest == read.digest:
+        return FileResult(path, name, SAME, found.latest_version)
+    number = found.latest_version + 1 if dry_run else _add_version(db, found, read, saved_by, note).version
+    return FileResult(path, name, CHANGED, number)
+
+
+def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDefinition]:
+    return db.query(WorkflowDefinition).filter(
+        WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.name == name).first()
+
+
+def _add_version(db: Session, found: WorkflowDefinition, read: Parsed, saved_by: int, note: Optional[str]) -> WorkflowVersion:
+    found.latest_version += 1
+    found.title = read.body["title"]
+    row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=read.text, body=read.body,
+                          digest=read.digest, note=note, saved_by=saved_by)
+    db.add(row)
+    AuditService(db).add(found.workspace_id, saved_by, "workflow:saved", **_resource(found),
+                         details={"version": row.version, "digest": row.digest})
+    db.flush()
+    return row
+
+
+def _resource(found: WorkflowDefinition) -> Mapping[str, Any]:
+    return {"resource_type": "workflow", "resource_id": found.id, "resource_name": found.title}
