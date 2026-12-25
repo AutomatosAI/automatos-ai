@@ -50,6 +50,7 @@ _CHECK_STEP_PRIORITY = (
     "check-r1",
 )
 AUDIT_LIMIT = 200
+_TERMINAL_FAILURE_STATES = frozenset({"failed", "stopped", "error", "timed_out"})
 
 
 def _split_lines(raw: Any) -> List[str]:
@@ -379,10 +380,20 @@ def _extract_container_build(run: WorkflowRun, kind: str) -> Optional[Dict[str, 
     }
 
 
+def _terminal_step_error(entry: Mapping[str, Any]) -> Optional[str]:
+    err = entry.get("error")
+    if err:
+        return str(err)
+    if entry.get("state") in _TERMINAL_FAILURE_STATES and entry.get("why"):
+        return str(entry["why"])
+    return None
+
+
 def _extract_merge(run: WorkflowRun, kind: str) -> Optional[Dict[str, Any]]:
     if kind != "ticket_to_merge":
         return None
-    pol_ans = _step_answer(_step_entry(run, "merge-policy"))
+    allowed_ans = _step_answer(_step_entry(run, "merge-allowed"))
+    pol_ans = allowed_ans if "allowed" in allowed_ans else _step_answer(_step_entry(run, "merge-policy"))
     ready_entry = _step_entry(run, "mark-ready")
     ready_ans = _step_answer(ready_entry)
     merge_entry = _step_entry(run, "merge")
@@ -396,7 +407,7 @@ def _extract_merge(run: WorkflowRun, kind: str) -> Optional[Dict[str, Any]]:
         "merged": bool(sha),
         "merge_state": merge_entry.get("state"),
         "sha": sha,
-        "error": merge_entry.get("error") or ready_entry.get("error"),
+        "error": _terminal_step_error(merge_entry) or _terminal_step_error(ready_entry),
     }
 
 

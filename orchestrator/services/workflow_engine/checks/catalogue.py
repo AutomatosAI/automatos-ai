@@ -21,6 +21,7 @@ _CHECKS: Dict[str, Check] = {
     "github.pull-request": github.READ,
     "pdlc.approval-policy": pdlc.PDLC_APPROVAL_POLICY,
     "pdlc.merge-policy": pdlc.PDLC_MERGE_POLICY,
+    "pdlc.verified-head": pdlc.PDLC_VERIFIED_HEAD,
     "ticket.comment": tickets.COMMENT,
     "ticket.file": tickets.FILE,
     "ticket.move": tickets.MOVE,

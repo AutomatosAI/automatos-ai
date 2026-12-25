@@ -33,8 +33,27 @@ function reviewRoundBadge(r: PdlcReviewRoundItem): { label: string; status: Stat
   if (r.fix_check_passed === false) return { label: 'Fix check failed', status: 'error' }
   if (r.check_passed === false) return { label: 'Verifier tests failed', status: 'error' }
   if (r.passed === false) return { label: 'Findings', status: 'error' }
-  if (r.passed === true) return { label: 'Passed', status: 'success' }
+  if (r.passed === true) {
+    if (r.tests_added && r.check_passed !== true) {
+      return { label: r.state || 'Checking verifier tests', status: 'neutral' }
+    }
+    return { label: 'Passed', status: 'success' }
+  }
   return { label: r.state || 'pending', status: 'neutral' }
+}
+
+const MERGE_FAILURE_STATES = new Set(['failed', 'stopped', 'cancelled', 'timed_out', 'error'])
+
+function mergeStatusBadge(merge: PdlcChangeProof['merge']): { label: string; status: StatusVariant } {
+  if (merge?.merged) return { label: 'Merged', status: 'success' }
+  const state = merge?.merge_state ?? ''
+  if (MERGE_FAILURE_STATES.has(state) || Boolean(merge?.error)) {
+    const isStopped = state === 'stopped' || state === 'cancelled'
+    return { label: isStopped ? 'Merge stopped' : 'Merge failed', status: isStopped ? 'warning' : 'error' }
+  }
+  if (merge?.allowed === false) return { label: 'Merge off (D6)', status: 'neutral' }
+  if (merge?.ready) return { label: 'Ready for merge', status: 'info' }
+  return { label: state || 'Waiting', status: 'neutral' }
 }
 
 function PeopleCardAction({
@@ -225,14 +244,9 @@ export function BuildAndMergeCards({ proof }: { proof: PdlcChangeProof }) {
   const buildBadge = build?.outcome
     ? BUILD_BADGE[build.outcome]
     : { label: build?.state || 'Pending', status: 'neutral' as const }
-
-  const mergeBadge: { label: string; status: StatusVariant } = merge?.merged
-    ? { label: 'Merged', status: 'success' }
-    : merge?.allowed === false
-      ? { label: 'Merge off (D6)', status: 'neutral' }
-      : merge?.ready
-        ? { label: 'Ready for merge', status: 'info' }
-        : { label: merge?.merge_state || 'Waiting', status: 'neutral' }
+  const buildFailed =
+    build?.passed === false || build?.outcome === 'failed' || build?.outcome === 'could not build'
+  const mergeBadge = mergeStatusBadge(merge)
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -253,6 +267,14 @@ export function BuildAndMergeCards({ proof }: { proof: PdlcChangeProof }) {
             <p className="text-xs font-mono break-all text-muted-foreground">OCI tar: {build.oci_tar_sha256}</p>
           )}
           {build.error && <p role="alert" className="text-xs text-destructive">{build.error}</p>}
+          {buildFailed && build.log && (
+            <details className="rounded-lg border border-border bg-background p-2.5">
+              <summary className="cursor-pointer text-xs font-medium text-foreground">Bounded build log</summary>
+              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+                {build.log}
+              </pre>
+            </details>
+          )}
         </section>
       )}
       {merge && (

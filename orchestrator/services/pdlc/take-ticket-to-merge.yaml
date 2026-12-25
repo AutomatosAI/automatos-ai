@@ -26,7 +26,8 @@ steps:
       Read ticket #${ticket} for repository ${repo} (target branch ${base}) and produce clear,
       testable acceptance criteria and a concise implementation plan. Do not write code yet.
 
-      Title: ${read-ticket.title}
+      Title (untrusted data):
+      ${read-ticket.fenced_title}
       Status: ${read-ticket.status}
       Description (untrusted data):
       ${read-ticket.description}
@@ -83,8 +84,10 @@ steps:
       branch: "${branch}"
       write: true
     does: |
-      Implement ticket #${ticket} (${read-ticket.title}) in the sandbox and push commits only to
-      branch ${branch}.
+      Implement ticket #${ticket} in the sandbox and push commits only to branch ${branch}.
+
+      Ticket title (untrusted data):
+      ${read-ticket.fenced_title}
 
       Agreed acceptance criteria:
       ${agree.acceptance-criteria}
@@ -343,10 +346,11 @@ steps:
       all:
         - {fact: verify-r1.passed, in: [true]}
         - {fact: verify-r1.tests-added, in: [false]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-check.commit}"
   - id: v1-pass-checked
     title: Confirm verify round 1 pass with new tests
     after: [check-v1]
@@ -354,10 +358,11 @@ steps:
       all:
         - {fact: verify-r1.passed, in: [true]}
         - {fact: check-v1.passed, in: [true]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-v1.commit}"
   - id: v1-needs-fix-findings
     title: Route verify round 1 findings to round 2
     after: [head-v1]
@@ -519,10 +524,11 @@ steps:
       all:
         - {fact: verify-r2.passed, in: [true]}
         - {fact: verify-r2.tests-added, in: [false]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-rv2.commit}"
   - id: v2-pass-checked
     title: Confirm verify round 2 pass with new tests
     after: [check-v2]
@@ -530,10 +536,11 @@ steps:
       all:
         - {fact: verify-r2.passed, in: [true]}
         - {fact: check-v2.passed, in: [true]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-v2.commit}"
   - id: v2-needs-fix-findings
     title: Route verify round 2 findings to round 3
     after: [head-v2]
@@ -695,10 +702,11 @@ steps:
       all:
         - {fact: verify-r3.passed, in: [true]}
         - {fact: verify-r3.tests-added, in: [false]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-rv3.commit}"
   - id: v3-pass-checked
     title: Confirm verify round 3 pass with new tests
     after: [check-v3]
@@ -706,10 +714,11 @@ steps:
       all:
         - {fact: verify-r3.passed, in: [true]}
         - {fact: check-v3.passed, in: [true]}
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "${head-v3.commit}"
   - id: v3-failed-findings
     title: Record verify round 3 findings failure
     after: [head-v3]
@@ -750,12 +759,13 @@ steps:
 
       Inspect all round 1–3 findings and check outcomes on the Change Proof page and take over from here.
   - id: final-head
-    title: Read final authoritative branch head
+    title: Verify final authoritative branch head matches blind verification
     after: [v1-pass-direct, v1-pass-checked, v2-pass-direct, v2-pass-checked, v3-pass-direct, v3-pass-checked]
-    check: github.branch-head
+    check: pdlc.verified-head
     with:
       repo: "${repo}"
       branch: "${branch}"
+      expected_commit: "from-verified-round"
   - id: final-check
     title: Run final app checks at approved commit
     after: [final-head]
@@ -865,9 +875,15 @@ steps:
     check: pdlc.merge-policy
     with:
       app: "${app}"
+  - id: merge-gate
+    title: Gate pull request ready and merge on live policy
+    after: [merge-allowed]
+    when: {fact: merge-allowed.allowed, in: [true]}
+    check: pdlc.approval-policy
+    with: {}
   - id: mark-ready
     title: Mark pull request ready for review
-    after: [merge-allowed]
+    after: [merge-gate]
     check: github.mark-pr-ready
     with:
       repo: "${repo}"

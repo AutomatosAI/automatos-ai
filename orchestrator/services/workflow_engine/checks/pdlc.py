@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-from typing import List, Optional
+from typing import List, Mapping, Optional
 from uuid import UUID
 
 from core.database.database import SessionLocal
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.pdlc_approvals import PDLC_APPROVAL_POLICIES
+from core.models.workflow_definitions import WorkflowRun
 from services.pdlc.app_check import (
     ALL_CHECK_OUTCOMES,
     AppCheckRunningError,
     cancel_run_check_sandboxes,
     execute_app_check,
 )
+from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.approvals import read_approval_policy_rules
 from services.pdlc.container_build import ALL_BUILD_OUTCOMES, execute_container_build
 from services.pdlc.github_checks import (
@@ -27,9 +29,22 @@ from services.pdlc.github_checks import (
 )
 from services.pdlc.merge_policy import evaluate_merge_policy
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
+from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import cards, people
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer, NotYet
+from services.workflow_engine.checks.github_pr import _fetch_branch_head_raw, _split_repo
 from services.workflow_engine.format.spec import CheckSpec
+
+_VERIFIED_PASS_STEPS = (
+    "v1-pass-direct",
+    "v1-pass-checked",
+    "v2-pass-direct",
+    "v2-pass-checked",
+    "v3-pass-direct",
+    "v3-pass-checked",
+)
+_FROM_VERIFIED_ROUND = "from-verified-round"
+_TICKET_TO_MERGE_SOURCE = "pdlc_ticket_to_merge"
 
 
 async def do_app_check(call: Call) -> Answer:
@@ -75,21 +90,142 @@ async def do_merge_policy(call: Call) -> Answer:
     return await evaluate_merge_policy(call.workspace_id, str(call.inputs.get("app") or ""))
 
 
+def _resolve_verified_round_commit(workspace_id: UUID, run_id: UUID) -> str:
+    """Resolve the single verified commit SHA from completed ``v*-pass-*`` steps of ``run_id``."""
+    db = SessionLocal()
+    try:
+        run = (
+            db.query(WorkflowRun)
+            .filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id)
+            .first()
+        )
+        if run is None:
+            raise CheckFailed("Workflow run not found while resolving verified commit.")
+        record = run.record if isinstance(run.record, Mapping) else {}
+        steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
+        found: List[str] = []
+        for sid in _VERIFIED_PASS_STEPS:
+            entry = steps.get(sid)
+            if not isinstance(entry, Mapping) or entry.get("state") != "done":
+                continue
+            ans = entry.get("answer") or entry.get("gave") or {}
+            commit = str(ans.get("commit") or "").strip() if isinstance(ans, Mapping) else ""
+            if commit:
+                found.append(commit)
+        distinct = {sha.lower(): sha for sha in found}
+        if len(distinct) != 1:
+            raise CheckFailed(
+                f"Expected exactly 1 blind-verified commit across verification rounds, found {len(distinct)}."
+            )
+        only_sha = next(iter(distinct.values()))
+        try:
+            return validate_commit_sha(only_sha)
+        except SandboxError as exc:
+            raise CheckFailed(str(exc)) from None
+    finally:
+        db.close()
+
+
+async def do_verified_head(call: Call) -> Answer:
+    """Verify the live GitHub branch head still matches the exact blind-verified commit SHA."""
+    _, owner, name = _split_repo(call.inputs.get("repo"))
+    try:
+        clean_branch = validate_branch_name(str(call.inputs.get("branch") or ""), field="branch")
+    except AppYamlError as exc:
+        raise CheckFailed(str(exc)) from None
+    raw_expected = str(call.inputs.get("expected_commit") or "").strip()
+    if raw_expected == _FROM_VERIFIED_ROUND:
+        expected_sha = await asyncio.to_thread(_resolve_verified_round_commit, call.workspace_id, call.run_id)
+    else:
+        try:
+            expected_sha = validate_commit_sha(raw_expected)
+        except SandboxError as exc:
+            raise CheckFailed(str(exc)) from None
+
+    exists, live_sha = await _fetch_branch_head_raw(call.workspace_id, owner, name, clean_branch)
+    if not exists:
+        raise CheckFailed(f"Branch '{clean_branch}' does not exist on GitHub.")
+    if live_sha.lower() != expected_sha.lower():
+        raise CheckFailed(
+            f"Branch head moved after blind verification (expected {expected_sha[:12]}, live {live_sha[:12]}); "
+            "start a new run per PRD-321."
+        )
+    return {"commit": expected_sha, "branch": clean_branch, "exists": True}
+
+
+def _is_ticket_to_merge_run(workspace_id: UUID, run_id: UUID) -> bool:
+    db = SessionLocal()
+    try:
+        because = (
+            db.query(WorkflowRun.because)
+            .filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id)
+            .scalar()
+        )
+        return isinstance(because, Mapping) and because.get("source") == _TICKET_TO_MERGE_SOURCE
+    finally:
+        db.close()
+
+
+def _persist_run_authors(workspace_id: UUID, run_id: UUID, authors: List[str], pr_url: str) -> None:
+    db = SessionLocal()
+    try:
+        run = (
+            db.query(WorkflowRun)
+            .filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id)
+            .with_for_update()
+            .first()
+        )
+        if run is None:
+            return
+        because = dict(run.because) if isinstance(run.because, Mapping) else {}
+        because["authors"] = list(authors)
+        if pr_url:
+            because["pr_url"] = pr_url
+        run.because = because
+        db.commit()
+    finally:
+        db.close()
+
+
+async def _refresh_ticket_run_authors(
+    call: Call, repo: str, pull_number: int, raw_commit: Optional[str],
+) -> None:
+    """Populate authoritative PR & commit authors on ``run.because`` before approval cards open (§4.4)."""
+    if not await asyncio.to_thread(_is_ticket_to_merge_run, call.workspace_id, call.run_id):
+        return
+    from services.pdlc.prove_pr import ProvePrError, fetch_pr_metadata
+
+    try:
+        meta = await fetch_pr_metadata(call.workspace_id, repo, pull_number)
+    except ProvePrError as exc:
+        raise CheckFailed(f"Could not verify pull request authors before approval: {exc}") from None
+    if raw_commit and meta.commit.lower() != raw_commit.lower():
+        raise CheckFailed(
+            f"Pull request #{pull_number} head moved to {meta.commit[:12]} "
+            f"(expected {raw_commit[:12]}) while verifying PR authorship."
+        )
+    await asyncio.to_thread(_persist_run_authors, call.workspace_id, call.run_id, list(meta.authors), meta.pr_url)
+
+
 async def do_app_risk(call: Call) -> Answer:
     """Evaluate PR risk tier deterministically from diff, pinned commit, test counts, and sensitive paths."""
     raw_commit = str(call.inputs.get("commit") or "").strip() or None
+    repo = str(call.inputs.get("repo") or "")
+    pull_number = int(call.inputs["pull"])
     try:
-        return await evaluate_pr_risk(
+        result = await evaluate_pr_risk(
             call.workspace_id,
             app_ref=str(call.inputs.get("app") or ""),
-            repo=str(call.inputs.get("repo") or ""),
-            pull_number=int(call.inputs["pull"]),
+            repo=repo,
+            pull_number=pull_number,
             commit=raw_commit,
             tests_run=call.inputs.get("tests_run"),
             check_outcome=call.inputs.get("check_outcome"),
         )
     except RiskEvaluationError as exc:
         raise CheckFailed(str(exc)) from None
+    await _refresh_ticket_run_authors(call, repo, pull_number, raw_commit)
+    return result
 
 
 async def do_approval_policy(call: Call) -> Answer:
@@ -288,6 +424,19 @@ PDLC_APPROVAL_POLICY = Check(
     says="Read the workspace PDLC approval policy",
     do=do_approval_policy,
     looks=False,
+    timeout_seconds=30,
+)
+
+PDLC_VERIFIED_HEAD = Check(
+    spec=CheckSpec(
+        takes={"repo": "text", "branch": "text", "expected_commit": "text"},
+        gives={"commit": "text", "branch": "text", "exists": "yes/no"},
+        changes=False,
+    ),
+    title="Verify branch head matches blind-verified commit",
+    says="Verify branch {branch} in {repo} is still at commit {expected_commit}",
+    do=do_verified_head,
+    looks=True,
     timeout_seconds=30,
 )
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 from uuid import UUID, uuid4
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.core import BoardTask
@@ -57,7 +58,7 @@ def _ticket_to_merge_definition(db: Session, workspace_id: UUID) -> Optional[Wor
 
 
 def ensure_ticket_to_merge_workflow(
-    db: Session, workspace_id: UUID, *, saved_by: int,
+    db: Session, workspace_id: UUID, *, saved_by: int, _retrying: bool = False,
 ) -> Tuple[WorkflowDefinition, bool]:
     """Ensure ``take-ticket-to-merge`` exists; auto-confirm ONLY on fresh seed when ``confirm.is_alone`` holds."""
     found = _ticket_to_merge_definition(db, workspace_id)
@@ -76,6 +77,11 @@ def ensure_ticket_to_merge_workflow(
                 "The 'Take a ticket to a merge' workflow is archived in this workspace. "
                 "Restore it on the Workflows page first."
             ) from None
+        except IntegrityError:
+            db.rollback()
+            if not _retrying:
+                return ensure_ticket_to_merge_workflow(db, workspace_id, saved_by=saved_by, _retrying=True)
+            raise
         found = store.definition(db, workspace_id, saved.definition_id)
         just_created = True
     else:

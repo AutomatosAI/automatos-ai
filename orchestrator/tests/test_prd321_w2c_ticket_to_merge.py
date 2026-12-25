@@ -537,8 +537,11 @@ def _happy_path_stub(
         sid = claim.call.step
         if sid in tracked:
             recorded_actions.append(sid)
-        if claim.check.title == "Read a branch head commit on GitHub":
-            commit = SHA_3 if sid in ("final-head", "head-v1") else SHA_1
+        if claim.check.title in (
+            "Read a branch head commit on GitHub",
+            "Verify branch head matches blind-verified commit",
+        ):
+            commit = SHA_3 if sid in ("final-head", "head-v1", "v1-pass-checked") else SHA_1
             return {"commit": commit, "branch": claim.call.inputs["branch"], "exists": True}
         if sid == "open-pr":
             return {"pull": 205, "pr_url": "https://github.com/acme/billing/pull/205", "commit": SHA_1, "branch": claim.call.inputs["head"], "node_id": "PR_205", "draft": True}
