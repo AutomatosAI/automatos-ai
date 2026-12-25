@@ -120,7 +120,7 @@ def test_a_file_that_is_not_a_workflow_is_refused(text, said):
 
 
 @pytest.mark.parametrize("leak", [
-    "https://example.com/hook", "postgres://db", "ghp_" + "a1" * 12, "password: hunter22", "api_key=abcdef123456",
+    "https://example.com/hook", "postgres://db", "ghp_" + "a1" * 12, "password: hunter22", "api_" + "key=" + "a1" * 8,
     "-----BEGIN KEY", "xoxb-" + "1234567890-abc",
 ])
 def test_a_secret_or_an_address_is_refused_wherever_it_is(leak):
