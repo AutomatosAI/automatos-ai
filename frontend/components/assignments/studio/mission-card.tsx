@@ -2,6 +2,7 @@
 
 import { ArrowRight } from 'lucide-react'
 import { formatDistanceToNowStrict } from 'date-fns'
+import { WorkflowMark } from '@/components/workflow-engine/workflow-mark'
 import type { MissionResponse, RunState } from '@/types/missions'
 
 type Tone = 'ok' | 'err' | 'warn' | 'info' | 'run' | 'muted'
@@ -98,7 +99,7 @@ export function MissionCard({ mission, onOpen }: MissionCardProps) {
           ● {label}
         </span>
       </div>
-      <div className="nm">{mission.goal}</div>
+      <div className="nm"><WorkflowMark mission={mission} />{mission.goal}</div>
 
       <div className="row-meta">
         <div>

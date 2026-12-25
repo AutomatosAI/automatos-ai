@@ -1,4 +1,5 @@
 import { MainLayout } from '@/components/layout/main-layout'
+import { MissionOrRun } from '@/components/workflow-engine/mission-or-run'
 import { MissionDetailPage } from '@/components/missions/mission-detail-page'
 
 export default async function MissionDetailRoute({
@@ -10,7 +11,9 @@ export default async function MissionDetailRoute({
 
   return (
     <MainLayout>
-      <MissionDetailPage missionId={id} />
+      <MissionOrRun missionId={id}>
+        <MissionDetailPage missionId={id} />
+      </MissionOrRun>
     </MainLayout>
   )
 }

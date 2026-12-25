@@ -15,6 +15,8 @@ import {
 import { CancelMissionConfirm } from './cancel-mission'
 import { MissionRowStatus } from './mission-status-badge'
 import { cn } from '@/lib/utils'
+import { WorkflowMark } from '@/components/workflow-engine/workflow-mark'
+import { workflowRunOf } from '@/lib/workflow-links'
 import type { MissionResponse, RunState } from '@/types/missions'
 import { DONE_TASK_STATES, TERMINAL_RUN_STATES } from '@/types/missions'
 import { usePauseMission, useResumeMission, useDeleteMission } from '@/hooks/use-missions-api'
@@ -44,7 +46,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
       : formatDistanceToNow(new Date(mission.started_at), { addSuffix: false })
     : null
 
-  const name = String((mission.config as Record<string, unknown>)?.name || '') || mission.goal.split(':')[0].slice(0, 80)
+  const name = String((mission.config as Record<string, unknown>)?.name || '') || (workflowRunOf(mission) ? mission.goal : mission.goal.split(':')[0]).slice(0, 80)
   const isTerminal = (TERMINAL_RUN_STATES as readonly string[]).includes(mission.state)
   const needsAction = mission.state === 'awaiting_approval' || mission.state === 'awaiting_human'
 
@@ -126,7 +128,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
       {/* Title + description */}
       <div>
         <h3 className="text-sm font-semibold line-clamp-2 leading-snug">
-          {name}
+          <WorkflowMark mission={mission} />{name}
         </h3>
       </div>
 

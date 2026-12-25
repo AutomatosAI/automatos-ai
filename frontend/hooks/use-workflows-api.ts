@@ -1,0 +1,120 @@
+/** PRD-320: workflows and their runs, from the API. A run that is open is read again every few seconds. */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { apiClient } from '@/lib/api-client'
+import type { CardAnswer, DrawnFile, Example, Workflow, WorkflowRow, WorkflowRun, WorkflowRunRow } from '@/types/workflows'
+import { needsYouQueryKeys } from './use-needs-you'
+
+const DEFINITIONS = '/api/workflow-definitions'
+const RUNS = '/api/workflow-runs'
+const OPEN_RUN_MS = 5_000
+const LIST_MS = 30_000
+
+export const workflowKeys = {
+  all: ['workflow-engine'] as const,
+  list: (archived: boolean) => ['workflow-engine', 'list', archived] as const,
+  one: (id: string, version?: number) => ['workflow-engine', 'one', id, version ?? null] as const,
+  runs: (state: 'open' | 'ended', workflow?: string) => ['workflow-engine', 'runs', state, workflow ?? null] as const,
+  run: (id: string) => ['workflow-engine', 'run', id] as const,
+  drawn: (source: string) => ['workflow-engine', 'drawn', source] as const,
+}
+
+const send = <T,>(path: string, body: unknown = {}) => apiClient.request<T>(path, { method: 'POST', body: JSON.stringify(body) })
+
+export function useWorkflows(archived = false) {
+  return useQuery<{ workflows: WorkflowRow[]; examples: Example[] }>({
+    queryKey: workflowKeys.list(archived),
+    queryFn: () => apiClient.request(`${DEFINITIONS}?archived=${archived}`),
+    staleTime: 15_000,
+    refetchInterval: LIST_MS,
+  })
+}
+
+export function useWorkflow(id: string, version?: number) {
+  return useQuery<Workflow>({
+    queryKey: workflowKeys.one(id, version),
+    queryFn: () => apiClient.request(`${DEFINITIONS}/${id}${version ? `?version=${version}` : ''}`),
+    keepPreviousData: true,
+  })
+}
+
+/** Open runs come with the longest wait first, and ended ones with the latest first. */
+export function useWorkflowRuns(state: 'open' | 'ended', workflow?: string, enabled = true) {
+  return useQuery<{ runs: WorkflowRunRow[] }>({
+    queryKey: workflowKeys.runs(state, workflow),
+    queryFn: () => apiClient.request(`${RUNS}?state=${state}${workflow ? `&workflow=${workflow}` : ''}`),
+    refetchInterval: LIST_MS,
+    enabled,
+  })
+}
+
+export function useWorkflowRun(id: string) {
+  return useQuery<WorkflowRun>({
+    queryKey: workflowKeys.run(id),
+    queryFn: () => apiClient.request(`${RUNS}/${id}`),
+    refetchInterval: (run) => (run && !run.ended_at ? OPEN_RUN_MS : false),
+  })
+}
+
+/** The picture of a file that is not saved, or what is wrong with it. */
+export function useDrawnFile(source: string) {
+  return useQuery<DrawnFile>({
+    queryKey: workflowKeys.drawn(source),
+    queryFn: () => send(`${DEFINITIONS}/picture`, { source }),
+    enabled: source.trim() !== '',
+    keepPreviousData: true,
+    staleTime: Infinity,
+  })
+}
+
+function useChange<Given, Got>(change: (given: Given) => Promise<Got>, then?: (got: Got) => void) {
+  const queries = useQueryClient()
+  return useMutation<Got, Error, Given>({
+    mutationFn: change,
+    onSuccess: (got) => {
+      void queries.invalidateQueries({ queryKey: workflowKeys.all })
+      void queries.invalidateQueries({ queryKey: needsYouQueryKeys.all })
+      then?.(got)
+    },
+  })
+}
+
+type Saved = { id: string; version: number }
+
+export const useCreateWorkflow = () =>
+  useChange((given: { source: string; note?: string }) => send<Saved>(DEFINITIONS, given))
+
+export const useSaveVersion = (id: string) =>
+  useChange((given: { source: string; based_on: number; note?: string }) => send<Saved>(`${DEFINITIONS}/${id}/versions`, given))
+
+export const useArchiveWorkflow = (id: string) =>
+  useChange((archived: boolean) => send<{ archived: boolean }>(`${DEFINITIONS}/${id}/${archived ? 'archive' : 'restore'}`))
+
+export const useStartRun = (id: string) =>
+  useChange((facts: Record<string, unknown>) => send<WorkflowRunRow>(`${DEFINITIONS}/${id}/runs`, { facts }))
+
+/** Each answers with the run as it is now, so the page shows it at once. */
+function useRunChange<Given>(id: string, change: (given: Given) => Promise<WorkflowRun>) {
+  const queries = useQueryClient()
+  return useChange(change, (run) => queries.setQueryData(workflowKeys.run(id), run))
+}
+
+export const useControlRun = (id: string) =>
+  useRunChange(id, (how: 'pause' | 'resume' | 'stop') => send(`${RUNS}/${id}/${how}`))
+
+export interface GivenAnswer {
+  card: number
+  answer: CardAnswer
+  values?: Record<string, unknown>
+  reason?: string
+}
+
+export const useAnswerCard = (id: string) =>
+  useRunChange(id, ({ card, ...answer }: GivenAnswer) => send(`${RUNS}/${id}/cards/${card}/answer`, answer))
+
+export const useTakeBack = (id: string) => useRunChange(id, (card: number) => send(`${RUNS}/${id}/cards/${card}/take-back`))
+
+export const useNameStandIn = (id: string) =>
+  useRunChange(id, ({ card, ...who }: { card: number; person: number; reason: string }) =>
+    send(`${RUNS}/${id}/cards/${card}/stand-in`, who))
