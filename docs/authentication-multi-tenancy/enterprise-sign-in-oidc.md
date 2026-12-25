@@ -137,6 +137,7 @@ A token that fails any check is refused with `sign_in_refused`, audited with the
 | `name` | `OIDC_CLAIM_NAME` (default `name`) | No | The name shown in Automatos. | No name is shown from the provider. |
 | `auth_time` | none | For step-up and phones | When the person last signed in at the provider. | The session records 1 January 1970. Every step-up is refused with `step_up_no_auth_time`, and every phone sign-in with `sign_in_refused`. |
 | `sid` | none | No | Kept with the session when it fits. | Nothing changes. |
+| A person's groups | `OIDC_CLAIM_GROUPS` (default empty) | No | Approvals in workflows that are for a group. | The person is in no group, and the Team page says that the provider sent none. |
 | Any claim the access rule names | `OIDC_REQUIRED_CLAIMS` | When a rule names it | Who may sign in. | `sign_in_not_allowed`. |
 
 Sources: [orchestrator/core/auth/oidc_sign_in.py:173-234]().
@@ -149,6 +150,25 @@ A person is found by the pair (issuer, subject), never by email address [orchest
 - Choose it before the first sign-in. Changing it later makes everyone's next sign-in a first sign-in. A person already linked under `sub` is then refused, audited `subject_claim_changed`.
 - The claim must be unique to one person, never change, never be reused, and not be editable by the person.
 - At start-up, the API refuses an `OIDC_CLAIM_SUBJECT` that names a claim that cannot be that: a protocol claim, `email_verified`, `acr`, `amr`, `ver`, `tid`, `hd`, `groups`, `roles`, `picture`, `locale`, `preferred_username`, `upn`, `email`, or the claim `OIDC_CLAIM_EMAIL` or `OIDC_CLAIM_NAME` names. The comparison ignores case, so `Email` is refused as `email` is [orchestrator/core/edition_start_up.py:301-315](), [orchestrator/core/auth/access_rule.py:82-91]().
+
+### Groups
+
+A workflow can ask for an approval from a group, such as `group:Release managers`. Automatos reads a person's groups from the ID token, so this is off until you set it up on both sides:
+
+1. At your provider, add the person's groups to the ID token.
+2. Set `OIDC_CLAIM_GROUPS` to the name of that claim, for example `groups`.
+3. Each person signs in once.
+
+What to know:
+
+- **Each sign-in replaces the groups kept from the one before**, and so does signing in again to confirm an action. A group that was taken away at the provider goes on counting until then. To stop it at once, remove the person from the workspace. Ending their sessions stops new approvals until they sign in again, but one they already gave still counts.
+- **A group gives nobody access and no role.** It only says whose approval counts.
+- **Names are matched exactly**, capitals included. A provider that sends ids sends them here too, and then the workflow has to name the id.
+- **Only the provider that people sign in with now counts.** The same name from an earlier `OIDC_ISSUER` is another group. It is shown as such and approves nothing.
+- **Providers leave groups out when there are too many.** Microsoft Entra ID sends none above 200, and Okta refuses the sign-in above 100. Send only the groups that approvals need. Google sends none.
+- The claim must be one that people cannot edit about themselves.
+
+An owner or admin sees each group, who is in it and when it was last read on the **Team** page.
 
 ### The email address
 
@@ -331,6 +351,7 @@ Every sign-in setting, with where it is set in the chart. The chart sets the `ed
 | `OIDC_CLAIM_EMAIL` | `config:` | `email` | |
 | `OIDC_CLAIM_NAME` | `config:` | `name` | |
 | `OIDC_CLAIM_EMAIL_HOLDS_ONLY_VERIFIED_ADDRESSES` | `config:` | `false` | |
+| `OIDC_CLAIM_GROUPS` | `config:` | empty | The claim with a person's groups, for approvals by group. Empty: none are read or kept. |
 | `SESSION_IDLE_MINUTES` | `config:` | `120` | At least 5. |
 | `SESSION_ABSOLUTE_HOURS` | `config:` | `12` | |
 | `STEP_UP_MAX_AGE_MINUTES` | `config:` | `10` | |

@@ -26,6 +26,7 @@ vi.mock('next/dynamic', async () => {
 })
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
+vi.mock('@/hooks/use-workflows-api', () => ({ useWorkflows: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-missions-api', () => ({ useMissions: () => ({ data: { missions: [], total: 0 } }) }))
 vi.mock('@/hooks/use-playbook-api', () => ({ useWorkflowPlaybooks: () => ({ data: { items: [], total: 0 } }) }))
 vi.mock('@/hooks/use-assignments-api', () => ({

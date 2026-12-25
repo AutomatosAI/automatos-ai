@@ -254,11 +254,19 @@ _PLATFORM_KEYWORDS = {
     ],
     "platform_list_playbooks": [
         "list my recipes", "what recipes do i have", "show my recipes",
-        "list my workflows", "show my workflows", "how many recipes",
-        "how many workflows",
+        "how many recipes",
         "list my playbooks", "what playbooks do i have", "show my playbooks",
         "how many playbooks", "show my automations",
     ],
+    # PRD-320: a workflow is not a playbook. A draft waits for a person to save it.
+    "platform_list_workflows": [
+        "list my workflows", "show my workflows", "how many workflows", "what workflows do i have", "my workflows",
+    ],
+    "platform_draft_workflow": [
+        "create a workflow", "make a workflow", "new workflow", "build a workflow", "change the workflow", "update the workflow",
+        "edit the workflow", "add a step to the workflow", "add an approval to the workflow",
+    ],
+    "platform_offer_workflow_start": ["start the workflow", "run the workflow", "start a workflow"],
     "platform_get_llm_usage": [
         "token usage", "llm usage", "how much have i spent",
         "my api cost", "my token spend", "how many tokens",
@@ -356,9 +364,8 @@ _PLATFORM_KEYWORDS = {
     "platform_create_playbook": [
         "create a playbook", "create playbook", "make a playbook",
         "new playbook", "build a playbook", "set up a playbook",
-        "create a workflow", "make a workflow", "new workflow",
         "create a recipe", "make a recipe", "new recipe",
-        "build a workflow", "set up an automation",
+        "set up an automation",
     ],
     "platform_delete_playbook": [
         "delete recipe", "remove recipe", "delete automation",

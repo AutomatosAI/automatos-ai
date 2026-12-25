@@ -67,6 +67,7 @@ from modules.tools.execution.grill_me_card import ASK_INTERVIEW, GRILL_ME_CARD_P
 from modules.tools.execution.grill_me_card import CARD_KEY as INTERVIEW_KEY
 from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part
 from modules.tools.execution.params_text import json_container
+from modules.tools.execution.workflow_card import workflow_card
 from modules.tools.execution.reply_chips_turn import (
     OFFER_REPLIES, REPLY_CHIPS, action_answer, brief_in, called_action,
 )
@@ -439,6 +440,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *_deliverable_cards(outcomes),
         *_dashboard_card(outcomes),
         *_grill_me_card(outcomes),
+        *workflow_card(outcomes, action_answer),
     )
 
 

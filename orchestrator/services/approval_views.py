@@ -39,7 +39,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.models.approval_grants import (
-    KIND_APPROVAL, SUBJECT_CHANGE_PROPOSAL, SUBJECT_TOOL_CALL, ApprovalGrant, GrantStatus,
+    KIND_APPROVAL, SUBJECT_CHANGE_PROPOSAL, SUBJECT_TOOL_CALL, SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus,
 )
 from core.models.core import BoardTask
 from core.models.orchestration import OrchestrationRun
@@ -119,7 +119,8 @@ def grant_view(db: Session, workspace_id: Any, grant_id: int, language: str) -> 
     """The approval grant's view in ``language``; None when the workspace holds no such approval."""
     grant = (db.query(ApprovalGrant)
              .filter(ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == workspace_id,
-                     ApprovalGrant.kind == KIND_APPROVAL)
+                     ApprovalGrant.kind == KIND_APPROVAL,
+                     ApprovalGrant.subject_type != SUBJECT_WORKFLOW_STEP)  # PRD-320: read on its run
              .first())
     if grant is None:
         return None

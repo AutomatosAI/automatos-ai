@@ -41,8 +41,9 @@ from typing import Any, Dict, NamedTuple, Optional, Tuple
 # and members; the host contract stays 1.1.0.
 # Sub-entries in the menu (SDK 1.8.0, PRD-291 US-205): a core nav item's optional children and
 # navigation.resolveActiveNavChildId; RosterAgent loses its optional priority_level; the host contract stays 1.1.0.
+# Workflows in what needs you (SDK 1.9.0, PRD-320): a row's run_id, and two more values; the host contract stays 1.1.0.
 THEME_HOST_VERSION = "1.1.0"
-SDK_VERSION = "1.8.0"
+SDK_VERSION = "1.9.0"
 
 # PRD-261 M-01 (host 1.1.0, plan §2.2.11): theme.json's optional "mobile" block, the data a phone draws a
 # theme from (services/themes/mobile_manifest.py checks it; frontend/lib/theme-host/mobile-manifest.ts is

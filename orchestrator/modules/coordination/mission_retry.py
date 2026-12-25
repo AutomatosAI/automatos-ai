@@ -123,7 +123,10 @@ def retry_failed(db: Session, run: Any, actor_id: str) -> List[Any]:
     from services.orchestration_state import transition_run
 
     from modules.coordination.mission_ends import skipped_for_a_failure
+    from services.workflow_engine import doors
 
+    if doors.refusal(run):  # PRD-320 rule 11: a workflow's run that ended stays ended
+        raise doors.ended(run)
     steps = db.query(OrchestrationTask).filter(
         OrchestrationTask.run_id == run.id).order_by(OrchestrationTask.sequence_number).all()
     if not steps:

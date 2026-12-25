@@ -231,7 +231,17 @@ def _repair_stubbed_package_bindings():
     yield
 
 
-@pytest.hookimpl(tryfirst=True)
+def _settings_are_the_class_s_again():
+    """A setting is an attribute of the Config class. When a test patches one on the ``config`` object, pytest 9.0
+    puts the old value back on the object itself. That copy then hides the class, so a later test that patches the
+    class changes nothing. Only such copies go: a value that is the class's own."""
+    settings = getattr(sys.modules.get("config"), "config", None)
+    of_the_class = vars(type(settings))
+    for name in [name for name, value in getattr(settings, "__dict__", {}).items() if of_the_class.get(name) is value]:
+        delattr(settings, name)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_teardown(item, nextitem):
     """F105: best-effort writes a test handed to their threads finish BEFORE its
     fixtures tear down. A usage row booked on the event loop (``UsageTracker.track``
@@ -243,6 +253,10 @@ def pytest_runtest_teardown(item, nextitem):
     best_effort = sys.modules.get("core.best_effort")
     if best_effort is not None and hasattr(best_effort, "drain"):
         best_effort.drain(timeout=5)
+    try:
+        return (yield)
+    finally:
+        _settings_are_the_class_s_again()  # once every patch of the test is undone
 
 
 def pytest_collectstart(collector):

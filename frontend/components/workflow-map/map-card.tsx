@@ -1,0 +1,77 @@
+import type { ReactNode } from 'react'
+import { AlertTriangle, Bot, Clock, MessageSquare, ShieldCheck, User, Zap, type LucideIcon } from 'lucide-react'
+
+import { cn } from '@/lib/utils'
+import type { CardKind, LineSort, PictureCard, PictureLine } from '@/types/workflows'
+import type { Look } from './looks'
+import { Parts } from './parts'
+
+const KINDS: Record<CardKind, { says: string; Icon: LucideIcon }> = {
+  agent: { says: 'AI agent', Icon: Bot },
+  people: { says: 'A person does this', Icon: User },
+  approval: { says: 'Approval', Icon: ShieldCheck },
+  check: { says: 'Automatic', Icon: Zap },
+  wait: { says: 'Wait', Icon: Clock },
+  tell: { says: 'Message', Icon: MessageSquare },
+}
+
+const LINES: Partial<Record<LineSort, string>> = {
+  who: 'font-medium text-foreground',
+  yes: 'font-medium text-foreground',
+  when: 'rounded-md bg-warning/10 px-2 py-1 text-foreground',
+  acts: 'text-foreground',
+  danger: 'flex items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1 font-medium text-foreground',
+}
+
+export interface MapCardProps {
+  card: PictureCard
+  /** The titles of the steps it comes after. The arrows show it where there is room for them. */
+  after: string[]
+  /** How the step stands in a run, what a change does to it, or whether a case reaches it. */
+  look?: Look
+  /** Drawn under the card's own words: what the run found, and what it waits for. */
+  children?: ReactNode
+}
+
+/** One line of a card. On a changed card a new line is marked, and one that is not there any more is crossed out. */
+function Line({ line, gone }: { line: PictureLine; gone?: boolean }) {
+  const said = <Parts parts={line.parts} />
+  return (
+    <li className={cn('break-words', LINES[line.sort], line.new && 'rounded-md bg-success/15 px-1.5 py-0.5 text-foreground')}>
+      {line.sort === 'danger' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />}
+      {(line.new || gone) && <span className="sr-only">{gone ? 'Before: ' : 'Now: '}</span>}
+      {gone ? <del>{said}</del> : <span>{said}</span>}
+    </li>
+  )
+}
+
+export function MapCard({ card, after, look, children }: MapCardProps) {
+  const { says, Icon } = KINDS[card.kind]
+  return (
+    <article
+      aria-label={`${card.title}${look ? `: ${look.says}` : ''}`}
+      className={cn('w-full rounded-xl border bg-card p-3 text-left text-[13px] leading-snug shadow-sm md:w-72', look?.ring ?? 'border-border')}
+    >
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          {says}
+        </span>
+        {look && (
+          <span className={cn('flex items-center gap-1 rounded-full px-2 py-0.5 font-medium', look.tag)}>
+            {look.Icon && <look.Icon className="h-3 w-3" aria-hidden="true" />}
+            {look.says}
+          </span>
+        )}
+      </div>
+      <h4 className="mt-1 text-sm font-semibold text-foreground">{card.title}</h4>
+      {card.was && card.was.title !== card.title && <p className="text-xs text-muted-foreground"><span className="sr-only">Before: </span><del>{card.was.title}</del></p>}
+      {after.length > 0 && <p className="mt-0.5 text-[11px] text-muted-foreground md:sr-only">After {after.join(' and ')}</p>}
+      <ul className="mt-1.5 space-y-1 text-muted-foreground">
+        {card.was?.lines.map((line, at) => <Line key={`was-${at}`} line={line} gone />)}
+        {card.lines.map((line, at) => <Line key={at} line={line} />)}
+      </ul>
+      {children}
+    </article>
+  )
+}

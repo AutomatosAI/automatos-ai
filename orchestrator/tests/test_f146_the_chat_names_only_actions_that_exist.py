@@ -33,7 +33,7 @@ def test_autobrains_phrase_map_names_real_actions():
 
 @pytest.mark.parametrize("question, hint", [
     ("show me my playbooks", "platform_list_playbooks"),
-    ("what workflows do we have", "platform_list_playbooks"),
+    ("what workflows do we have", "platform_list_workflows"),  # PRD-320: a workflow is not a Playbook
     ("create a recipe for the monday reorder", "platform_create_playbook"),
 ])
 def test_a_playbook_question_hints_a_playbook_action(question, hint):

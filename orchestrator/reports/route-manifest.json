@@ -1,5 +1,5 @@
 {
-  "route_count": 1223,
+  "route_count": 1259,
   "routes": [
     {
       "method": "GET",
@@ -4330,6 +4330,82 @@
       "path": "/api/wizard/start"
     },
     {
+      "method": "POST",
+      "path": "/api/workflow-calls/{start_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-definitions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/load"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/path"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/picture"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-definitions/{definition_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/turn-off"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/turn-on"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/versions/{version}/let-run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-drafts/{draft_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts/{draft_id}/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-drafts/{draft_id}/throw-away"
+    },
+    {
       "method": "GET",
       "path": "/api/workflow-recipes"
     },
@@ -4408,6 +4484,70 @@
     {
       "method": "POST",
       "path": "/api/workflow-recipes/{recipe_id}/use"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workflow-repository"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-repository/load"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-repository/look"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-rules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-rules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-rules/{rule_id}/turn-off"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-runs/{run_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/stand-in"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/cards/{card_id}/take-back"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/pause"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/resume"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-runs/{run_id}/stop"
     },
     {
       "method": "GET",
@@ -4808,6 +4948,10 @@
     {
       "method": "DELETE",
       "path": "/api/workspaces/{workspace_id}/skills/{skill_id}/owned"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/team/groups"
     },
     {
       "method": "GET",

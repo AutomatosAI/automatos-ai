@@ -62,6 +62,8 @@ class _Query:
             if op == "in_op":
                 allowed = {str(v) for v in (value or [])}
                 rows = [r for r in rows if str(getattr(r, key, None)) in allowed]
+            elif op == "ne":
+                rows = [r for r in rows if str(getattr(r, key, None)) != str(value)]
             else:
                 rows = [r for r in rows if str(getattr(r, key, None)) == str(value)]
         return _Query(rows)

@@ -52,6 +52,7 @@ import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-das
 import { ThreadGrillMe, type ThreadGrillMeProps } from './thread-grill-me'
 import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
+import { ThreadWorkflow, type ThreadWorkflowProps } from './thread-workflow'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
 
@@ -78,6 +79,8 @@ export interface ThreadCardsProps {
   readonly dashboardCard?: ThreadDashboardCardProps
   /** PRD-306: the interview the reply asked, with its chat; none when it asked none. */
   readonly grillMe?: ThreadGrillMeProps
+  /** PRD-320: the workflow the reply drafted or offers to start; none on a read-only chat. */
+  readonly workflow?: ThreadWorkflowProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -139,7 +142,7 @@ export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIG
   )
 }
 
-/** A message's cards, its deliverable cards, its connect cards, its key cards, its dashboard tile, its interview,
+/** A message's cards, its deliverable cards, its connect cards, its key cards, its dashboard tile, its workflow, its interview,
  * its calibration, its follow-up lines, then its reply chips while it is the chat's newest; nothing when it carries none. */
 export function ThreadCards(props: ThreadCardsProps) {
   const {
@@ -153,6 +156,7 @@ export function ThreadCards(props: ThreadCardsProps) {
     deliverables,
     dashboardCard,
     grillMe,
+    workflow,
   } = props
   return (
     <>
@@ -161,6 +165,7 @@ export function ThreadCards(props: ThreadCardsProps) {
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}
+      {workflow ? <ThreadWorkflow {...workflow} /> : null}
       {grillMe ? <ThreadGrillMe {...grillMe} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}

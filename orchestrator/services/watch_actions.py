@@ -121,6 +121,7 @@ async def run_mission_action(
     come back as outcomes the decider can escalate on.
     """
     from services.watch_service import WatchService
+    from services.workflow_engine import doors as workflow_doors
 
     if action == ACTION_ESCALATE:
         await escalate_watch_now(
@@ -141,6 +142,8 @@ async def run_mission_action(
         return WatchActionOutcome(
             action=action, escalated=True, error="target mission missing"
         )
+    if of_a_workflow := workflow_doors.refusal(run):  # PRD-320 rule 11
+        return WatchActionOutcome(action=action, error=of_a_workflow)
 
     # --- budget hard rail (record at initiation; see module docstring) ---
     _, allowed = WatchService.record_action(

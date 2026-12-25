@@ -16,8 +16,9 @@ from sqlalchemy.orm import Session
 from core.models.core import BoardTask
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import TERMINAL_RUN_STATES, RunState
+from services.workflow_engine import doors
 
-BAD_REQUEST, NOT_FOUND_STATUS = 400, 404
+BAD_REQUEST, NOT_FOUND_STATUS, CONFLICT = 400, 404, 409
 NOT_FOUND = "Mission not found"
 NOT_FINISHED = "Cannot delete mission in state '{state}'. Cancel it first."
 
@@ -37,6 +38,8 @@ def finished_run(db: Session, workspace_id: Any, run_id: Any) -> Dict[str, Any]:
            .filter(and_(OrchestrationRun.id == run_id, OrchestrationRun.workspace_id == workspace_id)).first())
     if run is None:
         return {"success": False, "error": NOT_FOUND, "status": NOT_FOUND_STATUS}
+    if of_a_workflow := doors.refusal(run):  # PRD-320 rule 11
+        return {"success": False, "error": of_a_workflow, "status": CONFLICT}
     if not is_finished(run.state):
         return {"success": False, "error": NOT_FINISHED.format(state=run.state), "status": BAD_REQUEST}
     return {"success": True, "run": run}

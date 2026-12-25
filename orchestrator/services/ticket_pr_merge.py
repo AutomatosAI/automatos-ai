@@ -124,6 +124,7 @@ class Readiness:
     head_sha: Optional[str] = None
     reason: Optional[str] = None
     merged_already: bool = False
+    base: Optional[str] = None
 
 
 async def merge_on_approve(db: Any, ctx: Any, task_id: int, *, decided_at: Any,
@@ -161,8 +162,8 @@ async def _merge(db: Any, ctx: Any, task_id: int, decided_at: Any, shown: Any) -
         return not_merged(NEEDS_OWNER)
     if not await asyncio.to_thread(github_connected, db, workspace_id):
         return not_merged(NOT_CONNECTED)
-    executor = await _executor_for(db, workspace_id)
-    ready = await _readiness(executor, workspace_id, address, view.get("branch"))
+    executor = await executor_for(db, workspace_id)
+    ready = await readiness(executor, workspace_id, address, view.get("branch"))
     if ready.merged_already:
         return ALREADY_MERGED_NOTE.format(url=address.url)
     if ready.reason:
@@ -200,12 +201,16 @@ def refusal_before_github(address: PullRequestAddress) -> Optional[str]:
     another host, or a repository not listed in ``TICKET_APPROVE_MERGES_PR_REPOS``. Pure."""
     if address.shape != GITHUB_SHAPE or address.host != GITHUB_HOST:
         return NOT_MERGED_ELSEWHERE_NOTE.format(reason=NOT_ON_GITHUB.format(host=address.host), host=address.host)
+    blocker = repository_blocker(address)
+    return not_merged(blocker) if blocker else None
+
+
+def repository_blocker(address: PullRequestAddress) -> Optional[str]:
+    """Why this install merges nothing in the pull request's repository, or None when it is listed. Pure."""
     allowed = merge_allowed_repos()
     if not allowed:
-        return not_merged(NO_REPOS)
-    if address.repository.lower() not in allowed:
-        return not_merged(NOT_LISTED.format(repository=address.repository))
-    return None
+        return NO_REPOS
+    return None if address.repository.lower() in allowed else NOT_LISTED.format(repository=address.repository)
 
 
 def may_merge(db: Any, ctx: Any) -> bool:
@@ -256,7 +261,7 @@ def _default_executor(db: Any) -> Any:
 _executor = _default_executor
 
 
-async def _executor_for(db: Any, workspace_id: Any) -> Any:
+async def executor_for(db: Any, workspace_id: Any) -> Any:
     """Prefer Plane 1 ``github_app`` when ``_executor`` is not patched; lookup runs off the event loop."""
     if _executor is not _default_executor:
         return _executor(db)
@@ -268,7 +273,7 @@ async def _executor_for(db: Any, workspace_id: Any) -> Any:
     return _executor(db)
 
 
-async def _call(executor: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Tuple[Optional[Mapping], str]:
+async def ask_github(executor: Any, workspace_id: Any, action: str, params: Dict[str, Any]) -> Tuple[Optional[Mapping], str]:
     """One GitHub action on the workspace's connection: (its answer, '') or (None, why not)."""
     result = await executor.execute(action=action, params=params, agent_id=PLATFORM_AGENT_ID,
                                     workspace_id=workspace_id, app_name=GITHUB_APP, skip_validation=True)
@@ -306,11 +311,11 @@ def _pull_params(address: PullRequestAddress) -> Dict[str, Any]:
     return {"owner": address.owner, "repo": address.repo, "pull_number": address.number}
 
 
-async def _readiness(executor: Any, workspace_id: Any, address: PullRequestAddress,
+async def readiness(executor: Any, workspace_id: Any, address: PullRequestAddress,
                      branch: Optional[str]) -> Readiness:
     """The pull request's own repository and branch, its state, then its head commit's checks,
     read through Composio."""
-    pull, error = await _call(executor, workspace_id, GET_PULL_REQUEST, _pull_params(address))
+    pull, error = await ask_github(executor, workspace_id, GET_PULL_REQUEST, _pull_params(address))
     if pull is None:
         return Readiness(reason=NO_ANSWER.format(error=error) if error != UNREADABLE else UNREADABLE)
     not_its_own = ownership_blocker(pull, address, branch)
@@ -324,12 +329,12 @@ async def _readiness(executor: Any, workspace_id: Any, address: PullRequestAddre
     head = head_sha(pull)
     if head is None:
         return Readiness(reason=UNREADABLE)
-    runs, error = await _call(executor, workspace_id, LIST_CHECK_RUNS, {
+    runs, error = await ask_github(executor, workspace_id, LIST_CHECK_RUNS, {
         "owner": address.owner, "repo": address.repo, "ref": head, "per_page": CHECK_RUNS_PER_PAGE})
     if runs is None:
         return Readiness(reason=NO_ANSWER.format(error=error) if error != UNREADABLE else UNREADABLE)
     blocker = checks_blocker(runs)
-    return Readiness(reason=blocker) if blocker else Readiness(head_sha=head)
+    return Readiness(reason=blocker) if blocker else Readiness(head_sha=head, base=base_branch(pull))
 
 
 def _repo_of(side: Any) -> Optional[str]:
@@ -382,6 +387,13 @@ def head_sha(pull: Mapping) -> Optional[str]:
     return sha
 
 
+def base_branch(pull: Mapping) -> Optional[str]:
+    """The branch it merges into."""
+    base = pull.get("base")
+    name = base.get("ref") if isinstance(base, Mapping) else None
+    return name if isinstance(name, str) and name else None
+
+
 def checks_blocker(answer: Mapping) -> Optional[str]:
     """Why the head commit's check runs stop a merge, or None when there is at least one and
     every one has completed and passed. Pure."""
@@ -409,7 +421,7 @@ async def _squash_merge(executor: Any, workspace_id: Any, address: PullRequestAd
                         task_id: int, decided_at: Any) -> Optional[str]:
     """The one merge call: squash, at the head commit that was checked. A merge GitHub confirms is
     kept at once, in its own transaction (None then); every other answer is the note to write."""
-    answer, error = await _call(executor, workspace_id, MERGE_PULL_REQUEST, {
+    answer, error = await ask_github(executor, workspace_id, MERGE_PULL_REQUEST, {
         **_pull_params(address), "merge_method": MERGE_METHOD, "sha": head})
     if answer is not None and answer.get("merged") is True:
         logger.info("[ticket-pr-merge] ticket #%s: merged %s", task_id, address.url)
@@ -491,7 +503,7 @@ def merged_by_this_approval(db: Any, workspace_id: Any, task_id: int, decided_at
 
 __all__ = [
     "ALREADY_MERGED_NOTE", "GET_PULL_REQUEST", "LIST_CHECK_RUNS", "MERGED_NOTE", "MERGE_METHOD", "MERGE_PULL_REQUEST",
-    "MERGE_UNKNOWN_NOTE", "NOT_MERGED_ELSEWHERE_NOTE", "NOT_MERGED_NOTE", "Readiness", "checks_blocker",
+    "MERGE_UNKNOWN_NOTE", "NOT_MERGED_ELSEWHERE_NOTE", "NOT_MERGED_NOTE", "Readiness", "ask_github", "checks_blocker",
     "may_merge", "merge_on_approve", "merged_by_this_approval", "ownership_blocker", "payload_of",
-    "pull_request_blocker",
+    "pull_request_blocker", "repository_blocker",
 ]

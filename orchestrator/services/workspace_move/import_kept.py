@@ -32,6 +32,7 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "board_tasks": ("workspace_seq",),
     "blog_posts": ("slug",),
     "document_templates": ("name",),
+    "workflow_definitions": ("name",),
     "workflow_recipes": ("template_id",),
     DOCUMENTS: ("status", "chunk_count"),
     "deliverables": ("storage_type",),

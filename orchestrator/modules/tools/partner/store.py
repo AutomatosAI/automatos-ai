@@ -35,6 +35,7 @@ TOOL_ID_PREFIX = "partner:"
 PACK_KEY = "pack"
 AGENTS_KEY = "agents"
 MODULE_ID_KEY = "module_id"
+WORKFLOWS_KEY = "workflows"
 MAX_AGENTS_PER_PACK = 50
 CREDENTIAL_TYPE = "generic_api"
 SUPPORTED_V2_CREDENTIAL_TYPES = frozenset({
@@ -58,6 +59,7 @@ class InstalledPack:
     credential_id: Optional[int]
     agents: Tuple[int, ...] = ()  # the agents the install allows; none means the pack is offered to no one
     module_id: Optional[str] = None  # PRD-297 US-202: set when brought by a module's partner-pack part
+    workflows: bool = False  # PRD-320 US-303: the install lets workflows use the pack's checks
 
 
 def _uuid(value: Any) -> UUID:
@@ -125,7 +127,7 @@ def _installed(row: Any) -> Optional[InstalledPack]:
     cfg = row.configuration or {}
     raw_module_id = cfg.get(MODULE_ID_KEY)
     module_id = raw_module_id if isinstance(raw_module_id, str) and raw_module_id else None
-    return InstalledPack(pack, row.credential_id, _agent_ids(cfg.get(AGENTS_KEY)), module_id=module_id)
+    return InstalledPack(pack, row.credential_id, _agent_ids(cfg.get(AGENTS_KEY)), module_id=module_id, workflows=cfg.get(WORKFLOWS_KEY) is True)
 
 
 def installed_packs(db: Any, workspace_id: Any, names: Optional[Iterable[str]] = None) -> List[InstalledPack]:
@@ -175,7 +177,7 @@ def _check_credential(db: Any, workspace_id: Any, credential_id: int, pack: Opti
 
 
 def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: int,
-                 agent_ids: Sequence[int] = ()) -> InstalledPack:
+                 agent_ids: Sequence[int] = (), *, workflows: bool = False) -> InstalledPack:
     """Install ``pack`` in the workspace, or replace the one of its name, for the agents named in
     ``agent_ids`` (PRD-318 US-102 D11: writes both the pack row and each agent's ``partner_packs``
     list in one transaction). Raises :class:`PackError` if the credential is invalid, an agent is
@@ -228,12 +230,12 @@ def install_pack(db: Any, workspace_id: Any, pack: PartnerPack, credential_id: i
         row = WorkspaceToolConfig(workspace_id=_uuid(workspace_id), tool_id=tool_id, display_name=pack.title)
         db.add(row)
     row.display_name, row.enabled, row.credential_id = pack.title, True, int(credential_id)
-    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(final_agent_ids)}
+    row.configuration = {PACK_KEY: pack.as_stored(), AGENTS_KEY: list(final_agent_ids), WORKFLOWS_KEY: workflows}
     row.cached_metadata = {"version": pack.version, "tools": [tool.name for tool in pack.tools]}
     db.commit()
     logger.info("[partner-tools] pack %s %s installed in workspace %s for %d agent(s)", pack.name, pack.version,
                 workspace_id, len(final_agent_ids))
-    return InstalledPack(pack, int(credential_id), final_agent_ids)
+    return InstalledPack(pack, int(credential_id), final_agent_ids, workflows=workflows)
 
 
 def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: int) -> Optional[InstalledPack]:
@@ -252,7 +254,7 @@ def set_pack_credential(db: Any, workspace_id: Any, name: str, credential_id: in
     _check_credential(db, workspace_id, credential_id, pack=installed.pack)
     row.credential_id = int(credential_id)
     db.commit()
-    return InstalledPack(installed.pack, int(credential_id), installed.agents, module_id=installed.module_id)
+    return InstalledPack(installed.pack, int(credential_id), installed.agents, module_id=installed.module_id, workflows=installed.workflows)
 
 
 def remove_pack(db: Any, workspace_id: Any, name: str) -> bool:

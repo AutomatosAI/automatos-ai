@@ -10,7 +10,8 @@
  * release of the theme: PRD-287 D12's key cards (one for each provider the reply asked a key for, after the connect
  * cards) are the first; PRD-300's dashboard tile (the one tile Auto drew, after the key cards, with its figures and "Add
  * to a dashboard"; the reply's time says when its figures are read) is the second; PRD-306's interview card is the third:
- * its answers go through `onReply`, so without it only an answered one draws. No
+ * its answers go through `onReply`, so without it only an answered one draws; PRD-320's workflow card, before the
+ * interview, is the fourth. No
  * `ReplyExtraKind` names any of them yet, so a theme cannot skip them.
  *
  * It reads the real message, never the theme's copy: the core message the SDK kept beside the copy it handed out
@@ -39,6 +40,7 @@ import { ThreadConnectApps } from '@/components/proactive/thread-connect-apps'
 import { ThreadDashboardCard } from '@/components/proactive/thread-dashboard-card'
 import { ThreadGrillMe } from '@/components/proactive/thread-grill-me'
 import { ThreadModelKeys } from '@/components/proactive/thread-model-keys'
+import { ThreadWorkflow } from '@/components/proactive/thread-workflow'
 import {
   connectAppsOfMessage,
   dashboardCardOfMessage,
@@ -46,12 +48,13 @@ import {
   grillMeCardOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
+  workflowCardOfMessage,
 } from '@/lib/chat/turn-parts'
 import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import { threadPartsOf } from '@/lib/proactive/thread-parts'
 import type { Brief, Calibration } from '@/lib/proactive/types'
 import { cn } from '@/lib/utils'
-import type { TurnConnectApp, TurnDashboardCard, TurnFollowUp, TurnGrillMeCard, TurnModelKey } from '@/types'
+import type { TurnConnectApp, TurnDashboardCard, TurnFollowUp, TurnGrillMeCard, TurnModelKey, TurnWorkflowCard } from '@/types'
 
 import type { HostChatMessage } from '../chat'
 import { replySourceOf, type ReplySource } from '../internal/reply-source'
@@ -70,6 +73,7 @@ interface ReplyExtrasPlan {
   readonly connectApps: readonly TurnConnectApp[]
   readonly modelKeys: readonly TurnModelKey[]
   readonly dashboardCard: TurnDashboardCard | null
+  readonly workflow: TurnWorkflowCard | null
   readonly grillMe: TurnGrillMeCard | null
   readonly calibration: Calibration | null
   readonly followUps: readonly TurnFollowUp[]
@@ -87,6 +91,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
     connectApps: shows('connect_app') ? connectAppsOfMessage(message) : NONE,
     modelKeys: modelKeysOfMessage(message),
     dashboardCard: dashboardCardOfMessage(message) ?? null,
+    workflow: workflowCardOfMessage(message) ?? null,
     grillMe: grillMeCardOfMessage(message) ?? null,
     calibration: shows('calibration') ? (thread.calibration ?? null) : null,
     followUps: shows('follow_up') ? followUpsOfMessage(message) : NONE,
@@ -96,7 +101,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
 
 function isEmpty(plan: ReplyExtrasPlan): boolean {
   const lists = [plan.suggestionIds, plan.connectApps, plan.modelKeys, plan.followUps, plan.chips]
-  const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.grillMe]
+  const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.workflow, plan.grillMe]
   return cards.every((card) => card === null) && lists.every((list) => list.length === 0)
 }
 
@@ -135,6 +140,7 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
       {plan.dashboardCard ? (
         <ThreadDashboardCard card={plan.dashboardCard} chatId={source.chatId} repliedAt={repliedAtOf(source.message)} className={cards} />
       ) : null}
+      {plan.workflow ? <ThreadWorkflow card={plan.workflow} className={cards} /> : null}
       {plan.grillMe ? (
         <ThreadGrillMe
           card={plan.grillMe}

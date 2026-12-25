@@ -46,6 +46,7 @@ from modules.tools.execution.action_rows import current_call_id, note_start, rec
 from modules.tools.execution.refused_calls import says_why_it_refused  # P256-FIX-N17-10 (F449)
 from modules.tools.discovery.owner_only import asks_before_a_send  # PRD-256 US-004
 from modules.tools.discovery.check_in_lane import platform_actions_only_in_a_check_in  # PRD-268 US-C02b
+from modules.tools.discovery.workflow_step_tools import nothing_outside_in_a_workflow  # PRD-320
 from modules.tools.discovery.later_run_tools import reads_only_in_a_later_run  # PRD-289 §5.11
 from modules.tools.partner.runner import runs_partner_tools  # PRD-275
 from modules.tools.telemetry.runner import runs_telemetry_tools  # PRD-311 Wave 3
@@ -908,6 +909,7 @@ class UnifiedToolExecutor:
     @records_as_its_agent  # PRD-313: what the tool changes is recorded as this agent's doing
     @records_what_it_did  # PRD-313 US-105: a call that writes, or reaches a connected app, says how it ended
     @reads_only_in_a_later_run  # PRD-289 §5.11: a room's later run runs only tools known to only read, first
+    @nothing_outside_in_a_workflow  # PRD-320: an agent's step of a workflow reads, and writes only in the workspace
     @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only
     @decodes_nested_params  # F321 (night 9b): params sent as JSON text run as the object they hold
     @one_yes_per_call  # PRD-192: the yes the policy plane finds for a call is kept for that call alone

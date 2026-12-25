@@ -89,6 +89,12 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.missions"),
     RouterSpec("api.missions", attr="agent_telemetry_router"),
     RouterSpec("api.mission_settings"),  # F282 — PATCH .../settings: the one check_each_step switch
+    RouterSpec("api.workflow_calls"),  # PRD-320 — a signed call from another system starts a run
+    RouterSpec("api.workflow_drafts"),  # PRD-320 — proposed changes to workflows, which a person saves
+    RouterSpec("api.workflow_definitions"),  # PRD-320 — workflows, their versions, and starting a run
+    RouterSpec("api.workflow_repository"),  # PRD-320 — workflows that are kept in a repository
+    RouterSpec("api.workflow_rules"),  # PRD-320 — standing rules: a yes that an admin gives ahead
+    RouterSpec("api.workflow_runs"),  # PRD-320 — their runs, and what each one asks of people
     RouterSpec("api.assignments"),
     RouterSpec("api.scheduled_tasks"),
     # PRD-181 W11 governance + compliance surfaces.
@@ -149,6 +155,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-277 US-504 -- the Team page's people waiting for a workspace
     # (/api/workspaces/{workspace_id}/team/waiting): an install admin lists them and places one.
     RouterSpec("api.team_waiting"),
+    # PRD-320 US-301 -- the groups of the workspace's people, for its admins (/api/workspaces/{workspace_id}/team/groups).
+    RouterSpec("api.team_groups"),
     # PRD-266 W2 Push -- the operator's Expo answer (/api/v1/mobile/push-consent, local only)
     # and the workspace's question redaction (/api/v1/mobile/push-settings).
     RouterSpec("api.mobile_push"),

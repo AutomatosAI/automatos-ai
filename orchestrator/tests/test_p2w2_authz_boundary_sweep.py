@@ -98,6 +98,8 @@ OWN_AUTH_ROUTES = {
     ("POST", "/api/code-graph/webhook/github"),
     ("POST", "/api/composio/webhook"),
     ("POST", "/api/connectors/webhook"),
+    # PRD-320 US-403: signed with the secret of the workflow that waits for it (services/workflow_engine/calls_in.py).
+    ("POST", "/api/workflow-calls/{start_id}"),
     # PRD-296 S1.1: Smart-HTTP Git Branch-Guard Proxy — authenticated by hashed short-lived
     # opaque gtok_* grants via HTTP Basic/Bearer (sandboxes hold no user/Clerk session).
     ("POST", "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack"),

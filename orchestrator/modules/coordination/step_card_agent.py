@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import BoardTask
 from services.orchestration_board_bridge import STEP_CARD_SOURCE_TYPE
+from services.workflow_engine.marks import is_workflow_run
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,8 @@ def runs_on_the_cards_agent(dispatch_single: Callable[..., Any]) -> Callable[...
 def pin_the_cards_agent(db: Session, run: Any, task: Any, agents: Sequence[Any]) -> Optional[int]:
     """Pin ``task`` to the agent its card was given to, when that is an active agent of
     the mission's workspace other than the step's own. Returns its id, or None."""
+    if is_workflow_run(run):  # PRD-320 rule 11: its agent was fixed when the run started
+        return None
     chosen = _agent_id(_cards_agent(db, run, task))
     if chosen is None or chosen in _its_own_agents(task):
         return None

@@ -58,9 +58,10 @@ const CONTRACT_VERSION = '1.1.0'
 // Wave K (K17) to 1.4.0 for a message's parts, the brief's speaking row and its thumbs; to 1.5.0 for the chat's agent
 // choice and Plan; to 1.6.0 for cards.ReplyExtras and cards.replyWordsAreInExtras; to 1.7.0 for a chat message's
 // optional author and a conversation's optional kind and members (PRD-289 US-403); to 1.8.0 for a core nav item's
-// optional children and navigation.resolveActiveNavChildId (PRD-291 US-205). The host contract stayed at
+// optional children and navigation.resolveActiveNavChildId (PRD-291 US-205); to 1.9.0 for a workflow's rows in what
+// needs you (PRD-320). The host contract stayed at
 // CONTRACT_VERSION.
-const SDK_CONTRACT_VERSION = '1.8.0'
+const SDK_CONTRACT_VERSION = '1.9.0'
 // PB-32: the mobile block joined host 1.1.0, so a theme with one admits no older host (a later bump keeps this).
 const MOBILE_BLOCK_HOST = '1.1.0'
 // A-20 (QB-11): the <html> classes the host keeps, and the one it no longer reserves for any id.
@@ -290,7 +291,7 @@ describe('PRD-261 A-06b — the host contract equals contract.py', () => {
     expect(sharedModules.sdkVersion).toBe(SDK_VERSION)
   })
 
-  it('is at host 1.1.0 (the boot tone rule, PB-3) and SDK 1.8.0 (the sub-entries of a core nav item, and which one is active)', () => {
+  it('is at host 1.1.0 (the boot tone rule, PB-3) and SDK 1.9.0 (the rows of a workflow in what needs you)', () => {
     expect(THEME_HOST_VERSION).toBe(CONTRACT_VERSION)
     expect(SDK_VERSION).toBe(SDK_CONTRACT_VERSION)
   })

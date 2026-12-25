@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { ConnectorConnectionView, InstalledPackView } from './connector-types'
+import { ConnectorWorkflowsField } from './connector-workflows-field'
 import { McpAgentsField } from './mcp-agents-field'
 import { parseAgentIdsInput, type McpWorkspaceAgent } from './mcp-connector-types'
 import { OpenApiImportWizard } from './openapi-wizard-steps'
@@ -16,10 +17,12 @@ interface Props {
   packJson: string
   selectedCredId: string
   agentIdsInput: string
+  workflows?: boolean
   busy: boolean
   onPackJsonChange: (value: string) => void
   onSelectedCredChange: (value: string) => void
   onAgentIdsChange: (value: string) => void
+  onWorkflowsChange?: (value: boolean) => void
   onInstall: () => void
   onCancel: () => void
 }
@@ -50,10 +53,12 @@ export function ConnectorPackEditor({
   packJson,
   selectedCredId,
   agentIdsInput,
+  workflows = false,
   busy,
   onPackJsonChange,
   onSelectedCredChange,
   onAgentIdsChange,
+  onWorkflowsChange,
   onInstall,
   onCancel,
 }: Props) {
@@ -138,6 +143,7 @@ export function ConnectorPackEditor({
               help="Saving gives each listed agent this connector's tools, and takes them from an agent you remove."
               emptyWarning="No agents listed: no agent can use this connector until you add one."
             />
+            {onWorkflowsChange && <ConnectorWorkflowsField packJson={packJson} checked={workflows} onChange={onWorkflowsChange} />}
             {willAdd.length > 0 && (
               <p role="status" data-testid="connector-save-will-add" className="text-xs font-medium text-warning">
                 Save will grant this connector to: {willAdd.join(', ')}.

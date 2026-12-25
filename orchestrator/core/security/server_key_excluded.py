@@ -30,6 +30,12 @@ REASONS: FrozenSet[str] = frozenset({A_PERSON_ONLY, PLATFORM_ADMIN, KEYS_AND_SEC
 
 # Never offered to a key, with the reason. A line's comment says why, where the reason needs judgment.
 EXCLUDED: Mapping[str, str] = MappingProxyType({
+    # PRD-320: a wait names the people it is for, and every workflow route is a person's.
+    "platform_list_workflows": A_PERSON_ONLY,
+    "platform_read_workflow": A_PERSON_ONLY,
+    "platform_try_workflow": A_PERSON_ONLY,
+    "platform_draft_workflow": A_PERSON_ONLY,  # a draft waits for the person it was made for
+    "platform_offer_workflow_start": A_PERSON_ONLY,  # a form in the asking person's own reply
     # platform-admin: every admin_only and super_admin_only action (D9), and one read of the install's own settings.
     "platform_change_module_page": PLATFORM_ADMIN,
     "platform_configure_channel": PLATFORM_ADMIN,

@@ -1,6 +1,6 @@
 """hot_reads_indexes_20261224: indexes for frequent reads that had none.
 
-* The revision chains onto ``prd317_prompt_version_aim_20261223``; both head pins name it.
+* The revision chains onto ``prd320_w4_starts_20261225``; both head pins name it.
 * Its upgrade builds each index ``CONCURRENTLY IF NOT EXISTS`` in an ``autocommit_block``, under an advisory lock it
   polls for and always releases, dropping an INVALID leftover of the same name first. The downgrade drops them.
 * Its statements go to the connection, never through ``op.execute``, which the fresh-install build wraps in a savepoint
@@ -30,7 +30,7 @@ from core.models.orchestration import OrchestrationRun
 
 ORCH = Path(__file__).resolve().parents[1]
 VERSIONS = ORCH / "alembic" / "versions"
-REVISION, PARENT = "hot_reads_indexes_20261224", "prd317_prompt_version_aim_20261223"
+REVISION, PARENT = "hot_reads_indexes_20261224", "prd320_w4_starts_20261225"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 TABLES = ("board_tasks", "orchestration_runs", "llm_usage", "heartbeat_results")
 NO_MODEL = "ix_heartbeat_results_primitive"

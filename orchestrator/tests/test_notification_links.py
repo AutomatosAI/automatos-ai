@@ -32,6 +32,8 @@ def _message(url):
     ("suggestion", "s1", "/command-center?suggestion=s1"),
     ("room", "r1", "/rooms?room=r1"),
     ("dashboard", "d1", "/dashboards/d1"),
+    ("workflow", "w1", "/assignments?tab=workflows&workflow=w1"),
+    ("workflow_run", "r1", "/assignments?tab=workflows&run=r1"),
     ("model_key", "openai", "/settings/models"),
 ])
 def test_a_notice_opens_the_page_the_bell_opens(site, link_type, link_id, path):

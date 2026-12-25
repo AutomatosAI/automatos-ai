@@ -30,7 +30,7 @@ blocking on it, because a session blocked inside a ``SELECT`` holds a snapshot t
 No column, constraint or row changes. The downgrade drops the indexes.
 
 Revision ID: hot_reads_indexes_20261224
-Revises: prd317_prompt_version_aim_20261223
+Revises: prd320_w4_starts_20261225
 Create Date: 2026-12-24
 """
 import time
@@ -40,7 +40,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "hot_reads_indexes_20261224"
-down_revision = "prd317_prompt_version_aim_20261223"
+down_revision = "prd320_w4_starts_20261225"
 branch_labels = None
 depends_on = None
 

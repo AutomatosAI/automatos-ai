@@ -19,6 +19,7 @@ from uuid import UUID
 
 from core.models.approval_grants import (
     ApprovalGrant, GrantStatus, KIND_APPROVAL, SUBJECT_BOARD_TASK, SUBJECT_CHANGE_PROPOSAL,
+    SUBJECT_WORKFLOW_STEP,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,17 @@ class NeedsASignature(ValueError):
 
     def __init__(self) -> None:
         super().__init__(SIGN_IT)
+
+
+# PRD-320: what every way of answering, except the run's own, says for a workflow's card.
+ANSWER_ON_ITS_RUN = "This is a step of a workflow. Open its run in Workflows to answer it."
+
+
+class AnsweredOnItsRun(ValueError):
+    """Something other than the workflow engine tried to approve a workflow's card (PRD-320 rule 1)."""
+
+    def __init__(self) -> None:
+        super().__init__(ANSWER_ON_ITS_RUN)
 
 
 # Default grant TTL — a pending approval that no human touches lapses so it can't
@@ -205,7 +217,9 @@ def find_pending_grant(
         return None
 
 
-def approval_values(grant: Any, *, granted_by: str, now: datetime, signed: bool = False) -> Dict[str, Any]:
+def approval_values(
+    grant: Any, *, granted_by: str, now: datetime, signed: bool = False, by_the_engine: bool = False,
+) -> Dict[str, Any]:
     """The columns a yes given at ``now`` writes on a pending approval, by attribute name.
 
     ``grant_grant`` and the approvals API's compare-and-set both write these, so every path
@@ -216,10 +230,13 @@ def approval_values(grant: Any, *, granted_by: str, now: datetime, signed: bool 
     one past it is closed, never approved (P256-FIX-N17-3, ``is_lapsed``).
 
     PRD-316: a change is approved by a signature alone, so its approval raises ``NeedsASignature``
-    unless the signing service, which has just checked one, says ``signed``.
+    unless the signing service, which has just checked one, says ``signed``. PRD-320: a workflow's card says who may
+    answer it, so only ``services.workflow_engine.answers``, which checks that, may write a yes on one.
     """
     if getattr(grant, "subject_type", None) == SUBJECT_CHANGE_PROPOSAL and not signed:
         raise NeedsASignature()
+    if getattr(grant, "subject_type", None) == SUBJECT_WORKFLOW_STEP and not by_the_engine:
+        raise AnsweredOnItsRun()
     values: Dict[str, Any] = {
         "status": GrantStatus.GRANTED.value, "granted_at": now, "granted_by": granted_by,
     }
@@ -276,6 +293,7 @@ def answer_pending_grant(
         .filter(
             ApprovalGrant.id == grant_id,
             ApprovalGrant.status == GrantStatus.PENDING.value,
+            ApprovalGrant.subject_type != SUBJECT_WORKFLOW_STEP,
         )
         .update(
             {

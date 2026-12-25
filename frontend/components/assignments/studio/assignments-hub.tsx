@@ -3,9 +3,9 @@
 /**
  * Studio Assignments hub.
  *
- * Editorial top → "Start something", one slim row → Playbooks/Missions
+ * Editorial top → "Start something", one slim row → Playbooks/Missions/Workflows
  * flip tabs (URL-synced via ?tab=) → the matching Body component
- * (PlaybooksBody / MissionsBody), right under the tab that picks it.
+ * (PlaybooksBody / MissionsBody / WorkflowsTab), right under the tab that picks it.
  *
  * Awaiting-approval missions surface inside the Missions tab via the
  * "Needs your call" group in MissionsBody's Grouped view, so the hub
@@ -19,6 +19,9 @@ import dynamic from 'next/dynamic'
 import { useTabStripScroll } from '@/hooks/use-tab-strip-scroll'
 import { useMissions } from '@/hooks/use-missions-api'
 import { useWorkflowPlaybooks } from '@/hooks/use-playbook-api'
+import { useWorkflows } from '@/hooks/use-workflows-api'
+import { WorkflowsTab } from '@/components/workflow-engine/workflows-tab'
+import { RUN_PARAM, WORKFLOW_PARAM } from '@/lib/workflow-links'
 
 import { PLAN_HREF, StartSomething, type StartType } from '../start-something'
 import { MissionsBody } from './missions-body'
@@ -38,15 +41,16 @@ const CreateTaskDialog = dynamic(
   { ssr: false },
 )
 
-type Tab = 'playbooks' | 'missions'
+const TABS = ['playbooks', 'missions', 'workflows'] as const
+type Tab = (typeof TABS)[number]
 
 export function StudioAssignmentsHub() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
-  const tabParam = (searchParams?.get('tab') as Tab | null) ?? null
-  const tab: Tab = tabParam === 'missions' || tabParam === 'playbooks' ? tabParam : 'playbooks'
+  const tabParam = searchParams?.get('tab')
+  const tab: Tab = TABS.find((one) => one === tabParam) ?? 'playbooks'
 
   const [missionOpen, setMissionOpen] = useState(false)
   const [playbookOpen, setPlaybookOpen] = useState(false)
@@ -59,6 +63,7 @@ export function StudioAssignmentsHub() {
   const { data: missionData } = useMissions({ limit: 1 })
   const { data: playbookData } = useWorkflowPlaybooks({ limit: 1 })
 
+  const workflowCount = useWorkflows().data?.workflows.length ?? 0
   const missionCount = missionData?.total ?? missionData?.missions?.length ?? 0
   const totalPlaybooks =
     (playbookData as { total?: number; items?: unknown[] } | undefined)?.total ??
@@ -69,6 +74,9 @@ export function StudioAssignmentsHub() {
     (next: Tab) => {
       const params = new URLSearchParams(searchParams?.toString() ?? '')
       params.set('tab', next)
+      // What was open in the Workflows tab is not open in another one, and its button leads back to the list.
+      params.delete(WORKFLOW_PARAM)
+      params.delete(RUN_PARAM)
       router.push(`${pathname}?${params.toString()}` as any, { scroll: false })
     },
     [pathname, router, searchParams],
@@ -131,14 +139,21 @@ export function StudioAssignmentsHub() {
           <span>Missions</span>
           {missionCount > 0 && <span className="cc-tab-ct">{missionCount}</span>}
         </button>
+        <button
+          type="button"
+          className={`cc-tab${tab === 'workflows' ? ' active' : ''}`}
+          aria-current={tab === 'workflows' ? 'page' : undefined}
+          onClick={() => setTab('workflows')}
+        >
+          <span>Workflows</span>
+          {workflowCount > 0 && <span className="cc-tab-ct">{workflowCount}</span>}
+        </button>
       </nav>
 
       {/* Tab body */}
-      {tab === 'playbooks' ? (
-        <PlaybooksBody onCreate={() => setPlaybookOpen(true)} />
-      ) : (
-        <MissionsBody onCreate={() => setMissionOpen(true)} />
-      )}
+      {tab === 'playbooks' && <PlaybooksBody onCreate={() => setPlaybookOpen(true)} />}
+      {tab === 'missions' && <MissionsBody onCreate={() => setMissionOpen(true)} />}
+      {tab === 'workflows' && <WorkflowsTab />}
 
       <CreateMissionModal open={missionOpen} onOpenChange={setMissionOpen} />
       <CreatePlaybookModal

@@ -82,6 +82,7 @@ async function submitPackInstall(
   packJson: string,
   selectedCredId: string,
   agentIdsInput: string,
+  workflows: boolean,
   originalName: string | null,
   installedNames: ReadonlySet<string>,
 ) {
@@ -112,6 +113,7 @@ async function submitPackInstall(
     pack: parsed,
     credential_id: credId,
     agents,
+    workflows,
   })
   return {
     ok: true,
@@ -171,6 +173,7 @@ function useConnectorDraftState() {
   const [packJson, setPackJson] = useState('')
   const [selectedCredId, setSelectedCredId] = useState('')
   const [agentIdsInput, setAgentIdsInput] = useState('')
+  const [workflows, setWorkflows] = useState(false)
   const [dryRunArgs, setDryRunArgs] = useState('')
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [dryRunOutput, setDryRunOutput] = useState<string | null>(null)
@@ -179,6 +182,7 @@ function useConnectorDraftState() {
     setPackJson('')
     setSelectedCredId('')
     setAgentIdsInput('')
+    setWorkflows(false)
   }
   /** Both forms closed and nothing left of them, nor of what the last action said. */
   const close = () => {
@@ -192,7 +196,7 @@ function useConnectorDraftState() {
   return {
     showEditor, setShowEditor, editingPack, setEditingPack, showNewConnection, setShowNewConnection,
     packJson, setPackJson, selectedCredId, setSelectedCredId,
-    agentIdsInput, setAgentIdsInput, dryRunArgs, setDryRunArgs,
+    agentIdsInput, setAgentIdsInput, workflows, setWorkflows, dryRunArgs, setDryRunArgs,
     statusMsg, setStatusMsg, dryRunOutput, setDryRunOutput, resetDraft, close,
   }
 }
@@ -238,6 +242,7 @@ function applyEditDraft(draft: DraftState, pack: InstalledPackView) {
   draft.setPackJson(pack.pack ? JSON.stringify(pack.pack, null, 2) : '')
   draft.setSelectedCredId(pack.credential_id ? String(pack.credential_id) : '')
   draft.setAgentIdsInput(liveIds.join(', '))
+  draft.setWorkflows(pack.workflows === true)
   draft.setStatusMsg(null)
   draft.setShowEditor(true)
 }
@@ -271,7 +276,8 @@ function useConnectorEditorActions(draft: DraftState, withBusy: BusyRunner, refr
     draft.setStatusMsg(null)
     try {
       const outcome = await submitPackInstall(
-        draft.packJson, draft.selectedCredId, draft.agentIdsInput, draft.editingPack?.name ?? null, installedNames,
+        draft.packJson, draft.selectedCredId, draft.agentIdsInput, draft.workflows, draft.editingPack?.name ?? null,
+        installedNames,
       )
       if (outcome.ok) {
         if (draftGen.current === startedGen) {

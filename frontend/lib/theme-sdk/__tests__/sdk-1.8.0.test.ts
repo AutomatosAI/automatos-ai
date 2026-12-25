@@ -1,10 +1,10 @@
 /**
  * SDK 1.8.0 (PRD-291 US-205) — sub-entries in the menu:
  *
- * - The host's SDK is 1.8.0 (shared-modules.json, the types package and contract.py's twin, held together by
- *   validator-parity.test.ts and types-match-runtime.test.ts).
+ * - The host's SDK meets ^1.8.0 (the exact version is sdk-1.9.0.test.ts's, and validator-parity.test.ts and
+ *   types-match-runtime.test.ts hold its three places together).
  * - A theme built against an earlier minor (`^1.5.0`, `^1.6.0`, `^1.7.0`) still loads: the loader's engines check
- *   admits it and its manifest passes the host's validator. One that asks for a newer minor is refused.
+ *   admits it and its manifest passes the host's validator. The refusal of a newer minor moved to sdk-1.9.0.test.ts.
  * - A core nav item's `children` is optional and declared exactly as it runs (`CoreNavChild`: id, label, href, no
  *   match), and `navigation.resolveActiveNavChildId` names the active one through the host's own resolver.
  * - `RosterAgent` no longer declares `priority_level`; `useAgentStats` stays.
@@ -16,7 +16,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { AGENTS_CHILDREN, CORE_MENU, menuWithModule } from '@/lib/menu/__tests__/menu-fixture'
 import { resetMenu, showMenu } from '@/lib/menu/store'
-import sharedModules from '@/lib/theme-host/shared-modules.json'
 import { satisfiesSdkRange } from '@/lib/theme-host/engines'
 import { validateManifest } from '@/lib/theme-host/package-manifest'
 
@@ -59,13 +58,8 @@ afterEach(() => {
 })
 
 describe('SDK 1.8.0 — the version', () => {
-  it('is 1.8.0 on the host, in its SDK module and in its types package', () => {
-    const typesPackage = JSON.parse(
-      readFileSync(path.resolve(__dirname, '../../../packages/theme-sdk/package.json'), 'utf8'),
-    ) as { version: string }
-    expect(sharedModules.sdkVersion).toBe('1.8.0')
-    expect(Runtime.SDK_VERSION).toBe('1.8.0')
-    expect(typesPackage.version).toBe('1.8.0')
+  it('is met on the host, and what it added is declared as it runs', () => {
+    expect(satisfiesSdkRange('^1.8.0', Runtime.SDK_VERSION)).toBe(true)
     expect(DECLARED_AS_IT_RUNS).toEqual([true, true, true])
     expect(ADDITIVE_FOR_NAV_AND_DROPPED_FIELD).toEqual([true, true, true, true])
   })
@@ -76,16 +70,10 @@ describe('SDK 1.8.0 — a theme built against an earlier minor still loads', () 
     expect(satisfiesSdkRange(range, Runtime.SDK_VERSION)).toBe(true)
   })
 
-  it.each([...EARLIER_MINORS, '^1.8.0', '1.8.0'])("%s passes the host's manifest validator", (range) => {
+  it.each([...EARLIER_MINORS, '^1.8.0'])("%s passes the host's manifest validator", (range) => {
     const result = validateManifest(manifestAsking(range))
     expect(result.errors).toEqual([])
     expect(result.manifest).not.toBeNull()
-  })
-
-  it('still refuses a theme that asks for a newer minor', () => {
-    expect(satisfiesSdkRange('^1.9.0', Runtime.SDK_VERSION)).toBe(false)
-    const codes = validateManifest(manifestAsking('^1.9.0')).errors.map((error) => error.code)
-    expect(codes).toContain('ENGINES_MISMATCH')
   })
 })
 

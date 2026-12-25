@@ -59,6 +59,7 @@ from modules.coordination.session_step_origin import born_on_a_widget
 from modules.coordination.step_saves import count_check_tokens, save_on_run
 from services.budgets.errors import SpendingStop
 from services.orchestration_board_bridge import sync_board_status
+from services.workflow_engine.marks import is_workflow_run
 from services.orchestration_state import (
     ConflictError,
     emit_event,
@@ -166,6 +167,10 @@ class MissionReconciler:
             stall_counts = await MissionReconciler._detect_and_recover_stalls(db, run_id)
             stalls_detected = stall_counts[0]
             stalls_recovered = stall_counts[1]
+
+            if is_workflow_run(run):  # PRD-320: the workflow engine reads its steps and ends the run
+                return ReconcileResult(run_id=run_id, stalls_detected=stalls_detected, stalls_recovered=stalls_recovered,
+                                       tasks_verified=tasks_verified, tasks_verification_failed=tasks_verification_failed)
 
             # --- Check task terminal states ---
             all_tasks = (

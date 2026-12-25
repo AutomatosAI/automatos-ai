@@ -16,6 +16,7 @@ from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_sa
 from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
+from services.workflow_engine.doors import ticket_refusal
 from services.mission_card_key_view import stop_fields_this_turn_reads
 from services.ticket_numbers import NOT_A_CARD_ID, card_id
 from services.module_host.module_keys import without_host_tags
@@ -403,6 +404,8 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     ).first()
     if not task:
         return {"success": False, "error": f"Task {task_id} not found"}
+    if of_a_workflow := ticket_refusal(db, task):  # PRD-320 rule 11
+        return {"success": False, "error": of_a_workflow}
 
     # ACTIVE only + ambiguity-aware (P224-RVW-4): a same-named pair refuses rather
     # than silently .first()-ing a row-order pick; no active match is 'not found'.
@@ -520,6 +523,8 @@ async def update_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     ).first()
     if not task:
         return {"success": False, "error": f"Task {task_id} not found in this workspace"}
+    if of_a_workflow := ticket_refusal(db, task):  # PRD-320 rule 11
+        return {"success": False, "error": of_a_workflow}
 
     changed: Dict[str, Any] = {}
 
@@ -624,6 +629,8 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     ).first()
     if not task:
         return {"success": False, "error": f"Task {task_id} not found"}
+    if of_a_workflow := ticket_refusal(db, task):  # PRD-320 rule 11
+        return {"success": False, "error": of_a_workflow}
     # #1094: set in progress with no agent, then assigned, a ticket sat 'in
     # progress' with nothing running it.
     if new_status == "in_progress" and not task.assigned_agent_id:

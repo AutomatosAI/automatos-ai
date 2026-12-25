@@ -1,0 +1,213 @@
+{
+  "schema": "automatos-partner-pack/v2",
+  "name": "servicenow",
+  "title": "ServiceNow changes",
+  "version": "1.0.0",
+  "description": "Reads one ServiceNow change request. A workflow can wait for its approval, and for its planned start and end. It changes nothing. Give Automatos a ServiceNow account of its own that can only read: an approval that this account gave never counts. ServiceNow does not say when a text was changed, so lock the text of a change there once it is approved.",
+  "auth_driver": "http_basic_auth",
+  "max_concurrency": 4,
+  "max_calls_per_minute": 120,
+  "tools": [
+    {
+      "name": "changes",
+      "description": "Read a ServiceNow change request by its number.",
+      "scope": "itil read",
+      "operations": [
+        {
+          "name": "change",
+          "description": "Read one change request: what it is about, its type, its state and its approval.",
+          "method": "GET",
+          "path": "/api/now/table/change_request",
+          "risk": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "string",
+                "description": "The change's number, such as CHG0030001",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "number"
+            ]
+          },
+          "query": {
+            "sysparm_limit": 2,
+            "sysparm_exclude_reference_link": true,
+            "sysparm_fields": "sys_id,number,short_description,description,type,state,approval"
+          },
+          "response": {
+            "root": "result",
+            "keep": [
+              "sys_id",
+              "number",
+              "short_description",
+              "description",
+              "type",
+              "state",
+              "approval"
+            ],
+            "max_items": 2,
+            "max_chars": 6000
+          },
+          "check": {
+            "title": "Read a ServiceNow change",
+            "says": "Read change {number} in ServiceNow",
+            "matches": {
+              "number": "number"
+            },
+            "gives": {
+              "title": {
+                "path": "short_description"
+              },
+              "type": {
+                "path": "type"
+              },
+              "state": {
+                "path": "state"
+              },
+              "approval": {
+                "path": "approval"
+              }
+            },
+            "ticket": {
+              "says": [
+                "number",
+                "short_description",
+                "description"
+              ],
+              "set_by": {
+                "operation": "approvals",
+                "fields": {
+                  "sysapproval": "sys_id"
+                },
+                "path": "sys_updated_by",
+                "where": {
+                  "state": "approved"
+                }
+              },
+              "own_account": {
+                "operation": "own_account",
+                "path": "user_name"
+              }
+            }
+          }
+        },
+        {
+          "name": "change_window",
+          "description": "Read the planned start and end of one change request.",
+          "method": "GET",
+          "path": "/api/now/table/change_request",
+          "risk": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "string",
+                "description": "The change's number, such as CHG0030001",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "number"
+            ]
+          },
+          "query": {
+            "sysparm_limit": 2,
+            "sysparm_exclude_reference_link": true,
+            "sysparm_fields": "number,type,start_date,end_date"
+          },
+          "response": {
+            "root": "result",
+            "keep": [
+              "number",
+              "type",
+              "start_date",
+              "end_date"
+            ],
+            "max_items": 2,
+            "max_chars": 6000
+          },
+          "check": {
+            "title": "Read the window of a ServiceNow change",
+            "says": "Read when change {number} is planned in ServiceNow",
+            "matches": {
+              "number": "number"
+            },
+            "gives": {
+              "opens": {
+                "kind": "time",
+                "path": "start_date",
+                "utc": true
+              },
+              "closes": {
+                "kind": "time",
+                "path": "end_date",
+                "utc": true
+              },
+              "type": {
+                "path": "type"
+              }
+            }
+          }
+        },
+        {
+          "name": "approvals",
+          "description": "List the approvals that were given on one record, and which account gave each.",
+          "method": "GET",
+          "path": "/api/now/table/sysapproval_approver",
+          "risk": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "sysapproval": {
+                "type": "string",
+                "description": "The sys_id of the change request",
+                "maxLength": 32
+              }
+            },
+            "required": [
+              "sysapproval"
+            ]
+          },
+          "query": {
+            "state": "approved",
+            "sysparm_limit": 101,
+            "sysparm_exclude_reference_link": true,
+            "sysparm_fields": "state,sys_updated_by"
+          },
+          "response": {
+            "root": "result",
+            "keep": [
+              "state",
+              "sys_updated_by"
+            ],
+            "max_items": 100,
+            "max_chars": 6000
+          }
+        },
+        {
+          "name": "own_account",
+          "description": "Read the name of the account that this connector signs in with.",
+          "method": "GET",
+          "path": "/api/now/table/sys_user",
+          "risk": "read",
+          "query": {
+            "sysparm_query": "user_name=javascript:gs.getUserName()",
+            "sysparm_limit": 2,
+            "sysparm_fields": "user_name"
+          },
+          "response": {
+            "root": "result",
+            "keep": [
+              "user_name"
+            ],
+            "max_items": 2,
+            "max_chars": 400
+          }
+        }
+      ]
+    }
+  ]
+}

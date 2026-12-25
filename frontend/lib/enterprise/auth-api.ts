@@ -7,6 +7,7 @@
  *   POST /api/v1/auth/sign-out                 204, or 200 {redirect_to} at the provider
  *   GET  /api/workspaces/{id}/team/waiting     a page of people waiting, oldest first (install admin)
  *   POST /api/workspaces/{id}/team/waiting/{u} place one of them here (step-up)
+ *   GET  /api/workspaces/{id}/team/groups      the groups people's sign-ins had them in (workspace admin)
  *   POST /api/v1/auth/people/{u}/sessions/revoke, /deactivate  end access (step-up)
  *
  * The start route is not called: the browser is sent there (`signInStartUrl`), and the API's own
@@ -162,4 +163,35 @@ export function endSessionsOf(userId: number): Promise<{ revoked: number }> {
 
 export function deactivatePerson(userId: number): Promise<{ sessions_revoked: number; devices_revoked: number }> {
   return apiClient.post(`/api/v1/auth/people/${userId}/deactivate`)
+}
+
+/** A person of the workspace, and when their groups were last read. */
+export interface GroupPerson {
+  readonly user_id: number
+  readonly name: string | null
+  readonly email: string | null
+  /** Empty for somebody who has not signed in since groups are kept. */
+  readonly read_at: string | null
+  /** False when the provider sent no groups at that sign-in. */
+  readonly sent: boolean | null
+}
+
+/** One group of one provider (api/team_groups.py). */
+export interface PeopleGroup {
+  readonly name: string
+  readonly provider: string
+  /** False for a provider that people signed in with before this one. */
+  readonly counts: boolean
+  readonly people: readonly number[]
+}
+
+export interface TeamGroups {
+  /** False when the install keeps no groups. */
+  readonly read: boolean
+  readonly groups: readonly PeopleGroup[]
+  readonly people: readonly GroupPerson[]
+}
+
+export function fetchTeamGroups(workspaceId: string): Promise<TeamGroups> {
+  return apiClient.get<TeamGroups>(`/api/workspaces/${workspaceId}/team/groups`)
 }

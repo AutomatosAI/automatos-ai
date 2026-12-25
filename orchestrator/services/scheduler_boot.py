@@ -49,6 +49,7 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
 )
 _AFTER_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     ("COORDINATOR_ENABLED", "CoordinatorService", "services.coordinator_service", "get_coordinator_service"),  # PRD-82A
+    ("COORDINATOR_ENABLED", "WorkflowClock", "services.workflow_engine.clock", "get_workflow_clock"),  # PRD-320
     ("HARNESS_ENABLED", "HarnessService", "services.harness_service", "get_harness_service"),  # PRD-121
 )
 

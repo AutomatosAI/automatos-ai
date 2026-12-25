@@ -170,11 +170,11 @@ def test_rejects_malformed_quotes_and_injection(confined_workspace, cmd):
 def test_a_path_outside_the_workspace_is_refused_with_advice_that_works(confined_workspace):
     executor = ActionExecutor(workspace_root=str(confined_workspace["ws_dir"]))
 
-    success, said = executor.read_file("../outside_canary.txt")
+    success, said = executor.execute_command("cat ../outside_canary.txt", timeout=10)
 
     assert not success
-    assert "Use a relative path within the workspace" in said
-    assert "environment variable" not in said
+    assert "Use a relative path within the workspace" in str(said)
+    assert "environment variable" not in str(said)
 
 
 def test_allows_legitimate_readonly_workspace_commands(confined_workspace):

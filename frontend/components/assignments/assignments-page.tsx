@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
   BookOpen,
+  GitBranch,
   Rocket,
   Sparkles,
   Download,
@@ -18,6 +19,7 @@ import { CreateTaskDialog } from '@/components/activity/board/create-task-dialog
 import { AssignmentsPlaybooksGrid } from '@/components/assignments/assignments-playbooks-grid'
 import { AssignmentsMissionsGrid } from '@/components/assignments/assignments-missions-grid'
 import { PLAN_HREF, StartSomething, type StartType } from '@/components/assignments/start-something'
+import { WorkflowsTab } from '@/components/workflow-engine/workflows-tab'
 import { useWorkflowPlaybooks } from '@/hooks/use-playbook-api'
 import { useMissions } from '@/hooks/use-missions-api'
 import { useRecommendedAssignments } from '@/hooks/use-assignments-api'
@@ -25,9 +27,9 @@ import type { RecommendedItem } from '@/hooks/use-assignments-api'
 
 // ── Types ──────────────────────────────────────────────────────────
 
-type AssignmentTab = 'playbooks' | 'missions'
+type AssignmentTab = 'playbooks' | 'missions' | 'workflows'
 
-const VALID_TABS: ReadonlyArray<AssignmentTab> = ['playbooks', 'missions']
+const VALID_TABS: ReadonlyArray<AssignmentTab> = ['playbooks', 'missions', 'workflows']
 
 function resolveTab(param: string | null): AssignmentTab {
   if (param && VALID_TABS.includes(param as AssignmentTab)) return param as AssignmentTab
@@ -232,6 +234,7 @@ function RecommendedGrid() {
 const TAB_CONFIG = [
   { value: 'playbooks' as const, label: 'Playbooks', icon: BookOpen },
   { value: 'missions' as const, label: 'Missions', icon: Rocket },
+  { value: 'workflows' as const, label: 'Workflows', icon: GitBranch },
 ]
 
 export function AssignmentsPage() {
@@ -277,6 +280,10 @@ export function AssignmentsPage() {
 
         <TabsContent value="missions" className="mt-0">
           <AssignmentsMissionsGrid />
+        </TabsContent>
+
+        <TabsContent value="workflows" className="mt-0">
+          <WorkflowsTab />
         </TabsContent>
       </FilterTabs>
     </div>

@@ -361,7 +361,8 @@ def test_who_granted_a_card_is_written_only_behind_the_gate():
     The apply trusts that name. A new writer of ``granted_by`` has to take the same gate, so the files that
     write it are pinned here: board consent grants board tickets only, never a card. PRD-316's signing writes it on
     a change's own card alone (``services.changes.records.grant_of``), behind ``require_workspace_answerer`` and once
-    the person's signature has been checked."""
+    the person's signature has been checked. PRD-320's engine writes it on a workflow's own card alone, once
+    ``services.workflow_engine.answers`` has checked that the card asks this person."""
     import re
     from pathlib import Path
 
@@ -372,7 +373,7 @@ def test_who_granted_a_card_is_written_only_behind_the_gate():
                    and writes.search(path.read_text(encoding="utf-8")))
 
     assert found == ["api/approval_grants.py", "core/models/approval_grants.py", "core/services/approval_grants.py",
-                     "services/board_consent.py", "services/changes/signing.py"]
+                     "services/board_consent.py", "services/changes/signing.py", "services/workflow_engine/answers.py"]
 
 
 def _elsewhere(db, home, monkeypatch, where: str) -> None:

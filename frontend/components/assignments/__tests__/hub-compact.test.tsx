@@ -41,6 +41,7 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams('tab=missions'),
 }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ user: { id: 'u-1' } }) }))
+vi.mock('@/hooks/use-workflows-api', () => ({ useWorkflows: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-missions-api', () => ({
   useMissions: () => ({ data: { missions: missions.current }, isLoading: false }),
 }))

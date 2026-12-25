@@ -41,6 +41,7 @@ vi.mock('next/dynamic', async () => {
 })
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ user: { id: 'u-1' } }) }))
+vi.mock('@/hooks/use-workflows-api', () => ({ useWorkflows: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-missions-api', () => ({
   useMissions: () => ({ ...list.answer, refetch: list.refetch }),
 }))

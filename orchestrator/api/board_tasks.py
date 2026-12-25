@@ -490,6 +490,14 @@ def ticket_cost(db: Session, task_id: int) -> Dict[str, Any]:
     }
 
 
+def _not_a_workflows(db: Session, task: BoardTask) -> None:
+    """PRD-320 rule 11: 409 for the ticket of a workflow's step. Only the run's workflow moves it."""
+    from services.workflow_engine.doors import ticket_refusal
+
+    if refused := ticket_refusal(db, task):
+        raise HTTPException(status_code=409, detail=refused)
+
+
 def _lock_task_for_patch(
     db: Session,
     ctx: RequestContext,
@@ -506,6 +514,7 @@ def _lock_task_for_patch(
     ).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    _not_a_workflows(db, task)
     if isinstance(db, Session):
         _hold_before_starting(db, task)
     expected_version = parse_expected_version(body.get("expected_version"), if_match)
@@ -638,7 +647,7 @@ def delete_task(
 
     deleted = delete_board_task(db, ctx.workspace_id, task_id)
     if not deleted["success"]:
-        raise HTTPException(status_code=404, detail=deleted["error"])
+        raise HTTPException(status_code=deleted.get("status", 404), detail=deleted["error"])
     db.commit()
     return deleted
 
@@ -833,6 +842,7 @@ def _ticket_for_verdict(db: Session, ctx: RequestContext, task_id: int, *,
         raise HTTPException(status_code=404, detail="Task not found")
     if task.source_type == MISSION_CARD_SOURCE and its_mission_decides:
         raise HTTPException(status_code=409, detail=mission_card_refusal(db, task))
+    _not_a_workflows(db, task)
     return task
 
 

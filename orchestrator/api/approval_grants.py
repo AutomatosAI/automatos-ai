@@ -33,7 +33,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import (require_grant_answerer, require_grant_revoker, require_workspace_answerer,
                                        require_workspace_question_reader)
 from core.database.database import get_db
-from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus, answered_as_a_question
+from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus, answered_as_a_question
 from api.approval_grant_lapses import the_card_can_run
 from api.approval_grant_refusals import approval_not_question, question_not_approval  # F091-A2
 from core.services.approval_grants import approval_values
@@ -127,7 +127,8 @@ def list_grants(
     ``as_the_caller_sees_them`` so non-askers never read another person's card details."""
     if kind != KIND_QUESTION:  # every other list holds approvals: 403 ANSWERER_ONLY but for those who decide them
         require_workspace_answerer(ctx=ctx, db=db)
-    q = db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ctx.workspace_id)
+    q = db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ctx.workspace_id,
+                                       ApprovalGrant.subject_type != SUBJECT_WORKFLOW_STEP)  # PRD-320: on its run
     if room_id is not None:
         from services.rooms.access import room_for_member
 

@@ -64,6 +64,7 @@ from .actions_module_records import register_module_record_actions  # PRD-290 US
 from .actions_dashboard_manage import register_every_dashboard_action  # PRD-300: making a dashboard, and the rest
 from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
+from .actions_workflows import register_workflow_actions  # PRD-320 US-109: reads only
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
 from .actions_capabilities import register_capabilities_actions  # tool-surface PR-B
 from .actions_onboarding import register_onboarding_actions  # PRD-222 W1S3
@@ -143,9 +144,11 @@ def _register_field_actions(registry: ActionRegistry) -> None:
 
 
 def _register_mission_actions(registry: ActionRegistry) -> None:
-    """The Mission actions, and creating one (F242: check_each_step; it left actions_missions.py)."""
+    """The Mission actions, creating one (F242: check_each_step; it left actions_missions.py), and the workflows,
+    whose runs are Missions (PRD-320 US-109: reads only)."""
     register_mission_actions(registry)
     register_mission_create_action(registry)
+    register_workflow_actions(registry)
 
 
 def _register_module_actions(registry: ActionRegistry) -> None:

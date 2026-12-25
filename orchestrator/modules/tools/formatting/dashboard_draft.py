@@ -26,7 +26,8 @@ from typing import Any, Callable, Dict, Mapping
 DRAFT_KEY = "dashboard_draft"
 CARD_KEY = "dashboard_card"
 INTERVIEW_KEY = "grill_me_card"  # modules.tools.execution.grill_me_card.CARD_KEY
-FOR_THE_SCREEN = (DRAFT_KEY, CARD_KEY, INTERVIEW_KEY)
+WORKFLOW_KEY = "workflow_card"  # modules.tools.execution.workflow_card.CARD_KEY
+FOR_THE_SCREEN = (DRAFT_KEY, CARD_KEY, INTERVIEW_KEY, WORKFLOW_KEY)
 FRONTEND_DATA_KEY = "frontend_data"
 PLATFORM_PREFIX = "platform_"
 
