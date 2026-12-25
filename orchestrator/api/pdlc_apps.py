@@ -17,7 +17,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
 from core.models.pdlc_apps import DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, PdlcApp
-from core.models.sandbox_sessions import OWNER_KIND_WORKFLOW_CHECK, STATUS_ACTIVE, SandboxSession
+from core.models.sandbox_sessions import OWNER_KIND_APP_BASELINE, STATUS_ACTIVE, SandboxSession
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
@@ -395,7 +395,7 @@ def get_pdlc_app_baseline_status(
         .filter(
             SandboxSession.workspace_id == ctx.workspace_id,
             SandboxSession.workflow_run_id == run_id,
-            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.owner_kind == OWNER_KIND_APP_BASELINE,
             SandboxSession.status == STATUS_ACTIVE,
         )
         .first()
@@ -426,7 +426,12 @@ async def run_pdlc_app_baseline(
     run_id = body.run_id or uuid4()
     try:
         result = await execute_app_check(
-            db, workspace_id=ctx.workspace_id, run_id=run_id, app_ref=str(row.id), commit=commit,
+            db,
+            workspace_id=ctx.workspace_id,
+            run_id=run_id,
+            app_ref=str(row.id),
+            commit=commit,
+            owner_kind=OWNER_KIND_APP_BASELINE,
         )
     except AppCheckRunningError:
         return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}

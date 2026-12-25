@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 from core import editions
 from core.database.session_health import rollback_if_aborted
-from core.models.sandbox_sessions import OWNER_KIND_WORKFLOW_CHECK
+from core.models.sandbox_sessions import NON_AGENT_OWNER_KINDS
 from modules.tools.discovery.action_registry import (
     ActionDefinition,
     ActionRegistry,
@@ -396,7 +396,7 @@ def _op_list(
         include_inactive=bool(params.get("include_inactive", False)),
         limit=int(params.get("limit") or 25),
         user_id=_listed_for(),
-        exclude_owner_kinds=(OWNER_KIND_WORKFLOW_CHECK,),
+        exclude_owner_kinds=NON_AGENT_OWNER_KINDS,
     )
     return {
         "success": True,

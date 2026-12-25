@@ -85,7 +85,9 @@ def _askers_and_unlinked(db: Session, run: WorkflowRun) -> Tuple[List[int], List
     """Who asked for it: starter, trigger metadata (when auto-started), and linked PR/commit authors."""
     because = run.because if isinstance(run.because, Mapping) else {}
     askers = {run.started_by} if run.started_by is not None else set()
-    if any(k != "authors" for k in because):
+    is_manual_pdlc = run.start_id is None and because.get("source") == "pdlc_prove_pr"
+    is_authors_only = run.start_id is None and set(because) <= {"authors"}
+    if because and not (is_manual_pdlc or is_authors_only):
         saved = db.get(WorkflowVersion, (run.definition_id, run.version))
         for one in (saved.saved_by if saved is not None else None, because.get("raised_by")):
             if one is not None:

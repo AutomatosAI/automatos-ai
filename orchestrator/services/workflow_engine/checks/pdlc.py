@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import asyncio
+from typing import List, Optional
+from uuid import UUID
 
 from core.database.database import SessionLocal
+from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.pdlc_approvals import PDLC_APPROVAL_POLICIES
 from services.pdlc.app_check import (
     ALL_CHECK_OUTCOMES,
@@ -22,6 +25,7 @@ from services.pdlc.github_checks import (
     withdraw_commit_check,
 )
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
+from services.workflow_engine import cards, people
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer, NotYet
 from services.workflow_engine.format.spec import CheckSpec
 
@@ -50,13 +54,15 @@ async def take_back_app_check(call: Call) -> None:
 
 
 async def do_app_risk(call: Call) -> Answer:
-    """Evaluate PR risk tier deterministically from diff, test counts, and workspace sensitive paths."""
+    """Evaluate PR risk tier deterministically from diff, pinned commit, test counts, and sensitive paths."""
+    raw_commit = str(call.inputs.get("commit") or "").strip() or None
     try:
         return await evaluate_pr_risk(
             call.workspace_id,
             app_ref=str(call.inputs.get("app") or ""),
             repo=str(call.inputs.get("repo") or ""),
             pull_number=int(call.inputs["pull"]),
+            commit=raw_commit,
             tests_run=call.inputs.get("tests_run"),
             check_outcome=call.inputs.get("check_outcome"),
         )
@@ -65,8 +71,8 @@ async def do_app_risk(call: Call) -> Answer:
 
 
 async def do_approval_policy(call: Call) -> Answer:
-    """Read workspace PDLC approval policy rules for workflow branching."""
-    return await read_approval_policy_rules(call.workspace_id)
+    """Read PDLC approval policy rules using the run's captured snapshot when present."""
+    return await read_approval_policy_rules(call.workspace_id, run_id=call.run_id)
 
 
 async def already_commit_check(call: Call) -> Optional[Answer]:
@@ -83,14 +89,52 @@ async def already_commit_check(call: Call) -> Optional[Answer]:
         raise NoAnswer(str(exc)) from None
 
 
+def _resolve_run_approvers(workspace_id: UUID, run_id: UUID, fallback: str) -> str:
+    """Resolve real approver display names from granted ApprovalGrant rows for ``run_id``."""
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ApprovalGrant)
+            .filter(
+                ApprovalGrant.workspace_id == workspace_id,
+                ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP,
+                ApprovalGrant.subject_id.like(f"{run_id}:%"),
+                ApprovalGrant.status == GrantStatus.GRANTED.value,
+            )
+            .order_by(ApprovalGrant.granted_at.asc(), ApprovalGrant.id.asc())
+            .all()
+        )
+        ids: List[int] = []
+        for card in rows:
+            details = card.details if isinstance(card.details, dict) else {}
+            if details.get("sort") != cards.APPROVAL:
+                continue
+            by = cards.answered_by(card)
+            if by is not None and by not in ids:
+                ids.append(by)
+        if not ids:
+            return fallback
+        names = people.names(db, ids)
+        resolved = [names.get(uid, f"user:{uid}") for uid in ids]
+        return ", ".join(resolved) if resolved else fallback
+    finally:
+        db.close()
+
+
 async def do_commit_check(call: Call) -> Answer:
+    approvers = await asyncio.to_thread(
+        _resolve_run_approvers,
+        call.workspace_id,
+        call.run_id,
+        str(call.inputs["approvers"]),
+    )
     try:
         return await post_commit_check(
             call.workspace_id,
             str(call.inputs["repo"]),
             str(call.inputs["commit"]),
             str(call.inputs["branch"]),
-            str(call.inputs["approvers"]),
+            approvers,
             run_id=call.run_id,
         )
     except GithubCheckFailedError as exc:
@@ -140,7 +184,14 @@ APP_CHECK = Check(
 
 APP_RISK = Check(
     spec=CheckSpec(
-        takes={"app": "text", "repo": "text", "pull": "number", "tests_run": "number", "check_outcome": "text"},
+        takes={
+            "app": "text",
+            "repo": "text",
+            "pull": "number",
+            "commit": "text",
+            "tests_run": "number",
+            "check_outcome": "text",
+        },
         gives={
             "tier": {"one_of": list(RISK_TIERS)},
             "is_sensitive": "yes/no",

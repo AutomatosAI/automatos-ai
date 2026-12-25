@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
@@ -268,15 +268,28 @@ def resolve_github_authors(
     return linked_ids, unlinked
 
 
-def _read_policy_sync(workspace_id: UUID) -> Dict[str, Any]:
+def _read_policy_sync(workspace_id: UUID, run_id: Optional[UUID] = None) -> Dict[str, Any]:
+    from core.models.workflow_definitions import WorkflowRun
+
     db = SessionLocal()
     try:
+        if run_id is not None:
+            record = (
+                db.query(WorkflowRun.record)
+                .filter(WorkflowRun.workspace_id == workspace_id, WorkflowRun.id == run_id)
+                .scalar()
+            )
+            snapshotted = record.get("approval_policy") if isinstance(record, Mapping) else None
+            if isinstance(snapshotted, str) and snapshotted in PDLC_APPROVAL_POLICIES:
+                return policy_rules(snapshotted)
         current = get_approval_policy(db, workspace_id)
         return policy_rules(current["policy"])
     finally:
         db.close()
 
 
-async def read_approval_policy_rules(workspace_id: UUID) -> Dict[str, Any]:
-    """Read workspace approval policy rules off the event loop."""
-    return await asyncio.to_thread(_read_policy_sync, workspace_id)
+async def read_approval_policy_rules(
+    workspace_id: UUID, *, run_id: Optional[UUID] = None,
+) -> Dict[str, Any]:
+    """Read approval policy rules off the event loop, honoring the run's captured snapshot."""
+    return await asyncio.to_thread(_read_policy_sync, workspace_id, run_id)

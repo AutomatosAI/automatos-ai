@@ -1,5 +1,5 @@
 {
-  "route_count": 1273,
+  "route_count": 1277,
   "routes": [
     {
       "method": "GET",
@@ -3952,6 +3952,22 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/apps/{app_id}/protection"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/changes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/changes/prove"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/changes/status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/changes/{run_id}"
     },
     {
       "method": "DELETE",
