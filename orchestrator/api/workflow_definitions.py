@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -116,7 +116,7 @@ def read_workflow(
     db: Session = Depends(get_db),
 ):
     with said_plainly():
-        return views.workflow(db, ctx.workspace_id, definition_id, version)
+        return views.workflow(db, ctx.workspace_id, definition_id, version, viewer=the_person(db, ctx))
 
 
 @router.post("/{definition_id}/versions", status_code=201, dependencies=[UPDATE])
@@ -129,6 +129,18 @@ def save_a_version(
         saved = store.save(db, ctx.workspace_id, definition_id, body.source, saved_by=person, based_on=body.based_on, note=body.note)
         db.commit()
     return {"id": str(saved.definition_id), "version": saved.version}
+
+
+@router.post("/{definition_id}/versions/{version}/let-run", dependencies=[UPDATE])
+def let_a_version_run(
+    definition_id: UUID, version: int = Path(..., ge=1), person: int = Depends(require_a_person),
+    ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
+):
+    """The yes that a version needs before it runs, when it can change something outside. 409 from the person who wrote it."""
+    with said_plainly():
+        store.let_run(db, ctx.workspace_id, definition_id, version, person)
+        db.commit()
+    return {"id": str(definition_id), "version": version}
 
 
 @router.post("/{definition_id}/archive", dependencies=[UPDATE])

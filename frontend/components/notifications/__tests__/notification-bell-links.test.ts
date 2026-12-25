@@ -48,6 +48,8 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'server_key', // PRD-299 Wave 3: modules/tools/discovery/notify_key_writes.py (a server key's message; link_id = the key)
   'spending_limit', // PRD-307: services/budgets/notices.py (the workspace's spending limit is close, or reached; link_id = day or month)
   'dashboard', // PRD-308 Wave 4: services/dashboards/telemetry/alert_handoff.py (dashboard threshold alert; link_id = dashboard id)
+  'workflow_run', // PRD-320: services/workflow_engine/tell.py (a step waits for you, or a run ended; link_id = the run)
+  'workflow', // PRD-320 US-307: services/workflow_engine/confirm.py (a version waits for a yes; link_id = the workflow)
 ] as const
 
 function row(link_type: string | null, link_id: string | null = null): NotificationRow {

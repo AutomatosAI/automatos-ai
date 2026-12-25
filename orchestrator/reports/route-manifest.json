@@ -1,5 +1,5 @@
 {
-  "route_count": 1246,
+  "route_count": 1247,
   "routes": [
     {
       "method": "GET",
@@ -4364,6 +4364,10 @@
     {
       "method": "POST",
       "path": "/api/workflow-definitions/{definition_id}/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/versions/{version}/let-run"
     },
     {
       "method": "GET",

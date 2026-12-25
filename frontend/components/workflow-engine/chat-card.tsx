@@ -93,6 +93,7 @@ function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<stri
           Started for {run.about}. <Link href={workflowRunHref(run.id) as any} className="font-medium text-foreground underline underline-offset-2">Follow it</Link>
         </p>
       ) : workflow.archived ? <p className="text-sm text-muted-foreground">It is archived. Restore it to start it.</p>
+        : !workflow.runs_version ? <p className="text-sm text-muted-foreground">It cannot run yet. Someone who did not write it has to say on its page that it may.</p>
         : before.length > 0 && !again ? <Before runs={before} onAgain={may ? () => setAgain(true) : undefined} />
         : canAct ? <StartForm workflow={workflow} given={facts} onStarted={setRun} />
           : <p className="text-sm text-muted-foreground">Someone who may start workflows can start it.</p>}

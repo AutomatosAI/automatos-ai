@@ -254,7 +254,7 @@ Backend paths start at `orchestrator/`.
 | **US-304** Standing rules | An admin turns on a rule for a kind of change. The rule, not the workflow, says what it covers. Off by default, with an end date | Turning it off stops a run that has not acted yet |
 | **US-305** Windows, read again | A window read from a ticket is read again before the change, and so is the kind of change | A window moved after the approval is respected. One that closed while the run was paused is missed, and the run says so |
 | **US-306** Signed changes | A step that asks for a signed change (PRD-316) and waits for the Executor's answer. A workflow approval never stands in for the signature | Refused, expired and rolled back each end the step, with the reason |
-| **US-307** Changing a workflow that can change things | A version that can change something outside needs a second person's yes before it can run, however it arrived | The person who wrote the draft cannot give it |
+| **US-307** Changing a workflow that can change things | A version that can change something outside needs a second person's yes before it can run, however it arrived | The person who wrote the draft cannot give it. Until it is given, the last version that has one runs. Versions saved before this wave need one too. Someone who is the only one here who may change workflows gives it themselves, and the record says that they were alone; on an Enterprise install an admin adds someone first |
 
 ### Wave 4: Runs by itself, and belongs to modules
 

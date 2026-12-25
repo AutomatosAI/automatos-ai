@@ -25,7 +25,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowRow }) {
   return (
     <Link href={workflowHref(workflow.id) as any} className={CARD}>
       <span className="break-words text-sm font-medium text-foreground">{workflow.title}</span>
-      <span className="text-xs text-muted-foreground">Version {workflow.version}{open > 0 && `, ${open} running now`}</span>
+      <span className="text-xs text-muted-foreground">Version {workflow.version}{workflow.waits && ', which waits for a yes'}{open > 0 && `, ${open} running now`}</span>
       <span className="break-words text-xs text-muted-foreground">
         {last ? `Last run: ${last.about}, ${RUN_STATES[last.state].says.toLowerCase()}, ${formatRelative(last.started_at)}` : 'It has not run yet'}
       </span>

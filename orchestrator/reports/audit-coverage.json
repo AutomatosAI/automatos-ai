@@ -1350,6 +1350,9 @@
     "POST /api/workflow-definitions/{definition_id}/versions": [
       "workflow:saved"
     ],
+    "POST /api/workflow-definitions/{definition_id}/versions/{version}/let-run": [
+      "workflow:version_confirmed"
+    ],
     "POST /api/workflow-drafts": "first_step",
     "POST /api/workflow-drafts/{draft_id}/save": [
       "workflow:saved"

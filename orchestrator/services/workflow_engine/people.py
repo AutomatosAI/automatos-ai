@@ -3,19 +3,22 @@ who was taken off the workspace or out of a group, or given a smaller role, no l
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set
+from typing import Any, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple
 from uuid import UUID
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from core.auth import person_groups
 from core.models.core import User
+from core.services.notification_columns import fit_columns
 from modules.policy.roles import workspace_has_permission
 from services.push.recipients import roles_by_person
 from services.workflow_engine.format.spec import ROLES
 
 ROLE, PERSON, GROUP = "role", "person", "group"
+_NOTICE = text("INSERT INTO notifications (workspace_id, user_id, event_type, title, message, link_type, link_id, status, created_at) "
+               "VALUES (:ws, :person, :event_type, :title, :message, :link_type, :link_id, :status, now())")
 
 
 class Members(NamedTuple):
@@ -85,6 +88,17 @@ def names(db: Session, people: Collection[int]) -> Dict[int, str]:
 
 def name_of(db: Session, person: Optional[int]) -> str:
     return names(db, [person]).get(person, "someone who has left") if person is not None else "someone who has left"
+
+
+def put_in_the_bell(
+    db: Session, workspace_id: UUID, told: Iterable[int], *, event: str, link: Tuple[str, UUID], title: str, message: str,
+) -> None:
+    """A notice in the app for each of these people, in the caller's transaction. It goes to nobody's phone, channel or email: a
+    workspace's channel would show it to people it does not name."""
+    rows = [fit_columns({"ws": workspace_id, "person": person, "event_type": event, "title": title, "message": message,
+                         "link_type": link[0], "link_id": str(link[1]), "status": "ok"}) for person in told]
+    if rows:
+        db.execute(_NOTICE, rows)
 
 
 def subject_of(person: int) -> str:

@@ -13,6 +13,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { agentHref } from '@/lib/agents/agent-address'
+import { WORKFLOWS_HREF, workflowHref, workflowRunHref } from '@/lib/workflow-links'
 import { Bell, Check, Hash, X, Settings as SettingsIcon } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 
@@ -85,7 +86,10 @@ function secondaryLinkFor(linkType: string, linkId: string | null): string | nul
       return settingsSectionHref('limits')
     // PRD-320: a workflow's step waits for you, or a run ended → that run.
     case 'workflow_run':
-      return linkId ? `/assignments?tab=workflows&run=${linkId}` : '/assignments?tab=workflows'
+      return linkId ? workflowRunHref(linkId) : WORKFLOWS_HREF
+    // PRD-320: a version of a workflow waits for a second person's yes → that workflow.
+    case 'workflow':
+      return linkId ? workflowHref(linkId) : WORKFLOWS_HREF
     // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
     case 'dashboard':
       return linkId ? `/dashboards/${encodeURIComponent(linkId)}` : '/dashboards'

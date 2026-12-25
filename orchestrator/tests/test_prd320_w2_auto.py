@@ -38,6 +38,7 @@ def db(world):
 @pytest.fixture
 def saved(world, db):
     found = store.create(db, world.id, LIVE, saved_by=world.people["admin"])
+    store.let_run(db, world.id, found.definition_id, 1, world.people["admin2"])
     db.commit()
     return found.definition_id
 

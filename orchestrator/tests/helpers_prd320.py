@@ -22,8 +22,8 @@ from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState
 from core.models.workflow_definitions import WorkflowRun
 from core.models.workspaces import Workspace
-from services.workflow_engine import answers, cards, control, move, outside, start, store
-from services.workflow_engine.checks import catalogue
+from services.workflow_engine import answers, cards, confirm, control, move, outside, start, store
+from services.workflow_engine.checks import catalogue, checks_here
 from services.workflow_engine.checks.base import Call, Check, NoAnswer
 from services.workflow_engine.format.spec import CheckSpec
 
@@ -123,7 +123,10 @@ class World:
 
     def save(self, source: str) -> uuid.UUID:
         with self.sessions() as db:
-            found = store.create(db, self.id, source, saved_by=self.people["editor"]).definition_id
+            saved = store.create(db, self.id, source, saved_by=self.people["editor"])
+            found = saved.definition_id
+            if confirm.waits(saved, store.body_of(saved), checks_here(db, self.id)):
+                store.let_run(db, self.id, found, saved.version, self.people["admin2"])
             db.commit()
             return found
 
@@ -262,15 +265,6 @@ def outside_system(monkeypatch: pytest.MonkeyPatch) -> Outside:
     return there
 
 
-@pytest.fixture
-def world(outside_system: Outside):
-    from core.database.database import SessionLocal
-
-    made = World(SessionLocal, outside_system)
-    yield made
-    made.remove()
-
-
 # As alembic/versions/prd128_notifications.py makes it: a database that is built from the models has none.
 _NOTICES = """CREATE TABLE notifications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -279,23 +273,41 @@ _NOTICES = """CREATE TABLE notifications (
     status VARCHAR(20) NOT NULL DEFAULT 'ok', read_at TIMESTAMPTZ, dismissed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"""
 
 
-@pytest.fixture
-def notices(world: World):
-    """What each person was told about a run: their name in this world, and the words. Their rows go with the workspace."""
-    names = {number: name for name, number in world.people.items()}
-    with world.sessions() as db:
+@pytest.fixture(scope="module")
+def bell():
+    """The table that a notice in the app goes to. Saving a version that waits for a yes writes there. It is there for a whole file
+    of tests, because dropping it waits for whatever still reads the database."""
+    from core.database.database import SessionLocal
+
+    with SessionLocal() as db:
         built = db.execute(text("SELECT to_regclass('notifications') IS NULL")).scalar()
         if built:
             db.execute(text(_NOTICES))
         db.commit()
+    yield
+    if built:
+        with SessionLocal() as db:
+            db.execute(text("DROP TABLE notifications"))
+            db.commit()
+
+
+@pytest.fixture
+def world(outside_system: Outside, bell):
+    from core.database.database import SessionLocal
+
+    made = World(SessionLocal, outside_system)
+    yield made
+    made.remove()
+
+
+@pytest.fixture
+def notices(world: World):
+    """What each person was told about a run: their name in this world, and the words. Their rows go with the workspace."""
+    names = {number: name for name, number in world.people.items()}
 
     def told(run_id: uuid.UUID) -> List[Any]:
         with world.sessions() as db:
             rows = db.execute(text("SELECT user_id, message FROM notifications WHERE workspace_id = :ws AND link_id = :run"),
                               {"ws": world.id, "run": str(run_id)}).all()
         return sorted((names[person], said) for person, said in rows)
-    yield told
-    if built:
-        with world.sessions() as db:
-            db.execute(text("DROP TABLE notifications"))
-            db.commit()
+    return told

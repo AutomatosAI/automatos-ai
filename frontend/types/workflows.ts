@@ -93,6 +93,8 @@ export interface WorkflowRow {
   name: string
   title: string
   version: number
+  /** The latest version changes something outside and may not run yet: a second person has to say so. */
+  waits: boolean
   updated_at: string
   archived: boolean
   open_runs: number
@@ -127,7 +129,36 @@ export interface Workflow {
   edits: Edits
   /** The changes that wait to be saved. */
   drafts: DraftRow[]
-  versions: Array<{ version: number; note: string | null; saved_at: string; saved_by: string | null; digest: string }>
+  versions: WorkflowVersionRow[]
+  /** The latest version that may run, which is what Start runs. Null when none may. */
+  runs_version: number | null
+  /** Set when the version on the screen waits for a second person's yes. */
+  waiting: WaitingVersion | null
+}
+
+export interface WorkflowVersionRow {
+  version: number
+  note: string | null
+  saved_at: string
+  saved_by: string | null
+  digest: string
+  waits: boolean
+  /** Who said that it may run. Null when nobody had to. */
+  let_run_by: string | null
+  let_run_at: string | null
+}
+
+export interface WaitingVersion {
+  /** The version that runs now, which this one is compared with. */
+  since: number | null
+  changes: Change[]
+  warnings: string[]
+  written_by: string
+  /** Whether the reader's yes counts, and why not. */
+  may: boolean
+  why_not: string | null
+  /** The reader wrote it, and is the only one here who may change workflows. */
+  alone: boolean
 }
 
 export interface Value {

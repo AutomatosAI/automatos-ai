@@ -186,7 +186,9 @@ async def _follow(db: Session, workspace_id: UUID, params: Params) -> Answer:
 
 async def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
     workflow = _which(db, workspace_id, params.get("workflow_id"))
-    wanted = parse(store.version(db, workflow).source, checks_here(db, workspace_id)).body["facts"]
+    if (version := store.may_run(db, workflow)) is None:
+        raise Refused(f"{workflow.title} cannot run yet. It changes something outside, so someone who did not write it has to say on its page that it may.")
+    wanted = parse(version.source, checks_here(db, workspace_id)).body["facts"]
     given = params.get("facts") or {}
     if not isinstance(given, Mapping) or (unknown := [name for name in given if name not in wanted]):
         raise Refused(f"The facts of {workflow.title} are {', '.join(wanted) or 'none'}. It has no {', '.join(unknown)}."

@@ -35,6 +35,9 @@ export function useWorkflows(archived = false) {
   })
 }
 
+/** The second person's yes to a version that changes something outside. */
+export const useLetRun = (id: string) => useChange((version: number) => send<Saved>(`${DEFINITIONS}/${id}/versions/${version}/let-run`))
+
 export function useWorkflow(id: string, version?: number) {
   return useQuery<Workflow>({
     queryKey: workflowKeys.one(id, version),

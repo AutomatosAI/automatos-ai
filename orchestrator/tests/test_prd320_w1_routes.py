@@ -97,7 +97,10 @@ def test_files_are_loaded_after_a_look(site):
 
 def test_a_run_is_started_answered_and_stopped(site, world):
     made = site("POST", "workflow-definitions", 201, source=flow(PATH))
-    started = site("POST", f"workflow-definitions/{made['id']}/runs", 201, facts=FACTS)
+    assert "someone who did not write it" in site.says("POST", f"workflow-definitions/{made['id']}/runs", 422, facts=FACTS)
+    assert "You wrote this version" in site.says("POST", f"workflow-definitions/{made['id']}/versions/1/let-run", 409)
+    site.be("admin2")("POST", f"workflow-definitions/{made['id']}/versions/1/let-run")
+    started = site.be("editor")("POST", f"workflow-definitions/{made['id']}/runs", 201, facts=FACTS)
     run, run_id = f"workflow-runs/{started['id']}", uuid.UUID(started["id"])
     world.go(run_id)
     seen = site("GET", run)
@@ -140,7 +143,7 @@ def test_the_oldest_wait_comes_first(site, world):
 
 WRITES = [
     ("workflow-definitions", {"source": FILE}), ("workflow-definitions/load", {"files": [{"path": "a", "source": FILE}]}),
-    ("workflow-definitions/{id}/versions", {"source": FILE, "based_on": 1}), ("workflow-definitions/{id}/archive", {}),
+    ("workflow-definitions/{id}/versions", {"source": FILE, "based_on": 1}), ("workflow-definitions/{id}/versions/1/let-run", {}), ("workflow-definitions/{id}/archive", {}),
     ("workflow-definitions/{id}/restore", {}), ("workflow-definitions/{id}/runs", {"facts": FACTS}),
     ("workflow-runs/{run}/pause", {}), ("workflow-runs/{run}/resume", {}), ("workflow-runs/{run}/stop", {}),
     ("workflow-runs/{run}/cards/{card}/answer", {"answer": "yes"}), ("workflow-runs/{run}/cards/{card}/take-back", {}),
@@ -224,7 +227,8 @@ def ours(site, world, hub):  # noqa: F811  (the fixture above)
         db.add(ticket)
         db.commit()
         number = f"#{ticket.workspace_seq:04d}"
-    run = site("POST", f"workflow-definitions/{made['id']}/runs", 201, facts={"repo": "acme/shop", "pull": 12, "ticket": number})
+    site.be("admin2")("POST", f"workflow-definitions/{made['id']}/versions/1/let-run")
+    run = site.be("editor")("POST", f"workflow-definitions/{made['id']}/runs", 201, facts={"repo": "acme/shop", "pull": 12, "ticket": number})
     return uuid.UUID(run["id"])
 
 

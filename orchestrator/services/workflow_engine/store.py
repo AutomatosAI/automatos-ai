@@ -7,14 +7,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from uuid import UUID
 
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
 from core.workspaces.audit import AuditService
-from services.workflow_engine.checks import checks_here
+from services.workflow_engine import confirm, people
+from services.workflow_engine.checks import checks_here, checks_to_read
 from services.workflow_engine.format import BadWorkflow, Parsed, parse
 from services.workflow_engine.format.reader import read
 from services.workflow_engine.format.spec import Body, Catalogue
@@ -92,23 +94,26 @@ def name_is_free(db: Session, workspace_id: UUID, name: str) -> None:
 
 
 def create(
-    db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, **details: Any,
+    db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, writer: Optional[int] = None,
+    **details: Any,
 ) -> WorkflowVersion:
-    """Save a new workflow as its version 1. ``details`` go on the audit row."""
-    parsed = parse(source, checks_here(db, workspace_id))
+    """Save a new workflow as its version 1. ``writer`` is who wrote it, when that is not who saves it. ``details`` go on the audit row."""
+    checks = checks_here(db, workspace_id)
+    parsed = parse(source, checks)
     name_is_free(db, workspace_id, parsed.body["name"])
     found = WorkflowDefinition(workspace_id=workspace_id, name=parsed.body["name"], title=parsed.body["title"], latest_version=0)
     db.add(found)
     db.flush()
-    return _add_version(db, found, parsed, saved_by, note, **details)
+    return _add_version(db, found, parsed, checks, _Saver(saved_by, writer, note), **details)
 
 
 def save(
     db: Session, workspace_id: UUID, definition_id: UUID, source: str, *, saved_by: int, based_on: int,
-    note: Optional[str] = None, **details: Any,
+    note: Optional[str] = None, writer: Optional[int] = None, **details: Any,
 ) -> WorkflowVersion:
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
-    parsed = parse(source, checks_here(db, workspace_id))
+    checks = checks_here(db, workspace_id)
+    parsed = parse(source, checks)
     found = definition(db, workspace_id, definition_id, lock=True)
     if parsed.body["name"] != found.name:
         raise BadWorkflow(f"this workflow is called {found.name}. A file with another name is another workflow", 1)
@@ -117,7 +122,38 @@ def save(
     latest = version(db, found)
     if latest.digest == parsed.digest:
         return latest
-    return _add_version(db, found, parsed, saved_by, note, **details)
+    return _add_version(db, found, parsed, checks, _Saver(saved_by, writer, note), **details)
+
+
+def may_run(db: Session, found: WorkflowDefinition, checks: Optional[Catalogue] = None) -> Optional[WorkflowVersion]:
+    """The latest version that may run. A newer one may still wait for a second person's yes (``confirm``)."""
+    checks = checks or checks_to_read(db, found.workspace_id)
+    return next((one for one in versions(db, found) if not confirm.waits(one, body_of(one), checks)), None)
+
+
+def waiting(db: Session, workspace_id: UUID, found: Collection[WorkflowDefinition]) -> Set[UUID]:
+    """Those of these workflows whose latest version may not run yet."""
+    latest = db.query(WorkflowVersion).join(WorkflowDefinition, and_(
+        WorkflowDefinition.id == WorkflowVersion.definition_id, WorkflowDefinition.latest_version == WorkflowVersion.version)).filter(
+        WorkflowDefinition.id.in_([one.id for one in found]), WorkflowVersion.confirmed_at.is_(None)).all()
+    checks = checks_to_read(db, workspace_id) if latest else {}
+    return {one.definition_id for one in latest if confirm.waits(one, body_of(one), checks)}
+
+
+def let_run(db: Session, workspace_id: UUID, definition_id: UUID, number: int, person: int) -> WorkflowVersion:
+    """A second person says that this version may run (US-307)."""
+    found = definition(db, workspace_id, definition_id, lock=True)
+    saved = version(db, found, number)
+    if saved.confirmed_at is not None:
+        raise confirm.CannotConfirm(f"{people.name_of(db, saved.confirmed_by)} already said that version {number} may run.")
+    if not confirm.changes_outside(body_of(saved), checks_to_read(db, workspace_id)):
+        raise confirm.CannotConfirm(f"Version {number} changes nothing outside, so it may run without this.")
+    if (why := confirm.why_not(people.members_of(db, workspace_id), saved, person)) is not None:
+        raise confirm.CannotConfirm(f"{why}.")
+    saved.confirmed_by, saved.confirmed_at = person, datetime.now(timezone.utc)
+    AuditService(db).add(workspace_id, person, "workflow:version_confirmed", **_resource(found), details=dict(confirm.record(saved, person)))
+    db.flush()
+    return saved
 
 
 def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived: bool, *, by: int) -> WorkflowDefinition:
@@ -180,7 +216,7 @@ def _load_one(
         return FileResult(path, name, NEW, number)
     if version(db, found).digest == parsed.digest:
         return FileResult(path, name, SAME, found.latest_version)
-    number = found.latest_version + 1 if dry_run else _add_version(db, found, parsed, saved_by, note).version
+    number = found.latest_version + 1 if dry_run else _add_version(db, found, parsed, checks_here(db, workspace_id), _Saver(saved_by, None, note)).version
     return FileResult(path, name, CHANGED, number)
 
 
@@ -189,17 +225,26 @@ def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDef
         WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.name == name).first()
 
 
+@dataclass(frozen=True)
+class _Saver:
+    person: int
+    writer: Optional[int]
+    note: Optional[str]
+
+
 def _add_version(
-    db: Session, found: WorkflowDefinition, parsed: Parsed, saved_by: int, note: Optional[str], **details: Any,
+    db: Session, found: WorkflowDefinition, parsed: Parsed, checks: Catalogue, by: _Saver, **details: Any,
 ) -> WorkflowVersion:
     found.latest_version += 1
     found.title = parsed.body["title"]
     row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=parsed.text,
-                          digest=parsed.digest, note=note, saved_by=saved_by)
+                          digest=parsed.digest, note=by.note, saved_by=by.person, written_by=by.writer or by.person)
     db.add(row)
-    AuditService(db).add(found.workspace_id, saved_by, "workflow:saved", **_resource(found),
+    AuditService(db).add(found.workspace_id, by.person, "workflow:saved", **_resource(found),
                          details={"version": row.version, "digest": row.digest, **details})
     db.flush()
+    if confirm.waits(row, parsed.body, checks):
+        confirm.ask(db, found, row)
     return row
 
 

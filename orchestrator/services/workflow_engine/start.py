@@ -12,11 +12,11 @@ from config import config
 from core.models.core import Agent
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import ActorType, EventType, RunState
-from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion
 from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
-from services.workflow_engine import store
+from services.workflow_engine import confirm, store
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
@@ -25,6 +25,10 @@ from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import Body
 from services.workflow_engine.format.values import fill
 from services.workflow_engine.marks import ACTOR, KEY, resource
+
+
+NOT_YET = ("Version {version} changes something outside, so someone who did not write it has to say that it may run first. "
+           "They do that on the workflow's page.")
 
 
 class CannotStart(ValueError):
@@ -47,11 +51,14 @@ def start(
     found = store.definition(db, workspace_id, definition_id)
     if found.archived_at is not None:
         raise CannotStart(f"{found.title} is archived. Restore it to run it.")
-    saved = store.version(db, found, version)
+    checks = checks_here(db, workspace_id)
+    saved = _version(db, found, version)
     try:
-        body = parse(saved.source, checks_here(db, workspace_id)).body  # by today's rules, because nothing is under way yet
+        body = parse(saved.source, checks).body  # by today's rules, because nothing is under way yet
     except BadWorkflow as problem:
         raise CannotStart(f"This workflow has to be saved again first, because what a file needs has changed since. {problem}") from problem
+    if confirm.waits(saved, body, checks):
+        raise CannotStart(NOT_YET.format(version=saved.version))
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
@@ -64,6 +71,11 @@ def start(
                          details={"version": saved.version, "digest": saved.digest, "facts": given})
     db.flush()
     return run
+
+
+def _version(db: Session, found: WorkflowDefinition, number: Optional[int]) -> WorkflowVersion:
+    """The one asked for, or else the latest that may run. When none may, the latest, and ``start`` says what it waits for."""
+    return store.version(db, found, number) if number else store.may_run(db, found) or store.version(db, found)
 
 
 def _facts(body: Body, given: Mapping[str, Any]) -> Dict[str, Any]:

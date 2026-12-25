@@ -99,11 +99,12 @@ def save(db: Session, workspace_id: UUID, draft_id: UUID, person: int) -> Workfl
     """Make it the next version. If a newer one was saved meanwhile, ``OutOfDate``, and the draft stays open."""
     found = _open(db, workspace_id, draft_id)
     wrote = {"draft": str(found.id), "written_by": "auto" if found.by_auto else "person"}
+    writer = found.made_for
     if found.definition_id is None:
-        saved = store.create(db, workspace_id, found.source, saved_by=person, note=found.note, **wrote)
+        saved = store.create(db, workspace_id, found.source, saved_by=person, note=found.note, writer=writer, **wrote)
     else:
         saved = store.save(db, workspace_id, found.definition_id, found.source, saved_by=person, based_on=found.based_on,
-                           note=found.note, **wrote)
+                           note=found.note, writer=writer, **wrote)
     _close(found, DRAFT_SAVED)
     found.definition_id, found.based_on, found.saved_version = saved.definition_id, found.based_on or 0, saved.version
     db.flush()

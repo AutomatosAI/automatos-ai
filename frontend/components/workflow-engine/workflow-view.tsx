@@ -17,6 +17,7 @@ import { FileEditor, useIsGood } from './file-editor'
 import { RunRows } from './run-rows'
 import { failureOf, sayTime } from './say'
 import { StartDialog } from './start-dialog'
+import { WaitingForAYes } from './waiting-version'
 
 /** The file. The latest version can be changed and saved as the next one. */
 function FileTab({ workflow, onSaved }: { workflow: Workflow; onSaved: () => void }) {
@@ -46,11 +47,11 @@ function FileTab({ workflow, onSaved }: { workflow: Workflow; onSaved: () => voi
 function Versions({ workflow, onOpen }: { workflow: Workflow; onOpen: (version: number) => void }) {
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-      {workflow.versions.map(({ version, note, saved_at, saved_by }) => (
+      {workflow.versions.map(({ version, note, saved_at, saved_by, waits, let_run_by }) => (
         <li key={version} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
           <span>
             Version {version}{note && `: ${note}`}
-            <span className="block text-xs text-muted-foreground">{sayTime(saved_at)}{saved_by && `, by ${saved_by}`}</span>
+            <span className="block text-xs text-muted-foreground">{sayTime(saved_at)}{saved_by && `, by ${saved_by}`}{let_run_by && `. ${let_run_by} said that it may run`}{waits && '. Waits for a yes before it can run'}</span>
           </span>
           {version === workflow.version ? <span className="text-xs text-muted-foreground">Shown now</span> : (
             <Button size="sm" variant="outline" onClick={() => onOpen(version)}>Show version {version}</Button>
@@ -88,7 +89,7 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
       {canAct && (
         <div className="flex gap-2">
           <Button variant="outline" disabled={archive.isLoading} onClick={() => archive.mutate(!workflow.archived)}>{workflow.archived ? 'Restore' : 'Archive'}</Button>
-          {!workflow.archived && <Button onClick={onStart}><Play className="mr-1.5 h-4 w-4" aria-hidden="true" />Start</Button>}
+          {!workflow.archived && workflow.runs_version && <Button onClick={onStart}><Play className="mr-1.5 h-4 w-4" aria-hidden="true" />Start</Button>}
         </div>
       )}
     </header>
@@ -111,6 +112,7 @@ export function WorkflowView({ id }: { id: string }) {
     <div className="space-y-5">
       <BackToWorkflows />
       <Head workflow={workflow} onStart={() => setStarting(true)} />
+      {workflow.waiting && !workflow.archived && <WaitingForAYes workflow={workflow} waiting={workflow.waiting} />}
       {workflow.drafts.length > 0 && <DraftRows drafts={workflow.drafts} />}
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList>

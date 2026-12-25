@@ -15,7 +15,7 @@ from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
-from services.workflow_engine import cards, changed, control, drafts, journal, people, store, words
+from services.workflow_engine import cards, changed, confirm, control, drafts, journal, people, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
@@ -40,25 +40,39 @@ def workflows(db: Session, workspace_id: UUID, *, archived: bool) -> List[View]:
         WorkflowRun.workspace_id == workspace_id, WorkflowRun.state.in_(OPEN_STATES)).group_by(WorkflowRun.definition_id).all())
     latest = {run.definition_id: run for run in _rows(db).filter(WorkflowRun.workspace_id == workspace_id).order_by(
         WorkflowRun.definition_id, WorkflowRun.started_at.desc()).distinct(WorkflowRun.definition_id)}
+    waiting = store.waiting(db, workspace_id, found)
     return [{
-        "id": str(one.id), "name": one.name, "title": one.title, "version": one.latest_version, "updated_at": one.updated_at,
+        "id": str(one.id), "name": one.name, "title": one.title, "version": one.latest_version, "waits": one.id in waiting, "updated_at": one.updated_at,
         "archived": one.archived_at is not None, "open_runs": counts.get(one.id, 0),
         "last_run": run_row(latest[one.id]) if one.id in latest else None,
     } for one in found]
 
 
-def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None) -> View:
+def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None, *, viewer: Optional[int] = None) -> View:
     found = store.definition(db, workspace_id, definition_id)
     shown, every = store.version(db, found, number), store.versions(db, found)
-    names = people.names(db, {one.saved_by for one in every if one.saved_by is not None})
-    body = store.body_of(shown)
+    names = people.names(db, {one for each in every for one in (each.saved_by, each.confirmed_by) if one is not None})
+    body, checks, runs = store.body_of(shown), checks_to_read(db, workspace_id), store.may_run(db, found)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
-        "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, checks_to_read(db, workspace_id)),
+        "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, checks),
         "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
-                      "digest": one.digest} for one in every],
+                      "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
+                      "let_run_by": names.get(one.confirmed_by), "let_run_at": one.confirmed_at} for one in every],
+        "runs_version": runs.version if runs else None,
+        "waiting": _waiting(db, workspace_id, shown, runs, viewer) if confirm.waits(shown, body, checks) else None,
     }
+
+
+def _waiting(db: Session, workspace_id: UUID, shown: WorkflowVersion, runs: Optional[WorkflowVersion], viewer: Optional[int]) -> View:
+    """What the second person has to see before they say that this version may run: what it changes in the one that runs now."""
+    since = runs if runs is not None and runs.version < shown.version else None
+    seen = compare(store.body_of(since) if since else None, store.body_of(shown), checks_to_read(db, workspace_id))
+    members = people.members_of(db, workspace_id)
+    why = confirm.why_not(members, shown, viewer)
+    return {"since": since.version if since else None, "changes": seen["changes"], "warnings": seen["warnings"], "may": why is None, "why_not": why,
+            "written_by": people.name_of(db, confirm.writer_of(shown)), "alone": why is None and viewer == confirm.writer_of(shown)}
 
 
 # --- drafts -----------------------------------------------------------------------------------------------------------------
