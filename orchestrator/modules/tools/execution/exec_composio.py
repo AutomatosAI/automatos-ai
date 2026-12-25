@@ -175,7 +175,7 @@ def _attach_schemas(executor, result: Dict[str, Any], action: str) -> None:
         if action_cache:
             if action_cache.response_schema:
                 result["response_schema"] = action_cache.response_schema
-                logger.info(f"[Composio] Attached response_schema for {action_cache.action_name}")
+                logger.debug("[Composio] Attached response_schema for %s", action_cache.action_name)
             if action_cache.parameters:
                 result["parameters_schema"] = action_cache.parameters
         else:

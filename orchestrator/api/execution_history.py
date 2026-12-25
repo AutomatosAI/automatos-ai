@@ -7,17 +7,16 @@ Fixes the issue of execution data not reaching frontend properly.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from typing import Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, and_
+from sqlalchemy import desc
 
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
 from core.auth.super_admin import require_super_admin
-from core.models import WorkflowExecution, Workflow, Agent
+from core.models import WorkflowExecution, Workflow
 
 
 logger = logging.getLogger(__name__)
@@ -298,7 +297,7 @@ def format_execution_details(execution: WorkflowExecution, db: Session) -> Dict[
             "agents_list": list(agents_used),
             "tokens_used": input_data.get("agent_execution", {}).get("summary", {}).get("total_tokens_used", 0),
             "execution_time_ms": input_data.get("agent_execution", {}).get("summary", {}).get("total_execution_time_ms", 0),
-            "cost": execution.metadata.get("analytics", {}).get("total_cost", 0) if execution.metadata else 0
+            "cost": (execution.execution_metadata or {}).get("analytics", {}).get("total_cost", 0)
         },
         "memory_integration": {
             "memories_retrieved": memory_summary.get("memories_retrieved", 0),

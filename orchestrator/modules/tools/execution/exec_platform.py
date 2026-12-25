@@ -126,10 +126,9 @@ async def execute_platform_action(
         executor_inst = PlatformActionExecutor(db=executor.db, workspace_id=workspace_id)
         with owner_words_held(caller_context):  # F302: the turn's words reach platform_query_data's NL2SQL
             result = await executor_inst.execute(tool_name, parameters, caller_context=caller_context)
-        logger.info(
-            f"[tool-trace {trace_id or 'no-trace'}] Platform action {tool_name} "
-            f"success={result.get('success')}"
-        )
+        worked = result.get("success")
+        logger.log(logging.DEBUG if worked else logging.INFO, "[tool-trace %s] Platform action %s success=%s",
+                   trace_id or "no-trace", tool_name, worked)
         return result
     except Exception as e:
         logger.error(f"[tool-trace {trace_id or 'no-trace'}] Platform action error: {e}", exc_info=True)

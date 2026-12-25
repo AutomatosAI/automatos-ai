@@ -1,7 +1,8 @@
 """A tool call writes one INFO line, and an agent run says how many tools it has, not their names.
 
 Each tool call wrote up to four INFO lines (its parameters' keys, where it was routed, that it was
-done), and each agent run listed every tool name it had, several kilobytes, between two lines of "=".
+done), a platform action one more that it had worked, and each agent run listed every tool name it
+had, several kilobytes, between two lines of "=".
 The detail is still there at DEBUG. No database, no model.
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from modules.agents.factory.agent_factory import AgentFactory
-from modules.tools.execution import unified_executor
+from modules.tools.execution import exec_platform, unified_executor
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
 
 RUN_LOGGER = "tests.an_agent_run"
@@ -45,6 +46,19 @@ def test_a_tool_call_writes_one_info_line(monkeypatch, caplog, tool, parameters)
     assert result == {"success": True}
     (line,) = _messages(caplog, unified_executor.__name__, logging.INFO)
     assert line.startswith(f"[tool-trace t-1] Executing tool '{tool}'")
+
+
+@pytest.mark.parametrize("worked, level", [(True, logging.DEBUG), (False, logging.INFO)])
+def test_a_platform_action_is_heard_of_at_info_only_when_it_did_not_work(monkeypatch, caplog, worked, level):
+    monkeypatch.setattr("modules.tools.discovery.platform_executor.PlatformActionExecutor",
+                        lambda **_kwargs: NS(execute=AsyncMock(return_value={"success": worked})))
+
+    with caplog.at_level(logging.DEBUG, logger=exec_platform.__name__):
+        asyncio.run(exec_platform.execute_platform_action(
+            NS(db=None), "platform_list_agents", {}, workspace_id="3f0c2d4e-0000-4000-8000-0000000000aa", trace_id="t-1"))
+
+    said = f"[tool-trace t-1] Platform action platform_list_agents success={worked}"
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == exec_platform.__name__] == [(level, said)]
 
 
 def test_an_agent_run_counts_its_tools_and_names_them_at_debug(monkeypatch, caplog):
