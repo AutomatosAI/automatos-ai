@@ -61,6 +61,7 @@ vi.mock('@/contexts/role-context', () => ({
   useSystemRole: () => ({ isAdmin: false }),
 }))
 
+vi.mock('@/hooks/use-refresh-history-on-turn-end', () => ({ useRefreshHistoryOnTurnEnd: vi.fn(), useRefreshAgentsOnTurnEnd: vi.fn() }))
 vi.mock('@/hooks/use-chat-session', () => ({
   useChatSessionHydration: () => ({ hydrated: true }),
 }))

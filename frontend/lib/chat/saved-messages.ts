@@ -8,6 +8,7 @@
  * so the same words sent twice are never mistaken for one another. Pure.
  */
 import { savedTurnError, storedSource } from '@/lib/chat/message-text'
+import type { AskedAgain } from '@/lib/chat/retry'
 import type { ChatMessage } from '@/types'
 
 type LoosePart = { readonly type?: unknown; readonly text?: unknown; readonly attachment_id?: unknown }
@@ -57,15 +58,30 @@ function isTurnsOwn(row: ChatMessage): boolean {
 }
 
 /**
- * Whether Regenerate replaced the turn the row at `index` belongs to: the turn's question left the screen, and the
- * person's next message, sent as typed words even when the first was spoken, says the same.
+ * The rows of the turns Regenerate replaced on this screen. A message on screen keeps how many times it was asked again
+ * (lib/chat/retry.ts): each time replaced the newest turn before it that says the same, spoken or typed, and left the
+ * screen. The same words sent on another device are a turn of their own.
  */
-function wasAskedAgain(saved: readonly ChatMessage[], index: number, onScreen: ReadonlyMap<string, string>): boolean {
-  if (!isTurnsOwn(saved[index])) return false
-  const question = saved[saved.slice(0, index + 1).map((row) => row.role).lastIndexOf('user')]
-  const next = saved.slice(index + 1).find((row) => row.role === 'user')
-  if (!question || !next || onScreen.has(question.id)) return false
-  return !storedSource(next) && saidIn(next) === saidIn(question)
+function replacedRows(
+  shown: readonly ChatMessage[],
+  saved: readonly ChatMessage[],
+  onScreen: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const placeOf = new Map(saved.map((row, index) => [onScreen.get(row.id), index] as const))
+  const questions = shown.flatMap((message: ChatMessage & AskedAgain) => {
+    const place = placeOf.get(message.id)
+    if (!message.askedAgain || place === undefined) return []
+    const said = saidIn(message)
+    const same = saved.slice(0, place).filter((row) => row.role === 'user' && !onScreen.has(row.id) && saidIn(row) === said)
+    return same.slice(-message.askedAgain).map((row) => row.id)
+  })
+  const replaced = new Set<string>(questions)
+  let question = ''
+  for (const row of saved) {
+    if (row.role === 'user') question = row.id
+    else if (replaced.has(question) && isTurnsOwn(row)) replaced.add(row.id)
+  }
+  return replaced
 }
 
 /** The reply on screen that shows the failure a note saved after the message `id` stands for: that message, or the one right below it. */
@@ -82,15 +98,16 @@ function failedReplyAt(shown: readonly ChatMessage[], id: string | null): string
  */
 export function withMissingSaved(shown: ChatMessage[], saved: readonly ChatMessage[]): ChatMessage[] {
   const onScreen = shownRows(shown, saved)
+  const replaced = replacedRows(shown, saved, onScreen)
   const missingAfter = new Map<string | null, readonly ChatMessage[]>()
   let after: string | null = null
-  saved.forEach((row, index) => {
+  saved.forEach((row) => {
     const shownId = onScreen.get(row.id)
     if (shownId !== undefined) {
       after = shownId
       return
     }
-    if (wasAskedAgain(saved, index, onScreen)) return
+    if (replaced.has(row.id)) return
     const missing: readonly ChatMessage[] = missingAfter.get(after) ?? []
     const askedOnScreen = !missing.some((message) => message.role === 'user')
     if (savedTurnError(row) !== null && askedOnScreen) {

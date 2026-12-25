@@ -46,7 +46,17 @@ describe('withMissingSaved', () => {
       row('b1', 'assistant', 'Done.', BACKGROUND),
     ]
     expect(ids(withMissingSaved(twice, saved))).toEqual(['a-live', 'r1', 'b-live', 'r2', 'b1'])
-    expect(ids(withMissingSaved(twice.slice(2), saved))).toEqual(['b-live', 'r2', 'b1'])
+    const again = [live('b-live', 'user', 'Go on', { askedAgain: 1 }), live('r2', 'assistant', 'Two.')]
+    expect(ids(withMissingSaved(again, saved))).toEqual(['b-live', 'r2', 'b1'])
+  })
+
+  it('adds a turn with the same words from another device, however often this screen asked its own again', () => {
+    const elsewhere = [row('e', 'user', 'Yes'), row('re', 'assistant', 'Booked.')]
+    const here = ['1', '2', '3'].flatMap((at) => [row(`u${at}`, 'user', 'Yes'), row(`r${at}`, 'assistant', `Try ${at}.`)])
+    const sentOnce = [live('u-live', 'user', 'Yes'), live('r1', 'assistant', 'Try 1.')]
+    expect(ids(withMissingSaved(sentOnce, [...elsewhere, ...here.slice(0, 2)]))).toEqual(['e', 're', 'u-live', 'r1'])
+    const askedTwiceMore = [live('u-live', 'user', 'Yes', { askedAgain: 2 }), live('r3', 'assistant', 'Try 3.')]
+    expect(ids(withMissingSaved(askedTwiceMore, [...elsewhere, ...here]))).toEqual(['e', 're', 'u-live', 'r3'])
   })
 
   it("adds a message with this page's words when it is another one, sent from elsewhere", () => {
@@ -94,7 +104,7 @@ describe('withMissingSaved', () => {
   })
 
   it('leaves out a spoken turn and a failed one that Regenerate replaced', () => {
-    const shown = [live('u-live', 'user', 'Hello'), live('r2', 'assistant', 'Hi again.')]
+    const shown = [live('u-live', 'user', 'Hello', { askedAgain: 1 }), live('r2', 'assistant', 'Hi again.')]
     const again = [row('u2', 'user', 'Hello'), row('r2', 'assistant', 'Hi again.')]
     const spoken = [row('v1', 'user', 'Hello', VOICE), row('r1', 'assistant', 'Hi.', VOICE), ...again]
     const failed = [row('u1', 'user', 'Hello'), row('n1', 'assistant', '⚠️ It stopped.', NOTE), ...again]
