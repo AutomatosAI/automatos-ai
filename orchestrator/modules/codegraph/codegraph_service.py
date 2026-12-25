@@ -22,7 +22,7 @@ from core.security.git_sanitizer import validate_git_url, validate_branch
 from core.workspaces.audit_capture import changes_to, record_new
 from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from modules.codegraph.github_auth import GITHUB_HOST, resolve_github_token
-from modules.codegraph.map_store import MapChange, embedding_column_size, hold_off_writes, write_map
+from modules.codegraph.map_store import DEFAULT_BRANCH, MapChange, ProjectSettings, embedding_column_size, write_map
 from modules.codegraph.repository_scan import RepositoryScan, read_code_file, scan_repository
 from services.native_github import inject_clone_token
 from dataclasses import dataclass
@@ -36,8 +36,6 @@ from modules.codegraph.query_log import log_query
 logger = logging.getLogger(__name__)
 
 EMBEDDING_BATCH = 100  # symbols in one call to the embedding provider
-DEFAULT_BRANCH = "main"  # a project stored without a branch was cloned from it
-WRITE_POLL_SECONDS = 0.5  # between two looks at whether a write of the project's map has ended
 
 # The table holds every project's symbols. MATERIALIZED: the project's own are read first and then ranked, so
 # that no vector index can answer with the nearest symbols of other projects, which the filter then drops.
@@ -83,6 +81,16 @@ class ParseResult:
     file_hash: str
     lines_of_code: int
     language: str
+
+
+@dataclass(frozen=True)
+class _Run:
+    """An index run that has started, and what is stored of its project."""
+    project_id: int
+    settings: ProjectSettings  # what this run reads
+    new_settings: bool  # the stored ones are others, or the project is new
+    stored_hashes: Dict[str, str]  # of each stored file
+    size_changed: bool  # the stored vectors have another size than the embeddings now have
 
 
 def _clone_into(folder: str, clone_url: str, options: Dict[str, Any], abandoned: threading.Event) -> None:
@@ -156,7 +164,7 @@ class CodeGraphService:
         self,
         project_name: str,
         github_url: str,
-        branch: str = 'main',
+        branch: Optional[str] = None,
         auth_token: Optional[str] = None,
         exclude_patterns: Optional[List[str]] = None,
         workspace_id: Optional[str] = None,
@@ -165,12 +173,13 @@ class CodeGraphService:
         """
         Index a GitHub repository
 
-        The stored map changes only when the whole run has succeeded (``map_store.write_map``).
+        The stored map, and the address, branch and patterns stored with an existing project, change only
+        when the whole run has succeeded (``map_store.write_map``).
         
         Args:
             project_name: Unique project identifier
             github_url: GitHub repository URL
-            branch: Branch to index (default: main)
+            branch: Branch to index; None is the one stored with the project, or ``DEFAULT_BRANCH`` for a new one
             auth_token: GitHub auth token for private repos; blank uses the one ``workspace_id``
                 may use (``github_auth.resolve_github_token``)
             exclude_patterns: Additional patterns to exclude, stored with the project; None uses the ones
@@ -187,14 +196,14 @@ class CodeGraphService:
             auth_token = await resolve_github_token(workspace_id, github_url)
 
         logger.info(f"Starting GitHub indexing: {project_name} from {github_url}")
-        project_id, excludes, stored_hashes, size_changed = await self._start_run(
-            project_name, github_url, branch, exclude_patterns, workspace_id)
-        replace_all = replace_all or size_changed
+        run = self._start_run(project_name, github_url, branch, exclude_patterns, workspace_id)
+        project_id, settings = run.project_id, run.settings
+        replace_all = replace_all or run.size_changed
 
         try:
             scan = await self._read_repository(
-                github_url, branch, auth_token, excludes=excludes,
-                known_hashes={} if replace_all else stored_hashes,
+                github_url, settings.branch, auth_token, excludes=settings.exclude_patterns,
+                known_hashes={} if replace_all else run.stored_hashes,
                 owner={"project_id": project_id, "workspace_id": workspace_id},
             )
             if replace_all and scan.paths and not scan.files:
@@ -206,8 +215,9 @@ class CodeGraphService:
                 project_id=project_id, files=scan.files, symbols=scan.symbols,
                 vectors=await self._embed_symbols(scan.symbols),
                 vector_size=self._wanted_embedding_dimension(), relationships=scan.relationships,
-                gone_paths=sorted(set(stored_hashes) - scan.paths), total_files=scan.total_files,
+                gone_paths=sorted(set(run.stored_hashes) - scan.paths), total_files=scan.total_files,
                 started_at=start_time, replace_all=replace_all,
+                settings=settings, new_settings=run.new_settings,
             )
             symbol_count, link_count = await asyncio.to_thread(write_map, change)
             duration = time.time() - start_time
@@ -225,43 +235,42 @@ class CodeGraphService:
             logger.error(f"Failed to index {project_name}: {e!r}", exc_info=True)
             raise
 
-    async def _start_run(
-        self, project_name: str, github_url: str, branch: str,
+    def _start_run(
+        self, project_name: str, github_url: str, branch: Optional[str],
         exclude_patterns: Optional[List[str]], workspace_id: Optional[str],
-    ) -> Tuple[int, List[str], Dict[str, str], bool]:
-        """Mark the project as being indexed, and store it first when it is new.
-
-        Its id, the exclude patterns the run uses, the stored hash of each of its files, and whether the
-        stored vectors have another size than the embeddings now have.
-        """
+    ) -> _Run:
+        """Mark the project as being indexed, and store it first when it is new. A stored project keeps its
+        settings until the run's map is written; what the caller does not name (None) is as stored."""
         existing = self.db.execute(
             text("SELECT id, source_url, branch, exclude_patterns FROM codegraph_projects "
                  "WHERE name = :name AND workspace_id = :workspace_id"),
             {"name": project_name, "workspace_id": workspace_id}
         ).fetchone()
+        stored = ProjectSettings.of_row(existing) if existing else ProjectSettings(github_url, DEFAULT_BRANCH, [])
+        settings = ProjectSettings(
+            github_url, stored.branch if branch is None else branch,
+            stored.exclude_patterns if exclude_patterns is None else list(exclude_patterns))
         if existing:
-            excludes = await self._keep_settings(existing, github_url, branch, exclude_patterns)
             stored_hashes, size_changed = self._stored_map(existing.id)
             self.db.execute(
                 text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
                 {"id": existing.id}
             )
             self.db.commit()
-            return existing.id, excludes, stored_hashes, size_changed
+            return _Run(existing.id, settings, settings != stored, stored_hashes, size_changed)
 
-        excludes = list(exclude_patterns or [])
         project_id = self.db.execute(
             text("""
                 INSERT INTO codegraph_projects (name, source_type, source_url, branch, status, exclude_patterns, workspace_id)
                 VALUES (:name, 'github', :url, :branch, 'indexing', CAST(:excludes AS text[]), :workspace_id)
                 RETURNING id
             """),
-            {"name": project_name, "url": github_url, "branch": branch, "excludes": excludes,
-             "workspace_id": workspace_id}
+            {"name": project_name, "url": github_url, "branch": settings.branch,
+             "excludes": settings.exclude_patterns, "workspace_id": workspace_id}
         ).fetchone()[0]
         record_new(self.db, "codegraph_projects", id=project_id)
         self.db.commit()
-        return project_id, excludes, {}, False
+        return _Run(project_id, settings, True, {}, False)
 
     def _stored_map(self, project_id: int) -> Tuple[Dict[str, str], bool]:
         """The stored hash of each of the project's files, and whether the stored vectors have another size
@@ -277,29 +286,6 @@ class CodeGraphService:
         except Exception:
             logger.exception("Could not read the stored map of project %s to compare with", project_id)
             return stored_hashes, False
-
-    async def _keep_settings(
-        self, project: Any, github_url: str, branch: str, exclude_patterns: Optional[List[str]],
-    ) -> List[str]:
-        """Store the repository and branch this run reads, which are the ones a push then re-indexes, and
-        the exclude patterns, which it returns: the given ones, or the stored ones when the caller names none
-        (a re-index, a push)."""
-        stored = (public_source_url(project.source_url), project.branch or DEFAULT_BRANCH,
-                  list(project.exclude_patterns or []))
-        url, branch, excludes = wanted = (
-            github_url, branch or stored[1], stored[2] if exclude_patterns is None else list(exclude_patterns))
-        if wanted == stored:
-            return excludes
-        # ``changes_to`` locks the row, and would hold the event loop up for as long as a write goes on
-        while not hold_off_writes(self.db, project.id):
-            await asyncio.sleep(WRITE_POLL_SECONDS)
-        with changes_to(self.db, "codegraph_projects", id=project.id):
-            self.db.execute(
-                text("UPDATE codegraph_projects SET source_url = :url, branch = :branch, "
-                     "exclude_patterns = CAST(:excludes AS text[]) WHERE id = :id"),
-                {"id": project.id, "url": url, "branch": branch, "excludes": excludes}
-            )
-        return excludes
 
     def _mark_failed(self, project_id: int) -> None:
         """Mark the project's run as failed, in a transaction of its own. Best-effort: the run's own error

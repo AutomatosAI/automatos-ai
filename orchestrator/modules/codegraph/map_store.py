@@ -3,6 +3,10 @@
 - **All or nothing.** The run's session is opened, committed and closed here, so a caller that is
   cancelled or closes its session cannot cut a write short: the old map stays whole, or the new one
   takes its place. Readers see the old map until the commit.
+- **What a project is indexed from goes with its map.** A run with another repository, branch or exclude
+  patterns than the stored ones stores its own here, so a run that fails leaves the project, its later
+  re-indexes and the pushes it follows as they were. A run that brings none writes nothing when another run
+  has stored others meanwhile: the map would no longer be of what the project says.
 - **One write per project at a time,** by an advisory lock and not by a lock on the project's row,
   which routes update while a write runs.
 - **Files that did not change keep their links.** A run that reads only the changed files matches again the
@@ -35,12 +39,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit_capture import changes_to
+from modules.codegraph.project_checks import public_source_url
+
 logger = logging.getLogger(__name__)
+
+DEFAULT_BRANCH = "main"  # of a new project whose caller names none, and of one stored without a branch
 
 # The write lock's key space ('code'); the project's id is the key in it.
 WRITE_LOCK_NAMESPACE = 0x636F6465
 _WRITE_LOCK = text("SELECT pg_advisory_xact_lock(:namespace, :pid)")
-_TRY_WRITE_LOCK = text("SELECT pg_try_advisory_xact_lock(:namespace, :pid)")
 
 # A resize waits this long for readers and other projects' writes. After it the run fails, and the old map stays.
 _LOCK_WAIT = text("SET LOCAL lock_timeout = '60s'")
@@ -89,6 +97,20 @@ _OWN_RECEIVERS = frozenset({"self", "Self", "cls", "this", "super", "crate"})
 
 
 @dataclass(frozen=True)
+class ProjectSettings:
+    """What a project is indexed from: its later re-indexes read the same, and pushes to the branch start one."""
+    source_url: Optional[str]
+    branch: str
+    exclude_patterns: List[str]
+
+    @classmethod
+    def of_row(cls, project: Any) -> ProjectSettings:
+        """The ones in a ``codegraph_projects`` row."""
+        return cls(public_source_url(project.source_url), project.branch or DEFAULT_BRANCH,
+                   list(project.exclude_patterns or []))
+
+
+@dataclass(frozen=True)
 class MapChange:
     """What one index run found in a repository, ready to be written over the project's stored map."""
     project_id: int
@@ -101,6 +123,8 @@ class MapChange:
     total_files: int
     started_at: float
     replace_all: bool  # a full re-index: nothing of the old map stays
+    settings: ProjectSettings  # what the run read
+    new_settings: bool = False  # they are the run's own, to be stored with its map; else the project's, as it began
 
 
 @dataclass(frozen=True)
@@ -126,12 +150,6 @@ def write_map(change: MapChange) -> Tuple[int, int]:
         return _replace(db, change)
 
 
-def hold_off_writes(db: Session, project_id: int) -> bool:
-    """Keep writes of the project's map out until ``db``'s transaction ends. False, without waiting, while
-    one is under way: it keeps every other lock on the project's row waiting until it ends."""
-    return db.execute(_TRY_WRITE_LOCK, {"namespace": WRITE_LOCK_NAMESPACE, "pid": project_id}).scalar()
-
-
 def embedding_column_size(db: Session) -> Optional[int]:
     """The size of the embedding column's vectors; None when there is no such column, or it names no size."""
     size = db.execute(text("""
@@ -146,8 +164,7 @@ def _replace(db: Session, change: MapChange) -> Tuple[int, int]:
     project = {"pid": change.project_id}
     # A second run on the project waits here, so it sees, and replaces, the first one's rows.
     db.execute(_WRITE_LOCK, {"namespace": WRITE_LOCK_NAMESPACE, **project})
-    if db.execute(text("SELECT id FROM codegraph_projects WHERE id = :pid"), project).scalar() is None:
-        raise ValueError("The project was deleted while it was being indexed")
+    _check_project(db, change)
     had_map = db.execute(
         text("SELECT EXISTS (SELECT 1 FROM codegraph_symbols WHERE project_id = :pid)"), project).scalar()
     if change.vectors and len(change.vectors[0]) != change.vector_size:
@@ -161,10 +178,25 @@ def _replace(db: Session, change: MapChange) -> Tuple[int, int]:
         db.execute(_INSERT_FILE, file_data)
     _store_symbols(db, change)
     _store_links(db, change, kept_links, must_succeed=had_map)
+    if change.new_settings:
+        _store_settings(db, change.project_id, change.settings)
     counts = _finish_project(db, change)
     if cleared:
         _mark_for_reindex(db, cleared)
     return counts
+
+
+def _check_project(db: Session, change: MapChange) -> None:
+    """Raise ``ValueError`` when the project went while the run read its repository, or is now indexed from
+    something else than the run read. Call it under the write lock: no other run stores settings then."""
+    stored = db.execute(
+        text("SELECT source_url, branch, exclude_patterns FROM codegraph_projects WHERE id = :pid"),
+        {"pid": change.project_id}).fetchone()
+    if stored is None:
+        raise ValueError("The project was deleted while it was being indexed")
+    if not change.new_settings and ProjectSettings.of_row(stored) != change.settings:
+        raise ValueError("Another run changed the project's repository, branch or exclude patterns while this one "
+                         "read the old ones. The project keeps the other run's map")
 
 
 def _fit_embedding_column(db: Session, size: int) -> List[int]:
@@ -322,6 +354,17 @@ def _fits(found: Mapping[str, Any], from_id: int, target: _Target) -> bool:
 def _plain(name: str) -> str:
     """A name as every spelling of it reads: ``user_service`` is ``UserService``."""
     return name.replace("_", "").casefold()
+
+
+def _store_settings(db: Session, project_id: int, settings: ProjectSettings) -> None:
+    """Store what the run was indexed from. Call it once the map is written: it locks the project's row."""
+    with changes_to(db, "codegraph_projects", id=project_id):
+        db.execute(
+            text("UPDATE codegraph_projects SET source_url = :url, branch = :branch, "
+                 "exclude_patterns = CAST(:excludes AS text[]) WHERE id = :id"),
+            {"id": project_id, "url": settings.source_url, "branch": settings.branch,
+             "excludes": settings.exclude_patterns}
+        )
 
 
 def _finish_project(db: Session, change: MapChange) -> Tuple[int, int]:

@@ -36,8 +36,16 @@ _NAMING_WORDS = frozenset("""
 
 # "what depends on X", "everything that depends on X": the question names what is depended on, and asks who does.
 _DEPENDS_ON_X = re.compile(r'\bdepends?\s+on\s+(?:the\s+)?[`"\']?\w', re.IGNORECASE)
-# "what does X depend on": the question names who depends, and asks on what.
-_X_DEPENDS = re.compile(r'\bwhat\s+(?:does|do)\s+(?:the\s+)?[`"\']?(\w+)[`"\']?\s+(?:\w+\s+)?depend\b', re.IGNORECASE)
+# "what does X depend on": the question names who depends, and asks on what. A "that" or "which" after the first
+# word starts a clause of its own: "what do all classes that depend on X" asks who depends on X.
+_X_DEPENDS = re.compile(
+    r'\bwhat\s+(?:does|do)\s+([`"\']?\w+[`"\']?\s+(?:(?!(?:that|which|who)\b)[`"\']?\w+[`"\']?\s+){0,2})depend\b',
+    re.IGNORECASE)
+# The words beside a name in "the function parse_file" and "my Cart class".
+_BESIDE_A_NAME = frozenset("""
+    a an the my our this that these those
+    class classes component components file files function functions method methods module modules
+""".split())
 _ASKS_WHO_USES = ('what uses', 'who uses', 'used by', 'dependents of', 'dependent of')
 
 
@@ -46,6 +54,17 @@ def _asks_for_dependents(question: str) -> bool:
     if any(phrase in question.lower() for phrase in _ASKS_WHO_USES):
         return True
     return bool(_DEPENDS_ON_X.search(question)) and not _X_DEPENDS.search(question)
+
+
+def _who_depends(question: str) -> Optional[str]:
+    """X in "what does X depend on": of the words there, the one written as code is (a capital or an underscore),
+    or else the first that is not beside the name. None for any other question."""
+    asked = _X_DEPENDS.search(question)
+    if not asked:
+        return None
+    words = re.findall(r"\w+", asked.group(1))
+    names = [word for word in words if word.lower() not in _BESIDE_A_NAME] or words[-1:]
+    return next((name for name in names if re.search(r"[A-Z_]", name)), names[0])
 
 
 def _search_words(question: str) -> List[str]:
@@ -177,9 +196,9 @@ class NLCodeSearch:
         """Extract the target symbol name from a question."""
         q = question.strip()
 
-        asked_of = _X_DEPENDS.search(q)
-        if asked_of:
-            return asked_of.group(1)
+        depends = _who_depends(q)
+        if depends:
+            return depends
 
         # Common patterns: "What calls X?", "dependencies of X", etc.
         patterns = [

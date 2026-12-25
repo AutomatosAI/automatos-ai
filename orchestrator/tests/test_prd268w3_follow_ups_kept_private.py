@@ -229,6 +229,19 @@ def test_a_follow_up_is_not_found_by_update_task_status_and_nothing_changes(db, 
     assert _status(db, seed.chat) == status and quiet.stopped == quiet.rescheduled == [seed.chat]
 
 
+def test_a_task_skipped_when_it_was_due_can_only_be_cancelled(db, now, quiet):
+    from services.scheduled_task_endings import SKIPPED_STATUS
+
+    seed = _seed(db, now)
+    svc = ScheduledTaskService(db, seed.ws)
+    db.execute(text("UPDATE agent_scheduled_tasks SET status = :s WHERE id = :id"), {"s": SKIPPED_STATUS, "id": seed.chat})
+    for status in ("paused", "active"):
+        refused = asyncio.run(svc.update_task_status(seed.chat, status))
+        assert refused["success"] is False and "was skipped" in refused["error"] and "must be one of" in refused["error"]
+    assert _status(db, seed.chat) == SKIPPED_STATUS and quiet.stopped == quiet.rescheduled == []
+    assert asyncio.run(svc.update_task_status(seed.chat, "cancelled"))["success"] is True
+
+
 def test_every_generic_route_and_the_cancel_tool_answer_not_found(db, now, quiet):
     from api import scheduled_tasks as api
     from modules.tools.discovery.handlers_scheduling import cancel_scheduled_task

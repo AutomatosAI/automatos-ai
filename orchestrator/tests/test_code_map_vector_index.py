@@ -19,7 +19,7 @@ from sqlalchemy import text
 from modules.codegraph import map_store
 from modules.codegraph.codegraph_service import CodeGraphService
 from tests.test_code_map_token_and_reindex import (  # noqa: F401 - fixtures used by name
-    OLD_VECTOR, _project, _project_with_vectors, embedding_column, engine, spaces,
+    OLD_VECTOR, REPO, _project, _project_with_vectors, embedding_column, engine, spaces,
 )
 
 INDEX_NAMES = ["codegraph_symbols_embedding_idx", "idx_codegraph_symbols_embedding",
@@ -30,7 +30,8 @@ def _change(project_id):
     """A run that found nothing new in the project's repository."""
     return map_store.MapChange(
         project_id=project_id, files=[], symbols=[], vectors=[], vector_size=len(OLD_VECTOR), relationships=[],
-        gone_paths=[], total_files=2, started_at=0.0, replace_all=False)
+        gone_paths=[], total_files=2, started_at=0.0, replace_all=False,
+        settings=map_store.ProjectSettings(REPO, "main", []))
 
 
 def _run_sql(new_session, *statements):

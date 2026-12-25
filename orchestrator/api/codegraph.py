@@ -8,7 +8,7 @@ REST API for code indexing and intelligent search.
 import logging
 import asyncio
 import json
-from typing import Any, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Header
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -22,8 +22,9 @@ from modules.codegraph.project_checks import repository_refusal
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.monitoring.automatos_logging import http_scope_var
 from core.security.rate_limiter import check_rate_limit
-from core.workspaces.audit_capture import changes_to, record_new
+from core.workspaces.audit_capture import record_new
 from core.workspaces.audit_route import records
 from config import config
 
@@ -119,6 +120,13 @@ def get_codegraph_service(db: Session = Depends(get_db)) -> CodeGraphService:
     return CodeGraphService(db)
 
 
+def _callers_scope() -> Optional[Dict[str, Any]]:
+    """A copy of the request's scope, for background work that is still the caller's own. The request drops its
+    caller from its scope when it ends, and an audit row written after that would name nobody."""
+    scope = http_scope_var.get()
+    return {**scope} if scope is not None else None
+
+
 # Endpoints
 @router.post("/index/github", response_model=IndexResponse, dependencies=[Depends(require_workspace_permission("knowledge:create"))])
 async def index_github_repository(
@@ -155,7 +163,8 @@ async def index_github_repository(
     await check_rate_limit(ws_id, "git_clone")
 
     try:
-        # Create or update project record immediately so UI can track status
+        # Store a new project, or an existing one's status, at once so the UI can track it. What an existing
+        # project is indexed from changes with its map, when the run has succeeded
         from core.database.database import SessionLocal
         existing = service.db.execute(
             text("SELECT id, status FROM codegraph_projects WHERE name = :name AND workspace_id = :ws LIMIT 1"),
@@ -175,14 +184,10 @@ async def index_github_repository(
 
         if existing:
             project_id = existing.id
-            with changes_to(service.db, "codegraph_projects", id=project_id):
-                service.db.execute(
-                    text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, "
-                         "exclude_patterns = COALESCE(CAST(:excludes AS text[]), exclude_patterns), updated_at = NOW() "
-                         "WHERE id = :id"),
-                    {"id": project_id, "url": request.github_url, "branch": request.branch,
-                     "excludes": request.exclude_patterns}
-                )
+            service.db.execute(
+                text("UPDATE codegraph_projects SET status = 'indexing', updated_at = NOW() WHERE id = :id"),
+                {"id": project_id}
+            )
         else:
             row = service.db.execute(
                 text("""
@@ -204,6 +209,7 @@ async def index_github_repository(
         req_auth_token = request.auth_token
         req_exclude_patterns = request.exclude_patterns
         req_workspace_id = ctx.workspace_id
+        callers_scope = _callers_scope()
 
         # Store background tasks to prevent garbage collection
         background_tasks: set = getattr(router, '_background_tasks', set())
@@ -211,6 +217,7 @@ async def index_github_repository(
             router._background_tasks = background_tasks
 
         async def run_indexing():
+            http_scope_var.set(callers_scope)  # in this task alone: the settings it stores are the caller's change
             logger.info(f"[CodeGraph] Background indexing started for {req_project_name}")
             db = SessionLocal()
             try:

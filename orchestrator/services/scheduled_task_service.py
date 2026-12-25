@@ -29,7 +29,8 @@ from core.security.surface import as_the_workspaces_own
 from core.workspaces.audit_capture import changes_to, record_new
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_endings import (
-    UNPAID, close_a_skipped_one_shot, follow_up_waits_at_the_limit, pause_reason, record_failure, said_by_the_run,
+    SKIPPED_STATUS, UNPAID, close_a_skipped_one_shot, follow_up_waits_at_the_limit, pause_reason, record_failure,
+    refused_status_change, said_by_the_run,
 )
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
     DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, count_the_run,
@@ -372,7 +373,7 @@ class ScheduledTaskService:
         return self.after_status_set(task_id, new_status)
 
     def set_status_row(self, task_id: int, new_status: str) -> Optional[Dict[str, Any]]:
-        """The status change written, not committed; the refusal when it is not a status or there is no such task
+        """The status change written, not committed; the refusal when it is not a status, the task was skipped or is not there
         (PRD-289: a room's route commits it with its audit row, ``rooms.later_work_changes``)."""
         valid = {"cancelled", "paused", "active"}
         if new_status not in valid:
@@ -386,14 +387,14 @@ class ScheduledTaskService:
                     UPDATE agent_scheduled_tasks
                     SET status = :status, updated_at = NOW()
                     WHERE id = :id AND workspace_id = :ws_id AND deliver_as <> :follow_up
+                      AND (status <> :skipped OR CAST(:status AS text) = 'cancelled')
                     RETURNING id, status
                 """),
-                {"id": task_id, "status": new_status, "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP},
+                {"id": task_id, "status": new_status, "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP,
+                 "skipped": SKIPPED_STATUS},
             ).fetchone()
 
-        if not row:
-            return {"success": False, "error": f"Task {task_id} not found"}
-        return None
+        return None if row else refused_status_change(self.db, self.workspace_id, task_id)
 
     def after_status_set(self, task_id: int, new_status: str) -> Dict[str, Any]:
         """What follows a committed status change: the firing in flight stopped, the scheduler following it."""

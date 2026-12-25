@@ -4,7 +4,8 @@
  *
  * Every action rides an endpoint or route that already exists:
  *   routine   → the agent page, or pause the heartbeat (PATCH /api/heartbeat/{agent}/toggle)
- *   task      → pause (resume, when paused) / cancel the scheduled task (PATCH /api/v1/scheduled-tasks/{id}/status)
+ *   task      → pause (resume, when paused) / cancel the scheduled task (PATCH /api/v1/scheduled-tasks/{id}/status);
+ *               one that was skipped is over, so it can only be taken off the calendar (the same cancel)
  *   recipe    → the playbook in the Assignments hub
  *   mission   → the mission page
  *   task_due  → the board, with the card opened (?task_id=)
@@ -40,11 +41,23 @@ export function isDeadlineItem(item: Pick<ScheduleItem, 'type'>): boolean {
 
 type Stoppable = Pick<ScheduleItem, 'type' | 'paused' | 'schedule_state'>
 
+/** Whether an item is a one-off scheduled task that was skipped when it was due: it will not run. */
+function wasSkipped(item: Stoppable): boolean {
+  return item.type === 'task' && item.schedule_state === 'skipped'
+}
+
+/** Why a skipped task did not run, for its menu; undefined for any other item. */
+export function skippedNote(item: Stoppable & Pick<ScheduleItem, 'schedule_note'>): string | undefined {
+  return (wasSkipped(item) && item.schedule_note) || undefined
+}
+
 /**
  * The word for an item that stays on the calendar, greyed, and will not run: a scheduled task the user paused
- * (PRD-266 D27), or a Playbook whose timer is held or unpaid (PRD-319 US-105). Null for one that will run.
+ * (PRD-266 D27) or that was skipped, or a Playbook whose timer is held or unpaid (PRD-319 US-105). Null for one
+ * that will run.
  */
-export function stoppedWord(item: Stoppable): 'Paused' | 'Held' | 'Unpaid' | null {
+export function stoppedWord(item: Stoppable): 'Paused' | 'Skipped' | 'Held' | 'Unpaid' | null {
+  if (wasSkipped(item)) return 'Skipped'
   if (item.type === 'task') return item.paused === true ? 'Paused' : null
   if (item.schedule_state === 'held') return 'Held'
   return item.schedule_state === 'unpaid' ? 'Unpaid' : null
@@ -57,12 +70,12 @@ export function isPausedItem(item: Stoppable): boolean {
 
 /**
  * What runs from `from` (milliseconds) on, soonest first: a paused task never runs, and an item with no time has no
- * place in the order. The Calendar's Next up and the Schedule widget's Upcoming both read it (PRD-315 2.4), so they
- * name the same item first.
+ * place in the order. A skipped task keeps its place: its time is past, and Next up says it was missed. The
+ * Calendar's Next up and the Schedule widget's Upcoming both read it (PRD-315 2.4), so they name the same item first.
  */
 export function soonestFirst(items: readonly ScheduleItem[], from: number): ScheduleItem[] {
   const at = (item: ScheduleItem) => (item.next_run_at ? new Date(item.next_run_at).getTime() : Number.NaN)
-  return items.filter((item) => !isPausedItem(item) && at(item) >= from).sort((a, b) => at(a) - at(b))
+  return items.filter((item) => (wasSkipped(item) || !isPausedItem(item)) && at(item) >= from).sort((a, b) => at(a) - at(b))
 }
 
 export function agentHref(agentId: number): string {
@@ -97,10 +110,17 @@ function taskStatusActions(taskId: number, paused: boolean, deps: EventActionDep
   return [toggle, { label: 'Cancel', tone: 'danger', run: () => deps.setScheduledTaskStatus(taskId, 'cancelled') }]
 }
 
+/** A skipped task has nothing left to pause or resume; cancelling it takes it off the calendar. */
+function skippedActions(taskId: number, deps: EventActionDeps): EventAction[] {
+  return [{ label: 'Remove from calendar', tone: 'danger', run: () => deps.setScheduledTaskStatus(taskId, 'cancelled') }]
+}
+
 const taskActions: KindActions = (item, deps, openAgent) => {
   const taskId = item.scheduled_task_id
-  const own = taskId != null ? taskStatusActions(taskId, isPausedItem(item), deps) : []
-  return [...own, ...(openAgent ? [openAgent] : [])]
+  const open = openAgent ? [openAgent] : []
+  if (taskId == null) return open
+  const own = wasSkipped(item) ? skippedActions(taskId, deps) : taskStatusActions(taskId, isPausedItem(item), deps)
+  return [...own, ...open]
 }
 
 const recipeActions: KindActions = (item, deps) => {

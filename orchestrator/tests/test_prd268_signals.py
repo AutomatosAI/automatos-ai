@@ -252,6 +252,19 @@ def test_the_window_holds_its_start_and_not_its_end(db, now):
     assert Counter(signal.kind for signal in starting_now) == Counter(set(KINDS) - {SCHEDULED_RUN_SKIPPED})
 
 
+def test_a_one_off_closed_because_it_was_skipped_when_due_is_still_reported(db, now):
+    from services.scheduled_task_endings import SKIPPED_STATUS
+
+    ws = _workspace(db)
+    agent = _agent(db, ws)
+    skipped = _scheduled(db, ws, agent, now - HOUR / 2, status=SKIPPED_STATUS)
+    _scheduled(db, ws, agent, now - HOUR / 2, status="cancelled")
+
+    (signal,) = read_signals(db, ws, *_window(now))
+
+    assert (signal.kind, signal.ref) == (SCHEDULED_RUN_SKIPPED, ("scheduled_task", str(skipped)))
+
+
 def test_an_agents_latest_errored_heartbeat_stands_for_the_rest(db, now):
     ws = _workspace(db)
     agent = _agent(db, ws)

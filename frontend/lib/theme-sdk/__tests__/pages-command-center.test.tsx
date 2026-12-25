@@ -135,6 +135,13 @@ describe('PRD-261 A-12h — the stats and the schedule', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/activity/schedule?range=7d'))
   })
 
+  it('leaves out a one-off task that was skipped, which will not run', async () => {
+    const skipped = { id: 'task-12', name: 'Send the menu', type: 'task', next_run_at: '2026-01-05T09:00:00+00:00', frequency: 'One-off', schedule_state: 'skipped' }
+    request.mockResolvedValue({ scheduled: [skipped, ...SCHEDULE.scheduled] })
+    const { result } = renderHook(() => useActivitySchedule('7d'), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.data).toEqual(SCHEDULE))
+  })
+
   it("hands back a failed read's message, not the error", async () => {
     request.mockRejectedValue(new Error('Failed to fetch activity stats'))
     const { result } = renderHook(() => useActivityStats('1d'), { wrapper: wrapper() })

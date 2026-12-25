@@ -3,7 +3,8 @@
 * **A run that failed** (``said_by_the_run``): the agent factory answers a failure and does not raise, so the
   answer is read here. The row keeps the reason in ``last_error``.
 * **A one-shot skipped when it was due** (``close_a_skipped_one_shot``): its time does not come again, so it is
-  closed with the reason. A recurring row stays active and runs at its next time.
+  closed with the reason (``SKIPPED_STATUS``), which the calendar and Auto's check-in go on showing. A recurring
+  row stays active and runs at its next time.
 * **A follow-up due while the workspace is at its spending limit** (``follow_up_waits_at_the_limit``): it is not
   used up. Its row stays active, which the person's list shows as missed.
 """
@@ -25,13 +26,18 @@ REASON_CHARS = 500
 # A failed run may have done part of its work, so it is never called "not done".
 NOT_FINISHED = "This scheduled task did not finish. {reason}"
 UNPAID = "Nothing could pay for it when it was due."
-SKIPPED_STATUS = "failed"
+SKIPPED_STATUS = "failed"  # only a skipped one-shot has it: a run that failed leaves the status as it was
+# "must be one of" is what the route answers 400 for (api/scheduled_tasks.py); any other refusal is a 404.
+SKIPPED_IS_OVER = "Task {task_id} was skipped when it was due and will not run: its status must be one of: cancelled"
 # A room's one-shot is paused instead: resumed after its time, it is due now and runs once (services.rooms.schedules).
 ROOM_SKIPPED_STATUS = "paused"
 
 _LAST_ERROR_SQL = text("UPDATE agent_scheduled_tasks SET last_error = :error, updated_at = NOW() WHERE id = :id")
 _CLOSE_SQL = text("UPDATE agent_scheduled_tasks SET status = :status, last_error = :error, updated_at = NOW() "
                   "WHERE id = :id AND status = 'active'")
+
+_IS_SKIPPED_SQL = text("SELECT 1 FROM agent_scheduled_tasks WHERE id = :id AND workspace_id = :ws "
+                       "AND status = :skipped AND deliver_as <> :follow_up")
 
 
 def record_failure(db: Session, task_id: Optional[int], reason: str = RUN_FAILED) -> None:
@@ -79,6 +85,15 @@ def close_a_skipped_one_shot(db: Session, task: Any, task_id: int, reason: str) 
         _tell_its_conversation(db, task, task_id, NOT_DONE.format(reason=reason))
 
 
+def refused_status_change(db: Session, workspace_id: Any, task_id: int) -> dict:
+    """Why a status change touched no row: the task was skipped when it was due, so it can only be cancelled, or it
+    is not there."""
+    skipped = db.execute(_IS_SKIPPED_SQL, {"id": task_id, "ws": str(workspace_id), "skipped": SKIPPED_STATUS,
+                                           "follow_up": DELIVER_FOLLOW_UP}).first()
+    error = SKIPPED_IS_OVER.format(task_id=task_id) if skipped else f"Task {task_id} not found"
+    return {"success": False, "error": error}
+
+
 def _tell_its_conversation(db: Session, task: Any, task_id: int, said: str) -> None:
     from services.chat_messenger import deliver_background_message
 
@@ -111,5 +126,5 @@ def follow_up_waits_at_the_limit(db: Session, task: Any, task_id: int) -> bool:
     return True
 
 
-__all__ = ["NOT_FINISHED", "UNPAID", "close_a_skipped_one_shot", "follow_up_waits_at_the_limit", "pause_reason",
-           "record_failure", "said_by_the_run"]
+__all__ = ["NOT_FINISHED", "SKIPPED_STATUS", "UNPAID", "close_a_skipped_one_shot", "follow_up_waits_at_the_limit",
+           "pause_reason", "record_failure", "refused_status_change", "said_by_the_run"]

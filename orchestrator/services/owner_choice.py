@@ -44,14 +44,16 @@ _PUT_TO_THE_READER = (
     r"|\b(?:please|kindly|just|(?:you|owner)(?:\s+(?:can|could|may|must|should|need\s+to|have\s+to|to))?)\s+"
     r"|(?=tell\s+me|let\s+me\s+know))"
 )
-# An instruction joined to an earlier one ("review both and reply 1 or 2", "to go ahead reply 1 or 2") opens
-# nothing, so there the numbers must end their clause: a count goes on to name what it counts.
-_JOINED = rf"(?:(?i:\b(?:and|then)[\s*]+){_CHOOSES}|(?i:\breply\b){_LEADS_TO_THE_OPTIONS})"
-_ENDS_THE_CLAUSE = r"(?=[\s*_\"')]*(?:$|[\n!?:;(\u2013\u2014]|[.,](?!\d)|(?i:and|so)\b))"
+# An instruction joined to an earlier one ("review both and reply 1 or 2", "confirm by replying 1 or 2") opens
+# nothing, so there the numbers must stand alone: a count goes on to name what it counts ("1 or 2 bags"), a choice
+# ends its clause or goes on to say when or what for ("before Friday", "to choose").
+_JOINED = rf"(?:(?i:\b(?:and|then)[\s*]+){_CHOOSES}|(?i:\b(?:reply|by\s+replying)\b){_LEADS_TO_THE_OPTIONS})"
+_GOES_ON = r"(?i:(?:and|so|by|before|for|if|today|now|below|here)\b|to\s+[a-z])"
+_STANDS_ALONE = rf"(?=[\s*_\"')]*(?:$|[\n!?:;(\u2013\u2014]|[.,](?!\d)|{_GOES_ON}))"
 _ASKS_TO_CHOOSE = (
     re.compile(rf"{_CHOOSES}(?P<options>{_choices(_LETTER)})(?![\w])"),
     re.compile(rf"{_PUT_TO_THE_READER}{_CHOOSES}(?P<options>{_choices(_NUMBER)})(?![\w])"),
-    re.compile(rf"{_JOINED}(?P<options>{_choices(_NUMBER)}){_ENDS_THE_CLAUSE}(?![\w])"),
+    re.compile(rf"{_JOINED}(?P<options>{_choices(_NUMBER)}){_STANDS_ALONE}(?![\w])"),
 )
 _OPTION = re.compile(rf"{_LETTER}|{_NUMBER}")
 _IS_RANGE = re.compile(_RANGE_WORDS)

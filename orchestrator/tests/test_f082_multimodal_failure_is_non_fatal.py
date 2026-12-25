@@ -85,7 +85,7 @@ class FakeCursor:
         if "RETURNING workspace_id, team_access, filename" in sql:
             self._row = ("ws-1", [], "prices.md")
         else:
-            self._row = (7,) if sql.startswith("SELECT id FROM documents") else None
+            self._row = (7,) if sql.startswith(("SELECT id FROM documents", "SELECT 1 FROM knowledge_items")) else None
         if not sql.startswith("SELECT"):
             self.db.pending.append((sql, params))
 

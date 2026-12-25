@@ -1,6 +1,7 @@
 """Questions about the code map, and the call graph of a symbol named in short.
 
-- "What depends on X?" lists what depends on X; "What does X depend on?" lists what X depends on.
+- "What depends on X?" lists what depends on X; "What does X depend on?" lists what X depends on,
+  X being the name and not a word beside it ("the function X").
 - A general question looks for its own words, not for the whole sentence. One made only of the words questions
   are built with looks for those of them that also name code.
 - A call graph asked for by a short name joins its root to its edges under one name.
@@ -52,6 +53,9 @@ class _CodeMap:
     ("Which modules depend on the UserService?", "dependents", "login"),
     ("Show me everything that depends on UserService", "dependents", "login"),
     ("What uses UserService?", "dependents", "login"),
+    ("What do all classes that depend on UserService have in common?", "dependents", "login"),
+    ("What do those files that depend on UserService do?", "dependents", "login"),
+    ("What do the modules which depend on UserService share?", "dependents", "login"),
     ("What does UserService depend on?", "dependencies", "connect"),
     ("What does the UserService class depend on in this project?", "dependencies", "connect"),
     ("What are the dependencies of UserService?", "dependencies", "connect"),
@@ -61,6 +65,25 @@ def test_a_question_about_dependencies_is_answered_in_the_direction_it_asks(ques
     assert answer["query_type"] == "dependency" and answer["target_symbol"] == "UserService"
     [found] = answer["results"]
     assert found["direction"] == direction and [item["name"] for item in found["items"]] == [name]
+
+
+@pytest.mark.parametrize("question, name", [
+    ("what does the function parse_file depend on", "parse_file"),
+    ("what does the class AuthService depend on", "AuthService"),
+    ("What does class `AuthService` depend on in this project?", "AuthService"),
+    ("what does the helper parse_file depend on", "parse_file"),
+    ("what does my AuthService depend on", "AuthService"),
+    ("what does that AuthService class depend on in this project", "AuthService"),
+    ("what does the hook useAuth depend on", "useAuth"),
+    ("what does the module billing depend on", "billing"),
+    ("what does the billing module depend on", "billing"),
+    ("what does the get method depend on", "get"),
+    ("what does login directly depend on", "login"),
+    ("what does the file depend on", "file"),
+])
+def test_what_x_depends_on_is_asked_of_the_name_and_not_of_a_word_beside_it(question, name):
+    answer = asyncio.run(NLCodeSearch(_CodeMap()).query(question, 4, "ws-1"))
+    assert (answer["query_type"], answer["target_symbol"]) == ("dependency", name)
 
 
 @pytest.mark.parametrize("question, patterns", [

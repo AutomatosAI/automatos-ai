@@ -7,8 +7,7 @@ Uses the capability metadata stored at sync time: one local lookup, no API call.
 """
 
 import logging
-from dataclasses import dataclass
-from typing import Any, List
+from typing import List
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -20,18 +19,6 @@ from ..capabilities.models import ComposioActionMetadata
 from ..capabilities.intent_match import intent_allows
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class ActionFilterResult:
-    """Result of filtering actions for an intent. Nothing builds one: ``tool_router`` imports
-    the name together with the filter, so the name stays for as long as that import does."""
-    intent: str
-    extracted_capabilities: List[str]
-    total_available: int
-    filtered_count: int
-    actions: List[Any]
-    fallback_used: bool
 
 
 class ActionCapabilityFilter:

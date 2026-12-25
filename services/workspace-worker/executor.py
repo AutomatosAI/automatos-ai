@@ -24,11 +24,13 @@ import os
 import re
 import shlex
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from bounded_process import run_bounded
 from command_policy import ALLOWED_COMMANDS, BLOCKED_RE
+from file_search import search
 from repo_clone import clone_on_worker, pull_on_worker
 from sandbox_client import WorkspaceSandboxClient, run_in_sandbox
 from sandbox_git import SandboxGit
@@ -114,15 +116,13 @@ class WorkspaceToolExecutor:
     async def search_files(self, pattern: str, *, include: str = "", path: str = ".") -> Dict[str, Any]:
         """``grep`` the files under ``path``; the same answer as ``execute_command``.
 
-        ``pattern`` is an extended regular expression, so ``TODO|FIXME`` finds either word.
+        ``pattern`` is an extended regular expression, or code as it is written (``file_search``).
         The command policy reads command lines a caller wrote. Here the program and its
         flags are fixed, and the caller's pattern and file filter are each one argument
         no shell interprets, so a ``|`` or a word such as "mount" is part of the pattern.
-        ``-s`` keeps an unreadable file from reading like a bad pattern on stderr.
         """
-        filters = [f"--include={include}"] if include else []
-        argv = ["grep", "-rnsE", *filters, "--", pattern, "."]
-        return await self._run(shlex.join(argv), cwd=path, timeout=SEARCH_TIMEOUT, shell=False)
+        run = partial(self._run, cwd=path, timeout=SEARCH_TIMEOUT, shell=False)
+        return await search(run, pattern, include)
 
     async def _run(
         self,

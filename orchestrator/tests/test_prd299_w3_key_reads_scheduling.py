@@ -273,3 +273,14 @@ def test_a_kind_the_map_does_not_name_is_left_out_on_a_key_turn_and_kept_on_any_
     assert seen == {"tasks": [{"id": 1, "last_error": ""}]}
     assert schedule_as_a_key_reads_it(items) == items
     assert set(ENTRY_SCOPE) == KINDS
+
+
+def test_a_key_reads_that_a_task_was_skipped_and_not_the_reason_its_row_stored():
+    from core.security.surface import SERVER_KEY, turn_surface
+    from modules.tools.discovery.schedule_key_view import schedule_as_a_key_reads_it
+
+    skipped = {"type": "task", "id": "task-1", "schedule_state": "skipped", "schedule_note": STORED_ERROR}
+    held = {"type": "recipe", "id": "recipe-1", "schedule_state": "held", "schedule_note": "Held: the last run failed."}
+    with turn_surface(SERVER_KEY, EVERY_KIND, key="sdk:test"):
+        assert schedule_as_a_key_reads_it([skipped, held]) == [{**skipped, "schedule_note": RUN_FAILED}, held]
+    assert schedule_as_a_key_reads_it([skipped, held]) == [skipped, held]

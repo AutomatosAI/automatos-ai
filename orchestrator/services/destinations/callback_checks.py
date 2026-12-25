@@ -15,6 +15,9 @@ For Telegram / Slack / WhatsApp a ``ChannelConnection`` of that platform must ex
 prerequisite the heartbeat "Report To" dropdown holds by listing only connected platforms. Its status is not
 checked: an ``inactive`` channel is the normal state of a freshly connected Telegram bot before /start, and the
 dispatcher answers a precise error when delivery fails.
+
+A block that switches callbacks off and names only destinations that are stored already is not checked: nothing new
+is stored, and a channel removed since must not keep callbacks on.
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ from services.destinations.base import CALLBACK_PLATFORMS
 CALLBACK = "callback"
 DESTINATIONS = "destinations"
 WEBHOOK = "webhook"
+ENABLED = "enabled"
 WEB_SCHEMES = ("https://", "http://")
 
 
@@ -83,11 +87,24 @@ def check_callback_destinations(destinations: Any, *, db: Session, workspace_id:
             _check_connection(db, workspace_id, platform)
 
 
-def check_callback_settings(settings: Any, *, db: Session, workspace_id: Any) -> None:
-    """Run ``check_callback_destinations`` when ``settings`` sets a ``callback`` block holding ``destinations``
-    (an empty or null value is an empty list)."""
+def _callback_block(settings: Any) -> Mapping[str, Any]:
+    """The ``callback`` block of ``settings``; empty when it holds none."""
     block = settings.get(CALLBACK) if isinstance(settings, Mapping) else None
-    if isinstance(block, Mapping) and DESTINATIONS in block:
+    return block if isinstance(block, Mapping) else {}
+
+
+def _only_switches_off(block: Mapping[str, Any], stored: Any) -> bool:
+    """Whether ``block`` switches callbacks off and every destination it names is one the ``stored`` settings hold."""
+    sent, held = block.get(DESTINATIONS), _callback_block(stored).get(DESTINATIONS)
+    return (block.get(ENABLED) is False and isinstance(sent, list) and isinstance(held, list)
+            and all(dest in held for dest in sent))
+
+
+def check_callback_settings(settings: Any, *, stored: Any, db: Session, workspace_id: Any) -> None:
+    """Run ``check_callback_destinations`` when ``settings`` sets a ``callback`` block holding ``destinations``
+    (an empty or null value is an empty list), unless it only switches off what the ``stored`` settings hold."""
+    block = _callback_block(settings)
+    if DESTINATIONS in block and not _only_switches_off(block, stored):
         check_callback_destinations(block.get(DESTINATIONS) or [], db=db, workspace_id=workspace_id)
 
 

@@ -1080,7 +1080,7 @@ class ActivityService:
         return items
 
     def _scheduled_task_items(self, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:
-        """PRD-266 D27 (US-018a): active and paused scheduled tasks (services/activity_scheduled_task_items.py)."""
+        """PRD-266 D27 (US-018a): scheduled tasks still to run or skipped (services/activity_scheduled_task_items.py)."""
         return scheduled_task_items(self.db, self.workspace_id, now, horizon)
 
     def _social_post_items(self, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:

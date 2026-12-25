@@ -6,6 +6,8 @@ Each ``agent_scheduled_tasks`` row of the caller's workspace that is active OR p
 with its next slot inside the window, is one item, ``task-<id>``. A paused task stays
 in the feed with ``paused: true`` instead of vanishing, so the calendar can grey it and
 offer Resume (``POST /api/v1/scheduled-tasks/{id}/resume``); a cancelled task never shows.
+A one-off that was skipped when it was due stays at the time it was due, with
+``schedule_state: "skipped"`` and why in ``schedule_note``, until someone cancels it.
 A recurring task shows at its next cron slot (where it would run), a one-off at its
 ``next_run_at``. One query per call, whatever the row count.
 
@@ -24,28 +26,30 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from services.schedule_util import is_valid_cron, next_run
+from services.scheduled_task_endings import SKIPPED_STATUS
 from services.scheduled_task_steps import DELIVER_FOLLOW_UP
 
 ITEM_TYPE = "task"
 ACTIVE = "active"
 PAUSED = "paused"
+SKIPPED = "skipped"  # the ``schedule_state`` of a one-off that did not run when it was due
 NAME_MAX_CHARS = 80
 DEFAULT_NAME = "Scheduled task"
 DEFAULT_DELIVERY = "chat"
 ONE_OFF = "One-off"
 TASK_TIMEZONE = "UTC"
 
-# Active and paused rows only: a cancelled task is gone from the calendar. PRD-268 K8: a
+# Active, paused and skipped rows only: a cancelled task is gone from the calendar. PRD-268 K8: a
 # follow-up is its person's own, never on the workspace's calendar.
 _TASKS_SQL = text(
     """
-    SELECT t.id, t.task_type, t.description, t.schedule, t.next_run_at, t.status,
+    SELECT t.id, t.task_type, t.description, t.schedule, t.next_run_at, t.status, t.last_error,
            t.deliver_as, t.payload->>'title' AS payload_title,
            t.origin_chat_id, t.payload,
            ta.name AS target_name
     FROM agent_scheduled_tasks t
     LEFT JOIN agents ta ON ta.id = t.target_agent_id
-    WHERE t.workspace_id = :ws AND t.status IN (:active, :paused)
+    WHERE t.workspace_id = :ws AND t.status IN (:active, :paused, :skipped)
       AND t.deliver_as <> :follow_up
     """
 )
@@ -63,6 +67,14 @@ def _name(row: Any) -> str:
     return label.strip()[:NAME_MAX_CHARS]
 
 
+def _why_it_was_skipped(row: Any) -> Dict[str, Optional[str]]:
+    """The state and note of a one-off closed without a run, in the fields a Playbook's timer says them in; both
+    None for any other row (its ``last_error`` is about a run, not about whether it will run)."""
+    if getattr(row, "status", None) != SKIPPED_STATUS:
+        return {"schedule_state": None, "schedule_note": None}
+    return {"schedule_state": SKIPPED, "schedule_note": row.last_error}
+
+
 def _item(row: Any, cron: Optional[str], slot: datetime) -> Dict[str, Any]:
     return {
         "id": f"task-{row.id}",
@@ -76,6 +88,7 @@ def _item(row: Any, cron: Optional[str], slot: datetime) -> Dict[str, Any]:
         "agent_name": row.target_name,
         "agent_id": None,
         "paused": getattr(row, "status", None) == PAUSED,
+        **_why_it_was_skipped(row),
         "recurrence": {
             "cron_expression": cron,
             "interval_minutes": None,
@@ -87,13 +100,14 @@ def _item(row: Any, cron: Optional[str], slot: datetime) -> Dict[str, Any]:
 
 def scheduled_task_items(db: Session, workspace_id: UUID, now: datetime, horizon: datetime,
                          reader_id: Optional[int] = None) -> List[Dict[str, Any]]:
-    """The workspace's active and paused scheduled tasks whose next slot is no later
+    """The workspace's active, paused and skipped scheduled tasks whose next slot is no later
     than ``horizon``, as a new list of calendar items, as ``reader_id`` may see them."""
     from services.rooms.later_work import kept_rows
     from services.rooms.schedules import records_a_room
 
     rows = kept_rows(db, workspace_id, db.execute(
-        _TASKS_SQL, {"ws": str(workspace_id), "active": ACTIVE, "paused": PAUSED, "follow_up": DELIVER_FOLLOW_UP},
+        _TASKS_SQL, {"ws": str(workspace_id), "active": ACTIVE, "paused": PAUSED, "skipped": SKIPPED_STATUS,
+                     "follow_up": DELIVER_FOLLOW_UP},
     ).fetchall(), reader_id=reader_id, marked_of=records_a_room)
     items: List[Dict[str, Any]] = []
     for row in rows:

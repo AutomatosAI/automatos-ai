@@ -81,8 +81,8 @@ function schemaOf(text: string): Record<string, unknown> | undefined {
 }
 
 /** Whether a schema names anything. */
-function namesAny(schema: Record<string, unknown> | undefined): boolean {
-  return schema !== undefined && Object.keys(schema).length > 0
+function namesAny(schema: Record<string, unknown> | null | undefined): boolean {
+  return schema != null && Object.keys(schema).length > 0
 }
 
 /**
@@ -146,8 +146,10 @@ function transformFormToApiPayload(data: PlaybookFormValues) {
   }
 }
 
-/** The stored settings an edit is laid over (GET /api/workflow-recipes/{id}). */
-interface StoredPlaybookConfigs {
+/** What an edit is laid over: the stored Playbook (GET /api/workflow-recipes/{id}). */
+interface StoredPlaybook {
+  inputs?: Record<string, unknown> | null
+  outputs?: Record<string, unknown> | null
   execution_config?: Record<string, unknown> | null
   schedule_config?: Record<string, unknown> | null
 }
@@ -161,9 +163,10 @@ interface StoredPlaybookConfigs {
  * (schedule_config.enabled) and lost its timezone. It also sent a fresh
  * template_id, emptied the tags and made the playbook public again.
  *
- * The server keeps a field an edit does not name, so inputs that were all removed are sent as an empty schema.
+ * The server keeps a field an edit does not name, so inputs that were all removed are sent as an empty schema. A
+ * Playbook that has none stored is sent none: the editor holds "{}" for it, which is nothing the person removed.
  */
-function editPayload(data: PlaybookFormValues, stored: StoredPlaybookConfigs | null) {
+function editPayload(data: PlaybookFormValues, stored: StoredPlaybook | null) {
   const made = transformFormToApiPayload(data)
   const inputs = schemaOf(data.inputs)
   const outputs = schemaOf(data.outputs)
@@ -172,8 +175,8 @@ function editPayload(data: PlaybookFormValues, stored: StoredPlaybookConfigs | n
     description: made.description,
     template_definition: made.template_definition,
     steps: made.steps,
-    ...(inputs ? { inputs } : {}),
-    ...(outputs ? { outputs } : {}),
+    ...(inputs && (namesAny(inputs) || namesAny(stored?.inputs)) ? { inputs } : {}),
+    ...(outputs && (namesAny(outputs) || namesAny(stored?.outputs)) ? { outputs } : {}),
     execution_config: { ...(stored?.execution_config ?? {}), ...made.execution_config },
     schedule_config: { ...(stored?.schedule_config ?? {}), ...made.schedule_config },
   }
@@ -360,7 +363,7 @@ export function usePlaybookForm(open = true): UsePlaybookFormReturn {
   const updatePlaybook = useCallback(
     (playbookId: string, data: PlaybookFormValues, onSuccess?: Saved) =>
       save(data, async () => {
-        const stored = (await apiClient.getWorkflowRecipeById(playbookId)) as StoredPlaybookConfigs | null
+        const stored = (await apiClient.getWorkflowRecipeById(playbookId)) as StoredPlaybook | null
         return updatePlaybookMutation.mutateAsync({ playbookId, playbookData: editPayload(data, stored) })
       }, UPDATED, keepWebhookId, onSuccess),
     [updatePlaybookMutation, save, keepWebhookId]

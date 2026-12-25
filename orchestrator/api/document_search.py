@@ -25,7 +25,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -51,8 +51,8 @@ _DOCUMENT_BY_FILE_NAME = text("""
     WHERE workspace_id = :workspace_id AND filename = :filename
     LIMIT 1
 """)
-_CHUNK_COUNTS = text("""
-    SELECT document_id, COUNT(*) AS chunk_count
+_CHUNK_SPANS = text("""
+    SELECT document_id, COUNT(*) AS chunk_count, MIN(chunk_index) AS first_index, MAX(chunk_index) AS last_index
     FROM document_chunks
     WHERE document_id = ANY(:document_ids)
     GROUP BY document_id
@@ -72,6 +72,15 @@ class SearchAsk:
     min_similarity: Optional[float]
     document_ids: Optional[List[int]]
     team: Optional[str]
+
+
+class ChunkSpan(NamedTuple):
+    """How many chunks a document has, and the numbers of its first and last: a document that was
+    processed again may have its chunks numbered from after the ones they replaced."""
+
+    count: int = 0
+    first: int = 0
+    last: int = 0
 
 
 def _body_first(body: Any, name: str, value: Any) -> Any:
@@ -164,17 +173,18 @@ def in_team_scope(db: Any, workspace_id: Any, team: Optional[str], order: List[i
     return [doc_id for doc_id in order if str(doc_id) in allowed]
 
 
-def _preview_range(entry: Dict[str, Any]) -> Tuple[int, int]:
+def _preview_range(entry: Dict[str, Any], span: ChunkSpan) -> Tuple[int, int]:
     """The chunks a document's preview shows: from just before its best match, at most
     ``PREVIEW_CHUNK_LIMIT`` of them."""
-    start = max((entry.get("best_chunk_index") or 0) - PREVIEW_CONTEXT_RADIUS, 0)
+    start = max((entry.get("best_chunk_index") or 0) - PREVIEW_CONTEXT_RADIUS, span.first)
     return start, start + PREVIEW_CHUNK_LIMIT - 1
 
 
-def _chunk_counts(db: Any, doc_ids: List[int]) -> Dict[int, int]:
-    """Each document's chunk count, in one query."""
-    rows = db.execute(_CHUNK_COUNTS, {"document_ids": doc_ids}).fetchall()
-    return {int(row.document_id): int(row.chunk_count) for row in rows}
+def _chunk_spans(db: Any, doc_ids: List[int]) -> Dict[int, ChunkSpan]:
+    """Each document's chunk count and the numbers its chunks run between, in one query."""
+    rows = db.execute(_CHUNK_SPANS, {"document_ids": doc_ids}).fetchall()
+    return {int(row.document_id): ChunkSpan(int(row.chunk_count), row.first_index or 0, row.last_index or 0)
+            for row in rows}
 
 
 def _previews(db: Any, ranges: Dict[int, Tuple[int, int]]) -> Dict[int, str]:
@@ -201,28 +211,28 @@ def _previews(db: Any, ranges: Dict[int, Tuple[int, int]]) -> Dict[int, str]:
     return {int(row.document_id): (row.preview_content if row.preview_content else "") for row in rows}
 
 
-def _result(entry: Dict[str, Any], preview_range: Tuple[int, int], chunk_count: int, preview: str) -> Dict[str, Any]:
+def _result(entry: Dict[str, Any], preview_range: Tuple[int, int], span: ChunkSpan, preview: str) -> Dict[str, Any]:
     """One document's search result: its best excerpt and a preview window around it."""
     start, end = preview_range
     truncated = False
     if preview and len(preview) > PREVIEW_CHAR_LIMIT:
         preview = preview[:PREVIEW_CHAR_LIMIT] + "…"
         truncated = True
-    if end < (chunk_count - 1):
+    if end < span.last:
         truncated = True
     return {
         "document_id": entry["document_id"],
         "excerpt": entry["best_excerpt"],
         "similarity": entry["best_similarity"],
         "chunk_index": entry["best_chunk_index"],
-        "chunk_count": chunk_count,
+        "chunk_count": span.count,
         "metadata": entry["metadata"],
         "source": entry["source"],
         "preview": preview,
         "preview_truncated": truncated,
-        "full_content_available": chunk_count > 0,
+        "full_content_available": span.count > 0,
         "preview_chunk_start": start,
-        "preview_chunk_end": min(end, max(chunk_count - 1, 0)),
+        "preview_chunk_end": min(end, span.last),
     }
 
 
@@ -230,10 +240,10 @@ def aggregated_results(db: Any, grouped: Dict[int, Dict[str, Any]], doc_ids: Lis
     """The results for ``doc_ids``, in that order, with their previews and chunk counts."""
     if not doc_ids:
         return []
-    ranges = {doc_id: _preview_range(grouped[doc_id]) for doc_id in doc_ids}
-    counts = _chunk_counts(db, doc_ids)
+    spans = {doc_id: ChunkSpan() for doc_id in doc_ids} | _chunk_spans(db, doc_ids)
+    ranges = {doc_id: _preview_range(grouped[doc_id], spans[doc_id]) for doc_id in doc_ids}
     previews = _previews(db, ranges)
-    return [_result(grouped[doc_id], ranges[doc_id], counts.get(doc_id, 0), previews.get(doc_id, ""))
+    return [_result(grouped[doc_id], ranges[doc_id], spans[doc_id], previews.get(doc_id, ""))
             for doc_id in doc_ids]
 
 
