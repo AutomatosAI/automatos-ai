@@ -55,6 +55,7 @@ from modules.tools.partner.store import (
     github_accepted,
     installed_packs,
     may_use,
+    oauth_access_token,
     on_own_session,
     record_call,
 )
@@ -299,15 +300,9 @@ async def _resolve_request_auth(
         return checked_base_url(minted.api_base_url), headers
 
     if driver == "oauth2_app_connection" or ("token_url" in credential and "access_token" in credential):
-        from core.credentials.drivers.oauth2_pkce import OAuth2DriverError, assert_token_access_allowed
-
-        try:
-            assert_token_access_allowed(credential, acting_user_id=acting_user_id)
-        except OAuth2DriverError as exc:
-            raise PartnerRefusal(CREDENTIAL_FAILED, str(exc), 403) from None
-        token = str(credential.get("access_token") or "").strip()
-        if not token:
-            raise PartnerRefusal(CREDENTIAL_FAILED, "The pack's OAuth connection has no active access token.")
+        token = await oauth_access_token(
+            credential, workspace_id=workspace_id, credential_id=resolved.credential_id,
+            acting_user_id=acting_user_id, denied=CREDENTIAL_FAILED, failed=CREDENTIAL_FAILED)
         headers = {**operation.headers, "Authorization": f"Bearer {token}"}
         return checked_base_url(credential.get("base_url")), headers
 
