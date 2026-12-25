@@ -170,11 +170,13 @@ def test_a_refusal_is_a_no_and_a_fault_is_no_answer(world, here, answers, status
 
 def test_an_answer_to_a_change_that_cannot_be_read_does_not_say_that_it_was_not_made(world, here, answers):
     said, _ = answers
-    said["GET /doors/d1"] = said["POST /doors/d1/open"] = lambda _: httpx.Response(200, text="<html>")
+    said["GET /doors/d1"] = lambda _: httpx.Response(200, text="<html>")
     with pytest.raises(CheckFailed):
         asyncio.run(here["doors.get-door"].do(call(world, id="d1")))
-    with pytest.raises(NoAnswer):
-        asyncio.run(here["doors.open-door"].do(call(world, id="d1", how="wide")))
+    for nothing in (httpx.Response(200, text="<html>"), httpx.Response(204), httpx.Response(200, json=None)):
+        said["POST /doors/d1/open"] = lambda _, nothing=nothing: nothing
+        with pytest.raises(NoAnswer):
+            asyncio.run(here["doors.open-door"].do(call(world, id="d1", how="wide")))
 
 
 # --- who may use it --------------------------------------------------------------------------------------------------------------------

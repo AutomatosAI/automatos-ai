@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { ConnectorPackEditor } from '../connector-pack-editor'
 import { useCustomConnectors } from '../use-custom-connectors'
@@ -34,7 +35,7 @@ function Editor({ of }: { of: InstalledPackView }) {
 }
 
 const edit = async (of: InstalledPackView) => {
-  render(<Editor of={of} />)
+  render(<QueryClientProvider client={new QueryClient()}><Editor of={of} /></QueryClientProvider>)
   fireEvent.click(await screen.findByText('Edit it'))
 }
 const box = () => screen.getByRole('checkbox', { name: /Workflows may use this connector/ })

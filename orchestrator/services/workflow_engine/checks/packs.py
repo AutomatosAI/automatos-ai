@@ -140,7 +140,11 @@ class _Offered:
         arguments = {name: value for name, value in given.items() if name not in in_body}
         if self.operation.body is not None:
             arguments[BODY_KEY] = {name: value for name, value in given.items() if name in in_body}
-        record = _one(await self._run(self.operation, arguments, call))
+        result = await self._run(self.operation, arguments, call)
+        if result["data"] is None and self.check.permission is not None and (self.check.gives or self.check.matches):
+            # It was accepted, and does not say what came of it. Asking whether the change is there does.
+            raise NoAnswer("It accepted the change, and did not say what came of it")
+        record = _one(result)
         for name, path in self.check.matches.items():
             said = [str(value) for value in values_at(record, path)]
             if [one.casefold() for one in said] != [str(call.inputs[name]).casefold()]:
