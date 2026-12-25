@@ -9,6 +9,7 @@ import type { InstalledPackView } from '../connector-types'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), getAgents: vi.fn().mockResolvedValue([]) }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-1', loading: false }) }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
 const pack = (check?: object) => ({
