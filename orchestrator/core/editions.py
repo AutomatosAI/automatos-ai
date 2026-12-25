@@ -187,6 +187,8 @@ class EditionCapabilities:
     allows_public_package_registries: whether an admin may opt a PDLC app or sandbox into standard
         read-only public package registries (PyPI/npm) per PRD-321 D4. True on ``local`` and ``saas``;
         always False on ``enterprise`` (operator-configured internal mirror only).
+    pdlc_default_approval_policy: default PDLC approval policy when a workspace has not configured
+        one (PRD-321 D3). ``"separate"`` on ``enterprise``; ``"flexible"`` on ``local`` and ``saas``.
     """
 
     sign_in: str
@@ -231,6 +233,7 @@ class EditionCapabilities:
     optional_setup_in_attention: bool
     workspace_import: bool
     allows_public_package_registries: bool
+    pdlc_default_approval_policy: str
 
 
 _LOCAL = EditionCapabilities(
@@ -276,6 +279,7 @@ _LOCAL = EditionCapabilities(
     optional_setup_in_attention=True,
     workspace_import=True,
     allows_public_package_registries=True,
+    pdlc_default_approval_policy="flexible",
 )
 
 _SAAS = EditionCapabilities(
@@ -321,6 +325,7 @@ _SAAS = EditionCapabilities(
     optional_setup_in_attention=True,
     workspace_import=False,
     allows_public_package_registries=True,
+    pdlc_default_approval_policy="flexible",
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -370,6 +375,7 @@ _ENTERPRISE = EditionCapabilities(
     optional_setup_in_attention=False,
     workspace_import=True,
     allows_public_package_registries=False,
+    pdlc_default_approval_policy="separate",
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({

@@ -5,14 +5,16 @@ A card never lapses while its run waits. What it asks, of whom, and what it cove
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
+from core.models.pdlc_approvals import PDLC_APPROVAL_POLICIES
 from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
 from core.services.approval_grants import create_grant
+from services.pdlc.approvals import get_approval_policy, resolve_github_authors
 from services.workflow_engine import words
 from services.workflow_engine.people import Members, People, addresses_in, find, person_in
 
@@ -43,23 +45,62 @@ def open_card(
     db: Session, run: WorkflowRun, step: Mapping[str, Any], sort: str, sources: Sequence[str], *, now: datetime, **details: Any,
 ) -> ApprovalGrant:
     """Ask. An address is turned into an account here, so that giving it to someone else later changes nothing."""
+    askers, unlinked_authors = _askers_and_unlinked(db, run)
+    card_details: Dict[str, Any] = {
+        "run": str(run.id), "step": step["id"], "sort": sort, "from": list(sources), "askers": askers,
+        "people": find(db, run.workspace_id, addresses_in(sources)), "opened": now.isoformat(), **details,
+    }
+    if unlinked_authors:
+        card_details["unlinked_authors"] = unlinked_authors
+    if sort == APPROVAL and "policy_at_time" not in card_details:
+        card_details["policy_at_time"] = _policy_for_run(db, run)
     grant = create_grant(
         db, run.workspace_id, subject_type=SUBJECT_WORKFLOW_STEP, subject_id=subject_id(run.id, step["id"]), now=now,
         reason=f"{run.title} is waiting for {words.some(sources)}.", question_md=f"{step['title']}: {run.about}",
-        details={"run": str(run.id), "step": step["id"], "sort": sort, "from": list(sources), "askers": _askers(db, run),
-                 "people": find(db, run.workspace_id, addresses_in(sources)), "opened": now.isoformat(), **details})
+        details=card_details)
     grant.expires_at = None
     db.flush()
     return grant
 
 
+def _policy_for_run(db: Session, run: WorkflowRun) -> str:
+    """Resolve the approval policy snapshotted for ``run`` so mid-run workspace changes never drift it."""
+    record = run.record if isinstance(run.record, Mapping) else {}
+    steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
+    for entry in steps.values():
+        if not isinstance(entry, Mapping):
+            continue
+        ans = entry.get("answer")
+        if isinstance(ans, Mapping) and ans.get("policy") in PDLC_APPROVAL_POLICIES and "sensitive_approvals_needed" in ans:
+            return str(ans["policy"])
+    snapshotted = record.get("approval_policy")
+    if isinstance(snapshotted, str) and snapshotted in PDLC_APPROVAL_POLICIES:
+        return snapshotted
+    policy = get_approval_policy(db, run.workspace_id)["policy"]
+    run.record = {**record, "approval_policy": policy}
+    return policy
+
+
+def _askers_and_unlinked(db: Session, run: WorkflowRun) -> Tuple[List[int], List[str]]:
+    """Who asked for it: starter, trigger metadata (when auto-started), and linked PR/commit authors."""
+    because = run.because if isinstance(run.because, Mapping) else {}
+    askers = {run.started_by} if run.started_by is not None else set()
+    if any(k != "authors" for k in because):
+        saved = db.get(WorkflowVersion, (run.definition_id, run.version))
+        for one in (saved.saved_by if saved is not None else None, because.get("raised_by")):
+            if one is not None:
+                askers.add(one)
+    raw_authors = because.get("authors")
+    unlinked: List[str] = []
+    if isinstance(raw_authors, (list, tuple, set)) and raw_authors:
+        linked_ids, unlinked = resolve_github_authors(db, run.workspace_id, raw_authors)
+        askers.update(linked_ids)
+    return sorted(askers), unlinked
+
+
 def _askers(db: Session, run: WorkflowRun) -> List[int]:
-    """Who asked for it: whoever started the run. When nobody did, whoever turned on what starts it, whoever saved the version, and
-    whoever the ticket that started it is from."""
-    if not run.because:
-        return [run.started_by] if run.started_by is not None else []
-    saved = db.get(WorkflowVersion, (run.definition_id, run.version))
-    return sorted({one for one in (run.started_by, saved.saved_by, run.because.get("raised_by")) if one is not None})
+    """Who asked for it: whoever started the run, plus linked PR/commit authors (PRD-321 US-107)."""
+    return _askers_and_unlinked(db, run)[0]
 
 
 def close(card: ApprovalGrant, why: str) -> None:

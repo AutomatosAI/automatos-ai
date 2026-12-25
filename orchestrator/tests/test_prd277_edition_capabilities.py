@@ -69,6 +69,7 @@ TRUTH_TABLE = {
         "optional_setup_in_attention": True,
         "workspace_import": True,
         "allows_public_package_registries": True,
+        "pdlc_default_approval_policy": "flexible",
     },
     "saas": {
         "sign_in": "clerk",
@@ -113,6 +114,7 @@ TRUTH_TABLE = {
         "optional_setup_in_attention": True,
         "workspace_import": False,
         "allows_public_package_registries": True,
+        "pdlc_default_approval_policy": "flexible",
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -157,6 +159,7 @@ TRUTH_TABLE = {
         "optional_setup_in_attention": False,           # #1823: optional web search / Expo push stay off sidebar badges
         "workspace_import": True,                       # PRD-273 §8-Q8: self-hosted installs accept workspace imports
         "allows_public_package_registries": False,      # PRD-321 D4: enterprise uses operator-configured mirrors only
+        "pdlc_default_approval_policy": "separate",     # PRD-321 D3: separate on enterprise, flexible elsewhere
     },
 }
 

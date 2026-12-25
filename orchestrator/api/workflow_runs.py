@@ -27,6 +27,7 @@ class Answer(BaseModel):
     answer: Literal["yes", "no", "done", "happened", "did_not"]
     values: Dict[str, Any] = Field(default_factory=dict, description="What a step asks a person to enter")
     reason: Optional[str] = Field(None, max_length=answers.MAX_REASON)
+    not_an_author: bool = Field(default=False, description="Confirmation that approver is not an unlinked author")
 
 
 class StandIn(BaseModel):
@@ -83,7 +84,10 @@ def answer_card(
     ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
 ):
     with said_plainly():
-        answers.answer(db, ctx.workspace_id, card_id, person, body.answer, run_id=run_id, values=body.values, reason=body.reason)
+        answers.answer(
+            db, ctx.workspace_id, card_id, person, body.answer,
+            run_id=run_id, values=body.values, reason=body.reason, not_an_author=body.not_an_author,
+        )
         db.commit()
     return _view(db, ctx, run_id)
 

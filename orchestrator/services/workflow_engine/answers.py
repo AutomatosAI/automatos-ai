@@ -15,6 +15,7 @@ from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, Gr
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun, WorkflowVersion
 from core.services.approval_grants import approval_values, is_authorising
 from core.workspaces.audit import AuditService
+from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import cards, journal, standing
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
@@ -42,7 +43,7 @@ class NoCard(LookupError):
 
 def answer(
     db: Session, workspace_id: UUID, card_id: int, person: int, said: str, *, run_id: Optional[UUID] = None,
-    values: Optional[Mapping[str, Any]] = None, reason: Optional[str] = None,
+    values: Optional[Mapping[str, Any]] = None, reason: Optional[str] = None, not_an_author: bool = False,
 ) -> ApprovalGrant:
     card, run, people = _open(db, workspace_id, card_id, run_id)
     sort = card.details["sort"]
@@ -52,6 +53,7 @@ def answer(
         raise NotYours(why)
     if card.status != GrantStatus.PENDING.value or run.state not in OPEN_STATES:
         raise CannotAnswer("This was already answered, or the run no longer needs it.")
+    extra_details, audit_extra = _approval_posture(db, run, card, person, said, not_an_author=not_an_author)
     gave = _typed(card, values) if said in (DONE, cards.HAPPENED) else {}
     now = datetime.now(timezone.utc)
     if said == NO:
@@ -61,8 +63,32 @@ def answer(
             setattr(card, name, value)
         if "valid_for" in card.details:
             card.expires_at = now + timedelta(seconds=card.details["valid_for"])
-    card.details = {**card.details, "answer": said, "gave": gave, "reason": _short(reason)}
-    return _save(db, run, card, person, _AUDIT[said])
+    card.details = {**card.details, "answer": said, "gave": gave, "reason": _short(reason), **extra_details}
+    return _save(db, run, card, person, _AUDIT[said], **audit_extra)
+
+
+def _approval_posture(
+    db: Session, run: WorkflowRun, card: ApprovalGrant, person: int, said: str, *, not_an_author: bool,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Enforce unlinked-author confirmation under Separate and mark self-approvals under Flexible (PRD-321 §4.4)."""
+    if card.details["sort"] != cards.APPROVAL or said != YES:
+        return {}, {}
+    extra: Dict[str, Any] = {}
+    audit_extra: Dict[str, Any] = {}
+    unlinked = card.details.get("unlinked_authors") or ()
+    if unlinked and not card.details.get("asker_may"):
+        if not not_an_author:
+            names = ", ".join(str(a) for a in unlinked)
+            raise CannotAnswer(f"Confirm that you are not any of the unlinked authors ({names}) before approving.")
+        extra["confirmed_not_author"] = True
+        audit_extra["confirmed_not_author"] = True
+    if person in (card.details.get("askers") or ()):
+        policy = card.details.get("policy_at_time") or get_approval_policy(db, run.workspace_id)["policy"]
+        extra["self_approved"] = True
+        extra["policy_at_time"] = policy
+        audit_extra["self_approved"] = True
+        audit_extra["policy_at_time"] = policy
+    return extra, audit_extra
 
 
 _AUDIT = {

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -17,10 +17,12 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
 from core.models.pdlc_apps import DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, PdlcApp
+from core.models.sandbox_sessions import OWNER_KIND_WORKFLOW_CHECK, STATUS_ACTIVE, SandboxSession
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.pdlc.app_check import AppCheckRunningError, execute_app_check, record_main_baseline
 from services.pdlc.app_yaml import (
     AppYamlError,
     validate_app_name,
@@ -31,7 +33,8 @@ from services.pdlc.app_yaml import (
     validate_sensitive_paths,
 )
 from services.pdlc.detect import DetectionError, detect_app_from_github
-from services.sandbox.protocol import SandboxPolicyError, validate_package_mirror_url
+from services.pdlc.github_checks import check_branch_protection
+from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate_commit_sha, validate_package_mirror_url
 
 router = APIRouter(prefix="/api/v1/pdlc/apps", tags=["pdlc-apps"])
 
@@ -89,6 +92,11 @@ class PdlcAppDetectRequest(BaseModel):
     repository: str = Field(..., min_length=3, max_length=200)
     branch: str = Field(default="main", min_length=1, max_length=120)
     folder: str = Field(default=".", max_length=200)
+
+
+class PdlcAppBaselineRequest(BaseModel):
+    commit: str = Field(..., min_length=40, max_length=40)
+    run_id: Optional[UUID] = None
 
 
 _NON_NULLABLE_UPDATE_FIELDS = frozenset({
@@ -358,3 +366,88 @@ async def detect_pdlc_app(
     except (DetectionError, AppYamlError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return detected.to_dict()
+
+
+@router.get("/{app_id}/protection", dependencies=[VIEWER])
+async def get_pdlc_app_protection(
+    app_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Inspect GitHub branch protection & rulesets for the app's default branch (PRD-321 US-108)."""
+    row = _get_app_or_404(db, ctx.workspace_id, app_id)
+    repo, branch = row.repository, row.default_branch
+    result = await check_branch_protection(ctx.workspace_id, repo, branch)
+    return {"app_id": str(app_id), **result}
+
+
+@router.get("/{app_id}/baseline/{run_id}", dependencies=[VIEWER])
+def get_pdlc_app_baseline_status(
+    app_id: UUID,
+    run_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Read-only status check for an in-flight baseline run (resume/record via POST /baseline with run_id)."""
+    row = _get_app_or_404(db, ctx.workspace_id, app_id)
+    active = (
+        db.query(SandboxSession)
+        .filter(
+            SandboxSession.workspace_id == ctx.workspace_id,
+            SandboxSession.workflow_run_id == run_id,
+            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.status == STATUS_ACTIVE,
+        )
+        .first()
+    )
+    return {
+        "app_id": str(app_id),
+        "run_id": str(run_id),
+        "status": "running" if active is not None else "idle",
+        "commit": active.checked_commit if active is not None else None,
+        "level": row.level,
+        "baseline": row.main_baseline,
+    }
+
+
+@router.post("/{app_id}/baseline", dependencies=[EDITOR_UPDATE])
+async def run_pdlc_app_baseline(
+    app_id: UUID,
+    body: PdlcAppBaselineRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Start or resume polling a baseline check on the app's default branch, audit, and promote on counted pass."""
+    row = _get_app_or_404(db, ctx.workspace_id, app_id)
+    try:
+        commit = validate_commit_sha(body.commit)
+    except SandboxError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    run_id = body.run_id or uuid4()
+    try:
+        result = await execute_app_check(
+            db, workspace_id=ctx.workspace_id, run_id=run_id, app_ref=str(row.id), commit=commit,
+        )
+    except AppCheckRunningError:
+        return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
+    level_before = row.level
+    baseline = record_main_baseline(db, row, result)
+    actor_id = the_person(db, ctx)
+    AuditService(db).add(
+        ctx.workspace_id,
+        actor_id,
+        "pdlc_app:baseline_recorded",
+        resource_type="pdlc_app",
+        resource_id=str(row.id),
+        resource_name=row.name,
+        details={
+            "commit": commit,
+            "outcome": baseline["outcome"],
+            "tests_run": baseline["tests_run"],
+            "level_before": level_before,
+            "level_after": row.level,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "check": result, "baseline": baseline}

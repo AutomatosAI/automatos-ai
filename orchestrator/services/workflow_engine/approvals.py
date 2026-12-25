@@ -64,12 +64,21 @@ def _still_to_come(moving: Moving, approval: str) -> bool:
     return any(moving.state(one) not in journal.OVER for one in _resting_on(moving, approval))
 
 
+def _approval_record(card: ApprovalGrant) -> Dict[str, Any]:
+    record: Dict[str, Any] = {
+        "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat(), "from": card.details["from"],
+    }
+    if card.details.get("self_approved"):
+        record["self_approved"] = True
+        record["policy_at_time"] = card.details.get("policy_at_time")
+    return record
+
+
 def _done(moving: Moving, step: Step) -> None:
     entry = moving.entry(step["id"])
     # A later count changes who approved. When it was first approved stays, because steps may have used it.
     moving.done(step["id"], entry.get("gave") or {"at": moving.now.isoformat()}, approvals=[
-        {"card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat(), "from": card.details["from"]}
-        for card in _counted(moving, step)])
+        _approval_record(card) for card in _counted(moving, step)])
 
 
 def _wait_for(moving: Moving, step: Step, missing: Sequence[ApprovalGrant], short: Sequence[Other] = ()) -> None:

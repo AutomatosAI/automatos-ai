@@ -1,5 +1,5 @@
 {
-  "route_count": 1265,
+  "route_count": 1273,
   "routes": [
     {
       "method": "GET",
@@ -3911,6 +3911,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/pdlc/approval-policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/pdlc/approval-policy"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/pdlc/apps"
     },
     {
@@ -3932,6 +3940,30 @@
     {
       "method": "PATCH",
       "path": "/api/v1/pdlc/apps/{app_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/baseline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}/baseline/{run_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}/protection"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/pdlc/github-link"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/github-link"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/pdlc/github-link"
     },
     {
       "method": "POST",
