@@ -128,9 +128,9 @@ function threadDashboardCard({ chatId, message }: MessageProps, saved: LiveTurnP
   return card ? { card, chatId, repliedAt: repliedAtOf(message) } : undefined
 }
 
-/** The workflow a message drafted or offers to start; none on a read-only chat. */
-function threadWorkflow({ message, isReadonly }: MessageProps, saved: LiveTurnParts): ThreadWorkflowProps | undefined {
-  const card = isReadonly ? undefined : workflowCardOfMessage(message, saved)
+/** The workflow a message drafted or offers to start; none when it has none. */
+function threadWorkflow({ message }: MessageProps, saved: LiveTurnParts): ThreadWorkflowProps | undefined {
+  const card = workflowCardOfMessage(message, saved)
   return card ? { card } : undefined
 }
 
