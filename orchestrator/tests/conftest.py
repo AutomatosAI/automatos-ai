@@ -276,6 +276,17 @@ def pytest_collectstart(collector):
     _restore_real_app_modules()
 
 
+LONGEST_VALUE_IN_A_NAME = 1_000
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    """A test given a long text is named by the text's size. The name is printed, and one of 7 MB stopped
+    GitHub's runner: the shard ran into its time limit and left no log."""
+    if isinstance(val, (str, bytes)) and len(val) > LONGEST_VALUE_IN_A_NAME:
+        return f"{argname}-of-{len(val)}"
+    return None
+
+
 def pytest_configure(config):
     """Preload the real app chain while sys.modules is still clean.
 

@@ -70,6 +70,6 @@ def test_a_report_without_a_screenshot_attaches_nothing(monkeypatch):
     "data:image/png;base64,not base64!",
     "data:text/html;base64," + base64.b64encode(b"<html></html>").decode("ascii"),
     "data:image/png;base64," + base64.b64encode(PNG + b"0" * bug_report_screenshot.MAX_SCREENSHOT_BYTES).decode("ascii"),
-])
+], ids=["not base64", "not a picture", "too large"])
 def test_what_is_not_a_picture_of_a_fair_size_is_not_attached(pasted):
     assert bug_report_screenshot.read_screenshot(pasted) is None
