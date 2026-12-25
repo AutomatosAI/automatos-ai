@@ -636,6 +636,28 @@ async def _stop_tool_signal_recorder() -> None:
         logger.error("Tool signal recorder did not stop cleanly", exc_info=stopping.exception())
 
 
+async def _stop_coordinator_service() -> None:
+    """Cancel in-flight coordinator background steps on shutdown (PRD-320 US-406)."""
+    if not config.COORDINATOR_ENABLED:
+        return
+    try:
+        from services.coordinator_service import get_coordinator_service
+
+        await get_coordinator_service().stop()
+    except Exception:  # noqa: BLE001 — non-fatal on shutdown; logged
+        logger.exception("CoordinatorService shutdown failed (non-fatal)")
+
+
+async def _stop_dashboard_telemetry() -> None:
+    """Stop DashboardTelemetryScheduler on shutdown."""
+    try:
+        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
+
+        await get_dashboard_telemetry_scheduler().stop()
+    except Exception:  # noqa: BLE001 — non-fatal on shutdown; logged
+        logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -742,15 +764,11 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
 
+    await _stop_coordinator_service()
+
     # After the wait for the jobs, whose signals it writes. A board run still going is not waited for, nor its signals.
     await _stop_tool_signal_recorder()
-
-    try:
-        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
-
-        await get_dashboard_telemetry_scheduler().stop()
-    except Exception:
-        logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
+    await _stop_dashboard_telemetry()
 
 # Create FastAPI app with enhanced documentation
 app = FastAPI(
