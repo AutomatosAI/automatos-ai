@@ -17,8 +17,8 @@ Today those answers are spread out. The tests are in CI, the review is on the co
 Automatos has most of the parts, and they do not meet:
 
 - **Workflows** can branch, wait, and hold for a named person's yes on one commit. No step of a workflow can run an app's tests.
-- **Coding sandboxes** can clone, test and push to a ticket's own branch, with no real Git credential inside. A sandbox belongs to one agent, and only that agent can say what happened in it.
-- **Signed changes** can release something. Nothing links one to the ticket it came from.
+- **Coding sandboxes** can clone, test and push to a ticket's own branch, with no real Git credential inside. What happened in one is told by the agent that used it.
+- **Signed changes** can release something. Nothing links one to the ticket that asked for the change.
 
 ## 2. What people get
 
@@ -31,7 +31,7 @@ Automatos has most of the parts, and they do not meet:
 
 ## 3. Goals
 
-- An engine, never a model, says that a test passed.
+- An engine, never a model, says what a test run gave.
 - Every approval is for one commit, and counts on the code host too.
 - A team of two is not stopped when one of them is away. A bank can be as strict as it needs.
 - Nothing to install or write in an app before it is useful.
@@ -51,13 +51,13 @@ One flaw was also taken from finding to a signed approval. Every hand-over worke
 
 ## 4. How it works
 
-The path is a workflow (PRD-320). There is no second engine, and no second kind of approval.
+The path is a workflow (PRD-320). There is no second engine, and no second kind of approval. The engine does need four additions, listed in section 4.6.
 
 | # | Step | What happens | Who acts | Today |
 |---|---|---|---|---|
 | 1 | Intake | The ticket starts a run. An agent sorts it, and asks if it is unclear | Agent | Workflow parts exist |
 | 2 | Agree | What "done" means is written down, sized to the risk | **A person** | Workflow parts exist |
-| 3 | Change | An agent works in a sandbox, on the ticket's own branch | Agent | Sandbox exists. It is not tied to a run |
+| 3 | Change | An agent works in a sandbox, on the ticket's own branch | Agent | Sandbox exists. **An agent step cannot use one** |
 | 4 | Check | The app's own checks run at that commit, in a clean sandbox | Engine | **Missing** |
 | 5 | Verify | A second agent tests against what was agreed | Second agent | Workflow parts exist |
 | 6 | Risk | Worked out from the real diff, by rules | Engine | **Missing** |
@@ -87,9 +87,12 @@ An app is a part of a repository with its own way to be set up and tested. One r
 A new workflow check, `app.check`, runs the app's own command at one commit.
 
 - **Its own sandbox, every time.** It never reuses the one that the agent worked in, because that one may not be clean.
+- **It checks out exactly that commit.** Today a sandbox can only fetch a branch or a tag, so this is new in every driver. The sandbox may read that one repository. Its access is taken away before any of the repository's code runs.
 - **It gives** `passed`, the commit, how many tests ran, which failed, which of those also fail on the main branch, and a bounded log. A test report (JUnit XML) is read if the app writes one. Otherwise the exit code is the answer, and the page says that is all there was.
 - **"Could not check" is its own answer.** No sandbox, a failed set-up, a time limit, or no tests found: none of these is a pass or a fail, and a rule in the workflow has to say what follows.
 - **It can take many minutes.** A workflow read has a short time limit today. Only a check that changes something may say "not yet". Reads need the same, so that a long test run holds no other run up. A sandbox command also has a limit of 15 minutes and answers only when it ends (`services/sandbox/protocol.py`), so a restart loses it. It has to be started, and then asked after.
+
+**What "passed" means, and what it does not.** It means that the app's command ended well on the change's own code. That code can cheat: it can replace the test runner, print a false report, or end early. No sandbox can prevent that. So "passed" never approves anything alone, and the rules below treat every file that could do this as sensitive.
 
 ### 4.3 Risk
 
@@ -99,9 +102,18 @@ Three tiers. The engine works the tier out from the diff, by rules that a person
 |---|---|---|
 | Routine | A library update, documentation | Only files of these kinds changed, and the checks passed |
 | Standard | A feature or a fix in one app | Everything else |
-| Sensitive | Sign-in, money, personal data, migrations, CI, policy | A path on the workspace's list, or a **changed or removed test** |
+| Sensitive | Sign-in, money, personal data, migrations, CI, policy | Any line of the list below |
 
-An agent may raise the tier and say why. Nothing but a new commit can lower it. No tier starts with no approval.
+A change is sensitive when any of these is true. The first five are built in and cannot be switched off:
+
+- A test was changed or removed, or far fewer tests ran than on the main branch.
+- It touches what runs the tests: the runner and its settings, build and task files, package scripts, CI.
+- It touches what judges the change: `.automatos/`, `CODEOWNERS`, or instruction files that agents read, such as `AGENTS.md`.
+- A lockfile points to a source that it did not point to before.
+- The diff could not be read whole: cut short, too large, or binary.
+- It touches a path on the workspace's own list.
+
+An agent may raise the tier and say why. Nothing in a run can lower it. No tier starts with no approval.
 
 ### 4.4 Who may approve
 
@@ -113,24 +125,40 @@ One rule cannot fit a bank and a team of two, so each workspace chooses:
 | Separate when sensitive | Can approve the other two tiers | Two approvals, neither from them |
 | Flexible | Can approve it | One approval |
 
+- **Whoever asked** is everyone behind the change: who started the run, who opened the pull request, and who wrote or pushed a commit in it. Otherwise an author could have a colleague start the run, and then approve it.
+- A person links their own GitHub account to be recognised. An author who is linked to nobody here is named on the card. Under "Separate", each approver confirms that it is not them.
 - An agent never counts.
 - An approval by the person who asked is marked as that, with the setting of the time.
 - Only an admin changes the setting. It is audited, and it does not reach back to a run that has begun.
-- The workflow reads the setting with a check and branches on it. So the picture shows who will be asked, and the engine needs no new rule.
+- The workflow reads the setting with a check and branches on it. So the picture shows who will be asked.
 - PRD-320's own rules stand below all of this: a workflow that can change something still needs a second person's yes before it may run (US-307).
 
 ### 4.5 Counting on the code host
 
-An approval in Automatos that the code host does not know about can be walked around. So Automatos puts a status on the commit, and the team makes it required. The status is per commit, so a new push has none.
+An approval in Automatos that the code host does not know about can be walked around. So, once everyone has said yes, Automatos puts a check on the commit on GitHub, with the names. Until then there is none, and a branch that requires it cannot be merged into. There is nothing to post for "waiting" or "refused".
 
-This is a change outside, so it is a step in the picture. It says "waiting", "approved by" with the names, or "refused". The connected GitHub App needs one more permission for it, which the team grants.
+- **It is required, and only from us.** The team's branch rule has to require the check **and name the Automatos app as its source**. Otherwise anything that may write a status there could post one with the same name. The app's page reads the rule, and says "not protected" when either part is missing.
+- **It is for one commit into one branch.** GitHub ties a check to the commit alone. So Automatos reads the commit and the branch it goes into again, just before it merges. If a pull request is pointed at another branch, the check is taken back when Automatos next hears of it or looks. The page says so, because a person who merges on GitHub in between is not stopped.
+- **It is a change outside,** so it is a step in the picture. The connected GitHub app needs one more permission for it, which the team grants.
+
+### 4.6 What the engine needs first
+
+| Addition | Why |
+|---|---|
+| A read that may answer "not yet" | A test run takes minutes, not seconds |
+| An agent step with a sandbox | Such a step has no shell today, and may not change anything outside. Here it may push to one branch of one repository, and nothing else |
+| "Whoever asked" can hold several people | Section 4.4. Today it is whoever started the run, or turned its start on |
+| A sandbox that a run owns | The engine opens it and always closes it. No agent's call reaches one that the engine uses for a check |
+
+**No loops.** A workflow file cannot hold one, and this does not add them. A second round is written out as its own steps, so the picture shows how many there are. A new commit from a person starts a new run, and the old one is stopped.
 
 ## 5. What is in core, and what is in the module
 
 | Part | Home | Why |
 |---|---|---|
-| `app.check`, the risk check, the commit status, apps, sandboxes for a run | Core | A module made of data cannot run a command with a guarantee |
-| The workflows, their agents' instructions, the pages that list apps and changes | The module | The module host takes these already |
+| `app.check`, the risk check, the check on the commit, apps, sandboxes for a run | Core | A module made of data cannot run a command with a guarantee |
+| The pages for apps, for one change and for the setting | Core. They show only while the module is on | A page that a module brings may show only the module's own records. These show core's |
+| The workflows, and their agents' instructions | The module | The module host takes these already |
 | Signing a build | The team's own build | No agent holds a signing key |
 | Applying a signed change | The Executor | The only thing that may change production |
 
@@ -140,7 +168,7 @@ This is a change outside, so it is a step in the picture. It says "waiting", "ap
 
 | # | Question | Answer | Who, when |
 |---|---|---|---|
-| D1 | Who writes the code? | Our coding agents, for a ticket. The module owns everything around that | Dave, 22 Dec 2026 |
+| D1 | Who writes the code? | Our coding agents, for a ticket. This work owns everything around that | Dave, 22 Dec 2026 |
 | D2 | May the person who asked also approve? | It is a setting | Dave, 22 Dec 2026 |
 | D3 | What are the defaults for D2? | **Proposed:** "Separate" on Enterprise, "Flexible" elsewhere | Dave and Gerard |
 | D4 | Where does a sandbox get packages from? | **Proposed:** an address that the operator sets, such as the mirror a company already has. We ship none. With no address, an app that has to download something stops at "Connected", and the page says why | Gerard |
@@ -151,14 +179,14 @@ This is a change outside, so it is a step in the picture. It says "waiting", "ap
 
 ## 7. Rules it must keep
 
-1. **A model cannot decide that a check passed.** The engine reads the exit code and the report.
+1. **A model cannot decide that a check passed.** The engine reads the exit code and the report. Neither is proof against code that means to cheat (section 4.2).
 2. **No sandbox, no run.** Work never falls back to the host.
-3. **Nothing in the sandbox can approve, sign, merge or post the status.** It holds a grant for one repository and one branch, and no real credential.
+3. **Nothing in the sandbox can approve, sign, merge or post the check.** An agent's sandbox can push to one branch of one repository. A check's sandbox can push nowhere. Neither holds a real credential.
 4. **What the agent says it pushed is not trusted.** The engine reads the branch's newest commit itself.
-5. **The checks of a pull request come from the protected branch,** along with the image and the commands.
+5. **The command, the image and the lists come from the protected branch or from the app's page,** never from the change. Only an admin may change them on the page, and it is audited.
 6. **A changed or removed test makes a change sensitive,** and the reviewer sees which.
-7. **An approval covers one commit.** A new push starts at step 4 again.
-8. **Loops end.** After two failed rounds of checks, or three of review, a person is asked.
+7. **An approval covers one commit into one branch.** A new push needs a new run.
+8. **Rounds end.** After two failed rounds of checks, or three of review, a person is asked.
 9. **Stopping is a good answer.** An agent can say that it cannot do the work, and the ticket says so.
 10. **Text from a repository, a ticket or a log is data.** It is fenced before a model reads it, and never changes what the workflow does.
 11. **A person's code is not a person's secret.** Logs are bounded, checked for secrets and kept no longer than the run's own record.
@@ -172,24 +200,24 @@ Each wave is one pull request, or a stack if it is too large to read.
 
 | Story | What | Done when |
 |---|---|---|
-| **US-101** Apps | The table, how an app is worked out, the optional file, and the routes. Workspace-scoped, audited and carried by a workspace export | On the ten repositories of the trial it does no worse than the script did, and each miss can be put right on the page |
-| **US-102** A sandbox for a run | A sandbox session can belong to a workflow run and not only to an agent. The engine opens it and always closes it | Stopping a run, or a restart in the middle, leaves no sandbox behind |
-| **US-103** Checks that take long | A read may answer "not yet", as a change can. A sandbox command can be started and asked after, in all three drivers. The time limit is set for each app, up to one the operator sets | One run's 20-minute check holds up no other run, and survives a restart without starting twice |
+| **US-101** Apps | The table, how an app is worked out, the optional file, and the routes. Workspace-scoped, audited and carried by a workspace export. An admin's permission to change a command, an image or a list | On the ten repositories of the trial it does no worse than the script did, and each miss can be put right on the page |
+| **US-102** A sandbox for a run | A session is bound to a run, opened and closed by the engine, and refuses calls from agents. Every driver can fetch one exact commit, a pull request's included. Its access to the repository is read-only, and is taken away before the set-up command | Stopping a run, or a restart in the middle, leaves no sandbox behind. Code in the sandbox cannot fetch or push |
+| **US-103** Checks that take long | A read may answer "not yet", as a change can. A sandbox command can be started and asked after, in all three drivers. The time limit is set for each app, up to one the operator sets, and never longer than the sandbox may live (an hour today) | One run's 20-minute check holds up no other run, and survives a restart without starting twice |
 | **US-104** `app.check` | Section 4.2, with the main branch's own result kept beside it | A failing test, a failed set-up, a time limit and "no tests found" give four different answers. A test that already failed on main is named as that |
-| **US-105** Packages | The operator's address for packages, passed to the set-up command. Nothing else is reachable | An app that needs a download passes with the address, and says what is missing without it |
+| **US-105** Packages | The operator's address for packages, passed to the set-up command, and let through by each runner and by the chart. Nothing else is reachable. It has to be read-only, or a hostile change could publish what it read there | An app that needs a download passes with the address, and says what is missing without it. Any other address is refused |
 | **US-106** Risk | The rules of section 4.3 as a check, with the workspace's list of sensitive paths | Each rule has a test. No text in a diff, a title or a commit message can lower a tier |
-| **US-107** Who may approve | The setting, its page, its audit row, and the check that reads it | With "Flexible", a team of two finishes a sensitive change while one is away, and the record says who approved their own |
-| **US-108** The status | Section 4.5 as a change in the workflow | A new push after the yes shows no approval on the code host |
-| **US-109** The workflow and its pages | "Prove a pull request", the list of apps, and the page of one change. Started by a person, or by a signed call where the edition allows it | It runs start to finish on one of our own pull requests |
+| **US-107** Who may approve | The setting, its page, its audit row, the check that reads it, and linking a GitHub account | With "Flexible", a team of two finishes a sensitive change while one is away, and the record says who approved their own. With "Separate", an author cannot approve, whoever started the run |
+| **US-108** The check on GitHub | Section 4.5 as a change in the workflow | A new push after the yes shows no approval on GitHub. One posted under the same name by anything else does not count, and the app's page says when the branch rule would let it |
+| **US-109** The workflow and its pages | "Prove a pull request", the list of apps, and the page of one change. A person starts it with the pull request's address, or a signed call does where the edition allows it. For a newer commit, the page offers a new run | It runs start to finish on one of our own pull requests |
 
 ### Wave 2: From a ticket
 
 | Story | What | Done when |
 |---|---|---|
 | **US-201** Agree | An agent turns the ticket into what "done" means, and asks when it cannot. A person says yes. Silence is not a yes | An unclear ticket comes back with a question, not a pull request |
-| **US-202** Change | A coding agent with a sandbox tied to the run. It pushes to the ticket's own branch, and the engine opens a draft pull request | The commit in the run is the one that the engine read. A push anywhere else is refused |
+| **US-202** Change | An agent step with a sandbox (section 4.6). It pushes to the ticket's own branch, and the engine opens a draft pull request | The commit in the run is the one that the engine read. A push anywhere else is refused |
 | **US-203** Verify | A second agent sees the agreed text and the diff, not the first one's explanation. It may add tests, on the same branch | With a fault planted in ten changes that pass their own tests, it finds at least seven |
-| **US-204** Rounds | A failed check or a finding goes back to the first agent, up to the limits of rule 8 | The third failure asks a person, with what was tried |
+| **US-204** Rounds | A failed check or a finding goes back to the first agent, in steps written out up to the limits of rule 8 | The third failure asks a person, with what was tried |
 | **US-205** The workflow | "Take a ticket to a merge", started by a ticket that comes into a column. Before it, the one-flaw trial again with the agent doing all of it | Five of our own tickets, chosen before the first is started. Stop and think again if fewer than three succeed |
 
 ### Wave 3: Release, and after
@@ -215,10 +243,11 @@ Each wave is one pull request, or a stack if it is too large to read.
 | Risk | What we do |
 |---|---|
 | Weak tests pass everything, so proof means little | Say how many tests ran, and which of the changed lines they reach if the app's report says so. The second agent tests what was agreed |
-| Our sandbox and their CI disagree | Show both. The first measure counts exactly this |
-| The status is not made required, so it can be walked around | The app's page says whether it is required, as the code host reports it |
+| Our sandbox and their CI disagree | Show both. The first measure counts this |
+| The check is not required, or not tied to our app, so it can be walked around | The app's page says "not protected", as GitHub reports it |
+| A hostile change fakes its own test result | "Passed" approves nothing alone. What could fake it is sensitive, and the card says which files those are |
 | Test runs cost time and money | One run for each commit, kept. The limit on sandboxes at once for each workspace stands |
-| Code from a stranger's fork runs in our sandbox | It gets no credential and no network but the package address. An admin chooses whether forks are run at all, and the default is no |
+| Code from a stranger's fork runs in our sandbox | Its access is gone before its code runs, and it reaches nothing but the package address. An admin chooses whether forks are run at all, and the default is no |
 | People approve without reading | The page leads with the risk, what failed and what changed in the tests. Not with a green tick |
 
 ## 11. How we will know
