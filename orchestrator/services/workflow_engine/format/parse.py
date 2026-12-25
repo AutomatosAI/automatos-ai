@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from services.workflow_engine.format.errors import BadWorkflow, Fault
 from services.workflow_engine.format.meaning import check_meaning
-from services.workflow_engine.format.reader import line_of, read
+from services.workflow_engine.format.reader import line_of, read, refuse_leaks
 from services.workflow_engine.format.shape import check_shape
 from services.workflow_engine.format.spec import Body, Catalogue
 
@@ -25,6 +25,7 @@ class Parsed:
 
 def parse(text: str, catalogue: Catalogue) -> Parsed:
     """Read ``text``, or raise ``BadWorkflow`` with the first thing that is wrong and its line."""
+    refuse_leaks(text)
     body, lines = read(text)
     try:
         check_shape(body)

@@ -366,7 +366,7 @@ def test_a_rule_that_came_later_does_not_end_a_run_or_close_its_record(world):
     run = world.start(PATH)
     world.go(run)
     with world.sessions() as db:  # as if a later Automatos wanted something of every file that this one does not have
-        db.execute(text("UPDATE workflow_versions SET source = source || 'more: than it may have\n' WHERE definition_id = :id"),
+        db.execute(text("UPDATE workflow_versions SET source = source || E'more: than it may have\\n# https://example.com\\n' WHERE definition_id = :id"),
                    {"id": world.run(run).definition_id})
         db.commit()
         with pytest.raises(start.CannotStart, match="has to be saved again first"):

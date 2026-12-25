@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 from services.workflow_engine import answers, cards
+from services.workflow_engine.checks import catalogue
 from services.workflow_engine.checks.base import CannotTell, CheckFailed, NoAnswer
 
 pytest_plugins = ("tests.helpers_prd320",)
@@ -147,6 +148,25 @@ def test_a_change_with_what_was_approved_and_nothing_else(world, monkeypatch):
     monkeypatch.setattr(approvals, "what", lambda moving, step: {**real(moving, step), "inputs": {"repo": "acme/shop", "number": 13}})
     assert world.go(run).outcome == "Merge it: What it would do is not what was approved"
     assert world.outside.asked == []
+
+
+def test_a_yes_still_counts_when_only_our_words_for_the_change_are_new(world, monkeypatch):
+    from services.workflow_engine import approvals
+    run = approved(world)
+    real = approvals.what
+    monkeypatch.setattr(approvals, "what", lambda moving, step: {**real(moving, step), "says": "Merge it, as a later release says it"})
+    assert world.go(run).state == "finished"
+
+
+def test_a_check_that_starts_to_change_things_needs_a_yes_in_a_run_already_under_way(world, monkeypatch):
+    """The file was saved while the check only looked, so nobody was asked. Now it would change something."""
+    run = world.start("  - {id: rest, title: Rest, wait: {for: 1h}}\n"
+                      "  - {id: look, title: Look, after: [rest], check: test.read, with: {repo: \"${repo}\", number: \"${pull}\"}}\n")
+    world.go(run)
+    monkeypatch.setitem(catalogue._CHECKS, "test.read", catalogue._CHECKS["test.merge"])
+    monkeypatch.setitem(catalogue._SPECS, "test.read", catalogue._SPECS["test.merge"])
+    world.later = timedelta(hours=2)
+    assert "nobody has to approve it" in world.go(run).outcome and world.outside.asked == []
 
 
 def test_a_step_that_puts_another_back_is_never_held_up(world):

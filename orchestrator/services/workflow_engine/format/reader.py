@@ -57,7 +57,6 @@ def read(text: str) -> Tuple[Any, Lines]:
     """The file's values, and the line of each by its path."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
         raise BadWorkflow(f"this file is over {MAX_BYTES // 1024} KB")
-    _refuse_leaks(text)
     loader = _Loader(text)
     try:
         node = loader.get_single_node()
@@ -73,7 +72,8 @@ def read(text: str) -> Tuple[Any, Lines]:
         loader.dispose()
 
 
-def _refuse_leaks(text: str) -> None:
+def refuse_leaks(text: str) -> None:
+    """For a file that is being saved. ``read`` does not ask: what counts as a secret may grow, and a saved file has to open."""
     for pattern, what in ((_SECRET, "a secret"), (_ADDRESS, "an address")):
         if found := pattern.search(text):
             line = text.count("\n", 0, found.start()) + 1

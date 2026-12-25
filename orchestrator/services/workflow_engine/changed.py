@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from typing import Any, List, Optional
 
+from core.models.approval_grants import GrantStatus
 from core.workspaces.audit import AuditService
-from services.workflow_engine import approvals, journal, words
+from services.workflow_engine import approvals, cards, journal, words
 from services.workflow_engine.checks import SPECS
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.spec import Step
+from services.workflow_engine.format.values import in_text
 from services.workflow_engine.marks import resource
 from services.workflow_engine.moving import Moving
 
@@ -40,6 +42,15 @@ def _about(moving: Moving, step: Step, details: Any) -> dict:
             "rests_on": moving.entry(step["id"]).get("rests_on", []), **details}
 
 
+def may_have_begun(moving: Moving, step: Step) -> bool:
+    """Whether somebody has been asked to make this change, and has not said that they did not."""
+    entry = moving.entry(step["id"])
+    if not step.get("changes") or entry.get("state") != journal.WAITING or not entry.get("began"):
+        return False
+    last = moving.cards(step["id"])[-1]
+    return last.status != GrantStatus.DENIED.value and last.details.get("answer") != cards.DID_NOT
+
+
 def listed(moving: Moving) -> List[str]:
     """What a stop does not undo: each change that was made outside, may have been made, or is being made by somebody now."""
     return [said for one in moving.graph.order if changes(moving.step(one), SPECS) and (said := _said(moving, moving.step(one)))]
@@ -48,9 +59,16 @@ def listed(moving: Moving) -> List[str]:
 def _said(moving: Moving, step: Step) -> Optional[str]:
     entry = moving.entry(step["id"])
     if entry.get("unsettled") or entry.get("why") == MAY_HAVE_BEGUN:
-        return f"{approvals.what(moving, step)['says']}. {NOT_KNOWN}"
+        return f"{_named(moving, step)}. {NOT_KNOWN}"
     if entry.get("state") == journal.DONE and entry.get("gave", {}).get("failed") is not True:
-        return approvals.what(moving, step)["says"]
-    if "people" in step and entry.get("state") == journal.WAITING and entry.get("began"):
-        return f"{approvals.what(moving, step)['says']}. This was asked of {words.some(step['people'])}, who may have begun"
+        return _named(moving, step)
+    if may_have_begun(moving, step):
+        return f"{_named(moving, step)}. This was asked of {words.some(step['people'])}, who may have begun"
     return None
+
+
+def _named(moving: Moving, step: Step) -> str:
+    """The change in one line. What a person does is named with the facts it uses, and never with what an agent gave."""
+    change = approvals.what(moving, step)
+    facts = [f"{words.plain(path)}: {in_text(value)}" for path, value in change["inputs"].items() if path in moving.run.facts]
+    return f"{change['says']} ({', '.join(facts)})" if "people" in step and facts else change["says"]

@@ -201,7 +201,7 @@ def test_what_a_person_may_have_begun_is_still_named_after_a_stop(world):
     world.control("stop", run)
     with world.sessions() as db:
         said, = views.run(db, world.id, run, world.people["admin"])["changed"]
-    assert said.startswith("Switch the till on") and changed.NOT_KNOWN in said
+    assert said.startswith("Switch the till on (repo: acme/shop)") and changed.NOT_KNOWN in said
     (_, row), = rows(world, "change_not_known")
     assert row["says"] == "Switch the till on" and [one["by"] for one in row["rests_on"]] == [world.people["admin"]]
 
@@ -223,6 +223,15 @@ def test_when_the_yes_runs_out_while_somebody_works_they_are_asked_whether_it_wa
     world.answer(run, "switch", "editor2", cards.HAPPENED, values={"till": "7"})
     assert world.go(run).state == "finished" and world.step(run, "switch")["gave"]["till"] == "7"
     assert len(rows(world, "changed")) == 1
+
+
+def test_nobody_may_have_begun_what_somebody_said_was_not_done(world):
+    run = ran_out(world)
+    world.answer(run, "switch", "editor2", cards.DID_NOT)
+    world.control("stop", run)
+    with world.sessions() as db:
+        assert views.run(db, world.id, run, world.people["admin"])["changed"] == []
+    assert rows(world, "change_not_known") == []
 
 
 def test_and_if_it_was_not_the_yes_is_asked_for_again(world):

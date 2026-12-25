@@ -26,7 +26,7 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
         if entry.get("unsettled") and entry.get("state") not in journal.OVER:
             moving.write(step_id, state=journal.WORKING, asked=None, since=None, stuck=None)
         elif entry.get("state") not in journal.OVER and not entry.get("call"):
-            asked = moving.step(step_id).get("changes") and entry.get("state") == journal.WAITING and entry.get("began")
+            asked = changed.may_have_begun(moving, moving.step(step_id))
             moving.write(step_id, state=journal.STOPPED, ended=moving.now.isoformat(), since=None, stuck=None,
                          why=changed.MAY_HAVE_BEGUN if asked else entry.get("why"))
             if asked:

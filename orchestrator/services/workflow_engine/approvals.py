@@ -184,6 +184,8 @@ def cleared(moving: Moving, step: Step) -> bool:
         return True
     _windows_open(moving, step["id"])
     resting = _behind(moving, step["id"], "approval")
+    if not resting and not step.get("without_approval"):  # its check only looked when the file was saved, and changes things now
+        raise StepFailed("This changes something outside, and nobody has to approve it. Add an approval before it")
     for one in resting:
         approval = moving.step(one)
         missing = _missing(moving, approval)
@@ -196,10 +198,15 @@ def cleared(moving: Moving, step: Step) -> bool:
 
 
 def _same_as_approved(moving: Moving, approval: Step, step: Step) -> None:
-    now = what(moving, step)
+    """By its inputs. The words around them are ours, and a later release may say the same thing in another way."""
+    now = _which(what(moving, step))
     for card in _counted(moving, approval):
-        if now not in card.details["covers"]:
+        if now not in map(_which, card.details["covers"]):
             raise StepFailed("What it would do is not what was approved")
+
+
+def _which(change: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    return change["step"], change["inputs"]
 
 
 def rests_on(moving: Moving, step: Step) -> List[Dict[str, Any]]:
