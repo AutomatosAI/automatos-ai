@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from core.composio import expiry_notice
 from core.credentials.drivers import oauth2_pkce
 from modules.tools.mcp_out import runner as mcp_runner
 from modules.tools.mcp_out.registry import InstalledMcpServer
@@ -24,7 +25,7 @@ WITH_EXPIRY = {**CONNECTION, "expires_at": "2026-01-01T00:00:00+00:00"}
 @pytest.fixture
 def stored(monkeypatch):
     """The workspace's connection as its row, and what the driver was asked; it answers a refreshed token."""
-    row = NS(id=CREDENTIAL_ID, workspace_id=WORKSPACE, source_kind="internal_encrypted")
+    row = NS(id=CREDENTIAL_ID, workspace_id=WORKSPACE, source_kind="internal_encrypted", test_status="passed")
     seen = NS(row=row, asked=[], answer="refreshed")
 
     async def driver(_db, *, credential, workspace_id, acting_user_id):
@@ -82,6 +83,33 @@ def test_a_token_that_cannot_be_refreshed_is_not_sent(stored, monkeypatch, answe
     with pytest.raises(PartnerRefusal, match=said) as refused:
         _mcp_headers(WITH_EXPIRY, monkeypatch)
     assert refused.value.code == "mcp_credential_failed"
+
+
+def test_a_connection_already_marked_expired_is_refused_without_asking_or_telling_again(stored):
+    stored.row.test_status, stored.row.test_message = "expired", "OAuth refresh rejected (invalid_grant); reconnect required."
+    for _call in range(2):
+        with pytest.raises(PartnerRefusal, match="reconnect required"):
+            _pack_headers(WITH_EXPIRY)
+    assert stored.asked == []
+
+
+def test_the_notice_of_a_sign_in_that_ran_out_is_sent_before_the_call_ends(stored, monkeypatch):
+    """The driver's notice is a task of the loop its call runs on; a send that has to wait was dropped with it."""
+    sent = []
+
+    async def dispatch(_workspace_id, app_name):
+        await asyncio.sleep(0.01)  # the request to Slack or Telegram
+        sent.append(app_name)
+
+    async def driver(_db, *, workspace_id, **_kwargs):
+        expiry_notice.notify_expired(workspace_id, "linear")
+        raise oauth2_pkce.OAuthTokenExpiredError("reconnect required")
+
+    monkeypatch.setattr(expiry_notice, "dispatch_expired", dispatch)
+    monkeypatch.setattr(oauth2_pkce, "get_or_refresh_access_token", driver)
+    with pytest.raises(PartnerRefusal, match="reconnect required"):
+        _pack_headers(WITH_EXPIRY)
+    assert sent == ["linear"]
 
 
 def test_another_workspaces_connection_is_never_refreshed(stored):

@@ -23,7 +23,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from modules.tools.partner.pack import PackError, PartnerPack, parse_pack
@@ -46,6 +46,8 @@ SUPPORTED_V2_CREDENTIAL_TYPES = frozenset({
 SERVICE_NAME = "partner_tools"
 AUDIT_ACTION = "partner_call"
 NO_CREDENTIAL = "partner_no_credential"
+# How long a call waits for the notice that its connection's sign-in has run out to be sent.
+NOTICE_SECONDS = 15.0
 
 
 @dataclass(frozen=True)
@@ -301,10 +303,23 @@ def credential_fields(db: Any, workspace_id: Any, credential_id: Optional[int]) 
         raise PartnerRefusal(NO_CREDENTIAL, "The pack's credential is inactive or has expired.") from None
 
 
+async def _until_told(refresh: Awaitable[str]) -> str:
+    """The driver's answer, once the notice it may have started is out. That notice is a task of the loop this call
+    alone runs on: the loop ends with the call, and would drop a notice still on its way to Slack or Telegram."""
+    try:
+        return await refresh
+    finally:
+        started = asyncio.all_tasks() - {asyncio.current_task()}
+        if started:
+            await asyncio.wait(started, timeout=NOTICE_SECONDS)
+
+
 def _current_oauth_token(db: Any, workspace_id: Any, credential_id: int, acting_user_id: Optional[str]) -> Optional[str]:
     """The stored connection's token, refreshed and stored again when it has run out; None for a connection kept
-    in an outside vault, which renews its own. Run in a thread: the driver's requests get a loop of their own."""
-    from core.credentials.drivers.oauth2_pkce import get_or_refresh_access_token
+    in an outside vault, which renews its own. One already marked expired is refused as it was then: the provider
+    is not asked again, nor the workspace told again, until somebody reconnects or edits it. Run in a thread: the
+    driver's requests get a loop of their own."""
+    from core.credentials.drivers.oauth2_pkce import OAuthTokenExpiredError, get_or_refresh_access_token
     from core.credentials.external_sources import SOURCE_INTERNAL
     from core.models.credentials import Credential
 
@@ -313,8 +328,10 @@ def _current_oauth_token(db: Any, workspace_id: Any, credential_id: int, acting_
         raise PartnerRefusal(NO_CREDENTIAL, "The OAuth connection is no longer in this workspace.")
     if (credential.source_kind or SOURCE_INTERNAL) != SOURCE_INTERNAL:
         return None
-    return asyncio.run(get_or_refresh_access_token(
-        db, credential=credential, workspace_id=workspace_id, acting_user_id=acting_user_id))
+    if credential.test_status == "expired":
+        raise OAuthTokenExpiredError(credential.test_message or "The OAuth connection has expired; reconnect required.")
+    return asyncio.run(_until_told(get_or_refresh_access_token(
+        db, credential=credential, workspace_id=workspace_id, acting_user_id=acting_user_id)))
 
 
 async def oauth_access_token(fields: Mapping[str, Any], *, workspace_id: Any, credential_id: Optional[int],
