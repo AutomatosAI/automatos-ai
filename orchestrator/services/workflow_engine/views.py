@@ -52,7 +52,7 @@ def workflows(db: Session, workspace_id: UUID, *, archived: bool) -> List[View]:
 def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None, *, viewer: Optional[int] = None) -> View:
     found = store.definition(db, workspace_id, definition_id)
     shown, every = store.version(db, found, number), store.versions(db, found)
-    names = people.names(db, {one for each in every for one in (each.saved_by, each.confirmed_by) if one is not None})
+    names = people.names(db, {one for each in every for one in (each.saved_by, *confirm.let_run_by(each)) if one is not None})
     body, checks, runs = store.body_of(shown), checks_to_read(db, workspace_id), store.may_run(db, found)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
@@ -60,7 +60,7 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
         "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
-                      "let_run_by": names.get(one.confirmed_by), "let_run_at": one.confirmed_at} for one in every],
+                      "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at} for one in every],
         "runs_version": runs.version if runs else None,
         # What a start asks for. While a newer version waits, that is not what the picture says.
         "runs_head": (draw(store.body_of(runs), checks)["head"]) if runs else None,

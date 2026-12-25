@@ -111,6 +111,7 @@ def _window(moving: Moving, one: str, facts: Mapping[str, Any]) -> Optional[Now]
         last = kinds.as_time(fill(wait["no_later_than"], facts))
         if moving.now > last:
             return Now(late=f"It is too late. {title} ended at {words.moment(last)}")
+        moving.looks.append(last)  # what waits to be signed is taken back when it closes, and not at the next look after that
     if "until" in wait:
         opens = kinds.as_time(fill(wait["until"], facts))
         if moving.now < opens:

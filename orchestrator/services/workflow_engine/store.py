@@ -249,18 +249,19 @@ class _Saver:
 def _add_version(
     db: Session, found: WorkflowDefinition, parsed: Parsed, checks: Catalogue, by: _Saver, **details: Any,
 ) -> WorkflowVersion:
-    runs = may_run(db, found, checks)
+    then = checks_to_read(db, found.workspace_id)  # what is saved already may use a check that is gone, and this may be its repair
+    runs = may_run(db, found, then)
     found.latest_version += 1
     found.title = parsed.body["title"]
     row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=parsed.text,
                           digest=parsed.digest, note=by.note, saved_by=by.person, writers=sorted(by.writers) or [by.person], yeses=[],
-                          follows_changes=runs is not None and confirm.changes_outside(body_of(runs), checks))
+                          follows_changes=runs is not None and confirm.changes_outside(body_of(runs), then))
     db.add(row)
     AuditService(db).add(found.workspace_id, by.person, "workflow:saved", **_resource(found),
                          details={"version": row.version, "digest": row.digest, **details})
     db.flush()
     if confirm.waits(row, parsed.body, checks):
-        confirm.ask(db, found, row, wrote(db, found, row, checks))
+        confirm.ask(db, found, row, wrote(db, found, row, then))
     return row
 
 

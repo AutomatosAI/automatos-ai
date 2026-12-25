@@ -18,6 +18,7 @@ from modules.tools.partner import client, runner
 from modules.tools.partner.limits import reset_limits
 from modules.tools.partner.pack import PackError, parse_pack
 from modules.tools.partner.store import AGENTS_KEY, PACK_KEY, WORKFLOWS_KEY
+from services.workflow_engine import store
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.checks.base import Call, CheckFailed, NoAnswer
 from services.workflow_engine.format import BadWorkflow, parse
@@ -107,6 +108,18 @@ def test_a_file_can_use_one(world, here):
     assert parse(flow(step), here)
     with pytest.raises(BadWorkflow, match="changes something, and a run can reach it with no approval"):
         parse(flow("  - {id: door, title: Open, check: doors.open-door, with: {id: d1, how: wide}}\n"), here)
+
+
+def test_a_file_can_be_mended_when_its_pack_is_gone(world, here):
+    """The way out is a new version that does without it, so the old one must not stand in the way."""
+    before = flow("  - {id: door, title: Look, check: doors.get-door, with: {id: d1}}\n", name="looks")
+    found = world.save(before)
+    with world.sessions() as db:
+        db.query(WorkspaceToolConfig).filter(WorkspaceToolConfig.workspace_id == world.id).delete()
+        db.commit()
+        after = store.save(db, world.id, found, flow("  - {id: say, title: Say it, tell: [role:editor], says: Look yourself}\n", name="looks"),
+                           saved_by=world.people["editor"], based_on=1)
+        assert after.version == 2 and store.may_run(db, store.definition(db, world.id, found)).version == 2
 
 
 def test_auto_is_told_of_it(world, here, answers):

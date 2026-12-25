@@ -137,7 +137,14 @@ def _is_it(change: ChangeProposal, given: Mapping[str, Any]) -> bool:
     return (change.executor_id == given["executor"] and all(asked[one] == given[one] for one in same)
             and asked["paths"] == list(given["paths"]) and asked["blast_radius"] == given["could_break"]
             and asked["window_seconds"] == _whole(given["window_seconds"])
-            and {name: str(value) for name, value in asked["params"].items()} == {one["name"]: str(one["value"]) for one in given["values"]})
+            and _same_values(asked["params"], {one["name"]: str(one["value"]) for one in given["values"]}))
+
+
+def _same_values(asked: Mapping[str, Any], given: Mapping[str, str]) -> bool:
+    """``_params`` sends 007 as the number 7 where the Executor takes a number."""
+    return asked.keys() == given.keys() and all(
+        str(value) == given[name] or type(value) is int and WHOLE_NUMBER.fullmatch(given[name]) is not None and int(given[name]) == value
+        for name, value in asked.items())
 
 
 def _starter(db: Session, call: Call) -> Optional[int]:

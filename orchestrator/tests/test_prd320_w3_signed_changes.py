@@ -158,6 +158,36 @@ def test_when_nobody_can_tell_whether_it_is_there_a_person_looks(world, signers,
     assert world.go(run_id).state == "finished" and len(changes(world)) == 1
 
 
+def test_a_paused_run_asks_for_no_new_change_when_the_last_one_did_not_happen(world, signers):
+    run_id, change = signed(world, signers)
+    for each in ("applying", "applied", "rolling_back", "rollback_blocked"):
+        signers.report(change, each)
+    look_later(world, run_id)
+    world.control("pause", run_id)
+    world.answer(run_id, "scale", "admin", "did_not")
+    assert look_later(world, run_id, minutes=4).state == "paused" and len(changes(world)) == 1
+    world.control("resume", run_id)
+    world.go(run_id)
+    assert len(changes(world)) == 2
+
+
+def test_a_number_written_with_a_nought_is_the_same_change(world, signers):
+    run_id, _ = asked(world, signers, FLOW.replace('"6"', '"06"'))
+    assert changes(world)[0][2]["params"]["replicas"] == 6
+    look_later(world, run_id)
+    assert world.step(run_id, "scale")["why"].startswith("Waiting for the Executor") and len(changes(world)) == 1
+
+
+def test_a_stop_while_it_is_being_asked_for_takes_it_back_at_once(world, signers):
+    run_id = world.start(FLOW, facts=FACTS)
+    [claim] = world.look(run_id).claims
+    world.control("stop", run_id)
+    world.look(run_id)
+    world.make(claim)
+    world.go(run_id)
+    assert [state for _, state, *_ in changes(world)] == ["declined"]
+
+
 def test_a_worker_that_dies_before_it_is_saved_asks_for_no_second_one(world, signers):
     run_id = world.start(FLOW, facts=FACTS)
     [claim] = world.look(run_id).claims
@@ -222,6 +252,21 @@ def test_a_window_that_closes_while_people_sign_takes_it_back(world, signers):
     run = look_later(world, run_id, minutes=40)
     assert run.state == "failed" and state_of(world, change) == "declined"
     assert world.step(run_id, "scale")["why"].startswith("It is too late. The night window ended at")
+
+
+def test_the_run_is_looked_at_when_the_window_closes_and_when_a_yes_runs_out(world, signers):
+    ends = datetime.now(timezone.utc) + timedelta(minutes=180)
+    yes = "  - {id: ok, title: Is it fine, approval: [{from: [role:admin]}], valid_for: 2h}\n"
+    run_id = world.start(yes + (WINDOW % ends.isoformat()).replace("title: The night window,", "title: The night window, after: [ok],") + SCALE % "    after: [night]\n", facts=FACTS)
+    world.go(run_id)
+    world.answer(run_id, "ok", "admin")
+    world.go(run_id)
+    with world.sessions() as db:
+        runs_out = db.execute(text("SELECT expires_at FROM approval_grants WHERE workspace_id = :ws AND status = 'granted'"), {"ws": world.id}).scalar()
+    look_later(world, run_id)  # the window is open, and the change is asked for
+    look_later(world, run_id, minutes=118)
+    assert world.run(run_id).look_again_at == runs_out
+    assert look_later(world, run_id, minutes=121).state == "failed" and changes(world)[0][1] == "declined"
 
 
 def test_a_paused_run_says_that_it_can_still_be_signed_and_takes_it_back_in_time(world, signers):

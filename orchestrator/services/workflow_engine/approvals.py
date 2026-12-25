@@ -272,9 +272,12 @@ def lapsed(moving: Moving, step: Step) -> Optional[str]:
 def _stands(moving: Moving, step: Step) -> bool:
     latest, said_yes = _latest(moving, step), standing.givers(moving, [step["id"]])
     for slot in _slots(step, latest):
-        by = _counts(moving, latest.get((slot.part, slot.number)), said_yes)
-        if by is None:
+        card = latest.get((slot.part, slot.number))
+        by = _counts(moving, card, said_yes)
+        if card is None or by is None:
             return False
+        if card.expires_at is not None:
+            moving.looks.append(card.expires_at)
         said_yes.add(by)
     return True
 

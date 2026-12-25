@@ -121,6 +121,19 @@ def test_a_save_on_top_does_not_make_the_first_writer_a_second_person(world, db,
     assert views.workflow(db, world.id, on_top.definition_id, viewer=world.people["admin"])["waiting"]["said_yes"] == "Editor"
     let(world, db, on_top, "admin")
     assert go(world, db, on_top).version == 3
+    assert views.workflow(db, world.id, on_top.definition_id)["versions"][0]["let_run_by"] == "Editor and Admin"
+
+
+def test_a_yes_counts_only_while_whoever_gave_it_may_still_give_it(world, db, on_top):
+    """The admin's part was seen by the editor alone, who may not change workflows any more."""
+    let(world, db, on_top, "editor")
+    world.role("editor", "viewer")
+    db.expire_all()
+    let(world, db, on_top, "admin")
+    with pytest.raises(start.CannotStart):
+        go(world, db, on_top, number=3)
+    let(world, db, on_top, "admin2")
+    assert go(world, db, on_top).version == 3
 
 
 def test_somebody_who_wrote_none_of_it_is_enough(world, db, on_top):

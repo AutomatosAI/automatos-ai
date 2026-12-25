@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from config import config
 from core.models.approval_grants import GrantStatus
-from core.models.workflow_definitions import OPEN_STATES
+from core.models.workflow_definitions import OPEN_STATES, PAUSED
 from services.workflow_engine import approvals, cards, changed, journal, words
 from services.workflow_engine.calls import ANSWERED, CANNOT_TELL, FAILED, NO_ANSWER, NOT_THERE, NOT_YET, Outcome
 from services.workflow_engine.checks.base import Call, Check
@@ -49,6 +49,8 @@ def go(moving: Moving, step: Step) -> None:
         _claim(moving, step, check, entry)
     elif entry.get("unsettled"):
         _claim(moving, step, check, entry, only_ask=True)
+    elif moving.run.state == PAUSED:
+        return  # an admin said that it did not happen. It is asked for again once the run goes on
     elif approvals.cleared(moving, step):
         moving.write(step["id"], unsettled=True, acts_for=approvals.acts_for(moving, step), rests_on=approvals.rests_on(moving, step))
         _claim(moving, step, check, entry)
@@ -99,7 +101,7 @@ def record(moving: Moving, claim: Claim, outcome: Outcome) -> bool:
     if outcome.how == ANSWERED:
         _answered(moving, step, check, dict(outcome.gave or {}))
     elif moving.run.state not in OPEN_STATES:
-        _after_the_end(moving, step, check, outcome)
+        _after_the_end(moving, step, claim, outcome)
     else:
         _WHEN_NOT_ANSWERED[outcome.how](moving, step, check, outcome.error or outcome.how.capitalize())
     return True
@@ -118,9 +120,9 @@ def _failed(moving: Moving, step: Step, check: Check, error: str) -> None:
     moving.fails(step["id"], error)
 
 
-def _after_the_end(moving: Moving, step: Step, check: Check, outcome: Outcome) -> None:
+def _after_the_end(moving: Moving, step: Step, claim: Claim, outcome: Outcome) -> None:
     """No answer, or a no, for a step of a run that has ended. A change is looked for a few times more."""
-    entry, ended = moving.entry(step["id"]), moving.now.isoformat()
+    entry, ended, check = moving.entry(step["id"]), moving.now.isoformat(), claim.check
     if not entry.get("unsettled") or outcome.how in (FAILED, NOT_THERE):
         if entry.get("unsettled"):
             changed.not_made(moving, step, by=entry.get("acts_for"), error=outcome.error or NOT_THERE_AFTER_ALL)
@@ -128,7 +130,9 @@ def _after_the_end(moving: Moving, step: Step, check: Check, outcome: Outcome) -
         moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=why, unsettled=None)
         return
     if outcome.how == NOT_YET:
-        moving.write(step["id"], error=None, again_at=(moving.now + timedelta(seconds=config.WORKFLOW_LOOK_AGAIN_SECONDS)).isoformat())
+        # A call that was under way when the run ended did not take the change back yet, so that is next.
+        wait = config.WORKFLOW_LOOK_AGAIN_SECONDS if claim.take_back or check.take_back is None else 0
+        moving.write(step["id"], error=None, again_at=(moving.now + timedelta(seconds=wait)).isoformat())
         return
     tries = entry.get("tries", 0) + 1
     if outcome.how == CANNOT_TELL or tries >= config.WORKFLOW_CALL_TRIES:

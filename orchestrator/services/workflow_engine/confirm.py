@@ -52,10 +52,16 @@ def said_yes(saved: WorkflowVersion) -> List[int]:
     return [one["by"] for one in saved.yeses]
 
 
+def let_run_by(saved: WorkflowVersion) -> List[int]:
+    """Everyone whose yes it runs on, or nobody while it may not run."""
+    return [] if saved.confirmed_at is None else said_yes(saved) or [one for one in [saved.confirmed_by] if one is not None]
+
+
 def say_yes(saved: WorkflowVersion, wrote: Collection[int], members: Members, person: int, now: datetime) -> None:
-    """Keep this yes, and let the version run once there are enough."""
+    """Keep this yes, and let the version run once there are enough. An earlier one counts only while whoever gave it may still give it."""
     saved.yeses = [*saved.yeses, {"by": person, "at": now.isoformat()}]
-    if is_alone(members, person) or all(any(by != one for by in said_yes(saved)) for one in wrote):
+    counts = set(said_yes(saved)) & set(_able(members))
+    if is_alone(members, person) or all(counts - {one} for one in wrote):
         saved.confirmed_by, saved.confirmed_at = person, now
 
 
@@ -105,4 +111,4 @@ def record(saved: WorkflowVersion, wrote: Collection[int], person: int, members:
             "may_run_now": saved.confirmed_at is not None}
 
 
-__all__ = ["CannotConfirm", "LINK", "ask", "changes_outside", "is_alone", "names_of", "record", "said_yes", "say_yes", "waits", "why_not", "writers_of"]
+__all__ = ["CannotConfirm", "LINK", "ask", "changes_outside", "is_alone", "let_run_by", "names_of", "record", "said_yes", "say_yes", "waits", "why_not", "writers_of"]
