@@ -698,7 +698,11 @@ class MissionReconciler:
             .all()
         )
 
+        from services.coordinator_step_runner import is_step_in_flight
+
         for task in active_tasks:
+            if is_step_in_flight(task.id):
+                continue
             task_state = TaskState(task.state)
             if task_state == TaskState.STALLED:
                 stalls_detected += 1

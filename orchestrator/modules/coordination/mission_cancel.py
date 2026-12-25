@@ -112,18 +112,23 @@ async def until_mission_cancelled(work: Awaitable[Any], run_id: Any,
                                   *, poll_seconds: float = CANCEL_POLL_SECONDS) -> Any:
     """``work``'s result, unless its mission is cancelled first: then ``work`` is
     cancelled (an in-flight model call is dropped) and the step's result says so."""
-    job = asyncio.ensure_future(work)
     if run_id is None:
-        return await job
-    while True:
-        done, _ = await asyncio.wait({job}, timeout=poll_seconds)
-        if done:
-            return job.result()
-        if await asyncio.to_thread(mission_cancelled, run_id):
-            job.cancel()
-            await asyncio.gather(job, return_exceptions=True)
-            logger.info("[MissionCancel] a step of mission %s stopped: the mission was cancelled", run_id)
-            return cancelled_step_result()
+        return await work
+    job = asyncio.ensure_future(work)
+    try:
+        while True:
+            done, _ = await asyncio.wait({job}, timeout=poll_seconds)
+            if done:
+                return job.result()
+            if await asyncio.to_thread(mission_cancelled, run_id):
+                job.cancel()
+                await asyncio.gather(job, return_exceptions=True)
+                logger.info("[MissionCancel] a step of mission %s stopped: the mission was cancelled", run_id)
+                return cancelled_step_result()
+    except asyncio.CancelledError:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+        raise
 
 
 def cancelled_step_result() -> Dict[str, Any]:

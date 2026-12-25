@@ -103,6 +103,11 @@ from services.mission_cost import planning_booked_to
 from services.mission_cost_summary import log_mission_cost_summary
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from services.mission_step_acted import says_if_it_acted
+from services.coordinator_step_runner import (
+    CoordinatorStepRunner,
+    await_db_thread,
+    with_dispatch_slot_limit,
+)
 from services.mission_step_runs import (
     as_a_result, on_its_session, saves_after_each_tool, with_own_session, without_the_row,
 )
@@ -853,7 +858,7 @@ class CoordinatorService:
     - No stored DB session — each method/tick acquires its own via SessionLocal.
     """
 
-    def __init__(self):
+    def __init__(self, *, max_concurrent_steps: Optional[int] = None):
         self._tick_running: bool = False
         self._scheduler = None
         self._owns_scheduler: bool = False
@@ -862,6 +867,7 @@ class CoordinatorService:
         self._last_orphan_sweep_at: Optional[datetime] = None
         self._last_tidy_at: Optional[datetime] = None
         self._field = None  # Lazy-init via factory
+        self._step_runner = CoordinatorStepRunner(max_concurrent=max_concurrent_steps)
 
     @staticmethod
     def _active_roster(db: Session, workspace_id: UUID) -> List[Agent]:
@@ -1529,11 +1535,24 @@ class CoordinatorService:
         )
 
     async def stop(self) -> None:
-        """Stop the scheduler if this service owns it."""
+        """Stop the scheduler if this service owns it and cancel in-flight agent steps."""
         if self._scheduler and self._owns_scheduler:
             self._scheduler.shutdown(wait=False)
             self._scheduler = None
+        runner = getattr(self, "_step_runner", None)
+        if runner is not None:
+            await runner.cancel_all()
         logger.info("[Coordinator] Service stopped")
+
+    async def settle_steps(self) -> None:
+        """Wait for all in-flight background agent steps to finish."""
+        runner = getattr(self, "_step_runner", None)
+        if runner is not None:
+            await runner.settle()
+
+    def _in_background_mode(self) -> bool:
+        """Whether agent steps should run in background tasks (during ``tick()``)."""
+        return bool(getattr(self, "_tick_running", False) and getattr(self, "_step_runner", None) is not None)
 
     # ------------------------------------------------------------------
     # Tick (5s interval)
@@ -1567,25 +1586,19 @@ class CoordinatorService:
             db = await asyncio.to_thread(SessionLocal)
             try:
                 # Find active missions (running state only — not paused/awaiting)
-                active_runs: List[OrchestrationRun] = await asyncio.to_thread(
-                    lambda: (
-                        db.query(OrchestrationRun)
+                # Snapshot (run_id, run) on the worker thread so subsequent commits
+                # expiring ORM instances never trigger lazy-load SQL on the event loop.
+                active_runs: List[Tuple[Any, OrchestrationRun]] = await asyncio.to_thread(
+                    lambda: [
+                        (r.id, r)
+                        for r in db.query(OrchestrationRun)
                         .filter(OrchestrationRun.state == RunState.RUNNING.value, has_agent_work())
                         .all()
-                    )
+                    ]
                 )
 
-                for run in active_runs:
-                    try:
-                        await self._process_run(db, run)
-                        summary["runs_processed"] += 1
-                        await asyncio.to_thread(db.commit)
-                    except Exception:
-                        await asyncio.to_thread(db.rollback)  # first: until then the run cannot be read
-                        logger.error(
-                            "Error processing run %s", run.id, exc_info=True,
-                        )
-                        summary["errors"].append(str(run.id))
+                for run_id, run in active_runs:
+                    await self._tick_run(db, run_id, run, summary)
 
                 await resume_after_limit(db)  # PRD-307: what a spending limit paused, once it allows work again
 
@@ -1660,6 +1673,59 @@ class CoordinatorService:
         await self._save_pending_output_documents(db)
         await asyncio.to_thread(db.commit)
 
+    @staticmethod
+    def _refresh_run_if_present(db: Session, run: OrchestrationRun) -> bool:
+        """Reload ``run`` from DB under its lock so pause/stop/spending changes are observed (Rule 12)."""
+        from sqlalchemy.exc import InvalidRequestError
+        from sqlalchemy.orm.exc import ObjectDeletedError
+
+        try:
+            db.refresh(run)
+            return True
+        except (ObjectDeletedError, InvalidRequestError):
+            return False
+
+    async def _tick_run(
+        self, db: Session, run_id: Any, run: OrchestrationRun, summary: Dict[str, Any],
+    ) -> None:
+        """Process one active run during a tick, holding its per-run lock across commit/rollback."""
+        runner = getattr(self, "_step_runner", None)
+        if runner is not None and runner.is_run_busy(run_id):
+            return
+        lock_cm = runner.acquire_run_lock(run_id) if runner is not None else contextlib.nullcontext()
+        async with lock_cm:
+            try:
+                if not await asyncio.to_thread(self._refresh_run_if_present, db, run):
+                    return
+                await self._process_run(db, run)
+                summary["runs_processed"] += 1
+                await asyncio.to_thread(db.commit)
+            except Exception:  # noqa: BLE001 — one run's fault is rolled back, logged, and never stops other runs
+                await asyncio.to_thread(db.rollback)  # first: until then the run cannot be read
+                logger.error("Error processing run %s", run_id, exc_info=True)
+                summary["errors"].append(str(run_id))
+
+    async def _dispatch_run_tasks(
+        self, db: Session, run: OrchestrationRun, agents: List[Agent],
+    ) -> List[Any]:
+        """Dispatch ready tasks for ``run`` bounded by remaining background capacity."""
+        slot_limit: Optional[int] = None
+        if self._in_background_mode():
+            slot_limit = self._step_runner.remaining_capacity()
+            if slot_limit <= 0:
+                return []
+        with with_dispatch_slot_limit(slot_limit):
+            dispatch_results = await asyncio.to_thread(MissionDispatcher.dispatch_ready, db, run, agents)
+        if (
+            RunState(run.state) == RunState.PAUSED
+            and any(
+                r.skipped_reason in ("budget_exceeded", "budget_critical_deferred")
+                for r in dispatch_results
+            )
+        ):
+            await notify_mission_budget_paused(db, run)
+        return dispatch_results
+
     @pauses_at_the_spending_limit
     async def _process_run(
         self,
@@ -1692,21 +1758,7 @@ class CoordinatorService:
         # an embedding call (up to AGENT_MATCH_SIGNAL_TIMEOUT_SECONDS), so it runs on
         # a worker thread and the event loop keeps serving meanwhile. to_thread runs
         # it in a copy of this context (F196: run_in_executor would drop it).
-        dispatch_results = await asyncio.to_thread(MissionDispatcher.dispatch_ready, db, run, agents)
-
-        # PRD-204 S4: the dispatcher's budget gate pauses silently (sync
-        # code cannot await the dispatcher). This is that transition's
-        # async seam: the run entered dispatch RUNNING and came out PAUSED
-        # with a budget skip reason -- tell the user, once (the tick will
-        # not re-process a PAUSED run, so this cannot repeat).
-        if (
-            RunState(run.state) == RunState.PAUSED
-            and any(
-                r.skipped_reason in ("budget_exceeded", "budget_critical_deferred")
-                for r in dispatch_results
-            )
-        ):
-            await notify_mission_budget_paused(db, run)
+        dispatch_results = await self._dispatch_run_tasks(db, run, agents)
 
         with a_step_of(workflow):
             await self._execute_dispatched(db, run, dispatch_results)
@@ -1805,15 +1857,21 @@ class CoordinatorService:
         dispatched = [r for r in dispatch_results if r.dispatched]
         if not dispatched:
             return
+        # Read run metadata before _prepare_dispatched / end_open_transaction commits
+        # and expires the ORM row (avoids lazy-load SQL on the event-loop thread).
+        run_id = run.id
+        workflow = is_workflow_run(run)
+        links = links_of(run.config)  # PRD-256 O4
         prepared = await self._prepare_dispatched(db, run, dispatched)
 
-        # Everything the runs need from this session is read before the commit below, which
-        # expires it: a later read would open a transaction and hold it for the whole gather.
-        links = links_of(run.config)  # PRD-256 O4
         steps = [without_the_row(p) for p in prepared]
         # No connection stays idle-in-transaction during the agents' LLM calls (PRD-135 / W1-S9).
         await asyncio.to_thread(end_open_transaction, db)
         if not steps:
+            return
+
+        if self._in_background_mode():
+            self._launch_background_steps(run_id, workflow, steps, links)
             return
 
         results = await asyncio.gather(*[run_linked(self._task_io(p), links) for p in steps], return_exceptions=True)
@@ -1828,6 +1886,81 @@ class CoordinatorService:
             except Exception:
                 logger.exception("The result of task %s could not be recorded", task_id)
                 await asyncio.to_thread(db.rollback)
+
+    def _launch_background_steps(
+        self, run_id: Any, workflow: bool, steps: List[Dict[str, Any]], links: Any,
+    ) -> None:
+        """Hand prepared steps to the background runner so other runs never queue behind them."""
+        for step in steps:
+            self._step_runner.launch(
+                step=step,
+                run_id=run_id,
+                agent_id=step["agent_id"],
+                workflow=workflow,
+                links=links,
+                run_io=self._task_io,
+                on_finished=self._finish_background_step,
+            )
+
+    async def _finish_background_step(
+        self,
+        run_id: Any,
+        task_id: Any,
+        agent_id: int,
+        result: Dict[str, Any],
+    ) -> None:
+        """Record a finished background agent step and reconcile its run on a dedicated DB session."""
+        from core.database.database import SessionLocal
+
+        db = await await_db_thread(SessionLocal)
+        try:
+            run = await await_db_thread(db.get, OrchestrationRun, run_id)
+            task = await await_db_thread(db.get, OrchestrationTask, task_id)
+            if run is None or task is None:
+                return
+            await self._shield_step_record(db, run, task, agent_id, result)
+            await await_db_thread(db.refresh, run)
+            if run.state == RunState.RUNNING.value:
+                await self._reconcile_after_step(db, run)
+            await await_db_thread(db.commit)
+        except Exception:  # noqa: BLE001 — logged and rolled back so one step never breaks other runs
+            await await_db_thread(db.rollback)
+            logger.exception("Failed to finalise background step %s for run %s", task_id, run_id)
+        finally:
+            await await_db_thread(db.close)
+
+    async def _shield_step_record(
+        self, db: Session, run: OrchestrationRun, task: OrchestrationTask,
+        agent_id: int, result: Dict[str, Any],
+    ) -> None:
+        """Wait for an in-progress result record to settle on cancel so db.close() never races its threads."""
+        op = asyncio.create_task(self._record_task_result(db, run, task, agent_id, result))
+        try:
+            await asyncio.shield(op)
+        except asyncio.CancelledError:
+            await asyncio.gather(op, return_exceptions=True)
+            raise
+
+    async def _reconcile_after_step(self, db: Session, run: OrchestrationRun) -> None:
+        """Reconcile a run immediately after a background step finishes."""
+        workflow = is_workflow_run(run)
+        await MissionReconciler.reconcile(db, run)
+        await await_db_thread(db.refresh, run)
+        if RunState(run.state) == RunState.VERIFYING:
+            await self._complete_verified_run(db, run)
+            await await_db_thread(db.refresh, run)
+        if RunState(run.state) == RunState.RUNNING and not workflow:
+            try:
+                await self._joiner_checkpoint(db, run)
+            except Exception:  # noqa: BLE001 — joiner is best-effort, logged and never fatal
+                logger.error("Joiner checkpoint failed for run %s", run.id, exc_info=True)
+        if RunState(run.state) in TERMINAL_RUN_STATES:
+            _emit_missions_primitive(
+                run.workspace_id,
+                success=RunState(run.state) == RunState.COMPLETED,
+                detail=f"run={run.id} state={run.state} stop_reason={run.stop_reason or 'unspecified'}",
+            )
+            await await_db_thread(_narrate_run_terminal, db, run)
 
     async def _prepare_dispatched(
         self, db: Session, run: OrchestrationRun, dispatched: List[Any],

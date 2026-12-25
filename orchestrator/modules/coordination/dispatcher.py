@@ -582,8 +582,13 @@ class MissionDispatcher:
         max_concurrent = run.max_concurrent or 1
 
         # --- Calculate available slots ---
+        from services.coordinator_step_runner import current_dispatch_slot_limit
+
         active_count = MissionDispatcher.count_active_tasks(db, run_id)
         available_slots = max_concurrent - active_count
+        slot_limit = current_dispatch_slot_limit()
+        if slot_limit is not None:
+            available_slots = min(available_slots, slot_limit)
 
         if available_slots <= 0:
             return [
