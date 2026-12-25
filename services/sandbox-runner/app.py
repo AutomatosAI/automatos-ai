@@ -27,11 +27,31 @@ class RunnerBackend(Protocol):
 
     async def create_session(self, spec: Dict[str, Any]) -> Dict[str, Any]: ...
     async def sync_repo(
-        self, session_id: str, *, proxy_url: str, repo: str, base_ref: str, branch_name: str, depth: Optional[int],
+        self,
+        session_id: str,
+        *,
+        proxy_url: str,
+        repo: str,
+        base_ref: str,
+        branch_name: Optional[str],
+        depth: Optional[int],
+        checkout_commit: Optional[str] = None,
     ) -> Dict[str, Any]: ...
     async def exec(
         self, session_id: str, *, argv: List[str], cwd: Optional[str], timeout_s: int, max_output_bytes: int = 65536,
     ) -> Dict[str, Any]: ...
+    async def start_exec(
+        self,
+        session_id: str,
+        *,
+        argv: List[str],
+        cwd: Optional[str],
+        timeout_s: int,
+        max_output_bytes: int = 65536,
+        env: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]: ...
+    async def poll_exec(self, session_id: str, job_id: str) -> Dict[str, Any]: ...
+    async def cancel_exec(self, session_id: str, job_id: str) -> None: ...
     async def copy_files(self, session_id: str, files_b64: Dict[str, str]) -> None: ...
     async def read_artifacts(self, session_id: str, paths: List[str]) -> Dict[str, str]: ...
     async def destroy_session(self, session_id: str) -> None: ...
@@ -48,6 +68,9 @@ class CreateSessionRequest(BaseModel):
     pids_limit: int = 256
     ttl_seconds: int = 3600
     git_proxy_url: Optional[str] = None
+    package_mirror_url: Optional[str] = None
+    allow_public_registries: bool = False
+    env: Dict[str, str] = Field(default_factory=dict)
     mount_workspace: bool = False
 
 
@@ -55,8 +78,9 @@ class SyncRepoRequest(BaseModel):
     proxy_url: str
     repo: str
     base_ref: str = "main"
-    branch_name: str
+    branch_name: Optional[str] = None
     depth: Optional[int] = 1
+    checkout_commit: Optional[str] = None
 
 
 class ExecRequest(BaseModel):
@@ -64,6 +88,14 @@ class ExecRequest(BaseModel):
     cwd: Optional[str] = None
     timeout_s: int = 120
     max_output_bytes: int = 65536
+
+
+class StartExecRequest(BaseModel):
+    argv: List[str] = Field(min_length=1)
+    cwd: Optional[str] = None
+    timeout_s: int = 300
+    max_output_bytes: int = 65536
+    env: Dict[str, str] = Field(default_factory=dict)
 
 
 class CopyFilesRequest(BaseModel):
@@ -137,10 +169,16 @@ def _register_session_routes(
     async def sync_repo(session_id: str, req: SyncRepoRequest) -> Dict[str, Any]:
         tracker.touch(session_id)
         try:
-            return await backend.sync_repo(
-                session_id, proxy_url=req.proxy_url, repo=req.repo,
-                base_ref=req.base_ref, branch_name=req.branch_name, depth=req.depth,
-            )
+            kwargs: Dict[str, Any] = {
+                "proxy_url": req.proxy_url,
+                "repo": req.repo,
+                "base_ref": req.base_ref,
+                "branch_name": req.branch_name,
+                "depth": req.depth,
+            }
+            if req.checkout_commit is not None:
+                kwargs["checkout_commit"] = req.checkout_commit
+            return await backend.sync_repo(session_id, **kwargs)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except RuntimeError as exc:
@@ -156,12 +194,52 @@ def _register_session_routes(
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
+async def _run_job_call(tracker: WorkspaceSessionTracker, session_id: str, job_id: Optional[str], coro: Any) -> Any:
+    tracker.touch(session_id)
+    try:
+        return await coro
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Exec job '{job_id}' not found.") from None
+    except SandboxSessionNotFound as exc:
+        tracker.forget(session_id)
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+def _register_async_exec_routes(
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+) -> None:
+    @app.post("/v1/sessions/{session_id}/exec/start", dependencies=[auth_dep])
+    async def start_exec_cmd(session_id: str, req: StartExecRequest) -> Dict[str, Any]:
+        return await _run_job_call(
+            tracker, session_id, None,
+            backend.start_exec(
+                session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
+                max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)), env=req.env,
+            ),
+        )
+
+    @app.get("/v1/sessions/{session_id}/exec/{job_id}", dependencies=[auth_dep])
+    async def poll_exec_cmd(session_id: str, job_id: str) -> Dict[str, Any]:
+        return await _run_job_call(tracker, session_id, job_id, backend.poll_exec(session_id, job_id))
+
+    @app.delete("/v1/sessions/{session_id}/exec/{job_id}", dependencies=[auth_dep])
+    async def cancel_exec_cmd(session_id: str, job_id: str) -> Dict[str, str]:
+        await _run_job_call(tracker, session_id, job_id, backend.cancel_exec(session_id, job_id))
+        return {"status": "cancelled"}
+
+
 def _register_io_routes(
     app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
 ) -> None:
     @app.post("/v1/sessions/{session_id}/exec", dependencies=[auth_dep])
     async def exec_cmd(session_id: str, req: ExecRequest) -> Dict[str, Any]:
         return await _exec_tracked(backend, tracker, session_id, req)
+
+    _register_async_exec_routes(app, backend, auth_dep, tracker)
 
     @app.post("/v1/sessions/{session_id}/files", dependencies=[auth_dep])
     async def copy_files(session_id: str, req: CopyFilesRequest) -> Dict[str, str]:

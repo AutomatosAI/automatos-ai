@@ -86,6 +86,7 @@ _ALLOWED_MERGE_KEYS: Mapping[str, Tuple[Tuple[str, ...], ...]] = {
     "kb_images": (("knowledge_item_id",),),
     "kb_tables": (("knowledge_item_id",),),
     "memory_profiles": (("workspace_id", "slug"),),
+    "pdlc_apps": (("workspace_id", "repository", "folder"),),
     "personas": (("slug",),),
     "pinned_documents": (("chat_id", "document_id"),),
     "proactive_calibrations": (("workspace_id", "user_id"),),

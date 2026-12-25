@@ -640,7 +640,11 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # of four tables; the guard follows it.
     hot_reads = (versions / "hot_reads_indexes_20261224.py").read_text()
     assert 'down_revision = "prd320_w4_starts_20261225"' in hot_reads
-    assert 'EXPECTED_HEAD = "hot_reads_indexes_20261224"' in guard
+    # 2026-12-25 (PRD-321 Wave 1A): prd321_w1_pdlc_apps_20261225 chains onto hot_reads_indexes_20261224 —
+    # pdlc_apps table and run-owned sandbox session columns; the guard follows it.
+    pdlc_apps = (versions / "prd321_w1_pdlc_apps_20261225.py").read_text()
+    assert 'down_revision = "hot_reads_indexes_20261224"' in pdlc_apps
+    assert 'EXPECTED_HEAD = "prd321_w1_pdlc_apps_20261225"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

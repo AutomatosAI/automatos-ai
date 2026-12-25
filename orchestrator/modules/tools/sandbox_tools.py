@@ -23,6 +23,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 from core import editions
 from core.database.session_health import rollback_if_aborted
+from core.models.sandbox_sessions import OWNER_KIND_WORKFLOW_CHECK
 from modules.tools.discovery.action_registry import (
     ActionDefinition,
     ActionRegistry,
@@ -314,6 +315,7 @@ async def _op_sync_repo(
         branch_name=params.get("branch_name"),
         depth=depth,
         agent_id=agent_id,
+        caller="agent",
     )
     return {
         "success": True,
@@ -340,6 +342,7 @@ async def _op_exec(
         timeout_s=int(params.get("timeout_s") or DEFAULT_EXEC_TIMEOUT_S),
         max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES,
         agent_id=agent_id,
+        caller="agent",
     )
     return {
         "success": True,
@@ -362,7 +365,7 @@ async def _op_read_artifacts(
     paths = params.get("paths") if isinstance(params.get("paths"), list) else []
     files = await manager.read_artifacts(
         db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
-        paths=paths, agent_id=agent_id,
+        paths=paths, agent_id=agent_id, caller="agent",
     )
     return {
         "success": True,
@@ -393,6 +396,7 @@ def _op_list(
         include_inactive=bool(params.get("include_inactive", False)),
         limit=int(params.get("limit") or 25),
         user_id=_listed_for(),
+        exclude_owner_kinds=(OWNER_KIND_WORKFLOW_CHECK,),
     )
     return {
         "success": True,
@@ -438,7 +442,8 @@ async def _dispatch_sandbox_op(
     if tool_name == "sandbox_read_artifacts":
         return await _op_read_artifacts(manager, db, params, workspace_id=workspace_id, agent_id=agent_id)
     destroyed = await manager.destroy_session(
-        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""), agent_id=agent_id,
+        db, workspace_id=workspace_id, session_id=str(params.get("session_id") or ""),
+        agent_id=agent_id, caller="agent",
     )
     return {"success": True, "tool": tool_name, "data": {"destroyed": destroyed}}
 

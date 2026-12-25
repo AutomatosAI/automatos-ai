@@ -661,6 +661,7 @@ class Config:
     SANDBOX_ALLOWED_IMAGES: str = (os.getenv("SANDBOX_ALLOWED_IMAGES") or "").strip()
     SANDBOX_MAX_TTL_SECONDS: int = int(os.getenv("SANDBOX_MAX_TTL_SECONDS", "3600"))
     SANDBOX_MAX_CONCURRENT_PER_WORKSPACE: int = int(os.getenv("SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", "3"))
+    SANDBOX_PACKAGE_MIRROR_URL: str = (os.getenv("SANDBOX_PACKAGE_MIRROR_URL") or "").strip().rstrip("/")
     SANDBOX_LOCAL_RUNNER_URL: str = (os.getenv("SANDBOX_LOCAL_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_K8S_RUNNER_URL: str = (os.getenv("SANDBOX_K8S_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_RUNNER_TOKEN: str = (os.getenv("SANDBOX_RUNNER_TOKEN") or "").strip()

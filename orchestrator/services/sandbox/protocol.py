@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import posixpath
+import re
 from dataclasses import dataclass, field
 from typing import Dict, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from urllib.parse import urlparse
 
 from services.git_proxy.grants import IssuedGitGrant
 
@@ -13,7 +16,63 @@ MAX_EXEC_TIMEOUT_S = 900
 DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024
 MAX_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024
 MAX_ARTIFACT_TOTAL_BYTES = 10 * 1024 * 1024
-ALLOWED_EGRESS_MODES = frozenset({"proxy_only", "mirror_allowlist"})
+ALLOWED_EGRESS_MODES = frozenset({"none", "proxy_only", "mirror_allowlist"})
+EXEC_JOB_STATUSES = frozenset({"running", "completed", "failed", "timed_out", "cancelled"})
+EXEC_JOB_TERMINAL_STATUSES = frozenset({"completed", "failed", "timed_out", "cancelled"})
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_SAFE_ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+_MIRROR_FORBIDDEN_CHARS_RE = re.compile(r"[\x00-\x20\x7f,|;]")
+_OPERATOR_MIRROR_ENV_NAMES = frozenset({
+    "AUTOMATOS_PACKAGE_MIRROR_URL",
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+    "NPM_CONFIG_REGISTRY",
+    "YARN_NPM_REGISTRY_SERVER",
+    "GOPROXY",
+})
+_FORBIDDEN_ENV_NAMES = frozenset({
+    "PATH",
+    "HOME",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "GCONV_PATH",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONHOME",
+    "NODE_OPTIONS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "SHELLOPTS",
+    "IFS",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_ASKPASS",
+    "GIT_PROXY_COMMAND",
+    "GIT_TEMPLATE_DIR",
+    "GIT_SSL_NO_VERIFY",
+    "GIT_SSL_CAINFO",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+}) | _OPERATOR_MIRROR_ENV_NAMES
+REVOKED_GIT_REMOTE_URL = "https://revoked.invalid"
 
 
 class SandboxError(RuntimeError):
@@ -50,6 +109,8 @@ class SandboxSpec:
     pids_limit: int = 256
     ttl_seconds: int = 3600
     git_proxy_url: Optional[str] = None
+    package_mirror_url: Optional[str] = None
+    allow_public_registries: bool = False
     env: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -86,6 +147,27 @@ class ExecResult:
     truncated: bool = False
 
 
+@dataclass(frozen=True)
+class ExecJobStart:
+    """Handle returned when an asynchronous sandbox command is started (PRD-321 US-103)."""
+
+    job_id: str
+    status: str = "running"
+
+
+@dataclass(frozen=True)
+class ExecJobStatus:
+    """Polling snapshot for an asynchronous sandbox command (PRD-321 US-103)."""
+
+    job_id: str
+    status: str
+    exit_code: Optional[int] = None
+    stdout: str = ""
+    stderr: str = ""
+    duration_ms: int = 0
+    truncated: bool = False
+
+
 @runtime_checkable
 class SandboxConnector(Protocol):
     """Pluggable backend interface for ephemeral coding sandboxes (PRD-296 §5.2)."""
@@ -102,6 +184,7 @@ class SandboxConnector(Protocol):
         base_ref: str = "main",
         branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
     ) -> RepoSyncResult: ...
 
     async def exec(
@@ -113,11 +196,97 @@ class SandboxConnector(Protocol):
         timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
     ) -> ExecResult: ...
 
+    async def start_exec(
+        self,
+        handle: SandboxHandle,
+        argv: Sequence[str],
+        *,
+        cwd: Optional[str] = None,
+        timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> ExecJobStart: ...
+
+    async def poll_exec(self, handle: SandboxHandle, job_id: str) -> ExecJobStatus: ...
+
+    async def cancel_exec(self, handle: SandboxHandle, job_id: str) -> None: ...
+
     async def copy_files(self, handle: SandboxHandle, files: Mapping[str, bytes]) -> None: ...
 
     async def read_artifacts(self, handle: SandboxHandle, paths: Sequence[str]) -> Dict[str, bytes]: ...
 
     async def destroy_session(self, handle: SandboxHandle) -> None: ...
+
+
+def validate_commit_sha(commit: str) -> str:
+    """Validate an exact full 40-char hexadecimal Git commit SHA."""
+    cleaned = str(commit or "").strip()
+    if not COMMIT_SHA_RE.match(cleaned):
+        raise SandboxError(f"Invalid Git commit SHA: {commit!r} (expected 40 lowercase hex chars).")
+    return cleaned
+
+
+def validate_job_id(job_id: str) -> str:
+    """Validate an async sandbox exec job identifier before URL interpolation."""
+    cleaned = str(job_id or "").strip()
+    if not JOB_ID_RE.match(cleaned):
+        raise SandboxError(f"Invalid sandbox exec job_id: {job_id!r}")
+    return cleaned
+
+
+def validate_package_mirror_url(url: str) -> str:
+    """Validate an operator-configured read-only package mirror/proxy URL."""
+    cleaned = str(url or "").strip().rstrip("/")
+    if not cleaned or _MIRROR_FORBIDDEN_CHARS_RE.search(cleaned):
+        raise SandboxPolicyError("package_mirror_url contains forbidden characters or whitespace.")
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise SandboxPolicyError("package_mirror_url must be a valid http(s):// URL with a hostname.") from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SandboxPolicyError("package_mirror_url must be a valid http(s):// URL with a hostname.")
+    if parsed.username or parsed.password or parsed.fragment:
+        raise SandboxPolicyError("package_mirror_url must not contain credentials or URL fragments.")
+    host = parsed.hostname.strip().lower()
+    if host in ("metadata.google.internal", "169.254.169.254"):
+        raise SandboxPolicyError("package_mirror_url must not target cloud metadata endpoints.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+        raise SandboxPolicyError("package_mirror_url must not target link-local, unspecified, or multicast IPs.")
+    return cleaned
+
+
+def validate_sandbox_env(env: Optional[Mapping[str, str]]) -> Dict[str, str]:
+    """Validate non-secret sandbox environment variables."""
+    if not env:
+        return {}
+    cleaned: Dict[str, str] = {}
+    for key, val in env.items():
+        name = str(key or "").strip()
+        if not _SAFE_ENV_NAME_RE.match(name) or name in _FORBIDDEN_ENV_NAMES:
+            raise SandboxPolicyError(f"Sandbox env variable '{name}' is not permitted.")
+        text_val = str(val)
+        if "\x00" in text_val or any(ord(ch) < 32 or ord(ch) == 127 for ch in text_val):
+            raise SandboxPolicyError(f"Sandbox env variable '{name}' contains forbidden control characters.")
+        cleaned[name] = text_val
+    return cleaned
+
+
+def build_package_mirror_env(package_mirror_url: Optional[str]) -> Dict[str, str]:
+    """Return standard package-manager mirror env vars for an operator-configured mirror."""
+    if not package_mirror_url:
+        return {}
+    url = validate_package_mirror_url(package_mirror_url)
+    return {
+        "AUTOMATOS_PACKAGE_MIRROR_URL": url,
+        "PIP_INDEX_URL": url,
+        "UV_DEFAULT_INDEX": url,
+        "NPM_CONFIG_REGISTRY": url,
+        "YARN_NPM_REGISTRY_SERVER": url,
+        "GOPROXY": url,
+    }
 
 
 def validate_relative_sandbox_path(path: str) -> str:

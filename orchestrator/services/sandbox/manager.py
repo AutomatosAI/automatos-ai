@@ -8,13 +8,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
-from core.credentials.drivers.audit import DriverAuditError, record_driver_audit
 from core.models.sandbox_sessions import (
+    ALLOWED_OWNER_KINDS,
+    OWNER_KIND_AGENT,
     STATUS_ACTIVE,
     STATUS_DESTROYED,
     STATUS_DESTROYING,
@@ -34,9 +34,13 @@ from services.sandbox.protocol import (
     ALLOWED_EGRESS_MODES,
     DEFAULT_EXEC_TIMEOUT_S,
     DEFAULT_MAX_OUTPUT_BYTES,
+    EXEC_JOB_TERMINAL_STATUSES,
     MAX_ARTIFACT_FILE_BYTES,
     MAX_ARTIFACT_TOTAL_BYTES,
     MAX_EXEC_TIMEOUT_S,
+    REVOKED_GIT_REMOTE_URL,
+    ExecJobStart,
+    ExecJobStatus,
     ExecResult,
     RepoSyncResult,
     SandboxConnector,
@@ -48,9 +52,21 @@ from services.sandbox.protocol import (
     SandboxSpec,
     SandboxTimeoutError,
     truncate_output,
+    validate_commit_sha,
     validate_exec_argv,
     validate_file_transfer,
+    validate_job_id,
     validate_relative_sandbox_path,
+    validate_sandbox_env,
+)
+from services.sandbox.session_store import (
+    as_utc as _as_utc,
+    audit_sandbox_event as _audit_sandbox_event,
+    load_active_session as _load_active_session,
+    owned_by_the_agent as _owned_by_the_agent,
+    reserve_session_slot as _reserve_session_slot,
+    resolve_package_egress as _resolve_package_egress,
+    session_handle as _session_handle,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,129 +140,6 @@ def _validate_allowed_image(image_ref: str) -> str:
     if not image_is_allowed(clean):
         raise SandboxPolicyError(f"Sandbox image '{clean}' is not in SANDBOX_ALLOWED_IMAGES.")
     return clean
-
-
-def _session_handle(row: SandboxSession) -> SandboxHandle:
-    return SandboxHandle(
-        session_id=str(row.id),
-        driver=row.driver,
-        external_ref=str(row.external_ref or row.id),
-        source_ip=row.source_ip,
-    )
-
-
-def _as_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _refuse_past_the_quota(db: Session, ws_uuid: UUID) -> None:
-    """Take the workspace's sandbox lock and count what it runs now; ``SandboxPolicyError`` when it is full.
-
-    Call it inside a savepoint. The lock belongs to the savepoint, so a refusal, which rolls the savepoint back,
-    lets it go at once and leaves the caller's own writes as they were. Kept instead, it would be held until the
-    caller's next commit, and the next create for this workspace would wait for it on the event loop."""
-    bind = getattr(db, "bind", None)
-    if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"sandbox:{ws_uuid}"})
-    max_conc = max(1, int(getattr(config, "SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", 3)))
-    active_count = (
-        db.query(SandboxSession)
-        .filter(
-            SandboxSession.workspace_id == ws_uuid,
-            SandboxSession.status.in_((STATUS_ACTIVE, STATUS_PROVISIONING)),
-        )
-        .count()
-    )
-    if active_count >= max_conc:
-        raise SandboxPolicyError(
-            f"Workspace reached the maximum of {max_conc} concurrent active coding sandboxes."
-        )
-
-
-def _reserve_session_slot(
-    db: Session,
-    *,
-    ws_uuid: UUID,
-    session_uuid: UUID,
-    task_id: str,
-    driver_name: str,
-    image_ref: str,
-    egress_mode: str,
-    prefix: str,
-    repo: Optional[str],
-    credential_id: Optional[int],
-    allow_write: bool,
-    expires_at: datetime,
-    agent_id: Optional[int],
-    user_id: Optional[str],
-) -> SandboxSession:
-    """Reserve a workspace quota slot atomically BEFORE provisioning the container/pod."""
-    row = SandboxSession(
-        id=session_uuid, workspace_id=ws_uuid, task_id=task_id, agent_id=agent_id, user_id=user_id,
-        driver=driver_name, external_ref=None, status=STATUS_PROVISIONING, git_grant_id=None,
-        credential_id=credential_id, allow_write=bool(allow_write), repo=repo, branch_prefix=prefix,
-        image_ref=image_ref, egress_mode=egress_mode, source_ip=None, expires_at=expires_at,
-    )
-    with db.begin_nested():
-        _refuse_past_the_quota(db, ws_uuid)
-        db.add(row)
-    db.commit()
-    return row
-
-
-def _owned_by_the_agent(row: SandboxSession, agent_id: Optional[int]) -> None:
-    """Raise when ``agent_id`` names an agent and the session is another agent's: an agent acts only on its
-    own sessions. No agent named (a person's route, the reaper) passes."""
-    if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
-        raise SandboxPolicyError("Sandbox session belongs to another agent.")
-
-
-def _load_active_session(
-    db: Session,
-    workspace_id: UUID,
-    session_id: str,
-    *,
-    agent_id: Optional[int] = None,
-) -> SandboxSession:
-    try:
-        sid = UUID(str(session_id))
-    except (TypeError, ValueError) as exc:
-        raise SandboxError("Invalid sandbox session_id.") from exc
-    row = (
-        db.query(SandboxSession)
-        .filter(SandboxSession.id == sid, SandboxSession.workspace_id == workspace_id)
-        .first()
-    )
-    if row is None or row.status != STATUS_ACTIVE:
-        raise SandboxError("Sandbox session is missing or no longer active.")
-    _owned_by_the_agent(row, agent_id)
-    if _as_utc(row.expires_at) <= datetime.now(timezone.utc):
-        raise SandboxError("Sandbox session has expired.")
-    return row
-
-
-def _audit_sandbox_event(
-    db: Session,
-    row: SandboxSession,
-    *,
-    action: str,
-    success: bool,
-    metadata: Optional[Dict[str, Any]] = None,
-) -> None:
-    """Fail-closed audit for sandbox lifecycle/exec when a workspace credential is bound."""
-    if row.credential_id is None:
-        return
-    try:
-        record_driver_audit(
-            db,
-            credential_id=int(row.credential_id),
-            action=action,
-            success=success,
-            user_id=row.user_id,
-            metadata={"session_id": str(row.id), "driver": row.driver, **(metadata or {})},
-        )
-    except DriverAuditError as exc:
-        raise SandboxPolicyError(str(exc)) from exc
 
 
 class SandboxManager:
@@ -336,6 +229,9 @@ class SandboxManager:
         *,
         effective_ttl: int,
         proxy_base_url: Optional[str],
+        package_mirror_url: Optional[str] = None,
+        allow_public_registries: bool = False,
+        env: Optional[Mapping[str, str]] = None,
     ) -> Tuple[SandboxSession, Optional[IssuedGitGrant]]:
         handle: Optional[SandboxHandle] = None
         try:
@@ -343,6 +239,9 @@ class SandboxManager:
                 session_id=str(row.id), workspace_id=str(row.workspace_id), task_id=row.task_id,
                 image_ref=row.image_ref, egress_mode=row.egress_mode, ttl_seconds=effective_ttl,
                 git_proxy_url=(proxy_base_url or getattr(config, "GIT_PROXY_BASE_URL", "") or None),
+                package_mirror_url=package_mirror_url,
+                allow_public_registries=bool(allow_public_registries),
+                env=dict(env) if env else {},
             )
             handle = await driver.create_session(spec)
             row.external_ref = handle.external_ref
@@ -357,6 +256,35 @@ class SandboxManager:
         except Exception:
             await self._cleanup_failed_create(db, driver, handle, row)
             raise
+
+    def _validate_create_inputs(
+        self,
+        *,
+        egress_mode: str,
+        owner_kind: str,
+        image_ref: str,
+        repo: Optional[str],
+        package_mirror_url: Optional[str],
+        allow_public_registries: bool,
+        env: Optional[Mapping[str, str]],
+        workspace_id: Any,
+        workflow_run_id: Optional[Any],
+    ) -> Tuple[Optional[str], Dict[str, str], str, Optional[str], UUID, Optional[UUID]]:
+        if egress_mode not in ALLOWED_EGRESS_MODES:
+            raise SandboxPolicyError(f"Unsupported sandbox egress_mode '{egress_mode}'.")
+        if owner_kind not in ALLOWED_OWNER_KINDS:
+            raise SandboxPolicyError(f"Unsupported sandbox owner_kind '{owner_kind}'.")
+        clean_mirror = _resolve_package_egress(
+            egress_mode=egress_mode, package_mirror_url=package_mirror_url,
+            allow_public_registries=bool(allow_public_registries),
+        )
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        run_uuid = (
+            workflow_run_id if isinstance(workflow_run_id, UUID) else UUID(str(workflow_run_id))
+        ) if workflow_run_id is not None else None
+        return clean_mirror, validate_sandbox_env(env), _validate_allowed_image(image_ref), (
+            validate_repo_slug(repo) if repo else None
+        ), ws_uuid, run_uuid
 
     async def create_session(
         self,
@@ -374,13 +302,18 @@ class SandboxManager:
         agent_id: Optional[int] = None,
         user_id: Optional[str] = None,
         proxy_base_url: Optional[str] = None,
+        owner_kind: str = OWNER_KIND_AGENT,
+        workflow_run_id: Optional[Any] = None,
+        package_mirror_url: Optional[str] = None,
+        allow_public_registries: bool = False,
+        env: Optional[Mapping[str, str]] = None,
     ) -> Tuple[SandboxSession, Optional[IssuedGitGrant]]:
         """Create an isolated sandbox session with atomic quota reservation and rollback."""
-        if egress_mode not in ALLOWED_EGRESS_MODES:
-            raise SandboxPolicyError(f"Unsupported sandbox egress_mode '{egress_mode}'.")
-        clean_image = _validate_allowed_image(image_ref)
-        clean_repo = validate_repo_slug(repo) if repo else None
-        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        clean_mirror, clean_env, clean_image, clean_repo, ws_uuid, run_uuid = self._validate_create_inputs(
+            egress_mode=egress_mode, owner_kind=owner_kind, image_ref=image_ref, repo=repo,
+            package_mirror_url=package_mirror_url, allow_public_registries=allow_public_registries,
+            env=env, workspace_id=workspace_id, workflow_run_id=workflow_run_id,
+        )
         driver = self._driver_for(driver_name)
         effective_ttl = effective_ttl_seconds(ttl_seconds)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=effective_ttl)
@@ -392,9 +325,11 @@ class SandboxManager:
                 driver_name=driver.driver_name, image_ref=clean_image, egress_mode=egress_mode,
                 prefix=prefix, repo=clean_repo, credential_id=credential_id, allow_write=allow_write,
                 expires_at=expires_at, agent_id=agent_id, user_id=user_id,
+                owner_kind=owner_kind, workflow_run_id=run_uuid,
             )
         return await self._provision_reserved_session(
             db, driver, row, effective_ttl=effective_ttl, proxy_base_url=proxy_base_url,
+            package_mirror_url=clean_mirror, allow_public_registries=bool(allow_public_registries), env=clean_env,
         )
 
     async def sync_repo(
@@ -407,34 +342,93 @@ class SandboxManager:
         base_ref: str = "main",
         branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
         agent_id: Optional[int] = None,
+        caller: str = "system",
         proxy_base_url: Optional[str] = None,
     ) -> RepoSyncResult:
         """Clone/sync ONLY the session's bound repo & write posture with a fresh bounded grant."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
         driver = self._driver_for(row.driver)
-        target_branch = branch_name or f"{row.branch_prefix}work"
-        if not target_branch.startswith(row.branch_prefix or ""):
+        clean_commit = validate_commit_sha(checkout_commit) if checkout_commit is not None else None
+        target_branch = None if clean_commit else (branch_name or f"{row.branch_prefix}work")
+        if target_branch and not target_branch.startswith(row.branch_prefix or ""):
             raise SandboxPolicyError(f"Branch '{target_branch}' must start with '{row.branch_prefix}'.")
         clean_depth = max(1, int(depth)) if depth is not None else None
-        active_grant = grant
-        if active_grant is None:
-            remaining = max(60, int((_as_utc(row.expires_at) - datetime.now(timezone.utc)).total_seconds()))
-            active_grant = self._issue_bound_grant(
-                db, row, effective_ttl=min(1800, remaining), proxy_base_url=proxy_base_url,
-            )
-            if active_grant is None:
-                raise SandboxPolicyError("Sandbox session has no bound repo/credential for sync_repo.")
-            row.git_grant_id = active_grant.grant_id
-            db.commit()
+        active_grant = self._ensure_sync_grant(db, row, grant, proxy_base_url)
         try:
-            return await driver.sync_repo(
-                _session_handle(row), active_grant, base_ref=base_ref, branch_name=target_branch, depth=clean_depth,
+            kwargs: Dict[str, Any] = {"base_ref": base_ref, "branch_name": target_branch, "depth": clean_depth}
+            if clean_commit is not None:
+                kwargs["checkout_commit"] = clean_commit
+            result = await driver.sync_repo(_session_handle(row), active_grant, **kwargs)
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
+        if clean_commit is not None and not (result.head_sha or "").lower().startswith(clean_commit.lower()):
+            raise SandboxError(
+                f"Checked out commit '{result.head_sha}' does not match requested commit '{clean_commit}'."
+            )
+        return result
+
+    def _ensure_sync_grant(
+        self,
+        db: Session,
+        row: SandboxSession,
+        grant: Optional[IssuedGitGrant],
+        proxy_base_url: Optional[str],
+    ) -> IssuedGitGrant:
+        if grant is not None:
+            return grant
+        remaining = max(60, int((_as_utc(row.expires_at) - datetime.now(timezone.utc)).total_seconds()))
+        active_grant = self._issue_bound_grant(
+            db, row, effective_ttl=min(1800, remaining), proxy_base_url=proxy_base_url,
+        )
+        if active_grant is None:
+            raise SandboxPolicyError("Sandbox session has no bound repo/credential for sync_repo.")
+        row.git_grant_id = active_grant.grant_id
+        db.commit()
+        return active_grant
+
+    async def revoke_git_access(
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        caller: str = "system",
+    ) -> int:
+        """Revoke all Git proxy grants for a session and fail-closed strip its remote URL inside the sandbox."""
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        row = _load_active_session(db, ws_uuid, session_id, caller=caller)
+        revoked = revoke_session_grants(db, str(row.id))
+        row.git_grant_id = None
+        db.commit()
+        driver = self._driver_for(row.driver)
+        try:
+            res = await driver.exec(
+                _session_handle(row),
+                ["git", "remote", "set-url", "origin", REVOKED_GIT_REMOTE_URL],
+                cwd="repo",
+                timeout_s=15,
             )
         except SandboxSessionRecycledError:
             self._mark_session_recycled(db, row)
             raise
+        except SandboxError as exc:
+            _audit_sandbox_event(
+                db, row, action="sandbox_git_revoked", success=False,
+                metadata={"revoked_grants": revoked, "error": str(exc)[:200]},
+            )
+            raise
+        if res.exit_code != 0:
+            _audit_sandbox_event(
+                db, row, action="sandbox_git_revoked", success=False,
+                metadata={"revoked_grants": revoked, "exit_code": res.exit_code},
+            )
+            raise SandboxError(f"Failed to strip git remote URL inside sandbox (exit {res.exit_code}).")
+        _audit_sandbox_event(db, row, action="sandbox_git_revoked", success=True, metadata={"revoked_grants": revoked})
+        return revoked
 
     async def exec(
         self,
@@ -447,9 +441,10 @@ class SandboxManager:
         timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
         agent_id: Optional[int] = None,
+        caller: str = "system",
     ) -> ExecResult:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
         driver = self._driver_for(row.driver)
         clean_argv = validate_exec_argv(argv)
         clean_cwd = validate_relative_sandbox_path(cwd) if cwd and cwd != "." else None
@@ -478,11 +473,107 @@ class SandboxManager:
             duration_ms=raw.duration_ms, truncated=raw.truncated or trunc_out or trunc_err,
         )
 
+    async def start_exec(
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        argv: Sequence[str],
+        cwd: Optional[str] = None,
+        timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
+        env: Optional[Mapping[str, str]] = None,
+        agent_id: Optional[int] = None,
+        caller: str = "system",
+    ) -> ExecJobStart:
+        """Start an asynchronous sandbox command bounded by the session's remaining TTL."""
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
+        driver = self._driver_for(row.driver)
+        clean_argv = validate_exec_argv(argv)
+        clean_cwd = validate_relative_sandbox_path(cwd) if cwd and cwd != "." else None
+        clean_env = validate_sandbox_env(env)
+        remaining = max(1, int((_as_utc(row.expires_at) - datetime.now(timezone.utc)).total_seconds()))
+        max_timeout = min(effective_ttl_seconds(None), remaining)
+        capped_timeout = max(1, min(int(timeout_s), max_timeout))
+        _audit_sandbox_event(db, row, action="sandbox_exec_start", success=True, metadata={"argv0": clean_argv[0]})
+        try:
+            return await driver.start_exec(
+                _session_handle(row), clean_argv, cwd=clean_cwd, timeout_s=capped_timeout, env=clean_env or None,
+            )
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
+
+    async def poll_exec(
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        job_id: str,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+        agent_id: Optional[int] = None,
+        caller: str = "system",
+    ) -> ExecJobStatus:
+        """Poll an asynchronous sandbox command and return bounded output."""
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
+        driver = self._driver_for(row.driver)
+        clean_job_id = validate_job_id(job_id)
+        try:
+            raw = await driver.poll_exec(_session_handle(row), clean_job_id)
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
+        capped_bytes = max(256, min(int(max_output_bytes), DEFAULT_MAX_OUTPUT_BYTES))
+        stdout, t_out = truncate_output(raw.stdout, capped_bytes // 2)
+        stderr, t_err = truncate_output(raw.stderr, capped_bytes - len(stdout.encode("utf-8")))
+        if raw.status in EXEC_JOB_TERMINAL_STATUSES:
+            _audit_sandbox_event(
+                db, row, action="sandbox_exec_complete", success=raw.exit_code == 0,
+                metadata={"job_id": raw.job_id, "status": raw.status, "exit_code": raw.exit_code},
+            )
+        return ExecJobStatus(
+            job_id=raw.job_id, status=raw.status, exit_code=raw.exit_code,
+            stdout=stdout, stderr=stderr, duration_ms=raw.duration_ms,
+            truncated=raw.truncated or t_out or t_err,
+        )
+
+    async def cancel_exec(
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        job_id: str,
+        agent_id: Optional[int] = None,
+        caller: str = "system",
+    ) -> None:
+        """Cancel a running asynchronous sandbox command."""
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
+        driver = self._driver_for(row.driver)
+        clean_job_id = validate_job_id(job_id)
+        try:
+            await driver.cancel_exec(_session_handle(row), clean_job_id)
+        except SandboxSessionRecycledError:
+            self._mark_session_recycled(db, row)
+            raise
+        _audit_sandbox_event(db, row, action="sandbox_exec_cancel", success=True, metadata={"job_id": clean_job_id})
+
     async def copy_files(
-        self, db: Session, *, workspace_id: Any, session_id: str, files: Mapping[str, bytes], agent_id: Optional[int] = None,
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        files: Mapping[str, bytes],
+        agent_id: Optional[int] = None,
+        caller: str = "system",
     ) -> None:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
         driver = self._driver_for(row.driver)
         try:
             await driver.copy_files(_session_handle(row), validate_file_transfer(files))
@@ -491,10 +582,17 @@ class SandboxManager:
             raise
 
     async def read_artifacts(
-        self, db: Session, *, workspace_id: Any, session_id: str, paths: Sequence[str], agent_id: Optional[int] = None,
+        self,
+        db: Session,
+        *,
+        workspace_id: Any,
+        session_id: str,
+        paths: Sequence[str],
+        agent_id: Optional[int] = None,
+        caller: str = "system",
     ) -> Dict[str, bytes]:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id)
+        row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
         driver = self._driver_for(row.driver)
         clean_paths = [validate_relative_sandbox_path(p) for p in paths]
         try:
@@ -524,6 +622,7 @@ class SandboxManager:
         statuses: Optional[Sequence[str]] = None,
         limit: int = 25,
         user_id: Optional[str] = None,
+        exclude_owner_kinds: Optional[Sequence[str]] = None,
     ) -> list[SandboxSession]:
         """List sandbox sessions in a workspace (active/provisioning by default); with ``user_id``, only the
         sessions recorded for it (PRD-299: a server key lists only the sessions its own create recorded)."""
@@ -532,6 +631,8 @@ class SandboxManager:
         q = db.query(SandboxSession).filter(SandboxSession.workspace_id == ws_uuid)
         if user_id is not None:
             q = q.filter(SandboxSession.user_id == user_id)
+        if exclude_owner_kinds:
+            q = q.filter(~SandboxSession.owner_kind.in_(tuple(exclude_owner_kinds)))
         if statuses is not None:
             q = q.filter(SandboxSession.status.in_(tuple(statuses)))
         elif not include_inactive:
@@ -548,10 +649,11 @@ class SandboxManager:
         session_id: str,
         final_status: str = STATUS_DESTROYED,
         agent_id: Optional[int] = None,
+        caller: str = "system",
     ) -> bool:
         """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants. With
-        ``agent_id`` (an agent's call), a session another agent made is refused as exec, read and sync refuse
-        it (``_owned_by_the_agent``), before anything is revoked or stopped."""
+        ``agent_id`` or ``caller='agent'``, engine-owned or other agents' sessions are refused before
+        anything is revoked or stopped."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         try:
             sid = UUID(str(session_id))
@@ -564,7 +666,7 @@ class SandboxManager:
         )
         if row is None:
             return False
-        _owned_by_the_agent(row, agent_id)
+        _owned_by_the_agent(row, agent_id, caller=caller)
         revoke_session_grants(db, str(row.id))
         if row.status in (STATUS_DESTROYED, STATUS_EXPIRED):
             return False

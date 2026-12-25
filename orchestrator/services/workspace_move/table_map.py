@@ -49,6 +49,8 @@ _MOVED = (
     moved("workflows", AGENTS, "Workflow definitions api/workflows.py still serves."),
     moved("workflow_definitions", AGENTS, "The workspace's workflows (PRD-320). One that a module brought is the workspace's own there.",
           derived_columns=("module_id",)),
+    moved("pdlc_apps", AGENTS, "Connected PDLC apps and their check/setup configuration (PRD-321); holds no secrets.",
+          derived_columns=("main_baseline", "detected_config")),
     child("workflow_versions", "workflow_definitions", "definition_id", AGENTS, "Each saved file of a workflow, word for word. A yes that it may run is given again on the target.",
           derived_columns=("writers", "yeses", "confirmed_by", "confirmed_at")),
     moved("patterns", AGENTS, "Coordination patterns the workspace defined (its routes are gone; old rows may remain)."),

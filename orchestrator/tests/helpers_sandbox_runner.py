@@ -15,7 +15,7 @@ from types import ModuleType
 from typing import Optional
 
 RUNNER_DIR = Path(__file__).resolve().parents[2] / "services" / "sandbox-runner"
-RUNNER_SIBLINGS = ("workspace_masks", "session_limits")
+RUNNER_SIBLINGS = ("workspace_masks", "session_limits", "k8s_exec_bridge")
 
 
 def _exec_module(name: str, alias: str) -> ModuleType:

@@ -68,6 +68,7 @@ TRUTH_TABLE = {
         "page_changes_need_approval": False,
         "optional_setup_in_attention": True,
         "workspace_import": True,
+        "allows_public_package_registries": True,
     },
     "saas": {
         "sign_in": "clerk",
@@ -111,6 +112,7 @@ TRUTH_TABLE = {
         "page_changes_need_approval": False,
         "optional_setup_in_attention": True,
         "workspace_import": False,
+        "allows_public_package_registries": True,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -154,6 +156,7 @@ TRUTH_TABLE = {
         "page_changes_need_approval": True,             # PRD-288 D42: another manager approves a page's version
         "optional_setup_in_attention": False,           # #1823: optional web search / Expo push stay off sidebar badges
         "workspace_import": True,                       # PRD-273 §8-Q8: self-hosted installs accept workspace imports
+        "allows_public_package_registries": False,      # PRD-321 D4: enterprise uses operator-configured mirrors only
     },
 }
 
@@ -184,6 +187,7 @@ NON_ENTERPRISE_TRUE = (
     "core_pr_merge",
     "allows_autonomous_webhook_triggers",
     "optional_setup_in_attention",
+    "allows_public_package_registries",
 )
 
 

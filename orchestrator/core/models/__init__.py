@@ -138,6 +138,7 @@ from .dashboards import Dashboard, DashboardFeedValue, TelemetryCredentialServer
 from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, WorkspaceBudgetSpend  # noqa: F401  # PRD-307 W1: spending limits
 from .change_proposals import ApproverKey, ChangeExecutor, ChangeProposal  # noqa: F401  # PRD-316: signed changes
 from .workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion  # noqa: F401  # PRD-320: workflows
+from .pdlc_apps import PdlcApp  # noqa: F401  # PRD-321: PDLC apps
 from .workspace_prompts import WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion  # noqa: F401  # PRD-307 W3: a workspace's own prompts
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

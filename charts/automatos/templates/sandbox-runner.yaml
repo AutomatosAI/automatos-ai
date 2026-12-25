@@ -1,7 +1,6 @@
 {{- /*
-The worker's command isolation (services/sandbox-runner, k8s_sandbox_runner backend). Off by
-default: see sandboxRunner in values.yaml, including why it must stay off until the runner has a
-pod-exec bridge.
+Isolated Kubernetes sandbox runner (services/sandbox-runner, k8s_sandbox_runner backend with
+default K8sPodExecBridge). Off by default: see sandboxRunner in values.yaml.
 */ -}}
 {{- if include "automatos.sandboxRunnerEnabled" . }}
 {{- $cfg := .Values.sandboxRunner }}
@@ -58,6 +57,10 @@ spec:
               value: {{ $cfg.workspaceIdleSeconds | quote }}
             - name: SANDBOX_REAPER_INTERVAL_SECONDS
               value: {{ $cfg.reaperIntervalSeconds | quote }}
+            {{- if $cfg.packageMirrorUrl }}
+            - name: SANDBOX_PACKAGE_MIRROR_URL
+              value: {{ $cfg.packageMirrorUrl | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 8090

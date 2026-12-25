@@ -16,6 +16,7 @@ from sqlalchemy import bindparam, column, select, table as sa_table
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Session
 
+from core import editions
 from services.workspace_move.import_schema import TableMeta
 
 DOCUMENTS = "documents"
@@ -33,6 +34,7 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
     "blog_posts": ("slug",),
     "document_templates": ("name",),
     "workflow_definitions": ("name",),
+    "pdlc_apps": ("repository", "folder"),
     "workflow_recipes": ("template_id",),
     DOCUMENTS: ("status", "chunk_count"),
     "deliverables": ("storage_type",),
@@ -40,10 +42,14 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
 
 
 def strip_untrusted_storage(meta: TableMeta, prepared: Dict[str, Any]) -> None:
-    """Take every stored path of the file out of ``prepared``; a document starts unindexed."""
+    """Take every stored path of the file out of ``prepared``; enforce edition rules on imported apps."""
     for col_name in STORAGE_COLUMNS.get(meta.name, ()):
         if col_name in meta.columns:
             prepared[col_name] = None if meta.columns[col_name].nullable else f"import-pending/{uuid.uuid4()}"
+    if meta.name == "pdlc_apps" and "allow_public_registries" in meta.columns:
+        if not editions.current().allows_public_package_registries:
+            prepared["allow_public_registries"] = False
+        return
     if meta.name != DOCUMENTS:
         return
     if "status" in meta.columns:

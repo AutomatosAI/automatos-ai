@@ -42,11 +42,14 @@ from core.credentials.drivers.aws_iam import (
 )
 from services.git_proxy.grants import IssuedGitGrant
 from services.sandbox.protocol import (
+    ALLOWED_EGRESS_MODES,
     DEFAULT_EXEC_TIMEOUT_S,
     DEFAULT_MAX_OUTPUT_BYTES,
     MAX_ARTIFACT_FILE_BYTES,
     MAX_ARTIFACT_TOTAL_BYTES,
     MAX_EXEC_TIMEOUT_S,
+    ExecJobStart,
+    ExecJobStatus,
     ExecResult,
     RepoSyncResult,
     SandboxError,
@@ -249,9 +252,12 @@ class AgentCoreSandboxDriver:
             raise SandboxError(f"AgentCore runtime request failed: {_scrub_gtok(type(exc).__name__)}") from None
 
     async def create_session(self, spec: SandboxSpec) -> SandboxHandle:
-        if spec.egress_mode != "proxy_only":
+        if spec.egress_mode not in ALLOWED_EGRESS_MODES or (
+            spec.egress_mode == "mirror_allowlist" and not spec.package_mirror_url
+        ):
             raise SandboxPolicyError(
-                f"AgentCore driver only supports egress_mode='proxy_only' (got {spec.egress_mode!r})."
+                "AgentCore driver supports egress_mode='proxy_only', 'none', or 'mirror_allowlist' "
+                f"with an explicit package_mirror_url (got {spec.egress_mode!r})."
             )
         runtime_session_id = build_runtime_session_id(spec.session_id)
         data = await self._post_agentcore(
@@ -264,6 +270,9 @@ class AgentCoreSandboxDriver:
                 "task_id": spec.task_id,
                 "egress_mode": spec.egress_mode,
                 "ttl_seconds": spec.ttl_seconds,
+                "package_mirror_url": spec.package_mirror_url,
+                "allow_public_registries": bool(spec.allow_public_registries),
+                "env": dict(spec.env),
             },
             timeout_s=90.0,
         )
@@ -283,27 +292,31 @@ class AgentCoreSandboxDriver:
         base_ref: str = "main",
         branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
     ) -> RepoSyncResult:
-        target_branch = branch_name or f"{grant.allowed_branch_prefix}work"
+        target_branch = None if checkout_commit else (branch_name or f"{grant.allowed_branch_prefix}work")
         runtime_session_id = handle.external_ref or build_runtime_session_id(handle.session_id)
+        payload: Dict[str, Any] = {
+            "op": "sync_repo",
+            "session_id": handle.session_id,
+            "proxy_url": grant.remote_url,
+            "repo": grant.repo,
+            "base_ref": base_ref,
+            "branch_name": target_branch,
+            "depth": depth,
+        }
+        if checkout_commit is not None:
+            payload["checkout_commit"] = checkout_commit
         data = await self._post_agentcore(
             "invocations",
             runtime_session_id=runtime_session_id,
-            payload={
-                "op": "sync_repo",
-                "session_id": handle.session_id,
-                "proxy_url": grant.remote_url,
-                "repo": grant.repo,
-                "base_ref": base_ref,
-                "branch_name": target_branch,
-                "depth": depth,
-            },
+            payload=payload,
             timeout_s=180.0,
         )
         return RepoSyncResult(
             repo=str(data.get("repo") or grant.repo),
-            branch=str(data.get("branch") or target_branch),
-            base_ref=str(data.get("base_ref") or base_ref),
+            branch=str(data.get("branch") or target_branch or "HEAD"),
+            base_ref=str(data.get("base_ref") or checkout_commit or base_ref),
             head_sha=str(data.get("head_sha") or ""),
             workdir=str(data.get("workdir") or handle.workdir),
         )
@@ -340,6 +353,63 @@ class AgentCoreSandboxDriver:
             stderr=stderr,
             duration_ms=int(data.get("duration_ms") or 0),
             truncated=bool(data.get("truncated", False) or out_trunc or err_trunc),
+        )
+
+    async def start_exec(
+        self,
+        handle: SandboxHandle,
+        argv: Sequence[str],
+        *,
+        cwd: Optional[str] = None,
+        timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> ExecJobStart:
+        cleaned_argv = list(validate_exec_argv(argv))
+        runtime_session_id = handle.external_ref or build_runtime_session_id(handle.session_id)
+        data = await self._post_agentcore(
+            "invocations",
+            runtime_session_id=runtime_session_id,
+            payload={
+                "op": "start_exec",
+                "session_id": handle.session_id,
+                "argv": cleaned_argv,
+                "cwd": cwd,
+                "timeout_s": max(1, int(timeout_s)),
+                "max_output_bytes": DEFAULT_MAX_OUTPUT_BYTES,
+                "env": dict(env or {}),
+            },
+            timeout_s=30.0,
+        )
+        return ExecJobStart(job_id=str(data["job_id"]), status=str(data.get("status") or "running"))
+
+    async def poll_exec(self, handle: SandboxHandle, job_id: str) -> ExecJobStatus:
+        runtime_session_id = handle.external_ref or build_runtime_session_id(handle.session_id)
+        data = await self._post_agentcore(
+            "invocations",
+            runtime_session_id=runtime_session_id,
+            payload={"op": "poll_exec", "session_id": handle.session_id, "job_id": str(job_id)},
+            timeout_s=30.0,
+        )
+        stdout, out_trunc = truncate_output(str(data.get("stdout") or ""), DEFAULT_MAX_OUTPUT_BYTES)
+        stderr, err_trunc = truncate_output(str(data.get("stderr") or ""), DEFAULT_MAX_OUTPUT_BYTES)
+        raw_exit = data.get("exit_code")
+        return ExecJobStatus(
+            job_id=str(data.get("job_id") or job_id),
+            status=str(data.get("status") or "running"),
+            exit_code=int(raw_exit) if raw_exit is not None else None,
+            stdout=stdout,
+            stderr=stderr,
+            duration_ms=int(data.get("duration_ms") or 0),
+            truncated=bool(data.get("truncated", False) or out_trunc or err_trunc),
+        )
+
+    async def cancel_exec(self, handle: SandboxHandle, job_id: str) -> None:
+        runtime_session_id = handle.external_ref or build_runtime_session_id(handle.session_id)
+        await self._post_agentcore(
+            "invocations",
+            runtime_session_id=runtime_session_id,
+            payload={"op": "cancel_exec", "session_id": handle.session_id, "job_id": str(job_id)},
+            timeout_s=30.0,
         )
 
     async def copy_files(self, handle: SandboxHandle, files: Mapping[str, bytes]) -> None:

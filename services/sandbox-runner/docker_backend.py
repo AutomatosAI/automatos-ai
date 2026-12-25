@@ -19,8 +19,9 @@ import tarfile
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from uuid import uuid4
 
-from session_limits import SandboxSessionNotFound
+from session_limits import SandboxSessionNotFound, collect_safe_env, evict_terminal_jobs
 from workspace_masks import (
     WORKSPACE_MOUNT_PATH,
     is_canonical_workspace_id,
@@ -34,7 +35,8 @@ _SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,240}$")
 _UID_GID_RE = re.compile(r"^(\d+):(\d+)$")
 _CA_CONTAINER_PATH = "/etc/ssl/certs/automatos-git-proxy-ca.crt"
 _MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
-_SUPPORTED_EGRESS_MODES = frozenset({"proxy_only"})
+_SUPPORTED_EGRESS_MODES = frozenset({"none", "proxy_only", "mirror_allowlist"})
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _SPEC_LABEL = "automatos.sandbox.spec"
 _NO_SUCH_CONTAINER = "no such container"
 
@@ -57,6 +59,8 @@ class DockerRunnerConfig:
     require_internal_network: bool = True
     docker_bin: str = "docker"
     workspaces_host_root: Optional[str] = None
+    package_mirror_url: Optional[str] = None
+    mirror_network_name: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "DockerRunnerConfig":
@@ -67,6 +71,8 @@ class DockerRunnerConfig:
         uid_gid = (os.getenv("SANDBOX_CONTAINER_UID_GID") or "1000:1000").strip()
         pull_policy = (os.getenv("SANDBOX_DOCKER_PULL_POLICY") or "never").strip().lower()
         ws_root = (os.getenv("SANDBOX_WORKSPACES_HOST_ROOT") or "").strip() or None
+        mirror_url = (os.getenv("SANDBOX_PACKAGE_MIRROR_URL") or "").strip().rstrip("/") or None
+        mirror_net = (os.getenv("SANDBOX_MIRROR_DOCKER_NETWORK") or "").strip() or None
         return cls(
             network_name=network,
             allowed_images=allowed,
@@ -74,6 +80,8 @@ class DockerRunnerConfig:
             container_uid_gid=uid_gid,
             pull_policy=pull_policy,
             workspaces_host_root=ws_root,
+            package_mirror_url=mirror_url,
+            mirror_network_name=mirror_net,
         )
 
 
@@ -153,6 +161,38 @@ def _workspace_mount_args(workspace_id: str, workspaces_host_root: Optional[str]
     return args
 
 
+def _collect_env_flags(spec: Mapping[str, Any], cfg: DockerRunnerConfig) -> List[str]:
+    mirror = str(spec.get("package_mirror_url") or cfg.package_mirror_url or "").strip().rstrip("/") or None
+    try:
+        merged = collect_safe_env(spec.get("env"), mirror_url=mirror)
+    except ValueError as exc:
+        raise RunnerConfigError(str(exc)) from None
+    flags: List[str] = []
+    for key in sorted(merged):
+        flags.extend(["-e", f"{key}={merged[key]}"])
+    return flags
+
+
+def _target_docker_network(egress_mode: str, cfg: DockerRunnerConfig) -> str:
+    if egress_mode == "none":
+        return "none"
+    if egress_mode == "mirror_allowlist" and cfg.mirror_network_name:
+        return _validate_network_name(cfg.mirror_network_name)
+    return _validate_network_name(cfg.network_name)
+
+
+def _ca_cert_flags(cfg: DockerRunnerConfig) -> List[str]:
+    if not cfg.ca_cert_host_path:
+        return []
+    if "docker.sock" in os.path.realpath(cfg.ca_cert_host_path):
+        raise RunnerConfigError("Docker socket mounts are strictly forbidden.")
+    return [
+        "--volume", f"{cfg.ca_cert_host_path}:{_CA_CONTAINER_PATH}:ro",
+        "-e", f"GIT_SSL_CAINFO={_CA_CONTAINER_PATH}",
+        "-e", f"SSL_CERT_FILE={_CA_CONTAINER_PATH}",
+    ]
+
+
 def build_docker_run_argv(
     spec: Mapping[str, Any],
     cfg: DockerRunnerConfig,
@@ -164,46 +204,28 @@ def build_docker_run_argv(
     session_id = str(spec.get("session_id") or "")
     cname = _container_name(session_id)
     image_ref = _validate_image(str(spec.get("image_ref") or ""), cfg.allowed_images)
-    network = _validate_network_name(cfg.network_name)
+    network = _target_docker_network(egress_mode, cfg)
     uid, gid = _parse_uid_gid(cfg.container_uid_gid)
     cpu_limit = max(0.25, min(float(spec.get("cpu_limit") or 2.0), 8.0))
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
     pids_limit = max(32, min(int(spec.get("pids_limit") or 256), 1024))
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
-    if spec.get("mount_workspace"):
-        ws_mount_args = _workspace_mount_args(str(spec.get("workspace_id") or ""), cfg.workspaces_host_root)
-    else:
-        ws_mount_args = ["--tmpfs", f"/workspace:rw,nosuid,size=1024m,uid={uid},gid={gid},mode=0700"]
-
+    ws_mount_args = (
+        _workspace_mount_args(str(spec.get("workspace_id") or ""), cfg.workspaces_host_root)
+        if spec.get("mount_workspace")
+        else ["--tmpfs", f"/workspace:rw,nosuid,size=1024m,uid={uid},gid={gid},mode=0700"]
+    )
     argv: List[str] = [
-        cfg.docker_bin, "run", "-d", "--rm",
-        f"--pull={cfg.pull_policy}",
-        "--name", cname,
+        cfg.docker_bin, "run", "-d", "--rm", f"--pull={cfg.pull_policy}", "--name", cname,
         "--label", f"automatos.sandbox.session_id={session_id}",
         "--label", f"{_SPEC_LABEL}={spec_fingerprint(spec)}",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--read-only",
-        "--pids-limit", str(pids_limit),
-        "--memory", f"{memory_mb}m",
-        "--cpus", f"{cpu_limit:.2f}",
-        "--user", f"{uid}:{gid}",
-        "--network", network,
+        "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
+        "--pids-limit", str(pids_limit), "--memory", f"{memory_mb}m", "--cpus", f"{cpu_limit:.2f}",
+        "--user", f"{uid}:{gid}", "--network", network,
         "--tmpfs", f"/tmp:rw,noexec,nosuid,size=256m,uid={uid},gid={gid},mode=0700",
-        *ws_mount_args,
-        "--workdir", "/workspace",
-        "--entrypoint", "sleep",
-        "-e", "HOME=/tmp",
+        *ws_mount_args, "--workdir", "/workspace", "--entrypoint", "sleep",
+        *_collect_env_flags(spec, cfg), "-e", "HOME=/tmp", *_ca_cert_flags(cfg), image_ref, str(ttl_s),
     ]
-    if cfg.ca_cert_host_path:
-        if "docker.sock" in os.path.realpath(cfg.ca_cert_host_path):
-            raise RunnerConfigError("Docker socket mounts are strictly forbidden.")
-        argv.extend([
-            "--volume", f"{cfg.ca_cert_host_path}:{_CA_CONTAINER_PATH}:ro",
-            "-e", f"GIT_SSL_CAINFO={_CA_CONTAINER_PATH}",
-            "-e", f"SSL_CERT_FILE={_CA_CONTAINER_PATH}",
-        ])
-    argv.extend([image_ref, str(ttl_s)])
     return cname, argv
 
 
@@ -259,6 +281,10 @@ async def _run_cmd(
         proc.kill()
         await proc.wait()
         raise RunnerExecError(f"Sandbox command timed out after {timeout_s}s.") from None
+    except asyncio.CancelledError:
+        proc.kill()
+        await proc.wait()
+        raise
     duration_ms = int((time.monotonic() - started) * 1000)
     return int(proc.returncode or 0), out, err, duration_ms, (t_out or t_err)
 
@@ -276,18 +302,20 @@ class DockerRunnerBackend:
         self._cfg = cfg or DockerRunnerConfig.from_env()
         self._sessions: Dict[str, str] = {}
         self._synced: Dict[str, bool] = {}
+        self._jobs: Dict[str, Dict[str, Any]] = {}
 
-    async def _verify_internal_network(self) -> None:
+    async def _verify_internal_network(self, network_name: Optional[str] = None) -> None:
         if not self._cfg.require_internal_network:
             return
+        target = network_name or self._cfg.network_name
         rc, out, err, _, _ = await _run_cmd(
-            [self._cfg.docker_bin, "network", "inspect", "-f", "{{.Internal}}", self._cfg.network_name],
+            [self._cfg.docker_bin, "network", "inspect", "-f", "{{.Internal}}", target],
             timeout_s=10,
         )
         if rc != 0 or out.decode("utf-8", errors="replace").strip().lower() != "true":
             detail = _scrub_gtok(err.decode("utf-8", errors="replace").strip())
             raise RunnerConfigError(
-                f"Docker sandbox network '{self._cfg.network_name}' must exist with Internal=true. {detail}"
+                f"Docker sandbox network '{target}' must exist with Internal=true. {detail}"
             )
 
     def _session_info(self, spec: Mapping[str, Any], container_id: str, source_ip: Optional[str]) -> Dict[str, Any]:
@@ -331,7 +359,9 @@ class DockerRunnerBackend:
 
     async def create_session(self, spec: Mapping[str, Any]) -> Dict[str, Any]:
         cname, argv = build_docker_run_argv(spec, self._cfg)
-        await self._verify_internal_network()
+        egress_mode = str(spec.get("egress_mode") or "proxy_only").strip()
+        if egress_mode != "none":
+            await self._verify_internal_network(_target_docker_network(egress_mode, self._cfg))
         reused = await self._reuse_if_same(spec, cname)
         if reused is not None:
             return reused
@@ -358,6 +388,33 @@ class DockerRunnerBackend:
         ips = [part for part in out.decode("utf-8", errors="replace").split() if part]
         return ips[0] if ips else None
 
+    async def _sync_exact_commit(
+        self, session_id: str, cname: str, *, proxy_url: str, repo: str, commit: str,
+    ) -> Dict[str, Any]:
+        if not proxy_url.startswith(("http://", "https://")):
+            raise RunnerConfigError("proxy_url must be an http(s):// Git proxy URL.")
+        if not _COMMIT_SHA_RE.match(commit):
+            raise RunnerConfigError(f"Invalid checkout_commit SHA: {commit!r}")
+        steps = (
+            ([self._cfg.docker_bin, "exec", cname, "rm", "-rf", "/workspace/repo"], 30, "clean repo dir"),
+            ([self._cfg.docker_bin, "exec", cname, "git", "init", "/workspace/repo"], 30, "git init"),
+            ([self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "remote", "add", "origin", "--", proxy_url], 30, "git remote add"),
+            ([self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "fetch", "--depth", "1", "origin", commit], 120, "git fetch commit"),
+            ([self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "checkout", "--detach", "FETCH_HEAD"], 30, "git checkout commit"),
+        )
+        for cmd, timeout_s, label in steps:
+            rc, _, err, _, _ = await _run_cmd(cmd, timeout_s=timeout_s)
+            if rc != 0:
+                raise RunnerExecError(_scrub_gtok(err.decode("utf-8", errors="replace").strip() or f"{label} failed"))
+        rc, sha_out, err, _, _ = await _run_cmd(
+            [self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "rev-parse", "HEAD"], timeout_s=15,
+        )
+        head_sha = sha_out.decode("utf-8", errors="replace").strip()
+        if rc != 0 or head_sha.lower() != commit.lower():
+            raise RunnerExecError(f"Checked out HEAD '{head_sha}' does not match '{commit}'.")
+        self._synced[session_id] = True
+        return {"repo": repo, "branch": "HEAD", "base_ref": commit, "head_sha": head_sha, "workdir": "/workspace/repo"}
+
     async def sync_repo(
         self,
         session_id: str,
@@ -365,10 +422,16 @@ class DockerRunnerBackend:
         proxy_url: str,
         repo: str,
         base_ref: str,
-        branch_name: str,
+        branch_name: Optional[str] = None,
         depth: Optional[int] = 1,
+        checkout_commit: Optional[str] = None,
     ) -> Dict[str, Any]:
         cname = self._sessions.get(session_id) or _container_name(session_id)
+        if checkout_commit:
+            return await self._sync_exact_commit(
+                session_id, cname, proxy_url=proxy_url, repo=repo, commit=checkout_commit.strip(),
+            )
+        target_branch = branch_name or base_ref
         clone_argv = [self._cfg.docker_bin, "exec", cname, "git", "clone"]
         if depth and depth > 0:
             clone_argv.extend(["--depth", str(int(depth))])
@@ -377,7 +440,7 @@ class DockerRunnerBackend:
         if rc != 0:
             raise RunnerExecError(_scrub_gtok(err.decode("utf-8", errors="replace").strip() or "git clone failed"))
         rc, _, err, _, _ = await _run_cmd(
-            [self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "checkout", "-B", branch_name],
+            [self._cfg.docker_bin, "exec", "-w", "/workspace/repo", cname, "git", "checkout", "-B", target_branch],
             timeout_s=30,
         )
         if rc != 0:
@@ -389,11 +452,17 @@ class DockerRunnerBackend:
         self._synced[session_id] = True
         return {
             "repo": repo,
-            "branch": branch_name,
+            "branch": target_branch,
             "base_ref": base_ref,
             "head_sha": sha_out.decode("utf-8", errors="replace").strip(),
             "workdir": "/workspace/repo",
         }
+
+    def _resolve_workdir(self, session_id: str, cwd: Optional[str]) -> str:
+        if cwd:
+            rel = _validate_rel_path(cwd, allow_dot=True)
+            return "/workspace" if rel == "." else posixpath.join("/workspace", rel)
+        return "/workspace/repo" if self._synced.get(session_id) else "/workspace"
 
     async def exec(
         self,
@@ -407,11 +476,7 @@ class DockerRunnerBackend:
         if not argv or isinstance(argv, (str, bytes)):
             raise RunnerConfigError("argv must be a non-empty list of strings.")
         cname = self._sessions.get(session_id) or _container_name(session_id)
-        if cwd:
-            rel = _validate_rel_path(cwd, allow_dot=True)
-            workdir = "/workspace" if rel == "." else posixpath.join("/workspace", rel)
-        else:
-            workdir = "/workspace/repo" if self._synced.get(session_id) else "/workspace"
+        workdir = self._resolve_workdir(session_id, cwd)
         clamped_t = max(1, min(int(timeout_s), 900))
         cap = max(256, min(int(max_output_bytes), 65536))
         cmd = [self._cfg.docker_bin, "exec", "-w", workdir, cname, "timeout", "-s", "KILL", "--", str(clamped_t), *argv]
@@ -482,7 +547,106 @@ class DockerRunnerBackend:
             results[norm] = base64.b64encode(out).decode("ascii")
         return results
 
+    async def start_exec(
+        self,
+        session_id: str,
+        *,
+        argv: Sequence[str],
+        cwd: Optional[str] = None,
+        timeout_s: int = 300,
+        max_output_bytes: int = 65536,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> Dict[str, Any]:
+        if not argv or isinstance(argv, (str, bytes)):
+            raise RunnerConfigError("argv must be a non-empty list of strings.")
+        cname = self._sessions.get(session_id) or _container_name(session_id)
+        workdir = self._resolve_workdir(session_id, cwd)
+        clamped_t = max(1, min(int(timeout_s), 3600))
+        cap = max(256, min(int(max_output_bytes), 65536))
+        env_flags = _collect_env_flags({"env": dict(env or {})}, DockerRunnerConfig(package_mirror_url=None))
+        job_id = uuid4().hex
+        pid_file = f"/tmp/automatos-job-{job_id}.pid"
+        cmd = [
+            self._cfg.docker_bin, "exec", "-w", workdir, *env_flags, cname,
+            "sh", "-c", 'echo $$ > "$1"; shift; exec "$@"', "_", pid_file,
+            "timeout", "-s", "KILL", "--", str(clamped_t), *argv,
+        ]
+        job: Dict[str, Any] = {
+            "job_id": job_id, "session_id": session_id, "cname": cname, "pid_file": pid_file,
+            "status": "running", "exit_code": None, "stdout": "", "stderr": "",
+            "duration_ms": 0, "truncated": False, "started": time.monotonic(),
+        }
+        job["task"] = asyncio.create_task(self._run_async_job(job, cmd, clamped_t, cap))
+        self._jobs[job_id] = job
+        evict_terminal_jobs(self._jobs)
+        return {"job_id": job_id, "status": "running"}
+
+    async def _run_async_job(self, job: Dict[str, Any], cmd: List[str], timeout_s: int, cap: int) -> None:
+        try:
+            rc, out, err, duration_ms, truncated = await _run_cmd(cmd, timeout_s=timeout_s + 10, max_output_bytes=cap)
+            job["exit_code"] = rc
+            job["stdout"] = _scrub_gtok(out.decode("utf-8", errors="replace"))
+            job["stderr"] = _scrub_gtok(err.decode("utf-8", errors="replace"))
+            job["duration_ms"] = duration_ms
+            job["truncated"] = truncated
+            job["status"] = "timed_out" if rc in (124, 137) else ("completed" if rc == 0 else "failed")
+        except asyncio.CancelledError:
+            job["status"] = "cancelled"
+            job["duration_ms"] = int((time.monotonic() - job["started"]) * 1000)
+        except RunnerExecError as exc:
+            job["status"] = "timed_out" if "timed out" in str(exc).lower() else "failed"
+            job["stderr"] = _scrub_gtok(str(exc))
+            job["duration_ms"] = int((time.monotonic() - job["started"]) * 1000)
+
+    async def poll_exec(self, session_id: str, job_id: str) -> Dict[str, Any]:
+        job = self._jobs.get(job_id)
+        if job is None or job.get("session_id") != session_id:
+            raise KeyError(job_id)
+        elapsed = int((time.monotonic() - job["started"]) * 1000)
+        return {
+            "job_id": job_id,
+            "status": job["status"],
+            "exit_code": job["exit_code"],
+            "stdout": job["stdout"],
+            "stderr": job["stderr"],
+            "duration_ms": elapsed if job["status"] == "running" else job["duration_ms"],
+            "truncated": job["truncated"],
+        }
+
+    async def cancel_exec(self, session_id: str, job_id: str) -> None:
+        job = self._jobs.get(job_id)
+        if job is None or job.get("session_id") != session_id:
+            raise KeyError(job_id)
+        cname = str(job.get("cname") or self._sessions.get(session_id) or _container_name(session_id))
+        pid_file = str(job.get("pid_file") or "")
+        if pid_file:
+            kill_script = (
+                'if [ -f "$1" ]; then '
+                'p=$(cat "$1"); '
+                'kill -TERM -"$p" "$p" 2>/dev/null || true; '
+                'sleep 0.1; '
+                'kill -KILL -"$p" "$p" 2>/dev/null || true; '
+                'rm -f "$1"; '
+                "fi"
+            )
+            try:
+                await _run_cmd([self._cfg.docker_bin, "exec", cname, "sh", "-c", kill_script, "_", pid_file], timeout_s=10)
+            except RunnerExecError:
+                pass
+        task = job.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        job["status"] = "cancelled"
+
     async def destroy_session(self, session_id: str) -> None:
+        for job_id, job in list(self._jobs.items()):
+            if job.get("session_id") == session_id:
+                await self.cancel_exec(session_id, job_id)
+                self._jobs.pop(job_id, None)
         self._synced.pop(session_id, None)
         cname = self._sessions.pop(session_id, None) or _container_name(session_id)
         rc, _, err, _, _ = await _run_cmd([self._cfg.docker_bin, "rm", "-f", cname], timeout_s=30)
