@@ -25,6 +25,7 @@ from core.composio.tool_executor import ComposioToolExecutor
 from core.models import Document
 from core.models.cloud_sync import CloudDocument, CloudSyncConfig, CloudSyncJob
 from core.models.composio import ComposioConnection
+from modules.rag.ingestion.document_status import release_stuck_ingest
 from modules.rag.ingestion.manager import DocumentManager
 from modules.rag.pinned_context import move_pins
 from modules.rag.services.cloud_file_downloader import CloudContentError, CloudDownloadError
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 # upstream error body — Composio's HTTP text, a parser's traceback message —
 # stays in the server log. The same holds for a whole sync that failed.
 _SYNC_FAILED = "Sync failed while processing this file — the server log has the details."
+_BEING_PROCESSED = "This file's document is being processed already. The next sync reads the file again."
 _JOB_FAILED = "The sync failed — the server log has the details."
 
 # File types the knowledge base reads; the rest of a folder is skipped.
@@ -375,14 +377,8 @@ class CloudSyncService:
         modified_at: Optional[datetime],
     ) -> _FileResult:
         """Store a downloaded file as a document, point its cloud_documents row at it,
-        and only then remove the copy an earlier sync made of it."""
-        document_id = await run.documents.upload_document(
-            file_path=tmp_path,
-            filename=cf.get("name", "unknown"),
-            tags=["cloud_sync", run.app_name],
-            description=f"Synced from {run.app_name}: {cf.get('path', '')}",
-            created_by=run.created_by,
-        )
+        and only then remove the copy an earlier sync made of it, when that was another one."""
+        document_id = await self._stored(run, cf, existing, tmp_path)
         doc = self.db.query(Document).get(document_id) if document_id else None
         if doc is None or doc.status != "completed":
             raise _ProcessingError(f"Document processing failed: {doc.status if doc else 'not stored'}")
@@ -405,6 +401,51 @@ class CloudSyncService:
         )
         await self._remove_unused_copy(run, replaced, document_id)
         return _FileResult("synced", chunks=chunk_count)
+
+    async def _stored(
+        self, run: _SyncRun, cf: Dict[str, Any], existing: Optional[CloudDocument], tmp_path: str,
+    ) -> Optional[int]:
+        """The document that now holds a downloaded file. A file that changed keeps its document, so a
+        citation in an older chat still opens it, and what a person set on it stays. Bytes the workspace
+        already has are not processed twice: the answer is then the document that has them."""
+        file_name = cf.get("name", "unknown")
+        if existing is not None:
+            holding = await run.documents.holding(tmp_path)
+            if existing.document_id in holding:
+                return existing.document_id
+            own = None if holding else self._claimed_document(run, existing)
+            if own is not None:
+                await run.documents.replace_upload(own, file_path=tmp_path, filename=file_name)
+                return own
+        return await run.documents.upload_document(
+            file_path=tmp_path,
+            filename=file_name,
+            tags=["cloud_sync", run.app_name],
+            description=f"Synced from {run.app_name}: {cf.get('path', '')}",
+            created_by=run.created_by,
+        )
+
+    def _claimed_document(self, run: _SyncRun, existing: CloudDocument) -> Optional[int]:
+        """This file's document when it may take the file's new version: this drive's sync stored it,
+        and no other synced file uses it. The statement that asks also marks it as being processed, so
+        no other file is pointed at the text on its way out. Raises when something else is processing
+        it. Commits, so no transaction stays open while the version is processed."""
+        document_id = existing.document_id
+        if document_id is None:
+            return None
+        release_stuck_ingest(self.db, run.workspace_id, document_id)
+        others = self.db.query(CloudDocument.id).filter(
+            CloudDocument.document_id == Document.id, CloudDocument.id != existing.id)
+        own = self.db.query(Document).filter(
+            Document.id == document_id, Document.workspace_id == run.workspace_id,
+            Document.created_by == run.created_by, ~others.exists())
+        claimed = own.filter(Document.status.is_distinct_from("processing")).update(
+            {Document.status: "processing"}, synchronize_session=False)
+        busy = not claimed and own.count() > 0
+        self.db.commit()
+        if busy:
+            raise _ProcessingError(_BEING_PROCESSED)
+        return document_id if claimed else None
 
     def _point_at(
         self, run: _SyncRun, cf: Dict[str, Any], existing: Optional[CloudDocument], document_id: int, **values: Any,
