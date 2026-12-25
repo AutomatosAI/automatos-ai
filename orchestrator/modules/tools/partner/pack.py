@@ -7,15 +7,17 @@ no auth_driver) so existing v1 packs stay untouched and immutable.
 explicit risk metadata on non-GET ops (``external_write`` | ``destructive``), bounded JSON Schema
 ``body`` (max nesting depth 4, max serialized body 32 KB, ``additionalProperties: false``),
 auth drivers (``generic_api``, ``http_basic_auth``, ``github_app``, ``oauth2_app_connection``),
-and per-pack rate/concurrency caps.
+and per-pack rate/concurrency caps. An operation of v2 may also be offered to workflows (``check``: ``pack_check``).
 """
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, model_validator
+
+from modules.tools.partner.pack_check import FIELD_PATH, PackCheck, Scalar, Strict as _Strict, why_not
 
 SCHEMA_ID = "automatos-partner-pack/v1"
 SCHEMA_ID_V2 = "automatos-partner-pack/v2"
@@ -29,7 +31,6 @@ OPERATION_NAME = r"^[a-z][a-z0-9_]{0,30}$"
 VERSION = r"^\d+\.\d+\.\d+$"
 FULL_TOOL_NAME = re.compile(r"([a-z][a-z0-9]{1,19})_([a-z][a-z0-9_]{1,40})")
 PARAMETER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
-FIELD_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 PATH = re.compile(r"(/([A-Za-z0-9_~-][A-Za-z0-9._~-]*|\{[A-Za-z][A-Za-z0-9_]{0,40}\}))+")
 PLACEHOLDER = re.compile(r"\{([A-Za-z][A-Za-z0-9_]{0,40})\}")
 RESERVED_PACK_NAMES = frozenset({"platform", "workspace", "composio", "widget", "telemetry"})
@@ -50,15 +51,9 @@ FORBIDDEN_GITHUB_PERMS = frozenset({"workflows"})
 FORBIDDEN_STATIC_HEADERS = frozenset({"authorization", "host", "cookie", "proxy-authorization", "content-length"})
 UNSAFE_STATIC_HEADER_PREFIXES = ("x-forwarded-", "x-http-method", "x-method", "proxy-", "sec-")
 
-Scalar = Union[bool, int, float, str]
-
 
 class PackError(ValueError):
     """A pack that cannot be installed; the message says what to change."""
-
-
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
 
 def _check_body_object(node: Dict[str, Any], depth: int) -> None:
@@ -172,6 +167,7 @@ class Operation(_Strict):
     repository_template: Optional[str] = Field(default=None, max_length=200)
     headers: Dict[str, str] = Field(default_factory=dict, max_length=10)
     response: ResponseShape
+    check: Optional[PackCheck] = None
 
     @property
     def effective_risk(self) -> OperationRisk:
@@ -231,6 +227,10 @@ class Tool(_Strict):
             for name, spec in operation.parameters.properties.items():
                 if seen.setdefault(name, spec) != spec:
                     raise ValueError(f"parameter '{name}' is declared differently in two operations of '{self.name}'")
+        by_name = {operation.name: operation for operation in self.operations}
+        for operation in self.operations:
+            if operation.check is not None and (why := why_not(operation, by_name)):
+                raise ValueError(f"the check of operation '{operation.name}': {why}")
         return self
 
 
@@ -258,6 +258,9 @@ class PartnerPack(_Strict):
         names = [tool.name for tool in self.tools]
         if len(set(names)) != len(names):
             raise ValueError(f"tool names must be unique, got {names}")
+        checks = [op.name for tool in self.tools for op in tool.operations if op.check is not None]
+        if len(set(checks)) != len(checks):
+            raise ValueError(f"the operations that are checks must have different names, got {checks}")
         for tool in self.tools:
             for op in tool.operations:
                 self._check_op_version_rules(op)
@@ -284,7 +287,7 @@ class PartnerPack(_Strict):
             for tool in dumped.get("tools", ()):
                 for op in tool.get("operations", ()):
                     for key in ("method", "body", "risk", "requires_confirmation",
-                                "github_permissions", "repository_template", "headers"):
+                                "github_permissions", "repository_template", "headers", "check"):
                         op.pop(key, None)
         return dumped
 
@@ -302,7 +305,7 @@ def _reject_v1_v2_only_keys(data: Dict[str, Any]) -> None:
     if data.get("schema") != SCHEMA_ID:
         return
     v2_pack_keys = {"auth_driver", "max_concurrency", "max_calls_per_minute"}
-    v2_op_keys = {"method", "body", "risk", "requires_confirmation", "github_permissions", "repository_template", "headers"}
+    v2_op_keys = {"method", "body", "risk", "requires_confirmation", "github_permissions", "repository_template", "headers", "check"}
     bad_pack = sorted(v2_pack_keys & set(data.keys()))
     if bad_pack:
         raise PackError(f"v1 packs do not accept {bad_pack}; use schema '{SCHEMA_ID_V2}'")

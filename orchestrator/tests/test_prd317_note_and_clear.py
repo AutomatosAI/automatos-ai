@@ -62,7 +62,11 @@ def test_migration_chains_onto_head_and_adds_nullable_aim_column():
     assert "aim" not in WATCHED["system_prompt_versions"].values
 
 
-def test_migration_is_the_single_head():
+def _parents(down):
+    return down if isinstance(down, (list, tuple)) else ([down] if down else [])
+
+
+def test_migration_leads_to_the_single_head():
     revs = {}
     for path in VERSIONS.glob("*.py"):
         vals = {}
@@ -72,8 +76,12 @@ def test_migration_is_the_single_head():
                     vals[node.targets[0].id] = ast.literal_eval(node.value)
         if isinstance(vals.get("revision"), str):
             revs[vals["revision"]] = vals.get("down_revision")
-    parents = {p for d in revs.values() for p in (d if isinstance(d, (list, tuple)) else ([d] if d else []))}
-    assert set(revs) - parents == {REVISION}
+    parents = {p for d in revs.values() for p in _parents(d)}
+    (head,) = set(revs) - parents
+    line = {head}
+    while (before := {p for one in line for p in _parents(revs[one])}) - line:
+        line |= before
+    assert REVISION in line
 
 
 # ── US-103: Note parsing, tag safety, unknown names, card line ───────────────

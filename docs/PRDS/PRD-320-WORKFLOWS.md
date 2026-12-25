@@ -65,7 +65,7 @@ A throwaway version ran on the Missions engine on 24 December 2026, on one serve
 | The engine | Makes a run and the Mission that carries it, then moves its steps | `services/workflow_engine/` *(new)* |
 | The picture | Drawn by code from the file, never by a model | `services/workflow_engine/picture/` *(new)* |
 | The API | `/api/workflow-definitions` and `/api/workflow-runs` | `api/workflow_definitions.py`, `api/workflow_runs.py` *(new)* |
-| The screens | A Workflows tab beside Playbooks and Missions, and `/workflows/[id]` | `frontend/components/workflow-map/` *(new)* |
+| The screens | A Workflows tab beside Playbooks and Missions. A workflow and a run open inside it, each with its own address | `frontend/components/workflow-map/` *(new)* |
 
 ### 4.1 The file
 
@@ -80,12 +80,12 @@ steps:
     title: Wait for its tests
     check: github.pull-request
     with: {repo: "${repo}", number: "${pull}"}
-    until: {fact: tests, not_in: [running]}
+    until: {fact: tests, not_in: [running, none]}
     give_up_after: 4h
+    expect: {fact: tests, in: [passed]}
   - id: review
     title: Review the change
     after: [tests]
-    when: {fact: tests.tests, in: [passed]}
     agent: Reviewer
     does: Review pull request ${pull} in ${repo}.
     gives: {risk: {one_of: [low, high]}, findings: text}
@@ -99,7 +99,7 @@ steps:
     title: Merge it
     after: [approve]
     check: github.merge
-    with: {repo: "${repo}", number: "${pull}", commit: "${tests.commit}"}
+    with: {repo: "${repo}", number: "${pull}", commit: "${tests.commit}", into: "${tests.into}"}
 ```
 
 **Each step is one of these:**
@@ -115,7 +115,7 @@ steps:
 
 `after` sets the order, and steps with nothing between them run side by side. `when` is a rule for a branch. A step whose rule does not hold is off the path. So is a step whose earlier steps were all off the path.
 
-**A check can also say:** `until`, a rule over its own answer, to ask again until it holds (only if it changes nothing), and `give_up_after`, when to stop asking; `undoes`, the step it puts back, accepted only for a check the catalogue lists as the reverse of that step's, on the same things; `may_fail: true`, so that the run goes on and later steps can test `failed`. Without it, a step that fails ends the run.
+**A check can also say:** `until`, a rule over its own answer, to ask again until it holds (only if it changes nothing), and `give_up_after`, when to stop asking; `expect`, a rule that its answer has to meet, or the step fails (also only if it changes nothing); `undoes`, the step it puts back, accepted only for a check the catalogue lists as the reverse of that step's, on the same things; `may_fail: true`, so that the run goes on and later steps can test `failed`. Without it, a step that fails ends the run.
 
 Types are `text`, `number`, `yes/no`, `time`, `one_of` and `list_of`. A time with no zone is refused.
 
@@ -182,14 +182,14 @@ Each has a test named in its story.
 4. No answer means no. The run waits, and says what for. A card does not lapse while its run waits. A yes that has run out is asked for again.
 5. Just before a change, the engine reads again all that it rests on: each approval, that each approver still may, each ticket, each standing rule and each window. A step that `undoes` another is never held up by this.
 6. A status set by Automatos itself never counts as a ticket's yes.
-7. A change needs the workspace permission that change needs today. Someone whose yes was counted must hold it, or whoever started the run if no approval is asked. An editor's yes does not borrow an admin's connection.
+7. A change needs the workspace permission that change needs today. Someone whose yes was counted must hold it. Where no person is asked, whoever started the run must, or else one more yes is asked for from someone who does. For a standing rule it is whoever turned it on. An editor's yes does not borrow an admin's connection.
 
 **Running**
 
-8. A change is safe to start twice. The engine asks the outside system first whether it is already there. If that cannot be told, the run stops and asks the admins: it happened, it did not, or stop.
+8. A change is safe to start twice. The engine asks the outside system first whether it is already there. If that cannot be told, the run waits and asks the admins: it happened, it did not, or stop. This is found out before anything else is looked at, also when the window has closed, the yes has run out or the run has ended.
 9. No model rewrites a workflow during a run, and none picks a branch. A step that needs no agent calls no model.
 10. One run does not hold up another. For agent steps this comes with Wave 4.
-11. Only the engine moves a run. Replan, plan edit, retry, send back, re-run, save as a Playbook, delete, and moving, assigning or approving a step's ticket are refused by every route and tool, with a sentence that says where to go. `POST /api/missions` refuses a config that carries `workflow`. Pause, resume and stop work. Resume only lets a run move again: it resets no step, and an ended run is not resumed. Stop closes the run's open cards.
+11. Only the engine moves a run. Replan, plan edit, retry, send back, re-run, save as a Playbook, delete, and moving, assigning or approving a step's ticket are refused by every route and tool, with a sentence that says where to go. `POST /api/missions` refuses a config that carries `workflow`. Pause and stop work there too. Resume works only from Workflows, and only for a person, because a person may have paused the run to hold what comes next. It resets no step, and an ended run is not resumed. Stop closes the run's open cards.
 12. A run that is paused, stopped or at the spending limit starts nothing. The engine reads this again, under the run's lock, just before each call. A change already sent is still recorded with what it did.
 
 **Files and pictures**
@@ -223,13 +223,13 @@ Backend paths start at `orchestrator/`.
 |---|---|---|
 | **US-101** The file | Parser, types, rules, references. Refuses: unknown or repeated fields, a loop, a step that uses something that may have been skipped, a wrong type, a secret, a web or network address (rule 14), a file over 256 KB, a change with no approval (D9), a change that uses something its approvers could not see (rule 3) | Each refusal has a test that checks the line number. Example files parse |
 | **US-102** The store | Three tables, save as a new version, list, read, archive. Load a set of files with a dry run first: all of them load, or none. Audit records in the same transaction. Workspace export carries them | A saved version cannot be changed by any route. Another workspace gets a 404 |
-| **US-103** The engine | Start, `workflow_tick`, branches, waits, holds, pause, resume, stop, restart, the version and the agents fixed at the start, the record at the end | A run waiting on an approval comes back after a restart. While one run has a 30-second agent step and another has a check that never answers, a third run's wait, check and approval each move within two ticks. Two workers ticking at once run a check once. A paused run with its approval given calls nothing. Each door in rule 11 is refused, one test each. An agent step that tries to merge is refused. A step whose agent was deleted waits, and says so. A run that names a session agent does not start. Pause then resume after a step failed does not run it again. A wait open for an hour beside a running agent step keeps its attempt number. 500 waiting runs add no work to the Missions tick |
+| **US-103** The engine | Start, `workflow_tick`, branches, waits, holds, pause, resume, stop, restart, the version and the agents fixed at the start, the record at the end | A run waiting on an approval comes back after a restart. While one run has a 30-second agent step and another has a check that never answers, a third run's wait, check and approval each move within two ticks. Two workers ticking at once run a check once. A paused run with its approval given calls nothing. Each door in rule 11 is refused, one test each. An agent step that tries to merge is refused. A step whose agent was deleted waits, and says so. A run that names a session agent does not start. Pause then resume after a step failed does not run it again. A run stopped while an answer was lost still finds out what became of the change. A wait open for an hour beside a running agent step keeps its attempt number. 500 waiting runs add no work to the Missions tick |
 | **US-104** Approval and people's steps | Cards on `approval_grants` with a new subject, one row for each yes that is needed. The answer rule sits in `core/auth/workspace_admin.py`, and is checked again when the engine counts. A count, a no that ends the run, taking a yes back, and a step a person does with typed answers. When a named person is away, an admin can name a stand-in for that person's card, with a reason: never themselves, and never the person who asked unless the approval allows it. Each yes, no, withdrawal and stand-in is written to the audit log in the same transaction, with the run, the version and the inputs. Each person who may answer gets the usual notice when the card opens, and one reminder after a day | With a count of 2, the first yes leaves the step waiting and a second from the same person is refused. A person outside `from` is refused by every route that writes a yes, and so is a request with no person behind it. Someone whose role was taken away no longer counts. A named viewer sees their card, and another editor does not. A card left for a week can still be answered. An editor who approved can take their own yes back. Each person who may answer is told once when the card opens, and once more after a day |
 | **US-105** Checks | A catalogue. Each check declares what it takes and gives, whether it changes something, the permission it needs, and how to ask "is it already done?". First ones: read a pull request and its tests, merge it at one commit, read, file and move a ticket. The GitHub ones reuse `services/ticket_pr_merge.py` and keep every refusal it has | Killed between the merge and the save, a restarted run finds the merge and does not repeat it. When the answer cannot be told, the admins are asked. An editor's yes alone does not merge |
 | **US-106** The picture | Cards, arrows and words from a file | For each example file, every single-value change that alters what the file does alters the picture. The test makes the changes itself. No card shows `${…}`, a check's id or a `role:`. Each step a person does says whether it changes something outside |
-| **US-107** The screens | The tab, `/workflows/[id]` with the picture, its versions and its file, and a run on the same picture: what it waits for, on whom, since when, and the last error. Approve, refuse, take back, do a step, pause and stop there. Stop first lists what has already changed outside and will not be undone. Start with a typed form. Open runs with the oldest wait first. A wait that nobody can end says so there and in Needs you. A run is marked Workflow wherever Missions are listed, and opens its own page | A person can start, follow and approve a run with a keyboard, on a phone, in Studio and in Classic. A finished run still opens with its steps and approvers after the Mission is gone (tested at 31 days) |
-| **US-108** Our own path | `change-to-live`: wait for a pull request's tests, review it, approve, merge, close the ticket. Offered from the empty state, with two more examples | It runs start to finish against a stand-in GitHub. Tests still running hold the run. Tests that fail end it with no merge |
-| **US-109** Words | `AGENTS.md`, and Auto's phrases that turn "workflow" into Playbook | Asked for its workflows, Auto does not list Playbooks |
+| **US-107** The screens | The tab. In it, a workflow with the picture, its versions and its file, and a run on the same picture: what it waits for, on whom, since when, and the last error. Approve, refuse, take back, do a step, pause and stop there. Stop first lists what has already changed outside and will not be undone. Start with a typed form. Open runs with the oldest wait first. A wait that nobody can end says so there and in Needs you. A run is marked Workflow wherever Missions are listed, and opens there | A person can start, follow and approve a run with a keyboard, on a phone, in Studio and in Classic. A finished run still opens with its steps and approvers after the Mission is gone (tested at 31 days) |
+| **US-108** Our own path | `change-to-live`: wait for a pull request's tests, review it, approve, merge, close the ticket. Offered from the empty state, with two more examples | It runs start to finish against a stand-in GitHub. Tests still running hold the run. Tests that fail end it as failed, with no merge. A pull request that was pointed at another branch since is not merged |
+| **US-109** Words | `AGENTS.md`, and Auto's phrases that turn "workflow" into Playbook. A read tool, `platform_list_workflows`, gives Auto something to answer with: the workflows, and what each open run waits for | Asked for its workflows, Auto does not list Playbooks |
 
 ### Wave 2: Talk to it
 
@@ -250,11 +250,11 @@ Backend paths start at `orchestrator/`.
 |---|---|---|
 | **US-301** Groups | When a setting names the claim, sign-in keeps the person's groups from the organisation's identity provider, with the provider's name, replacing what was there. Off by default. An admin can see each group, who is in it and when that was last read | With no setting, sign-in does and stores what it does today. A group taken away stops counting at the next sign-in, and the screen says so. The same group name from two providers is two groups |
 | **US-302** Approval by group | `group:` in `from`, and `one_from_each` | One person in both groups gives one yes |
-| **US-303** Checks and approvals from the workspace's own connections | A read or a change that a workspace's API pack already offers can be a check. A ticket's status can be an approval. Two read-only packs, for a ServiceNow change and a Jira issue, and no vendor code in core. A change can be a check only if the pack declares the permission it needs and how to ask whether it is already done. The ticket must name every input on the card | A ticket about another change, a timeout, and an unknown status each mean no. So does a status this workspace set itself |
-| **US-304** Standing rules | An admin turns on a rule for a kind of change. The rule, not the workflow, says what it covers. Off by default, with an end date | Turning it off stops a run that has not acted yet |
+| **US-303** Checks and approvals from the workspace's own connections | A read or a change that a workspace's API pack already offers can be a check. A ticket's status can be an approval. Two read-only packs, for a ServiceNow change and a Jira issue, and no vendor code in core. A change can be a check only if the pack declares the permission it needs and how to ask whether it is already done. The ticket must name every input on the card. Whoever manages a pack says whether workflows may use it, and that is off until they do. For a pack that a module brought, turning the module on says it. Automatos needs an account of its own in the ticket system, so that its own changes can be told apart | A ticket about another change, a timeout, and an unknown status each mean no. So does a status this workspace set itself, and in Jira a text that was changed after the status was set. ServiceNow does not say when a text was changed, so a firm locks the text of an approved change there. A ticket cannot approve a change that has nothing in it to name: such a file is refused |
+| **US-304** Standing rules | An admin turns on a rule for a kind of change. The rule, not the workflow, says what it covers. Off by default, with an end date within a year. It stands for a check and never for what a person does by hand, and it counts only while whoever turned it on may still make that change themselves. That person is not a second person beside their own rule | Turning it off stops a run that has not acted yet |
 | **US-305** Windows, read again | A window read from a ticket is read again before the change, and so is the kind of change | A window moved after the approval is respected. One that closed while the run was paused is missed, and the run says so |
-| **US-306** Signed changes | A step that asks for a signed change (PRD-316) and waits for the Executor's answer. A workflow approval never stands in for the signature | Refused, expired and rolled back each end the step, with the reason |
-| **US-307** Changing a workflow that can change things | A version that can change something outside needs a second person's yes before it can run, however it arrived | The person who wrote the draft cannot give it |
+| **US-306** Signed changes | A step that asks for a signed change (PRD-316) and waits for the Executor's answer. A workflow approval never stands in for the signature, and the step needs none before it, because the signature is its approval. It is asked for in the name of whoever started the run. If the run is stopped, or its window closes before the Executor has the approval, the change is taken back. A pause does not take it back, and the run says so | Refused, expired and rolled back each end the step, with the reason. When the change may be there and the Executor cannot say, a person looks |
+| **US-307** Changing a workflow that can change things | A version that can change something outside, or that takes the place of one that can, needs a second person's yes before it can run, however it arrived | Nobody's yes counts for what they wrote themselves, in this version or in one before it that never ran. When two people wrote it, both say yes. Once it runs, the versions before it start no more. Until it is given, the last version that has one runs. Versions saved before this wave need one too. Someone who is the only one here who may change workflows gives it themselves, and the record says that they were alone; on an Enterprise install an admin adds someone first |
 
 ### Wave 4: Runs by itself, and belongs to modules
 

@@ -101,8 +101,11 @@ _PRESERVE_ON_UPDATE_COLS: Mapping[str, Tuple[str, ...]] = {
     "board_tasks": ("workspace_seq",),
     "blog_posts": ("slug",),
     "document_templates": ("name",),
+    "workflow_definitions": ("name",),
     "workflow_recipes": ("template_id",),
 }
+# Rows that are written once and never changed (PRD-320): one that is already here stays as it is.
+_NEVER_CHANGED = frozenset({"workflow_versions"})
 _INT_TYPES = frozenset({"integer", "bigint", "smallint"})
 
 
@@ -346,6 +349,18 @@ def _disambiguate_workspace_uniques(db: Session, meta: TableMeta, values: Dict[s
         ).first()
         if hit is not None:
             values["name"] = f"{str(values['name'])[:180]}-{tag}"
+    if meta.name == "workflow_definitions":
+        hit = db.execute(text("SELECT id FROM workflow_definitions WHERE workspace_id = :ws AND name = :n LIMIT 1"),
+                         {"ws": state.target_workspace_id, "n": values["name"]}).first()
+        if hit is not None:
+            values["name"] = f"{str(values['name'])[:56]}-{tag}"
+
+
+def _keep_the_latest_version(db: Session, meta: TableMeta, target_pk: Any, values: Dict[str, Any]) -> None:
+    """PRD-320: a workflow that is already here may have newer versions of its own, and its next one is numbered from them."""
+    if meta.name == "workflow_definitions":
+        here = db.execute(text("SELECT latest_version FROM workflow_definitions WHERE id = :id"), {"id": target_pk}).scalar()
+        values["latest_version"] = max(int(here or 0), int(values["latest_version"]))
 
 
 def _board_seq_baseline(db: Session, state: ImportState) -> int:
@@ -611,7 +626,7 @@ def _exec_join_upsert(db: Session, meta: TableMeta, values: Mapping[str, Any]) -
     tbl = sa_table(meta.name, *(column(c) for c in cols))
     if not (conflict_cols and all(c in values for c in conflict_cols)):
         return _insert_pkless_join(db, meta, tbl, cols, values)
-    non_key = [c for c in cols if c not in conflict_cols]
+    non_key = [c for c in cols if c not in conflict_cols and meta.name not in _NEVER_CHANGED]
     stmt = pg_insert(tbl).values(_bind_row_values(meta, "j", cols, values))
     if non_key:
         existed = _join_row_exists(db, meta, conflict_cols, values)
@@ -694,6 +709,7 @@ def _upsert_single_pk_row(
         for keep_col in _PRESERVE_ON_UPDATE_COLS.get(meta.name, ()):
             prepared.pop(keep_col, None)
         _disambiguate_global_uniques(db, meta, prepared, state)
+        _keep_the_latest_version(db, meta, target_pk, prepared)
         _exec_update(db, meta, pk_col, target_pk, prepared, state)
         _record_mapping_and_fks(db, meta, src_pk_str, target_pk, self_fks, cross_fks, state, deferred_updates)
         return "updated"

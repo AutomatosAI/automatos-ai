@@ -21,7 +21,8 @@ The states, by §6.11.1's table:
   lapsed one, an unknown status) is ``None``: the client draws nothing, never a guess.
 
 Try again, for a failed row only: a ticket runs again (``retry_ticket``, the board's Run
-now), a Mission is replanned (``replan_mission``, which keeps its finished steps).
+now), a Mission is replanned (``replan_mission``, which keeps its finished steps), and a workflow's run is neither: a
+person starts the workflow again.
 ``rerun_mission`` (a new Mission from the same goal) completes the vocabulary.
 
 US-C17b: the Missions list and the board's ticket reads say the same, from their own status
@@ -39,11 +40,14 @@ from core.models.orchestration_enums import RunState
 from core.services.ticket_reasons import MISSION_CHECKING
 from modules.proactive.locale import DEFAULT_LOCALE
 from services.needs_you import KINDS, MISSION_CARD, OPENS_MISSION
-from services.proactive.strings import APPROVAL_PLAN, FAILED_MISSION, STUCK_REASONS, say
+from services.proactive.strings import (
+    APPROVAL_PLAN, APPROVAL_WORKFLOW, FAILED_MISSION, FAILED_WORKFLOW, STUCK_REASONS, say,
+)
+from services.workflow_engine.marks import run_on
 
 __all__ = [
     "BOARD_TASK", "DISPLAY_STATES", "DONE", "FAILED", "GRANT", "MISSION", "NEEDS_YOU", "READY",
-    "REPLAN_MISSION", "RERUN_MISSION", "RETRIES", "RETRY_TICKET", "WORKING", "display_state",
+    "REPLAN_MISSION", "RERUN_MISSION", "RETRIES", "RETRY_TICKET", "WORKFLOW", "WORKING", "display_state",
     "mission_status", "needs_you_with_status", "next_step", "retry", "row_status", "ticket_status",
 ]
 
@@ -59,6 +63,8 @@ DISPLAY_STATES = (NEEDS_YOU, WORKING, READY, DONE, FAILED)
 BOARD_TASK = "board_task"
 MISSION = "mission"
 GRANT = "grant"
+# PRD-320: a workflow's run, or what it asks of a person.
+WORKFLOW = "workflow"
 
 RERUN_MISSION = "rerun_mission"
 REPLAN_MISSION = "replan_mission"
@@ -75,20 +81,24 @@ MISSION_STEP = "orchestration_task"
 _ASKS_A_PERSON = frozenset(KINDS) - {KIND_FAILED}
 
 _NOTHING: Mapping[str, str] = MappingProxyType({})
+_RUN_STATES: Mapping[str, str] = MappingProxyType({
+    "planning": WORKING, "replanning": WORKING, "running": WORKING, "verifying": WORKING, "completed": DONE, "failed": FAILED,
+})
 _BY_STATUS: Mapping[str, Mapping[str, str]] = MappingProxyType({
     BOARD_TASK: MappingProxyType({
         "assigned": WORKING, "in_progress": WORKING, "review": WORKING,
         "done": DONE, "closed": DONE, "failed": FAILED,
     }),
-    MISSION: MappingProxyType({
-        "planning": WORKING, "replanning": WORKING, "running": WORKING, "verifying": WORKING,
-        "completed": DONE, "failed": FAILED,
-    }),
+    MISSION: _RUN_STATES,
+    WORKFLOW: _RUN_STATES,
     GRANT: MappingProxyType({"granted": DONE}),
 })
 _RETRY: Mapping[str, str] = MappingProxyType({BOARD_TASK: RETRY_TICKET, MISSION: REPLAN_MISSION})
 # A Mission's own approval and failure say what is done to the Mission.
-_MISSION_SENTENCE: Mapping[str, str] = MappingProxyType({KIND_APPROVAL: APPROVAL_PLAN, KIND_FAILED: FAILED_MISSION})
+_SENTENCE: Mapping[str, Mapping[str, str]] = MappingProxyType({
+    MISSION: MappingProxyType({KIND_APPROVAL: APPROVAL_PLAN, KIND_FAILED: FAILED_MISSION}),
+    WORKFLOW: MappingProxyType({KIND_APPROVAL: APPROVAL_WORKFLOW, KIND_FAILED: FAILED_WORKFLOW}),
+})
 # The needs-you kind a Mission's state reads as. needs_you() lists every Mission waiting for
 # its plan's approval as an approval row (services/needs_you.py _MISSION_ROWS); a failed
 # Mission is its own card's failed row.
@@ -122,16 +132,14 @@ def next_step(locale: str, kind: str, *, source: str = BOARD_TASK, why: Optional
     approval or failure, else its kind's sentence. None for a kind the table doesn't know."""
     if kind == KIND_STUCK and why in STUCK_REASONS:
         return say(locale, why)
-    if source == MISSION and kind in _MISSION_SENTENCE:
-        return say(locale, _MISSION_SENTENCE[kind])
-    return say(locale, kind) if kind in KINDS else None
+    return say(locale, _SENTENCE.get(source, _NOTHING).get(kind, kind)) if kind in KINDS else None
 
 
 def _row_source(row: Mapping[str, Any]) -> str:
     """A needs-you row's source: what it names itself, else the Mission it opens (its
     decision is the Mission's), else its ticket."""
     named = row.get("source")
-    if named in (GRANT, MISSION):
+    if named in (GRANT, MISSION, WORKFLOW):
         return named
     return MISSION if row.get("opens") == OPENS_MISSION else BOARD_TASK
 
@@ -146,15 +154,16 @@ def row_status(kind: str, row: Mapping[str, Any], locale: str) -> Dict[str, Opti
     }
 
 
-def mission_status(state: Any, locale: str = DEFAULT_LOCALE) -> Dict[str, Optional[str]]:
+def mission_status(state: Any, locale: str = DEFAULT_LOCALE, *, source: str = MISSION) -> Dict[str, Optional[str]]:
     """The three fields a Mission's row gains from its ``state`` (a string or the enum
-    member): waiting for its plan's approval it needs you, failed it is replanned."""
+    member): waiting for its plan's approval it needs you, failed it is replanned.
+    ``source`` is ``WORKFLOW`` for a Mission that a workflow made."""
     value = getattr(state, "value", state)
     kind = _MISSION_STATE_KIND.get(value) if isinstance(value, str) else None
     return {
-        "display_state": display_state(MISSION, value, kind),
-        "next_step": next_step(locale, kind, source=MISSION) if kind else None,
-        "retry": retry(MISSION, value, kind),
+        "display_state": display_state(source, value, kind),
+        "next_step": next_step(locale, kind, source=source) if kind else None,
+        "retry": retry(source, value, kind),
     }
 
 
@@ -173,7 +182,7 @@ def ticket_status(task: Any, review_code: Optional[str], locale: str = DEFAULT_L
     if source == MISSION_STEP:
         return {**_NO_STATUS, "display_state": FAILED}
     if source == MISSION_CARD and getattr(task, "orchestration_run_id", None):
-        return mission_status(RunState.FAILED, locale)
+        return mission_status(RunState.FAILED, locale, source=WORKFLOW if run_on(task) else MISSION)
     return {"display_state": FAILED, "next_step": next_step(locale, KIND_FAILED), "retry": RETRY_TICKET}
 
 

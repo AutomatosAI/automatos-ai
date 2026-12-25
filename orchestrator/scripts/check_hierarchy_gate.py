@@ -162,6 +162,9 @@ ALLOW_LIST: Set[str] = {
     # owner or admin (access.check_manager), and the read rule and the deny list hold; no agent, ticket or member to
     # scope.
     "platform_show_dashboard_tile",
+    # PRD-320 US-203: keeps a draft that only a person can save. The handler refuses anyone whose role may not change
+    # workflows here, and a workflow named is one of the caller's workspace; no agent, ticket or member to scope.
+    "platform_draft_workflow",
     # PRD-300 (15 Dec 2026): a save is no longer admin_only, because a server key with dashboards:write and an agent on
     # the workspace's own work save too; anyone else's is refused before a card unless an owner or admin drives it
     # (dashboard_standing.refused_before_a_card), and again by the dashboards service (access.check_manager).

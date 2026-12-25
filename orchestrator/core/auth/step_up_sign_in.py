@@ -52,7 +52,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.auth import people, session_audit, sessions
+from core.auth import people, person_groups, session_audit, sessions
 from core.auth.oidc_sign_in import NO_AUTH_TIME
 from core.auth.oidc_tokens import TIME_LEEWAY_SECONDS
 from core.auth.sign_in_methods import Finished
@@ -155,6 +155,7 @@ def confirm_step_up(db: Session, finished: Finished, *, presented: Optional[str]
                                      ip_address=ip_address, user_agent=user_agent)
         raise StepUpRefused(reason)
     identity = finished.identity
+    person_groups.keep(db, row.user_id, identity.issuer, identity.claims, now=moment)
     issued = sessions.renew_session(db, row, auth_time=identity.auth_time, sid=identity.idp_session_id,
                                     ip_address=ip_address, user_agent=user_agent, now=moment)
     session_audit.record_step_up(db, user_id=asked_by, session_id=session_id, reason=None,

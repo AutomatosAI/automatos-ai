@@ -353,7 +353,7 @@ def answers_of(db: Session, ctx: RequestContext) -> Answers:
     """Which asks this caller may answer, so Needs you counts them: the questions (PRD-292) and the
     approval grants (PRD-266 D16), each by its own rule in ``core.auth.workspace_admin``."""
     return Answers(questions=may_answer_workspace_questions(db, ctx),
-                   approvals=may_answer_workspace_approvals(db, ctx))
+                   approvals=may_answer_workspace_approvals(db, ctx), person=caller_person_id(db, ctx))
 
 
 @router.get("/needs-you")

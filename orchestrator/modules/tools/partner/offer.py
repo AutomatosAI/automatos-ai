@@ -107,11 +107,15 @@ def module_state_for_pack(db: Any, workspace_id: Any, module_id: str, agent: Any
     """The module's ``ModuleState`` when ``module_id`` is present, allowed and on in ``workspace_id``
     and ``agent`` works with ``module_id`` (PRD-297 US-202); None otherwise."""
     from services.module_host.agent_modules import agent_works_with
+
+    return module_state(db, workspace_id, module_id) if agent is not None and agent_works_with(db, agent, module_id) else None
+
+
+def module_state(db: Any, workspace_id: Any, module_id: str) -> Optional[Any]:
+    """The module's ``ModuleState`` when it is present, allowed and on in ``workspace_id``; None otherwise."""
     from services.module_host.packages import package_of
     from services.module_host.states import state_of
 
-    if agent is None or not agent_works_with(db, agent, module_id):
-        return None
     package = package_of(db, module_id)
     if package is None:
         return None

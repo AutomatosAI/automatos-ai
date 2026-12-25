@@ -42,8 +42,12 @@ def world():
 
 @pytest.fixture
 def db(world):
-    with Session(bind=engine) as session:
-        yield session
+    """One connection from start to end, thrown away after it: some of these tests set its time zone, which stays when they commit, and
+    from the pool the next test would get it."""
+    with engine.connect() as connection:
+        with Session(bind=connection) as session:
+            yield session
+        connection.invalidate()
 
 
 def _read(db, row_id):

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Awaitable, Callable, Dict, Iterable, List
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -47,11 +47,12 @@ def failed_cards(db: Session, workspace_id: Any, tasks: Iterable[Any]) -> List[D
              "error": (errors[t.id] or "")[:ERROR_CHARS]} for t in failed]
 
 
-def whats_waiting(db: Session, workspace_id: Any) -> Dict[str, Any]:
-    """What waits for the owner, as the board's Needs you counts and lists it."""
-    from services.needs_you import needs_you
+def whats_waiting(db: Session, workspace_id: Any, *, person: Optional[int] = None) -> Dict[str, Any]:
+    """What waits for the owner, as the board's Needs you counts and lists it. ``person`` (``users.id``) is who asks:
+    what a workflow asks of people is listed for them alone (PRD-320)."""
+    from services.needs_you import EVERY_ASK, needs_you
 
-    found = needs_you(db, workspace_id)
+    found = needs_you(db, workspace_id, answers=EVERY_ASK._replace(person=person))
     cards = [{"kind": kind, "number": row.get("number"), "title": (row.get("title") or "")[:TITLE_CHARS]}
              for kind, rows in found["rows"].items() for row in rows]
     return {"total": found["total"], "by_kind": found["counts"], "cards": cards}
@@ -67,7 +68,7 @@ def with_whats_waiting(handler: Handler) -> Handler:
         if keyed_turn() or not (isinstance(result, dict) and result.get("success")):
             return result
         try:
-            return {**result, "waiting_for_you": whats_waiting(db, workspace_id)}
+            return {**result, "waiting_for_you": whats_waiting(db, workspace_id, person=params.get("_driving_user_id"))}
         except Exception:
             # The board's answer stands; the owner's list is read on the board.
             logger.exception("[F263] Needs you unreadable for %s's answer", handler.__name__)

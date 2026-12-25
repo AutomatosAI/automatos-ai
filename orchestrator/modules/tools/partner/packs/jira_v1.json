@@ -1,0 +1,145 @@
+{
+  "schema": "automatos-partner-pack/v2",
+  "name": "jira",
+  "title": "Jira issues",
+  "version": "1.0.0",
+  "description": "Reads one Jira Cloud issue. A workflow can wait for its status. It changes nothing. Give Automatos a Jira account of its own that can only read: a status that this account set never counts.",
+  "auth_driver": "http_basic_auth",
+  "max_concurrency": 4,
+  "max_calls_per_minute": 120,
+  "tools": [
+    {
+      "name": "issues",
+      "description": "Read a Jira Cloud issue by its key.",
+      "scope": "read:jira-work, read:jira-user",
+      "operations": [
+        {
+          "name": "issue",
+          "description": "Read one issue: what it is about, its type and its status.",
+          "method": "GET",
+          "path": "/rest/api/2/issue/{key}",
+          "risk": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The issue's key, such as OPS-12",
+                "maxLength": 60
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          "query": {
+            "fields": "summary,description,status,issuetype"
+          },
+          "response": {
+            "keep": [
+              "key",
+              "fields.summary",
+              "fields.description",
+              "fields.issuetype.name",
+              "fields.status.name"
+            ],
+            "max_chars": 6000
+          },
+          "check": {
+            "title": "Read a Jira issue",
+            "says": "Read issue {key} in Jira",
+            "matches": {
+              "key": "key"
+            },
+            "gives": {
+              "title": {
+                "path": "fields.summary"
+              },
+              "type": {
+                "path": "fields.issuetype.name"
+              },
+              "status": {
+                "path": "fields.status.name"
+              }
+            },
+            "ticket": {
+              "says": [
+                "key",
+                "fields.summary",
+                "fields.description"
+              ],
+              "set_by": {
+                "operation": "status_changes",
+                "inputs": {
+                  "key": "key"
+                },
+                "path": "author.accountId",
+                "where": {
+                  "items.field": "status"
+                },
+                "newest_first": true,
+                "not_after": {
+                  "items.field": [
+                    "summary",
+                    "description"
+                  ]
+                }
+              },
+              "own_account": {
+                "operation": "own_account",
+                "path": "accountId"
+              }
+            }
+          }
+        },
+        {
+          "name": "status_changes",
+          "description": "List the latest changes to one issue, the newest first, and which account made each.",
+          "method": "GET",
+          "path": "/rest/api/2/issue/{key}",
+          "risk": "read",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The issue's key, such as OPS-12",
+                "maxLength": 60
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          "query": {
+            "expand": "changelog",
+            "fields": "status"
+          },
+          "response": {
+            "root": "changelog.histories",
+            "keep": [
+              "author.accountId",
+              "created",
+              "items.field"
+            ],
+            "max_items": 100,
+            "max_chars": 6000
+          }
+        },
+        {
+          "name": "own_account",
+          "description": "Read which account this connector signs in with.",
+          "method": "GET",
+          "path": "/rest/api/2/myself",
+          "risk": "read",
+          "response": {
+            "keep": [
+              "accountId"
+            ],
+            "max_chars": 400
+          }
+        }
+      ]
+    }
+  ]
+}

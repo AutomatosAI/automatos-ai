@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { PageHeader, SearchInput } from '@/components/shared'
 import { isEnterprise } from '@/lib/edition-name'
 import { EnterpriseMemberActions } from './enterprise-member-actions'
+import { EnterpriseGroups } from './enterprise-groups'
 import { EnterpriseWaitingSection } from './enterprise-waiting-section'
 
 /**
@@ -120,6 +121,8 @@ export function TeamManagement() {
                 onRemove={handleRemoveMember}
                 renderActions={isEnterprise ? (member) => <EnterpriseMemberActions member={member} onChanged={fetchMembers} /> : undefined}
             />
+
+            {isEnterprise && <EnterpriseGroups workspaceId={workspaceId} />}
 
             {!isEnterprise && (
                 <InviteModal

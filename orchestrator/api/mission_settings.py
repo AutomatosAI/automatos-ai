@@ -24,6 +24,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.orchestration_enums import RunState, TERMINAL_RUN_STATES
 from modules.coordination.owner_checks import CHECK_EACH_STEP, with_step_checks
+from services.workflow_engine import doors as workflow_doors
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ def update_mission_settings(
     setting to change."""
     try:
         run = _get_run_for_workspace(db, mission_id, ctx.workspace_id)
+        if refused := workflow_doors.refusal(run):  # PRD-320 rule 11: its step would wait for a check nobody may give
+            raise HTTPException(status_code=409, detail=refused)
         if RunState(run.state) in TERMINAL_RUN_STATES:
             raise HTTPException(status_code=409,
                                 detail=f"Mission is {run.state}; its step-check setting can no longer change.")

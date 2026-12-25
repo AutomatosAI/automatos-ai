@@ -82,19 +82,11 @@ actions:
     source: phrase_map
   - text: set up a playbook
     source: phrase_map
-  - text: create a workflow
-    source: phrase_map
-  - text: make a workflow
-    source: phrase_map
-  - text: new workflow
-    source: phrase_map
   - text: create a recipe
     source: phrase_map
   - text: make a recipe
     source: phrase_map
   - text: new recipe
-    source: phrase_map
-  - text: build a workflow
     source: phrase_map
   - text: set up an automation
     source: phrase_map
@@ -103,8 +95,6 @@ actions:
   - text: spin up a playbook for onboarding new clients
     source: authored
   - text: let's build an automation that handles refunds
-    source: authored
-  - text: create a workflow to triage incoming support tickets
     source: authored
   - text: make me a playbook that runs our release checklist
     source: authored
@@ -142,8 +132,6 @@ actions:
   - text: drop the playbook called sandbox test
     source: authored
   - text: permanently remove the invoice automation
-    source: authored
-  - text: delete that broken workflow please
     source: authored
   - text: remove the recipe we don't use anymore
     source: authored
@@ -314,8 +302,6 @@ actions:
   platform_list_playbooks:
   - text: what playbooks do I have?
     source: example
-  - text: list my workflows
-    source: example
   - text: show automations
     source: example
   - text: list my recipes
@@ -324,11 +310,7 @@ actions:
     source: phrase_map
   - text: show my recipes
     source: phrase_map
-  - text: show my workflows
-    source: phrase_map
   - text: how many recipes
-    source: phrase_map
-  - text: how many workflows
     source: phrase_map
   - text: list my playbooks
     source: phrase_map
@@ -347,8 +329,6 @@ actions:
   - text: any inactive playbooks i should clean up
     source: authored
   - text: pull up everything in my playbook library
-    source: authored
-  - text: show me all workflows including the inactive ones
     source: authored
   - text: list every playbook, active and inactive
     source: authored

@@ -492,6 +492,7 @@ _DELIBERATELY_NOT_MERGED = {
     ("blog_posts", ("workspace_id", "slug")),    # disambiguated on insert, kept on update
     ("board_tasks", ("workspace_id", "workspace_seq")),  # preserved when > baseline & free, renumbered otherwise
     ("document_templates", ("workspace_id", "name", "version")),  # disambiguated on insert, kept on update
+    ("workflow_definitions", ("workspace_id", "name")),  # disambiguated on insert, kept on update
     ("workflow_recipes", ("template_id",)),      # disambiguated on insert, kept on update
 }
 _MIGRATION_ONLY_TABLES = {

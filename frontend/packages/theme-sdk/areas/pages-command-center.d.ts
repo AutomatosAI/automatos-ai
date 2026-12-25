@@ -146,12 +146,16 @@ export interface NeedsYouTicketRow {
   readonly opens?: 'ticket' | 'mission'
   readonly at: string | null
   /** On a stuck ticket: why nothing will move it. */
-  readonly why?: 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit' | 'limit_asks'
+  readonly why?: 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit' | 'limit_asks' | 'workflow_stuck'
+  /** On a workflow's wait: its run. */
+  readonly run_id?: string
 }
 
 export interface NeedsYouAskRow {
-  readonly source: 'grant' | 'mission'
+  readonly source: 'grant' | 'mission' | 'workflow'
   readonly id: string
+  /** On what a workflow asks: its run. */
+  readonly run_id?: string
   readonly title: string | null
   readonly ticket_id: number | null
   readonly number?: string | null

@@ -114,7 +114,7 @@ def _rule_for(push_type: str, event_type: Optional[str]) -> Optional[Callable[[s
     return ROLE_RULES.get(push_type)
 
 
-def _roles_by_person(db: Session, workspace_id: Any, user_id: Optional[int]) -> Dict[int, Set[str]]:
+def roles_by_person(db: Session, workspace_id: Any, user_id: Optional[int]) -> Dict[int, Set[str]]:
     """Every role each person holds in the workspace (an owner may also hold a member row)."""
     operator = str(config.LOCAL_OPERATOR_EMAIL or "").strip()
     rows = db.execute(_PEOPLE_SQL, {
@@ -142,7 +142,7 @@ def recipients(db: Session, workspace_id: Any, push_type: str, user_id: Optional
     rule = _rule_for(push_type, event_type)
     if rule is None or (push_type in NAMED_PERSON_TYPES and user_id is None):
         return []
-    roles = _roles_by_person(db, workspace_id, user_id)
+    roles = roles_by_person(db, workspace_id, user_id)
     return sorted(person for person, held in roles.items() if any(rule(role) for role in held))
 
 
@@ -150,7 +150,7 @@ def workspace_admins(db: Session, workspace_id: Any) -> list[int]:
     """The ``users.id`` of the workspace's owners and admins (``WORKSPACE_ADMIN_ROLES``), sorted: the
     people a notice only those who manage the workspace may read is sent to, one by one (PRD-287 US-406).
     Read from this workspace's rows only, by the same query as ``recipients``."""
-    roles = _roles_by_person(db, workspace_id, None)
+    roles = roles_by_person(db, workspace_id, None)
     return sorted(person for person, held in roles.items() if any(role in WORKSPACE_ADMIN_ROLES for role in held))
 
 

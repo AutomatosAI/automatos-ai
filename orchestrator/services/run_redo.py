@@ -102,11 +102,14 @@ def _playbook_refusal(db: Any, task: Any) -> Optional[str]:
 def _mission_refusal(db: Any, task: Any) -> Optional[str]:
     from services.mission_reopen import refusal_for
     from services.ticket_numbers import ticket_label
+    from services.workflow_engine import doors
 
     run = mission_run_of(db, task)
     label = ticket_label(task, capital=True)
     if run is None:
         return MISSION_GONE.format(label=label)
+    if of_a_workflow := doors.refusal(run):  # PRD-320 rule 11
+        return of_a_workflow
     goal = (run.goal or "")[:GOAL_SHOWN_CHARS]
     where = f"/missions/{run.id}"
     if task.source_type == SESSION_STEP:

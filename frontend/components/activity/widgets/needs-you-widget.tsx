@@ -33,6 +33,7 @@ import { useNeedsYou, type NeedsYou, type NeedsYouAskRow, type NeedsYouTicketRow
 import { AUTO_NOW_LINKS, questionPreview } from '@/components/chatbot/auto-now-rail'
 import { cn } from '@/lib/utils'
 import { QUESTIONS_HREF, missionHref, ticketHref } from '@/lib/ticket-links'
+import { workflowRunHref } from '@/lib/workflow-links'
 import { numberedTitle } from '@/components/activity/board/ticket-kind'
 import { RowStatusLabel } from '@/components/proactive/row-status'
 import { NO_RETRY, useCanAct } from '@/components/command-center/use-can-act'
@@ -56,11 +57,13 @@ export function formatAge(iso: string | null | undefined): string {
  * F293: a mission step's row names its mission but opens the step, where you check it.
  */
 export function ticketRowHref(row: NeedsYouTicketRow): string {
+  if (row.run_id) return workflowRunHref(row.run_id)
   return row.opens === 'mission' && row.mission_id ? missionHref(row.mission_id) : ticketHref(row.ticket_id)
 }
 
-/** A question or approval opens inside its ticket; a mission at its plan; anything else on its tab. */
+/** A workflow's ask opens its run; a question or approval opens inside its ticket; a mission at its plan; anything else on its tab. */
 export function askRowHref(row: NeedsYouAskRow, fallback: string): string {
+  if (row.run_id) return workflowRunHref(row.run_id)
   if (row.source === 'mission') return missionHref(row.id)
   return row.ticket_id != null ? ticketHref(row.ticket_id, row.id) : fallback
 }
@@ -103,10 +106,13 @@ export const STUCK_WHY: Record<StuckWhy, string> = {
   over_budget: 'Paused at its budget: raise it or resume',
   out_of_credit: 'Paused: the AI credit ran out. Top up, then resume',
   limit_asks: 'Paused: the spending limit stopped a step part-way. Resume or cancel',
+  workflow_stuck: 'Nobody here can end this wait as things are',
 }
 
 function stuckRow(r: NeedsYouTicketRow): ShownRow {
   const [shown] = ticketRows([r])
+  // PRD-320: two steps of one run can be stuck, and no agent has the ticket.
+  if (r.run_id) return { ...shown, key: `w${r.run_id}${r.title}`, meta: [STUCK_WHY.workflow_stuck, r.at && `${formatAge(r.at)} ago`].filter(Boolean).join(' · ') }
   return r.why ? { ...shown, meta: `${STUCK_WHY[r.why]} · ${shown.meta}` } : shown
 }
 
@@ -152,7 +158,7 @@ function approvalRows(rows: NeedsYouAskRow[]): ShownRow[] {
   return rows.map((r) => ({
     key: `${r.source}${r.id}`, href: askRowHref(r, AUTO_NOW_LINKS.governance),
     title: numberedTitle(r.number, r.title ?? (r.source === 'mission' ? 'A mission plan' : 'An approval')),
-    meta: r.source === 'mission' ? `Mission plan${r.at ? ` · waiting ${formatAge(r.at)}` : ''}` : by(r.agent_name, r.at),
+    meta: r.source === 'grant' ? by(r.agent_name, r.at) : `${r.source === 'mission' ? 'Mission plan' : 'Workflow'}${r.at ? ` · waiting ${formatAge(r.at)}` : ''}`,
     status: r, target: askTarget(r),
   }))
 }

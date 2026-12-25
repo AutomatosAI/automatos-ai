@@ -630,7 +630,8 @@ def test_the_check_in_surface_offers_none_of_the_chat_only_tools_and_the_lane_re
     )
     from modules.tools.discovery.platform_executor import PlatformActionExecutor
 
-    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies", "platform_ask_interview"}
+    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies", "platform_ask_interview",
+                                 "platform_draft_workflow", "platform_offer_workflow_start"}  # PRD-320: cards
     registry = get_action_registry()
     for name in CHAT_ONLY_ACTIONS:
         action = registry.get(name)

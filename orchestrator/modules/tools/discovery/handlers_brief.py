@@ -123,7 +123,7 @@ def _answers(db: Session, workspace_id: UUID, user_id: int, caller: Mapping[str,
     workspace (``services.brief.needs.answers_of_person``: PRD-266 D16, PRD-292)."""
     from services.brief.needs import answers_of_person
 
-    return EVERY_ASK if caller.get("super_admin") else answers_of_person(db, workspace_id, user_id)
+    return EVERY_ASK._replace(person=user_id) if caller.get("super_admin") else answers_of_person(db, workspace_id, user_id)
 
 
 def _build(db: Session, workspace_id: UUID, caller: Mapping[str, Any], now: datetime) -> Optional[Dict[str, Any]]:

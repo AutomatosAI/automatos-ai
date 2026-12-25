@@ -63,7 +63,8 @@ Use these in identifiers and in user-facing copy.
 
 | Use | Not |
 |---|---|
-| **Playbook** | recipe (legacy) |
+| **Workflow** | playbook, mission, pipeline. The file, its picture and its runs ([PRD-320](docs/PRDS/PRD-320-WORKFLOWS.md)) |
+| **Playbook** | recipe (legacy), workflow |
 | **Mission** | workflow, job |
 | **Task** | (in identifiers: `BoardTask`; a mission's sub-tasks are `OrchestrationTask`) |
 | **Ticket** | task, card (in user-facing copy, for a `BoardTask` on the board) |

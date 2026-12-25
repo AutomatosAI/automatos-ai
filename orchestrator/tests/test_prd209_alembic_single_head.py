@@ -320,7 +320,13 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # sdk_api_keys.minted_by_user_id (a new nullable column): the person who made each server key.
 # 2026-12-23 (PRD-317 §5.3): prd317_prompt_version_aim_20261223 chains onto prd300_key_minted_by_20261223 —
 # system_prompt_versions.aim (a new nullable JSONB column): HARNESS's problem and predicted cases.
-EXPECTED_HEAD = "prd317_prompt_version_aim_20261223"
+# 2026-12-25 (PRD-320 Wave 1): prd320_w1_workflows_20261225 chains onto prd317_prompt_version_aim_20261223 —
+# workflows, their versions and their runs. New tables only.
+# 2026-12-25 (PRD-320 Wave 2): prd320_w2_workflow_drafts_20261225 chains onto prd320_w1_workflows_20261225 —
+# workflow_drafts (a new table): proposed changes to workflows.
+# 2026-12-25 (PRD-320 Wave 3): prd320_w3_approvals_20261225 chains onto prd320_w2_workflow_drafts_20261225 —
+# person_groups and workflow_standing_rules (new tables), and who wrote and confirmed each workflow_versions row.
+EXPECTED_HEAD = "prd320_w3_approvals_20261225"
 
 
 def _literal(node: ast.AST):

@@ -60,6 +60,20 @@ describe('NeedsYouWidget', () => {
     }
   })
 
+  it('opens what a workflow asks, waits for or failed at in its run (PRD-320)', () => {
+    const run = { ticket_id: 9, number: '#0009', agent_name: null, mission_id: 'm1', opens: 'mission' as const, at: null, run_id: 'run-1' }
+    query.data = waiting({
+      approval: [{ ...run, source: 'workflow', id: '7', title: 'Approve the change: acme/shop#12' }, { ...run, source: 'workflow', id: '8', title: 'Agree to it: acme/shop#12' }],
+      stuck: [{ ...run, title: 'Merge it: acme/shop#12', why: 'workflow_stuck' }],
+      failed: [{ ...run, title: 'Workflow: Take a change live' }],
+    })
+    render(<NeedsYouWidget />)
+    const rows = screen.getAllByRole('link', { name: /#0009/ })
+    expect(rows.map((row) => row.getAttribute('href'))).toEqual(Array(4).fill('/assignments?tab=workflows&run=run-1'))
+    expect(rows[2].textContent).toContain('Nobody here can end this wait as things are')
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
+  })
+
   it('opens each row at the thing itself', () => {
     query.data = waiting({
       review: [{ ticket_id: 760, title: 'Monday dispatch', agent_name: null, mission_id: null, at: null }],

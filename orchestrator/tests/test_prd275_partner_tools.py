@@ -734,9 +734,9 @@ def routes(monkeypatch):
 
     installs: List[Any] = []
 
-    def install(db, workspace_id, pack, credential_id, agent_ids=()):
+    def install(db, workspace_id, pack, credential_id, agent_ids=(), *, workflows=False):
         installs.append((workspace_id, pack.name, credential_id, tuple(agent_ids)))
-        return SimpleNamespace(pack=pack, credential_id=credential_id, agents=tuple(agent_ids))
+        return SimpleNamespace(pack=pack, credential_id=credential_id, agents=tuple(agent_ids), workflows=workflows)
 
     monkeypatch.setattr(api, "install_pack", install)
     monkeypatch.setattr(api, "taken_names", lambda db, pack: [])

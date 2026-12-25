@@ -92,7 +92,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from config import config
-from core.auth import access_rule, first_admin, people, session_audit, sessions, step_up_sign_in
+from core.auth import access_rule, first_admin, people, person_groups, session_audit, sessions, step_up_sign_in
 from core.auth.oidc_http import ProviderUnreachable
 from core.auth.oidc_pending import PendingSignInFailed
 from core.auth.oidc_sign_in import METHOD_NAME, OidcSignIn
@@ -348,6 +348,17 @@ def _run_hooks(db: Session, signed_in: SignedIn, browser: Browser) -> Tuple[Memb
     return tuple(recorded)
 
 
+def _keep_groups(db: Session, identity: VerifiedIdentity, user_id: int) -> None:
+    """The groups this sign-in says the person is in (PRD-320 US-301), over those of the one before. When they cannot be written
+    the sign-in is refused: a group that was taken away would go on counting."""
+    try:
+        person_groups.keep(db, user_id, identity.issuer, identity.claims)
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("users.id=%s: the groups could not be kept (%s)", user_id, type(error).__name__)
+        raise SignInRefusal(FAILED) from None
+
+
 def _commit_plainly(db: Session) -> None:
     try:
         db.commit()
@@ -467,6 +478,7 @@ def _signed_in(db: Session, finished: Finished, browser: Browser) -> SignInDone:
     apply_first_admin_rule(db, identity, linked, browser)
     memberships = _run_hooks(db, SignedIn(user_id=linked.user_id, created=linked.created, identity=identity),
                              browser)
+    _keep_groups(db, identity, linked.user_id)
     _commit_person(db, linked, default_role, memberships, browser)
     if finished.phone is not None:
         return _phone_waits(db, finished, linked.user_id, browser)

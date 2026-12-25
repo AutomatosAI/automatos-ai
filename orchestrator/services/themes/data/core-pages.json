@@ -7,7 +7,7 @@
     "app/command-center/page.tsx": "20dbb683b75d710843ca454b79d75eaced31cd5a6f91115261a4920ec9e2f419",
     "app/deliverables/page.tsx": "14626a44b468aa098d9990a0d1f7a18e3f1150c4eb293155c3368c65547bf713",
     "app/documents/page.tsx": "c9f4e8544bcee335de2a26132cb6d7f1945e1ec0dd1c467e19116702beadf808",
-    "app/missions/[id]/page.tsx": "9b72bd2142aefbf2d205e6de039a920a02186693c369218a58a23bb64ed69af9",
+    "app/missions/[id]/page.tsx": "753f4d112b4ab7f71df94b5edb11a07ed2485a771a3afbf560172fda0516d635",
     "app/page.tsx": "da72491fc863f00521ac024f4c43c7e9810ac206cb7f61dcb619453adcbfe533",
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
     "components/agents/studio/agent-management-studio.tsx": "e5ac8a858c6520369910172a6e6281f79476efd70c9af28e32d599763241a17e",

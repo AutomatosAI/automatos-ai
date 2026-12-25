@@ -250,6 +250,9 @@ not know. Changing it later makes everyone's next sign-in a first sign-in: a per
 under `sub` is refused (audited `subject_claim_changed`), and anyone else is made a new person
 unless the email rule refuses them. A change from another claim to `sub`, or between two other
 claims, is not detected (PRD-277 §5.10).
+
+`OIDC_CLAIM_GROUPS`, also in `config`, names the claim that holds a person's groups. A workflow can then ask a group for
+approval. It is empty by default, and then no group is read or kept.
 The session cookie's name and the CSRF header's are fixed in the enterprise web image, so
 `config` may not change them. Nor may it set `FORWARDED_ALLOW_IPS`: the API reads the
 caller's address from `clientIpHeader` and `clientIpProxyCount`, and leaves the server's own

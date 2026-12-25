@@ -97,6 +97,10 @@ from services.agent_output_scope import ingests_only_when_opted_in  # F305 (nigh
 from services.budgets.errors import SpendingStop
 from services.mission_cost import planning_booked_to
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
+from modules.tools.discovery.workflow_step_tools import a_step_of  # PRD-320
+from services.workflow_engine.doors import only_its_workflow
+from services.workflow_engine.marks import is_workflow_run
+from services.workflow_engine.mission_side import has_agent_work
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
     ConflictError,
@@ -516,6 +520,7 @@ SERVER_OWNED_MISSION_CONFIG = frozenset({
     "emitted_document",
     "emitted_deliverable_id",
     "progress_ledger",
+    "workflow",  # PRD-320: services.workflow_engine.marks.KEY
     "template_used",
     "imported_plan",
     "skip_verification",
@@ -1712,7 +1717,7 @@ class CoordinatorService:
                 active_runs: List[OrchestrationRun] = await asyncio.to_thread(
                     lambda: (
                         db.query(OrchestrationRun)
-                        .filter(OrchestrationRun.state == RunState.RUNNING.value)
+                        .filter(OrchestrationRun.state == RunState.RUNNING.value, has_agent_work())
                         .all()
                     )
                 )
@@ -1804,8 +1809,10 @@ class CoordinatorService:
         Process a single active mission run: dispatch phase + reconcile phase.
         """
         workspace_id = run.workspace_id
+        workflow = is_workflow_run(run)  # PRD-320: the workflow engine gives each step its facts, and ends the run
 
-        await self._ensure_mission_field(db, run)
+        if not workflow:
+            await self._ensure_mission_field(db, run)
 
         # Load roster agents for this workspace
         agents: List[Agent] = await asyncio.to_thread(
@@ -1835,7 +1842,8 @@ class CoordinatorService:
         ):
             await notify_mission_budget_paused(db, run)
 
-        await self._execute_dispatched(db, run, dispatch_results)
+        with a_step_of(workflow):
+            await self._execute_dispatched(db, run, dispatch_results)
 
         # --- Reconcile phase ---
         await MissionReconciler.reconcile(db, run)
@@ -1851,7 +1859,7 @@ class CoordinatorService:
         # run is looping without forward progress; the joiner replans within
         # COORDINATOR_MAX_REPLANS or halts. Best-effort: a joiner error never
         # breaks the tick.
-        if RunState(run.state) == RunState.RUNNING:
+        if RunState(run.state) == RunState.RUNNING and not workflow:
             try:
                 await self._joiner_checkpoint(db, run)
             except Exception:
@@ -3577,6 +3585,7 @@ class CoordinatorService:
         logger.info("Imported plan -> mission %s (%d tasks) awaiting_approval", run.id, len(planned_tasks))
         return run
 
+    @only_its_workflow  # PRD-320 rule 11
     def update_mission_plan(
         self,
         db: Session,
@@ -3636,6 +3645,7 @@ class CoordinatorService:
             )
         return run
 
+    @only_its_workflow  # PRD-320 rule 11
     def approve_plan(
         self,
         db: Session,
@@ -3769,6 +3779,7 @@ class CoordinatorService:
         logger.info("Mission %s paused by %s", run_id, actor_id)
         return run
 
+    @only_its_workflow  # PRD-320 rule 11
     @retries_a_failed_mission  # F247: Resume retries a failed mission
     def resume_mission(
         self,
@@ -3877,6 +3888,7 @@ class CoordinatorService:
     # Lifecycle: replan_mission (PRD-82B US-005)
     # ------------------------------------------------------------------
 
+    @only_its_workflow  # PRD-320 rule 11
     @replaces_what_the_failure_skipped  # F283 (night 8): what the failure skipped is replaced too
     async def replan_mission(
         self,

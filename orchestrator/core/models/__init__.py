@@ -127,6 +127,7 @@ from .chat_turn_keys import ChatTurnKey  # noqa: F401  # PRD-274 W1: a key's cha
 from .jobs import Job, JobSchedule  # noqa: F401  # PRD-276: the durable job queue, its schedules' cursors
 from .products import Product, ProductWorkspaceSpend  # noqa: F401  # PRD-274 W5: a product, and the workspaces it runs for its customers
 from .user_identities import UserIdentity  # noqa: F401  # PRD-277 W2: a person's (issuer, subject) sign-in link
+from .person_groups import PersonGroups  # noqa: F401  # PRD-320 W3: the groups a person's last sign-in had them in
 from .auth_sessions import AuthSession  # noqa: F401  # PRD-277 W3: the sessions Automatos issues after sign-in
 from .oidc_pending_sign_ins import OidcPendingSignIn  # noqa: F401  # PRD-277 W4: sign-ins started, not finished
 from .rooms import ChatMember, WorkspaceRoomKindCrew  # noqa: F401  # PRD-289 W1: room members; PRD-297 W3: room kind crews
@@ -136,6 +137,7 @@ from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3:
 from .dashboards import Dashboard, DashboardFeedValue, TelemetryCredentialServer, TelemetryDatasource  # noqa: F401  # PRD-300/308: dashboards, feed values, telemetry datasources
 from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, WorkspaceBudgetSpend  # noqa: F401  # PRD-307 W1: spending limits
 from .change_proposals import ApproverKey, ChangeExecutor, ChangeProposal  # noqa: F401  # PRD-316: signed changes
+from .workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion  # noqa: F401  # PRD-320: workflows
 from .workspace_prompts import WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion  # noqa: F401  # PRD-307 W3: a workspace's own prompts
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

@@ -1330,6 +1330,34 @@
     "POST /api/wizard/start": [
       "business_profile:created"
     ],
+    "POST /api/workflow-definitions": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-definitions/load": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-definitions/path": "reads",
+    "POST /api/workflow-definitions/picture": "reads",
+    "POST /api/workflow-definitions/{definition_id}/archive": [
+      "workflow:archived"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/restore": [
+      "workflow:restored"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/runs": [
+      "workflow_run:started"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/versions": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/versions/{version}/let-run": [
+      "workflow:version_confirmed"
+    ],
+    "POST /api/workflow-drafts": "first_step",
+    "POST /api/workflow-drafts/{draft_id}/save": [
+      "workflow:saved"
+    ],
+    "POST /api/workflow-drafts/{draft_id}/throw-away": "first_step",
     "POST /api/workflow-recipes": [
       "playbook:created"
     ],
@@ -1345,6 +1373,34 @@
     "POST /api/workflow-recipes/{recipe_id}/executions/{execution_id}/rerun": "starts_a_run",
     "POST /api/workflow-recipes/{recipe_id}/learn": "bookkeeping",
     "POST /api/workflow-recipes/{recipe_id}/use": "bookkeeping",
+    "POST /api/workflow-rules": [
+      "workflow_rule:turned_on"
+    ],
+    "POST /api/workflow-rules/{rule_id}/turn-off": [
+      "workflow_rule:turned_off"
+    ],
+    "POST /api/workflow-runs/{run_id}/cards/{card_id}/answer": [
+      "workflow_run:approved",
+      "workflow_run:refused",
+      "workflow_run:said_it_did_not",
+      "workflow_run:said_it_happened",
+      "workflow_run:step_done"
+    ],
+    "POST /api/workflow-runs/{run_id}/cards/{card_id}/stand-in": [
+      "workflow_run:stand_in_named"
+    ],
+    "POST /api/workflow-runs/{run_id}/cards/{card_id}/take-back": [
+      "workflow_run:approval_taken_back"
+    ],
+    "POST /api/workflow-runs/{run_id}/pause": [
+      "workflow_run:paused"
+    ],
+    "POST /api/workflow-runs/{run_id}/resume": [
+      "workflow_run:resumed"
+    ],
+    "POST /api/workflow-runs/{run_id}/stop": [
+      "workflow_run:stopped"
+    ],
     "POST /api/workflow-templates": [
       "playbook:created"
     ],

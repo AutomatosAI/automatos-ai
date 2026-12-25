@@ -27,7 +27,7 @@ from tests.test_prd277_w4_migration import _parents, _revisions
 
 ORCH = Path(__file__).resolve().parents[1]
 REVISION, PARENT = "prd316_w1_signed_changes_20261222", "product_spend_cap_20261113"
-HEAD = "prd317_prompt_version_aim_20261223"  # PRD-300: who made each server key, on the servers each telemetry datasource credential is sent to, on PRD-307 Wave 3: a workspace's own prompts, on this one
+HEAD = "prd320_w3_approvals_20261225"  # PRD-320 Wave 2: drafts of workflows, on PRD-320 Wave 1: workflows, on PRD-317: what a prompt version aims at, on PRD-300: who made each server key, on the servers each telemetry datasource credential is sent to, on PRD-307 Wave 3: a workspace's own prompts, on this one
 MIGRATION = ORCH / "alembic" / "versions" / f"{REVISION}.py"
 MODELS = (ChangeProposal, ApproverKey, ChangeExecutor)
 TABLES = tuple(model.__tablename__ for model in MODELS)

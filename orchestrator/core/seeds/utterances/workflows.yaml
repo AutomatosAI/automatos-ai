@@ -1,0 +1,195 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: workflows)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: workflows                 registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS (incl. the
+#                  legacy recipe->playbook remap)
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants: ticket·task·card·item, mail·email·inbox,
+#                  close·finish·clear·kill·done)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: workflows
+actions:
+  platform_list_workflows:
+  - text: list my workflows
+    source: example
+  - text: what are my workflows waiting for
+    source: example
+  - text: show my workflows
+    source: phrase_map
+  - text: how many workflows
+    source: phrase_map
+  - text: what workflows do i have
+    source: phrase_map
+  - text: my workflows
+    source: phrase_map
+  - text: show me all workflows including the ones nobody runs
+    source: authored
+  - text: which workflow runs are stuck
+    source: authored
+  - text: who is the release workflow waiting on
+    source: authored
+  - text: any approvals holding up a workflow
+    source: authored
+  - text: is the change to live workflow still running
+    source: authored
+  - text: 'what''s holding up the release'
+    source: authored
+  - text: which workflow has waited longest
+    source: authored
+  - text: do we have a workflow for new starters
+    source: authored
+  - text: which workflow drafts are waiting for me to save
+    source: authored
+  platform_read_workflow:
+  - text: how does our release workflow work
+    source: example
+  - text: what happens after the tests pass in the release workflow
+    source: example
+  - text: explain the change to live workflow to me
+    source: authored
+  - text: walk me through the onboarding workflow
+    source: authored
+  - text: who approves the security step in the release workflow
+    source: authored
+  - text: what does the newsletter workflow do
+    source: authored
+  - text: which steps come before the merge
+    source: authored
+  - text: does the release workflow check the tests
+    source: authored
+  - text: what is in the draft you just made
+    source: authored
+  - text: describe the steps of the new starter workflow
+    source: authored
+  - text: how long does the release workflow wait before it merges
+    source: authored
+  - text: what does an approver see in the release workflow
+    source: authored
+  - text: read me the release workflow
+    source: authored
+  - text: which agent reviews the change in the live workflow
+    source: authored
+  - text: what can a workflow do here
+    source: authored
+  - text: how many approvals does a release need
+    source: authored
+  platform_draft_workflow:
+  - text: create a workflow
+    source: example
+  - text: add a security approval to the release workflow
+    source: example
+  - text: make the release workflow wait an hour longer
+    source: example
+  - text: make a workflow
+    source: phrase_map
+  - text: new workflow
+    source: phrase_map
+  - text: build a workflow
+    source: phrase_map
+  - text: change the workflow
+    source: phrase_map
+  - text: update the workflow
+    source: phrase_map
+  - text: edit the workflow
+    source: phrase_map
+  - text: add a step to the workflow
+    source: phrase_map
+  - text: add an approval to the workflow
+    source: phrase_map
+  - text: create a workflow to triage incoming support tickets
+    source: authored
+  - text: how do i set up an approval workflow
+    source: authored
+  - text: two people should approve a release, not one
+    source: authored
+  - text: skip the security step when the risk is low
+    source: authored
+  - text: remove the wait from the release workflow
+    source: authored
+  - text: i need sign off from an admin before anything goes live
+    source: authored
+  - text: after the review, tell the editors it is done
+    source: authored
+  - text: turn our release checklist into a workflow
+    source: authored
+  platform_try_workflow:
+  - text: what happens in the release workflow if the risk is high
+    source: example
+  - text: who has to approve an urgent change
+    source: example
+  - text: try the release workflow with a failing test
+    source: authored
+  - text: what if the review says low risk
+    source: authored
+  - text: would an urgent release skip the wait
+    source: authored
+  - text: which steps run when the tests fail
+    source: authored
+  - text: go through the workflow with a high risk change
+    source: authored
+  - text: pretend the reviewer says no, what then
+    source: authored
+  - text: does a low risk change still need an admin
+    source: authored
+  - text: check the draft with an urgent change
+    source: authored
+  - text: show the path for a small release
+    source: authored
+  - text: what would be skipped if the risk is low
+    source: authored
+  - text: simulate the onboarding workflow for a contractor
+    source: authored
+  - text: test the workflow without starting it
+    source: authored
+  - text: dry run the release workflow
+    source: authored
+  platform_offer_workflow_start:
+  - text: start the release workflow for pull request 12
+    source: example
+  - text: take pull request 12 live
+    source: example
+  - text: start the workflow
+    source: phrase_map
+  - text: run the workflow
+    source: phrase_map
+  - text: start a workflow
+    source: phrase_map
+  - text: where do i start a workflow
+    source: authored
+  - text: kick off the release for version 1.4
+    source: authored
+  - text: begin the new starter workflow for sam
+    source: authored
+  - text: send this change through the release workflow
+    source: authored
+  - text: run the newsletter workflow for january
+    source: authored
+  - text: start a run of change to live
+    source: authored
+  - text: put pull request 40 through the live workflow
+    source: authored
+  - text: get the onboarding going for our new hire
+    source: authored
+  - text: launch the release workflow
+    source: authored
+  - text: i want to start the change to live workflow
+    source: authored
+  - text: start it for the shop repository
+    source: authored

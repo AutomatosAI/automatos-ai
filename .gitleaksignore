@@ -107,3 +107,7 @@ f23f6827768ef7f068e0aeefa821697305568a5f:orchestrator/tests/test_prd313_w1_captu
 91417d17fb172ef51c78d17fdc11935b7d91d473:orchestrator/tests/fixtures/signed_approvals/examples.json:generic-api-key:205
 91417d17fb172ef51c78d17fdc11935b7d91d473:orchestrator/tests/fixtures/signed_approvals/examples.json:generic-api-key:216
 91417d17fb172ef51c78d17fdc11935b7d91d473:orchestrator/tests/fixtures/signed_approvals/examples.json:generic-api-key:233
+
+# PRD-320 W1 (US-101): the test that a workflow file refuses a secret names a made-up one. The test puts
+# it together as it runs now, and the first copy is in the branch's history.
+3bfb886a1155b4a15c99e2db186b95824c7bd6d2:orchestrator/tests/test_prd320_w1_format.py:generic-api-key:123

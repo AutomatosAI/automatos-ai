@@ -38,6 +38,9 @@ export interface InstalledPackView {
   module_name?: string | null
   pack?: Record<string, unknown> | null
   agents: number[]
+  /** Workflows of the workspace may use the checks that the pack offers. */
+  workflows?: boolean
+  checks?: string[]
   agent_details?: PackAgentDetail[]
   not_reaching_agents?: Array<{ id: number; name: string }>
   tools: PackToolInfo[]

@@ -17,7 +17,7 @@ import type { RowStatus } from '@/lib/proactive/types'
  * mission's check, and a mission paused at its budget or when the AI credit ran out. */
 export type StuckWhy =
   | 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit'
-  | 'limit_asks'
+  | 'limit_asks' | 'workflow_stuck'
 
 /** F293: what a row opens: the ticket in the board's viewer, or its mission. */
 export type NeedsYouOpens = 'ticket' | 'mission'
@@ -26,6 +26,8 @@ export type NeedsYouOpens = 'ticket' | 'mission'
  * happens next and what Try again does (RowStatus). */
 export interface NeedsYouTicketRow extends RowStatus {
   ticket_id: number
+  /** PRD-320: on a workflow's wait, the run that the row opens. Its ticket is the card of the run's Mission. */
+  run_id?: string
   /** PRD-252 R4: #0042 (a mission step's: #0051.3) */
   number?: string | null
   title: string | null
@@ -44,8 +46,10 @@ export interface NeedsYouTicketRow extends RowStatus {
 
 /** An open question, an approval grant, or a mission waiting for its plan's approval (with its RowStatus). */
 export interface NeedsYouAskRow extends RowStatus {
-  source: 'grant' | 'mission'
+  source: 'grant' | 'mission' | 'workflow'
   id: string
+  /** PRD-320: the run that a workflow's ask opens. */
+  run_id?: string
   /** A question's words; an approval's ticket title (F274), or what it is for. */
   title: string | null
   ticket_id: number | null

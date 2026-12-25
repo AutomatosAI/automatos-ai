@@ -32,7 +32,7 @@ NO_TASKS = "Mission has no tasks to convert into a Playbook"
 DEFAULT_DESCRIPTION = "Playbook created from Mission: {goal}"
 PROMPT_TOO_LONG = ("Step {sequence} of this Mission is longer than a Playbook step a key may save ({limit:,} "
                    "characters), so nothing was saved.")
-HTTP_NOT_FOUND, HTTP_BAD_REQUEST = 404, 400
+HTTP_NOT_FOUND, HTTP_BAD_REQUEST, HTTP_CONFLICT = 404, 400, 409
 EXECUTION_CONFIG = {"mode": "sequential", "max_retries": 3}
 GOAL_INPUT = {"type": "string", "required": True}
 REPORT_OUTPUT = {"report": {"type": "string"}}
@@ -185,10 +185,13 @@ def save_mission_as_playbook(db: Session, workspace_id: Any, run_id: UUID, made:
     Playbook's ``name``, ``description`` and ``tags`` and who made it (``created_by``, ``created_by_user_id``).
     With ``prompt_limit`` a step whose prompt is longer is refused and nothing is saved."""
     from core.models.orchestration_enums import RunState
+    from services.workflow_engine import doors
 
     run = _mission(db, workspace_id, run_id)
     if run is None:
         return _refused(NOT_FOUND, HTTP_NOT_FOUND)
+    if of_a_workflow := doors.refusal(run):  # PRD-320 rule 11
+        return _refused(of_a_workflow, HTTP_CONFLICT)
     if RunState(run.state) != RunState.COMPLETED:
         return _refused(NOT_COMPLETED.format(state=run.state), HTTP_BAD_REQUEST)
     tasks, dependencies = _steps_of(db, run)
