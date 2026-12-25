@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
 
-import type { Picture, RunCard, Workflow, WorkflowRun, WorkflowRunRow } from '@/types/workflows'
+import type { Draft, Picture, RunCard, Workflow, WorkflowRun, WorkflowRunRow } from '@/types/workflows'
 
 const step = (id: string, kind: Picture['cards'][number]['kind'], title: string, row: number, after: string[], says: string): Picture['cards'][number] => ({
   id, kind, title, after, changes: false, unapproved: false, place: { row, column: 0 }, lines: [{ sort: 'does', parts: [{ text: says }, { fact: 'repo' }] }],
@@ -47,10 +47,29 @@ export const RUN: WorkflowRun = {
 export const WORKFLOW: Workflow = {
   id: 'flow-1', name: 'change-to-live', title: 'Take a change live', archived: false, version: 1, latest_version: 1, source: 'name: change-to-live', picture: PICTURE,
   versions: [{ version: 1, note: null, saved_at: '2026-12-25T00:50:00Z', saved_by: 'Sam', digest: 'd' }],
+  edits: { '': [{ path: ['title'], label: 'Title', kind: 'title', value: 'Take a change live' }] }, drafts: [],
 }
 
 /** Draws ``screen`` with a fresh cache, and no second try at a failed read. */
 export function show(screen: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } }, logger: { log: () => {}, warn: () => {}, error: () => {} } })
   return render(<QueryClientProvider client={client}>{screen}</QueryClientProvider>)
+}
+
+const [REVIEW, APPROVE, MERGE] = PICTURE.cards
+/** A change that asks one person instead of two, and takes a step away. */
+export const DRAFT: Draft = {
+  id: 'draft-1', definition_id: 'flow-1', based_on: 1, title: 'Take a change live', note: 'One yes is enough', by_auto: true,
+  created_at: '2026-12-25T01:00:00Z', state: 'open', source: 'name: change-to-live', made_for: 'Sam', closed: null, replaced_by: null,
+  saved_version: null, out_of_date: null, edits: WORKFLOW.edits, warnings: ['“Merge it” needs one yes fewer'],
+  changes: [{ what: 'changed', title: 'Approve the change', was: ['2 people'], now: ['1 person'] }, { what: 'gone', title: 'Check it twice', was: ['Looks again'], now: [] }],
+  picture: {
+    ...PICTURE,
+    cards: [
+      { ...REVIEW, state: 'same', was: null },
+      { ...APPROVE, state: 'changed', lines: [{ sort: 'rule', parts: [{ text: '1 person' }], new: true }], was: { title: APPROVE.title, after: APPROVE.after, lines: [{ sort: 'rule', parts: [{ text: '2 people' }] }] } },
+      { ...MERGE, state: 'same', was: null },
+      { ...step('twice', 'check', 'Check it twice', 3, ['review'], 'Look at '), state: 'gone', was: null },
+    ],
+  },
 }

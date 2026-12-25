@@ -6,6 +6,7 @@ const page = vi.hoisted(() => ({ replace: vi.fn(), mission: undefined as unknown
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: page.replace }) }))
 vi.mock('@/hooks/use-missions-api', () => ({ useMission: () => ({ data: page.mission }) }))
 
+import { STATES } from '@/components/workflow-map/looks'
 import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { MissionOrRun } from '../mission-or-run'
 import { WorkflowMark } from '../workflow-mark'
@@ -38,7 +39,7 @@ describe('the map', () => {
   })
 
   it('says how each step of a run stands, also one that has not begun', () => {
-    show(<WorkflowMap picture={PICTURE} states={{ review: 'done', approve: 'waiting' }} />)
+    show(<WorkflowMap picture={PICTURE} look={(card) => STATES[({ review: 'done', approve: 'waiting' } as const)[card.id as 'review' | 'approve'] ?? 'ahead']} />)
     for (const name of ['Review the change: Done', 'Approve the change: Waiting', 'Merge it: Not reached yet']) expect(screen.getByRole('article', { name })).toBeTruthy()
   })
 })

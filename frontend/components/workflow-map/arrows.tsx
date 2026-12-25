@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useId, useState, type RefObject } from 'react'
 
-import type { Picture, Place } from '@/types/workflows'
+import { cn } from '@/lib/utils'
+import type { ChangeState, Picture, Place } from '@/types/workflows'
 
 export const placeKey = ({ row, column }: Place) => `${row}-${column}`
 
@@ -10,6 +11,7 @@ interface Line {
   key: string
   path: string
   maybe: boolean
+  state?: ChangeState
 }
 
 interface Box {
@@ -38,7 +40,7 @@ function measure(map: HTMLElement, picture: Picture): Line[] {
   return picture.arrows.flatMap((arrow): Line[] => {
     const points = [places[arrow.from], ...arrow.through, places[arrow.to]].map((place) => boxes.get(placeKey(place)))
     if (points.some((point) => point === undefined)) return []
-    return [{ key: `${arrow.from} ${arrow.to}`, path: pathThrough(points as Box[]), maybe: arrow.maybe }]
+    return [{ key: `${arrow.from} ${arrow.to}`, path: pathThrough(points as Box[]), maybe: arrow.maybe, state: arrow.state }]
   })
 }
 
@@ -66,10 +68,11 @@ export function Arrows({ map, picture }: { map: RefObject<HTMLElement>; picture:
           <path d="M0 0L10 5L0 10z" fill="currentColor" />
         </marker>
       </defs>
-      {lines.map(({ key, path, maybe }) => (
+      {lines.map(({ key, path, maybe, state }) => (
         <path
           key={key} d={path} fill="none" stroke="currentColor" strokeWidth={1.5} markerEnd={`url(#${head})`}
-          strokeDasharray={maybe ? '5 5' : undefined}
+          strokeDasharray={state === 'gone' ? '1 5' : maybe ? '5 5' : undefined}
+          className={cn(state === 'new' && 'text-success', state === 'gone' && 'text-destructive')}
         />
       ))}
     </svg>

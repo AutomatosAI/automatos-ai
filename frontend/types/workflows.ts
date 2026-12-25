@@ -9,7 +9,7 @@ export interface Part {
 }
 
 export type LineSort = 'who' | 'does' | 'with' | 'gives' | 'when' | 'yes' | 'rule' | 'acts' | 'danger'
-export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait'
+export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait' | 'tell'
 
 export interface Place {
   row: number
@@ -23,15 +23,30 @@ export interface PictureCard {
   after: string[]
   changes: boolean
   unapproved: boolean
-  lines: Array<{ sort: LineSort; parts: Part[] }>
+  lines: PictureLine[]
   place: Place
+  /** Set on the picture of a change. */
+  state?: ChangeState
+  /** What a changed card said before. */
+  was?: { title: string; after: string[]; lines: PictureLine[] } | null
 }
+
+export interface PictureLine {
+  sort: LineSort
+  parts: Part[]
+  /** On a changed card: this line is new or says something else now. */
+  new?: boolean
+}
+
+export type ChangeState = 'same' | 'new' | 'changed' | 'gone'
 
 export interface PictureArrow {
   from: string
   to: string
   through: Place[]
   maybe: boolean
+  /** Set on the picture of a change. */
+  state?: ChangeState
 }
 
 export interface WantedFact {
@@ -108,6 +123,10 @@ export interface Workflow {
   latest_version: number
   source: string
   picture: Picture
+  /** What can be changed on the picture, by step. The workflow's own title is under an empty name. */
+  edits: Edits
+  /** The changes that wait to be saved. */
+  drafts: DraftRow[]
   versions: Array<{ version: number; note: string | null; saved_at: string; saved_by: string | null; digest: string }>
 }
 
@@ -179,4 +198,55 @@ export interface WorkflowRun extends WorkflowRunRow {
 export interface DrawnFile {
   picture: Picture | null
   problem: { message: string; line: number | null } | null
+}
+
+/** One value of the file that a person can change on the picture. */
+export interface Editable {
+  path: Array<string | number>
+  label: string
+  kind: 'title' | 'number' | 'length' | 'time' | 'who'
+  value: string | number
+}
+
+export type Edits = Record<string, Editable[]>
+
+export interface DraftRow {
+  id: string
+  /** Null for a workflow that is new. */
+  definition_id: string | null
+  based_on: number | null
+  title: string
+  note: string | null
+  by_auto: boolean
+  created_at: string
+  state: 'open' | 'saved' | 'thrown_away' | 'replaced'
+}
+
+export interface Change {
+  what: ChangeState
+  title: string
+  was: string[]
+  now: string[]
+}
+
+/** A proposed change: the picture of both versions, what is different in words, and each way in which it asks for less. */
+export interface Draft extends DraftRow {
+  source: string
+  made_for: string | null
+  /** Why it cannot be saved any more. */
+  closed: string | null
+  replaced_by: string | null
+  saved_version: number | null
+  /** The version that is there now, when a newer one was saved after this was made. */
+  out_of_date: number | null
+  edits: Edits
+  picture: Picture
+  changes: Change[]
+  warnings: string[]
+}
+
+/** The way that a made-up case takes: the steps that run, and what the way depends on. */
+export interface CasePath {
+  ran: string[]
+  questions: Array<{ path: string; label: string; values: Array<{ value: unknown; says: string }>; taken: unknown }>
 }

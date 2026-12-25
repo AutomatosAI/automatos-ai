@@ -5,6 +5,7 @@ import Link from 'next/link'
 
 import { ErrorState, LoadingState, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { STATES } from '@/components/workflow-map/looks'
 import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { useTakeBack, useWorkflowRun } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
@@ -91,7 +92,6 @@ export function RunView({ id }: { id: string }) {
   if (isLoading) return <LoadingState />
   if (!run) return <><BackToWorkflows /><ErrorState error={error} onRetry={() => void refetch()} /></>
   const titles = Object.fromEntries(run.picture.cards.map((card) => [card.id, card.title]))
-  const states = Object.fromEntries(Object.entries(run.steps).map(([one, step]) => [one, step.state]))
   const mineFirst = [...run.cards].sort((one, other) => Number(other.yours) - Number(one.yours))
   return (
     <div className="space-y-5">
@@ -99,7 +99,7 @@ export function RunView({ id }: { id: string }) {
       <Head run={run} />
       <p role="status" className="sr-only">{saved}</p>
       {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} title={titles[card.step]} people={run.people} onSaved={setSaved} />)}
-      <WorkflowMap picture={run.picture} states={states} under={(card) => <StepFoot step={run.steps[card.id]} run={id} />} />
+      <WorkflowMap picture={run.picture} look={(card) => STATES[run.steps[card.id]?.state ?? 'ahead']} under={(card) => <StepFoot step={run.steps[card.id]} run={id} />} />
     </div>
   )
 }

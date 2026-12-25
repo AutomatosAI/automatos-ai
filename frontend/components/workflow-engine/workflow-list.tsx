@@ -7,10 +7,11 @@ import { GitBranch, Plus } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { useCanAct } from '@/components/command-center/use-can-act'
-import { useWorkflowRuns, useWorkflows } from '@/hooks/use-workflows-api'
+import { useWorkflowDrafts, useWorkflowRuns, useWorkflows } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
 import { workflowHref } from '@/lib/workflow-links'
 import type { Example, WorkflowRow } from '@/types/workflows'
+import { DraftRows } from './draft-parts'
 import { NewWorkflowDialog } from './new-dialog'
 import { RunRows } from './run-rows'
 import { RUN_STATES } from './say'
@@ -53,6 +54,7 @@ export function WorkflowList() {
   const canAct = useCanAct()
   const { data, isLoading, isError, error, refetch } = useWorkflows()
   const open = useWorkflowRuns('open')
+  const drafts = useWorkflowDrafts().data?.drafts ?? []
   // What the new workflow starts from: an example, or nothing.
   const [making, setMaking] = useState<{ from: Example | null } | null>(null)
 
@@ -68,6 +70,12 @@ export function WorkflowList() {
           <RunRows runs={running} label="Running now" />
         </section>
       )}
+      {drafts.length > 0 && (
+        <section className="space-y-2">
+          <h3 className={HEADING}>Waiting for you to look at</h3>
+          <DraftRows drafts={drafts} />
+        </section>
+      )}
       {data.workflows.length > 0 ? (
         <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -79,8 +87,13 @@ export function WorkflowList() {
       ) : (
         <EmptyState
           icon={GitBranch} title="No workflows yet"
-          description="A workflow takes work through steps, checks and approvals in a fixed order, and waits as long as it has to."
-          action={canAct && <Button onClick={() => setMaking({ from: null })}>New workflow</Button>}
+          description="A workflow takes work through steps, checks and approvals in a fixed order, and waits as long as it has to. Tell Auto what has to happen, and it draws one for you to save."
+          action={canAct && (
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button asChild><Link href="/chat">Ask Auto to make one</Link></Button>
+              <Button variant="outline" onClick={() => setMaking({ from: null })}>Write its file</Button>
+            </div>
+          )}
         />
       )}
       {canAct && <Examples examples={data.examples} onPick={(from) => setMaking({ from })} />}

@@ -3,11 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
-import type { CardAnswer, DrawnFile, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
+import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
 import { needsYouQueryKeys } from './use-needs-you'
 
 const DEFINITIONS = '/api/workflow-definitions'
 const RUNS = '/api/workflow-runs'
+const DRAFTS = '/api/workflow-drafts'
 const OPEN_RUN_MS = 5_000
 const LIST_MS = 30_000
 
@@ -17,6 +18,9 @@ export const workflowKeys = {
   one: (id: string, version?: number) => ['workflow-engine', 'one', id, version ?? null] as const,
   runs: (state: 'open' | 'ended', workflow?: string) => ['workflow-engine', 'runs', state, workflow ?? null] as const,
   run: (id: string) => ['workflow-engine', 'run', id] as const,
+  drafts: ['workflow-engine', 'drafts'] as const,
+  draft: (id: string) => ['workflow-engine', 'draft', id] as const,
+  path: (source: string, given: Record<string, unknown>) => ['workflow-engine', 'path', source, given] as const,
   drawn: (source: string) => ['workflow-engine', 'drawn', source] as const,
 }
 
@@ -71,6 +75,26 @@ export function useDrawnFile(source: string) {
   })
 }
 
+/** Every change that waits to be saved, the latest first. */
+export function useWorkflowDrafts() {
+  return useQuery<{ drafts: DraftRow[] }>({ queryKey: workflowKeys.drafts, queryFn: () => apiClient.request(DRAFTS), refetchInterval: LIST_MS })
+}
+
+export function useWorkflowDraft(id: string) {
+  return useQuery<Draft>({ queryKey: workflowKeys.draft(id), queryFn: () => apiClient.request(`${DRAFTS}/${id}`) })
+}
+
+/** Which steps run in a made-up case, and what the way depends on. Nothing is started. */
+export function useCasePath(source: string, given: Record<string, unknown>, enabled: boolean) {
+  return useQuery<CasePath>({
+    queryKey: workflowKeys.path(source, given),
+    queryFn: () => send(`${DEFINITIONS}/path`, { source, given }),
+    enabled,
+    keepPreviousData: true,
+    staleTime: Infinity,
+  })
+}
+
 function useChange<Given, Got>(change: (given: Given) => Promise<Got>, then?: (got: Got) => void) {
   const queries = useQueryClient()
   return useMutation<Got, Error, Given>({
@@ -90,6 +114,20 @@ export const useCreateWorkflow = () =>
 
 export const useSaveVersion = (id: string) =>
   useChange((given: { source: string; based_on: number; note?: string }) => send<Saved>(`${DEFINITIONS}/${id}/versions`, given))
+
+export const useSaveDraft = (id: string) => useChange((_: void) => send<Saved>(`${DRAFTS}/${id}/save`))
+
+export const useThrowDraftAway = (id: string) => useChange((_: void) => send<DraftRow>(`${DRAFTS}/${id}/throw-away`))
+
+export interface GivenEdits {
+  workflow?: string
+  based_on?: number
+  draft?: string
+  edits: Array<{ path: Array<string | number>; value: string | number }>
+}
+
+/** Change values on the picture. It makes a draft. */
+export const useEditValues = () => useChange((given: GivenEdits) => send<Draft>(DRAFTS, given))
 
 export const useArchiveWorkflow = (id: string) =>
   useChange((archived: boolean) => send<{ archived: boolean }>(`${DEFINITIONS}/${id}/${archived ? 'archive' : 'restore'}`))

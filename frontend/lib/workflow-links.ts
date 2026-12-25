@@ -3,8 +3,10 @@
 export const WORKFLOWS_HREF = '/assignments?tab=workflows'
 export const WORKFLOW_PARAM = 'workflow'
 export const RUN_PARAM = 'run'
+export const DRAFT_PARAM = 'draft'
 
 export const workflowHref = (id: string) => `${WORKFLOWS_HREF}&${WORKFLOW_PARAM}=${encodeURIComponent(id)}`
+export const workflowDraftHref = (id: string) => `${WORKFLOWS_HREF}&${DRAFT_PARAM}=${encodeURIComponent(id)}`
 export const workflowRunHref = (id: string) => `${WORKFLOWS_HREF}&${RUN_PARAM}=${encodeURIComponent(id)}`
 
 /** The run of the workflow that carries a Mission, by the Mission's own config, or null for any other Mission. */

@@ -20,6 +20,21 @@ const choicesOf = (kind: Kind) =>
 /** What a ``list_of`` is a list of, or null for any other kind. */
 const itemOf = (kind: Kind) => (typeof kind === 'object' && 'list_of' in kind ? (kind.list_of as Kind) : null)
 
+/** A moment as its field takes it, in the person's own time zone. */
+export function localTime(iso: string): string {
+  const when = new Date(iso)
+  return Number.isNaN(when.getTime()) ? '' : new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+/** A value that is known already, as its field takes it: ``read`` the other way round. */
+export function typedOf(value: unknown, kind: Kind): string {
+  if (value === null || value === undefined) return ''
+  if (kind === 'yes/no') return value === true ? 'yes' : 'no'
+  if (kind === 'time') return localTime(String(value))
+  if (typeof kind === 'string' || choicesOf(kind)) return String(value)
+  return typeof itemOf(kind) === 'string' && Array.isArray(value) ? value.join('\n') : JSON.stringify(value)
+}
+
 /** ``typed`` as a value of this kind. Throws a sentence for the person when it is not one. */
 export function read(typed: string, kind: Kind, label: string): unknown {
   if (kind === 'text') return typed

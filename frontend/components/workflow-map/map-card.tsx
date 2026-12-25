@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, Bot, Check, Clock, ShieldCheck, User, Zap, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Bot, Clock, MessageSquare, ShieldCheck, User, Zap, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
-import type { CardKind, LineSort, PictureCard, StepState } from '@/types/workflows'
+import type { CardKind, LineSort, PictureCard, PictureLine } from '@/types/workflows'
+import type { Look } from './looks'
 import { Parts } from './parts'
 
 const KINDS: Record<CardKind, { says: string; Icon: LucideIcon }> = {
@@ -11,17 +12,7 @@ const KINDS: Record<CardKind, { says: string; Icon: LucideIcon }> = {
   approval: { says: 'Approval', Icon: ShieldCheck },
   check: { says: 'Automatic', Icon: Zap },
   wait: { says: 'Wait', Icon: Clock },
-}
-
-/** How a step looks in a run. The words say it too, so nothing rests on colour alone. */
-export const STATES: Record<StepState | 'ahead', { says: string; ring: string; tag: string }> = {
-  ahead: { says: 'Not reached yet', ring: 'border-dashed border-border', tag: 'bg-secondary text-muted-foreground' },
-  working: { says: 'Working', ring: 'border-primary ring-2 ring-primary/30', tag: 'bg-primary/15 text-foreground' },
-  waiting: { says: 'Waiting', ring: 'border-warning ring-2 ring-warning/30', tag: 'bg-warning/15 text-foreground' },
-  done: { says: 'Done', ring: 'border-success/60', tag: 'bg-success/15 text-foreground' },
-  off: { says: 'Skipped', ring: 'border-border opacity-60', tag: 'bg-secondary text-muted-foreground' },
-  failed: { says: 'Failed', ring: 'border-destructive ring-2 ring-destructive/30', tag: 'bg-destructive/15 text-foreground' },
-  stopped: { says: 'Stopped', ring: 'border-border opacity-60', tag: 'bg-secondary text-muted-foreground' },
+  tell: { says: 'Message', Icon: MessageSquare },
 }
 
 const LINES: Partial<Record<LineSort, string>> = {
@@ -36,15 +27,26 @@ export interface MapCardProps {
   card: PictureCard
   /** The titles of the steps it comes after. The arrows show it where there is room for them. */
   after: string[]
-  /** Set in a run: how the step stands. */
-  state?: StepState | 'ahead'
+  /** How the step stands in a run, what a change does to it, or whether a case reaches it. */
+  look?: Look
   /** Drawn under the card's own words: what the run found, and what it waits for. */
   children?: ReactNode
 }
 
-export function MapCard({ card, after, state, children }: MapCardProps) {
+/** One line of a card. On a changed card a new line is marked, and one that is not there any more is crossed out. */
+function Line({ line, gone }: { line: PictureLine; gone?: boolean }) {
+  const said = <Parts parts={line.parts} />
+  return (
+    <li className={cn('break-words', LINES[line.sort], line.new && 'rounded-md bg-success/15 px-1.5 py-0.5 text-foreground')}>
+      {line.sort === 'danger' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />}
+      {(line.new || gone) && <span className="sr-only">{gone ? 'Before: ' : 'Now: '}</span>}
+      {gone ? <del>{said}</del> : <span>{said}</span>}
+    </li>
+  )
+}
+
+export function MapCard({ card, after, look, children }: MapCardProps) {
   const { says, Icon } = KINDS[card.kind]
-  const look = state && STATES[state]
   return (
     <article
       aria-label={`${card.title}${look ? `: ${look.says}` : ''}`}
@@ -57,22 +59,17 @@ export function MapCard({ card, after, state, children }: MapCardProps) {
         </span>
         {look && (
           <span className={cn('flex items-center gap-1 rounded-full px-2 py-0.5 font-medium', look.tag)}>
-            {state === 'done' && <Check className="h-3 w-3" aria-hidden="true" />}
+            {look.Icon && <look.Icon className="h-3 w-3" aria-hidden="true" />}
             {look.says}
           </span>
         )}
       </div>
       <h4 className="mt-1 text-sm font-semibold text-foreground">{card.title}</h4>
+      {card.was && card.was.title !== card.title && <p className="text-xs text-muted-foreground"><span className="sr-only">Before: </span><del>{card.was.title}</del></p>}
       {after.length > 0 && <p className="mt-0.5 text-[11px] text-muted-foreground md:sr-only">After {after.join(' and ')}</p>}
       <ul className="mt-1.5 space-y-1 text-muted-foreground">
-        {card.lines.map((line, at) => (
-          <li key={at} className={cn('break-words', LINES[line.sort])}>
-            {line.sort === 'danger' && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />}
-            <span>
-              <Parts parts={line.parts} />
-            </span>
-          </li>
-        ))}
+        {card.was?.lines.map((line, at) => <Line key={`was-${at}`} line={line} gone />)}
+        {card.lines.map((line, at) => <Line key={at} line={line} />)}
       </ul>
       {children}
     </article>

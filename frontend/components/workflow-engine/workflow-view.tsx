@@ -8,10 +8,11 @@ import { ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Parts } from '@/components/workflow-map/parts'
-import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { useArchiveWorkflow, useSaveVersion, useWorkflow, useWorkflowRuns } from '@/hooks/use-workflows-api'
 import type { Workflow } from '@/types/workflows'
 import { BackToWorkflows } from './back'
+import { DraftRows } from './draft-parts'
+import { EditablePicture } from './editable-picture'
 import { FileEditor, useIsGood } from './file-editor'
 import { RunRows } from './run-rows'
 import { failureOf, sayTime } from './say'
@@ -110,6 +111,7 @@ export function WorkflowView({ id }: { id: string }) {
     <div className="space-y-5">
       <BackToWorkflows />
       <Head workflow={workflow} onStart={() => setStarting(true)} />
+      {workflow.drafts.length > 0 && <DraftRows drafts={workflow.drafts} />}
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
         <TabsList>
           <TabsTrigger value="picture">Picture</TabsTrigger>
@@ -117,7 +119,12 @@ export function WorkflowView({ id }: { id: string }) {
           <TabsTrigger value="versions">Versions</TabsTrigger>
           <TabsTrigger value="file">File</TabsTrigger>
         </TabsList>
-        <TabsContent value="picture"><WorkflowMap picture={workflow.picture} /></TabsContent>
+        <TabsContent value="picture">
+          <EditablePicture
+            key={workflow.version} source={workflow.source} picture={workflow.picture} edits={workflow.edits}
+            from={workflow.archived || workflow.version !== workflow.latest_version ? null : { workflow: id, based_on: workflow.version }}
+          />
+        </TabsContent>
         <TabsContent value="runs"><Runs workflow={id} /></TabsContent>
         <TabsContent value="versions"><Versions workflow={workflow} onOpen={show} /></TabsContent>
         <TabsContent value="file"><FileTab key={workflow.version} workflow={workflow} onSaved={() => show()} /></TabsContent>

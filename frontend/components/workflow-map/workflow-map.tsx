@@ -8,14 +8,15 @@
  */
 import { useMemo, useRef, type ReactNode } from 'react'
 
-import type { Picture, PictureCard, StepState } from '@/types/workflows'
+import type { Picture, PictureCard } from '@/types/workflows'
 import { Arrows, placeKey } from './arrows'
+import type { Look } from './looks'
 import { MapCard } from './map-card'
 
 export interface WorkflowMapProps {
   picture: Picture
-  /** Set for a run: how each step stands. A step that is not there has not begun. */
-  states?: Record<string, StepState | undefined>
+  /** How a step's card is marked, when it is. */
+  look?: (card: PictureCard) => Look | undefined
   /** What to draw at the foot of a step's card. */
   under?: (card: PictureCard) => ReactNode
 }
@@ -32,7 +33,7 @@ function rowsOf(picture: Picture): Array<Array<PictureCard | null>> {
   return rows
 }
 
-export function WorkflowMap({ picture, states, under }: WorkflowMapProps) {
+export function WorkflowMap({ picture, look, under }: WorkflowMapProps) {
   const map = useRef<HTMLDivElement>(null)
   const rows = useMemo(() => rowsOf(picture), [picture])
   const titles = useMemo(() => Object.fromEntries(picture.cards.map((card) => [card.id, `“${card.title}”`])), [picture])
@@ -45,7 +46,7 @@ export function WorkflowMap({ picture, states, under }: WorkflowMapProps) {
             {row.map((card, column) =>
               card ? (
                 <div key={card.id} data-place={placeKey(card.place)}>
-                  <MapCard card={card} after={card.after.map((one) => titles[one])} state={states && (states[card.id] ?? 'ahead')}>
+                  <MapCard card={card} after={card.after.map((one) => titles[one])} look={look?.(card)}>
                     {under?.(card)}
                   </MapCard>
                 </div>
