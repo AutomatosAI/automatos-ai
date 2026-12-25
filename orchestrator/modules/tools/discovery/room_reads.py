@@ -138,7 +138,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     # a change asked for on a ticket (PRD-316): it waits there for a signature no room and no tool can give
     "platform_propose_change",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
-    "platform_list_workflows",  # PRD-320: what each open run waits for
+    "platform_list_workflows", "platform_read_workflow", "platform_try_workflow",  # PRD-320: reads of what a workflow does
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",
@@ -228,6 +228,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     # the reply, refused as the draft is: a room's members would see a manager's figures (13 Dec)
     "platform_save_dashboard", "platform_draft_dashboard", "platform_compose_dashboard", "platform_change_dashboard",
     "platform_show_dashboard_tile",
+    # PRD-320: a draft and the form that starts a run are cards for one person, in that person's own chat
+    "platform_draft_workflow", "platform_offer_workflow_start",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

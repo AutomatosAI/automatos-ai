@@ -89,6 +89,7 @@ CHECK_IN_PARAM = "_check_in"
 CHAT_ONLY_ACTIONS = frozenset({
     "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up", "platform_offer_replies",
     "platform_ask_interview",   # PRD-306
+    "platform_draft_workflow", "platform_offer_workflow_start",   # PRD-320: each is a card the person acts on
 })
 
 ExecuteTool = Callable[..., Awaitable[Dict[str, Any]]]

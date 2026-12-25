@@ -258,11 +258,15 @@ _PLATFORM_KEYWORDS = {
         "list my playbooks", "what playbooks do i have", "show my playbooks",
         "how many playbooks", "show my automations",
     ],
-    # PRD-320: a workflow is not a playbook. Its list also says where a person makes one.
+    # PRD-320: a workflow is not a playbook. A draft waits for a person to save it.
     "platform_list_workflows": [
         "list my workflows", "show my workflows", "how many workflows", "what workflows do i have", "my workflows",
-        "create a workflow", "make a workflow", "new workflow", "build a workflow",
     ],
+    "platform_draft_workflow": [
+        "create a workflow", "make a workflow", "new workflow", "build a workflow", "change the workflow", "update the workflow",
+        "edit the workflow", "add a step to the workflow", "add an approval to the workflow",
+    ],
+    "platform_offer_workflow_start": ["start the workflow", "run the workflow", "start a workflow"],
     "platform_get_llm_usage": [
         "token usage", "llm usage", "how much have i spent",
         "my api cost", "my token spend", "how many tokens",

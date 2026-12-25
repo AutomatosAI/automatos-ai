@@ -115,7 +115,7 @@ def test_the_missions_tick_runs_a_workflows_steps_behind_the_gate(monkeypatch, w
 
 # --- US-109: what Auto says when it is asked about workflows ------------------------------------------------------------------
 
-@pytest.mark.parametrize("asked", ["list my workflows", "Show my workflows please", "I want to create a workflow", "how many workflows"])
+@pytest.mark.parametrize("asked", ["list my workflows", "Show my workflows please", "how many workflows"])
 def test_a_question_about_workflows_is_not_one_about_playbooks(asked):
     from consumers.chatbot.auto import AutoBrain
     from consumers.chatbot.intent_classifier import SmartIntentClassifier

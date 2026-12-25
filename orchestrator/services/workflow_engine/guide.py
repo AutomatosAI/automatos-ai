@@ -1,0 +1,38 @@
+"""PRD-320 US-203: what Auto has to know to write a workflow: how a file is written, and what this workspace has to put in one."""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from core.models.core import Agent
+from services.workflow_engine.agents import cannot_take_a_step
+from services.workflow_engine.checks import CATALOGUE
+from services.workflow_engine.format.kinds import said
+
+ACTIVE = "active"
+MOST_AGENTS = 60
+
+
+@lru_cache(maxsize=1)
+def _how() -> str:
+    return (Path(__file__).parent / "guide.md").read_text(encoding="utf-8")
+
+
+def guide(db: Session, workspace_id: UUID) -> str:
+    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks()}\n\n**Agents:** {_agents(db, workspace_id)}\n"
+
+
+def _checks() -> str:
+    def parts(kinds) -> str:
+        return ", ".join(f"{name} ({said(kind)})" for name, kind in kinds.items())
+    return "\n".join(f"- `{name}`: {check.title}. Takes {parts(check.spec.takes)}. Gives {parts(check.spec.gives)}."
+                     + (" It changes something outside." if check.spec.changes else "") for name, check in CATALOGUE.items())
+
+
+def _agents(db: Session, workspace_id: UUID) -> str:
+    found = db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.status == ACTIVE).order_by(Agent.name).limit(MOST_AGENTS)
+    names = [agent.name for agent in found if not cannot_take_a_step(agent, agent.name)]
+    return ", ".join(names) or "none yet"

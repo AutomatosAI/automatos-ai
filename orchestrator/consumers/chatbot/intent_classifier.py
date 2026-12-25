@@ -423,7 +423,8 @@ class SmartIntentClassifier:
 
         # PRD-320: a workflow is not a Playbook
         if "workflow" in query_lower:
-            hints.append("platform_list_workflows")
+            hints.extend(("platform_list_workflows", "platform_read_workflow", "platform_draft_workflow", "platform_try_workflow",
+                          "platform_offer_workflow_start"))
 
         # Playbook queries (people also say recipe)
         if any(w in query_lower for w in ["playbook", "playbooks", "recipe", "recipes"]):

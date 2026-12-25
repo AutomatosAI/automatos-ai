@@ -44,6 +44,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_propose_change",                        # PRD-316: who asked for a change, so they cannot approve it
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
     "platform_board_snapshot", "platform_board_summary",   # PRD-320: what a workflow asks is listed for whom it asks
+    "platform_draft_workflow",                        # PRD-320: a draft is made for a person who may change workflows
     "platform_create_room",                           # PRD-312 US-312-02: driving human opens & owns the room
 )
 
