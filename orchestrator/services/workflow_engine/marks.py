@@ -1,7 +1,7 @@
 """How the rest of the platform knows a workflow's Mission from any other. It imports nothing, because core reads it."""
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 # The key in a Mission's config, and in the ``planning_data`` of its own card. Only the server writes it (``SERVER_OWNED_MISSION_CONFIG``).
 KEY = "workflow"
@@ -9,6 +9,11 @@ KEY = "workflow"
 STEP_KEY = "workflow_step"
 # Who the engine is in a Mission's history.
 ACTOR = "workflow_engine"
+
+
+def resource(run: Any) -> Dict[str, Any]:
+    """The run, as every audit row about it names it."""
+    return {"resource_type": "workflow_run", "resource_id": run.id, "resource_name": f"{run.title}: {run.about}"}
 
 
 def is_workflow_run(mission: Any) -> bool:

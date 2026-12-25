@@ -143,7 +143,8 @@ export interface RunCard {
   from: string
   yours: boolean
   why_not: string | null
-  covers: Array<{ says: string; inputs: Value[] }>
+  /** ``does``: what a person is asked to do, in the file's own words, with [names] where the inputs go. */
+  covers: Array<{ says: string; does: string | null; inputs: Value[] }>
   does: string | null
   says: string | null
   error: string | null

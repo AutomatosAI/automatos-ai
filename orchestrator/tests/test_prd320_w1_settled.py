@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from services.workflow_engine import answers, cards, outside
+from services.workflow_engine import answers, cards, changed, outside, views
 from services.workflow_engine.checks.base import CannotTell, CheckFailed, NoAnswer
 from services.workflow_engine.clock import runs_to_look_at
 from tests.test_prd320_w1_approvals import MERGE, PATH, approve
@@ -124,6 +124,7 @@ def test_or_that_it_was_not_made(world):
     world.later = timedelta(minutes=2)
     assert world.go(run).look_again_at is None and world.outside.asked.count("do") == 1
     assert world.steps(run)["merge"] == "stopped" and "was not made" in world.step(run, "merge")["why"]
+    assert len(rows(world, "change_failed")) == 1
 
 
 def test_or_that_nobody_knows(world):
@@ -190,6 +191,19 @@ def test_what_a_person_changed_is_on_the_record(world):
     assert by == world.people["editor2"] and said["said_by_a_person"] and said["gave"] == {"till": "7"}
     assert said["says"] == "Switch the till on" and said["inputs"] == {"repo": "acme/shop"}
     assert [one["by"] for one in said["rests_on"]] == [world.people["admin"]]
+
+
+def test_what_a_person_may_have_begun_is_still_named_after_a_stop(world):
+    run = world.start(BY_HAND)
+    world.go(run)
+    world.answer(run, "approve", "admin")
+    world.go(run)
+    world.control("stop", run)
+    with world.sessions() as db:
+        said, = views.run(db, world.id, run, world.people["admin"])["changed"]
+    assert said.startswith("Switch the till on") and changed.NOT_KNOWN in said
+    (_, row), = rows(world, "change_not_known")
+    assert row["says"] == "Switch the till on" and [one["by"] for one in row["rests_on"]] == [world.people["admin"]]
 
 
 def ran_out(world):

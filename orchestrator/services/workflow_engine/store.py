@@ -16,6 +16,7 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
 from core.workspaces.audit import AuditService
 from services.workflow_engine.checks import SPECS
 from services.workflow_engine.format import BadWorkflow, Parsed, parse
+from services.workflow_engine.format.reader import read
 from services.workflow_engine.format.spec import Body
 
 NEW, CHANGED, SAME, ONLY_HERE = "new", "changed", "same", "only here"
@@ -73,25 +74,26 @@ def versions(db: Session, found: WorkflowDefinition) -> List[WorkflowVersion]:
 
 
 def body_of(saved: WorkflowVersion) -> Body:
-    """What a saved file says. It is read from the file each time, by the same rules as when it was saved, so there is nothing
-    beside the file that could say something else."""
+    """What a saved file says. It is read from the file each time, so there is nothing beside the file that could say something
+    else. It was checked when it was saved and is not judged again: a rule that a later Automatos adds must not end a run that is
+    under way, or close the record of one that is over. ``start`` does judge it again."""
     return _read(saved.source)
 
 
 @lru_cache(maxsize=256)
 def _read(source: str) -> Body:
-    return parse(source, SPECS).body
+    return read(source)[0]
 
 
 def create(db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None) -> WorkflowVersion:
     """Save a new workflow as its version 1."""
-    read = parse(source, SPECS)
-    if _by_name(db, workspace_id, read.body["name"]) is not None:
-        raise NameTaken(f"This workspace already has a workflow called {read.body['name']}.")
-    found = WorkflowDefinition(workspace_id=workspace_id, name=read.body["name"], title=read.body["title"], latest_version=0)
+    parsed = parse(source, SPECS)
+    if _by_name(db, workspace_id, parsed.body["name"]) is not None:
+        raise NameTaken(f"This workspace already has a workflow called {parsed.body['name']}.")
+    found = WorkflowDefinition(workspace_id=workspace_id, name=parsed.body["name"], title=parsed.body["title"], latest_version=0)
     db.add(found)
     db.flush()
-    return _add_version(db, found, read, saved_by, note)
+    return _add_version(db, found, parsed, saved_by, note)
 
 
 def save(
@@ -99,16 +101,16 @@ def save(
     note: Optional[str] = None,
 ) -> WorkflowVersion:
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
-    read = parse(source, SPECS)
+    parsed = parse(source, SPECS)
     found = definition(db, workspace_id, definition_id, lock=True)
-    if read.body["name"] != found.name:
+    if parsed.body["name"] != found.name:
         raise BadWorkflow(f"this workflow is called {found.name}. A file with another name is another workflow", 1)
     if based_on != found.latest_version:
         raise OutOfDate(f"Version {found.latest_version} was saved after you opened version {based_on}.")
     latest = version(db, found)
-    if latest.digest == read.digest:
+    if latest.digest == parsed.digest:
         return latest
-    return _add_version(db, found, read, saved_by, note)
+    return _add_version(db, found, parsed, saved_by, note)
 
 
 def set_archived(db: Session, workspace_id: UUID, definition_id: UUID, archived: bool, *, by: int) -> WorkflowDefinition:
@@ -131,19 +133,19 @@ def load(
     """Make the saved workflows match ``files``: ``(whether every file is good, what happens to each)``.
 
     One bad file, and nothing is saved. A workflow with no file is named and left alone, never archived."""
-    read, results = _read_all(files)
+    good, results = _read_all(files)
     if any(one.error for one in results):
         return False, results
     here = {one.name: one for one in db.query(WorkflowDefinition).filter(
         WorkflowDefinition.workspace_id == workspace_id).order_by(WorkflowDefinition.id).with_for_update()}
-    done = [_load_one(db, workspace_id, path, one, here.get(one.body["name"]), saved_by, dry_run) for path, one in read]
+    done = [_load_one(db, workspace_id, path, one, here.get(one.body["name"]), saved_by, dry_run) for path, one in good]
     left = [FileResult("", name, ONLY_HERE, found.latest_version) for name, found in sorted(here.items())
-            if found.archived_at is None and name not in {one.body["name"] for _, one in read}]
+            if found.archived_at is None and name not in {one.body["name"] for _, one in good}]
     return True, done + left
 
 
 def _read_all(files: Sequence[Tuple[str, str]]) -> Tuple[List[Tuple[str, Parsed]], List[FileResult]]:
-    read: List[Tuple[str, Parsed]] = []
+    good: List[Tuple[str, Parsed]] = []
     results: List[FileResult] = []
     taken: Dict[str, str] = {}
     for path, source in files:
@@ -157,21 +159,21 @@ def _read_all(files: Sequence[Tuple[str, str]]) -> Tuple[List[Tuple[str, Parsed]
             results.append(FileResult(path, name, "refused", error=f"{taken[name]} is also called {name}", line=1))
             continue
         taken[name] = path
-        read.append((path, one))
+        good.append((path, one))
         results.append(FileResult(path, name, "read"))
-    return read, results
+    return good, results
 
 
 def _load_one(
-    db: Session, workspace_id: UUID, path: str, read: Parsed, found: Optional[WorkflowDefinition], saved_by: int, dry_run: bool,
+    db: Session, workspace_id: UUID, path: str, parsed: Parsed, found: Optional[WorkflowDefinition], saved_by: int, dry_run: bool,
 ) -> FileResult:
-    name, note = read.body["name"], f"Loaded from {path}"
+    name, note = parsed.body["name"], f"Loaded from {path}"
     if found is None:
-        number = 1 if dry_run else create(db, workspace_id, read.text, saved_by=saved_by, note=note).version
+        number = 1 if dry_run else create(db, workspace_id, parsed.text, saved_by=saved_by, note=note).version
         return FileResult(path, name, NEW, number)
-    if version(db, found).digest == read.digest:
+    if version(db, found).digest == parsed.digest:
         return FileResult(path, name, SAME, found.latest_version)
-    number = found.latest_version + 1 if dry_run else _add_version(db, found, read, saved_by, note).version
+    number = found.latest_version + 1 if dry_run else _add_version(db, found, parsed, saved_by, note).version
     return FileResult(path, name, CHANGED, number)
 
 
@@ -180,11 +182,11 @@ def _by_name(db: Session, workspace_id: UUID, name: str) -> Optional[WorkflowDef
         WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.name == name).first()
 
 
-def _add_version(db: Session, found: WorkflowDefinition, read: Parsed, saved_by: int, note: Optional[str]) -> WorkflowVersion:
+def _add_version(db: Session, found: WorkflowDefinition, parsed: Parsed, saved_by: int, note: Optional[str]) -> WorkflowVersion:
     found.latest_version += 1
-    found.title = read.body["title"]
-    row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=read.text,
-                          digest=read.digest, note=note, saved_by=saved_by)
+    found.title = parsed.body["title"]
+    row = WorkflowVersion(definition_id=found.id, version=found.latest_version, source=parsed.text,
+                          digest=parsed.digest, note=note, saved_by=saved_by)
     db.add(row)
     AuditService(db).add(found.workspace_id, saved_by, "workflow:saved", **_resource(found),
                          details={"version": row.version, "digest": row.digest})

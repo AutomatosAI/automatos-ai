@@ -51,7 +51,7 @@ describe('the list', () => {
   })
 
   it('says what each open run waits for, and that nobody can end a wait', async () => {
-    answers['/api/workflow-runs?state=open'] = { runs: [{ ...ROW, stuck: true }] }
+    answers['/api/workflow-runs?state=open'] = { runs: [{ ...ROW, stuck: true, waits: ROW.waits.map((wait) => ({ ...wait, stuck: true })) }] }
     show(<WorkflowsTab />)
     const row = await screen.findByRole('link', { name: /acme\/shop#12/ })
     expect(row.textContent).toContain('Approve the change: Waiting for a yes from an owner or admin')
@@ -125,7 +125,7 @@ describe('a run', () => {
     answers['/api/workflow-runs/run-1'] = { ...RUN, state: 'paused', paused_because: 'The spending limit was reached', cards: [{ ...CARD, still_needed: 2 }] }
     show(<WorkflowsTab />)
     expect((await screen.findByRole('region', { name: 'Approve the change' })).textContent).toContain('2 people still have to answer')
-    expect(screen.getByText('Paused: The spending limit was reached')).toBeTruthy()
+    expect(screen.getByText('The spending limit was reached')).toBeTruthy()
   })
 
   it('asks somebody whose approval ran out whether they had already done it', async () => {
@@ -134,6 +134,22 @@ describe('a run', () => {
     show(<WorkflowsTab />)
     expect(await screen.findByText(/does not hold any more, so do not start this now. Was it already done\?/)).toBeTruthy()
     expect(screen.queryByText(/The other system did not say/)).toBeNull()
+  })
+
+  it('shows what a person will do in the words of the file, beside the values', async () => {
+    const covers = [{ says: 'Release it', does: 'Put [build: version] live', inputs: [{ label: 'build: version', value: '2' }] }]
+    answers['/api/workflow-runs/run-1'] = { ...RUN, cards: [{ ...CARD, covers }] }
+    show(<WorkflowsTab />)
+    const change = (await screen.findByText('Put [build: version] live')).closest('li')
+    expect(change?.textContent).toBe('Release itPut [build: version] livebuild: version:2')
+  })
+
+  it('says that the engine could not move a run, and not that nobody can end the wait', async () => {
+    const waits = [{ step: '', title: 'The engine', why: 'This run could not be moved', since: '2026-12-25T01:05:00Z', stuck: true }]
+    answers['/api/workflow-runs/run-1'] = { ...RUN, waits, stuck: true, cards: [] }
+    show(<WorkflowsTab />)
+    expect((await screen.findByRole('alert')).textContent).toContain('This run could not be moved')
+    expect(screen.queryByText(/Nobody here can end this wait/)).toBeNull()
   })
 
   it('says who took a yes back', async () => {

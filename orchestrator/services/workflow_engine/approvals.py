@@ -16,7 +16,7 @@ from services.workflow_engine.checks import CATALOGUE, SPECS
 from services.workflow_engine.format import kinds
 from services.workflow_engine.format.graph import changes
 from services.workflow_engine.format.meaning import references
-from services.workflow_engine.format.spec import ROLES, Step
+from services.workflow_engine.format.spec import REF, ROLES, Step
 from services.workflow_engine.format.values import in_text, seconds
 from services.workflow_engine.moving import Moving, Refused, StepFailed
 
@@ -164,11 +164,12 @@ def _resting_on(moving: Moving, approval: str) -> List[str]:
 
 
 def what(moving: Moving, step: Step) -> Dict[str, Any]:
-    """One change, in words and in its inputs. What a person does is named by its title, and whatever the file fills in is an
-    input beside it, because it may be the words of an agent or of a pull request."""
+    """One change, in words and in its inputs. What a person does is given in the file's own words. What the file fills in is only
+    named there and stands beside it as an input, because it may be the words of an agent or of a pull request."""
     if "check" not in step:
         used = dict.fromkeys(path for _, path in references(step["does"]))
-        return {"step": step["id"], "says": step["title"], "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
+        does = REF.sub(lambda found: f"[{words.path_in_words(found.group(1))}]", step["does"])
+        return {"step": step["id"], "says": step["title"], "does": does, "inputs": {path: moving.filled(f"${{{path}}}") for path in used}}
     inputs = moving.filled(step.get("with", {}))
     says = CATALOGUE[step["check"]].says.format(**{name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}

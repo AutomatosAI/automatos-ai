@@ -37,7 +37,13 @@ function Asked({ card }: { card: RunCard }) {
         <div>
           <p className="font-medium">A yes allows exactly this{card.valid_for ? `, for ${sayLength(card.valid_for)}` : ''}:</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">
-            {card.covers.map((change, at) => <li key={at} className="break-words">{change.says}<Values values={change.inputs} className="text-xs" /></li>)}
+            {card.covers.map((change, at) => (
+              <li key={at} className="break-words">
+                {change.says}
+                {change.does && <p className="whitespace-pre-wrap text-muted-foreground">{change.does}</p>}
+                <Values values={change.inputs} className="text-xs" />
+              </li>
+            ))}
           </ul>
         </div>
       )}

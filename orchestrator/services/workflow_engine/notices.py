@@ -28,7 +28,7 @@ LINK = "workflow_run"
 # The event that a person's notification settings know, and how the notice is marked.
 ENDED = {FINISHED: ("mission_complete", "ok"), FAILED: ("mission_failed", "error"), STOPPED: ("mission_failed", "warning")}
 TITLES = {cards.APPROVAL: "Your approval is needed", cards.WORK: "A step is yours to do", cards.ASK: "Did this happen?"}
-CALLED_OFF = "Not needed any more. Do not start it, and say so if you did"
+CALLED_OFF = "Not needed any more. Do not start it. If you already did, tell whoever started the run"
 
 
 def remind(moving: Moving) -> None:
@@ -81,8 +81,10 @@ def _of_cards(db: Session, moved: "Moved") -> Iterator[List[Notice]]:
         may = cards.who_may(people, card, answers.said_yes(db, run, card))
         if card.id not in {*moved.tell, *moved.called_off}:
             may = [person for person in may if person == card.details["stand_in"]["person"]]
-        title, status = (CALLED_OFF, "warning") if card.id in moved.called_off else (TITLES[card.details["sort"]], "action_required")
-        yield [(card.workspace_id, person, {"event_type": "approval_pending", "title": title, "message": card.question_md,
+        # A phone shows a fixed line for the event and not the title, so what is off never goes out as something that waits.
+        event, title, status = (("mission_failed", CALLED_OFF, "warning") if card.id in moved.called_off
+                                else ("approval_pending", TITLES[card.details["sort"]], "action_required"))
+        yield [(card.workspace_id, person, {"event_type": event, "title": title, "message": card.question_md,
                                             "link_id": str(run.id), "status": status}) for person in may]
 
 

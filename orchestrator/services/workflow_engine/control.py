@@ -10,6 +10,7 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from services.orchestration_state import transition_run
 from services.workflow_engine import ends, journal, move, people
+from services.workflow_engine.marks import resource
 from services.workflow_engine.moving import Moving
 
 
@@ -60,7 +61,7 @@ def _open(db: Session, workspace_id: UUID, run_id: UUID) -> Moving:
 def _save(moving: Moving, state: str, person: int, action: str) -> WorkflowRun:
     moving.run.state, moving.run.look_again_at = state, None
     moving.run.record = journal.paused(moving.run, moving.mission.stop_detail if state == PAUSED else None)
-    AuditService(moving.db).add(moving.run.workspace_id, person, action, **ends.resource(moving.run),
+    AuditService(moving.db).add(moving.run.workspace_id, person, action, **resource(moving.run),
                                 details={"version": moving.run.version})
     moving.db.flush()
     return moving.run

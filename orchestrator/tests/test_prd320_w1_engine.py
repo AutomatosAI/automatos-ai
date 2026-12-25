@@ -179,6 +179,14 @@ def test_a_step_whose_agent_was_switched_off_waits_and_says_so(world):
         db.commit()
     world.go(run)
     assert world.steps(run) == {"review": "working"}
+    with world.sessions() as db:  # and again, when it already has the step
+        db.get(Agent, world.reviewer).status = "inactive"
+        db.commit()
+    assert world.go(run).waits[0]["stuck"]
+    with world.sessions() as db:
+        db.get(Agent, world.reviewer).status = "active"
+        db.commit()
+    assert world.go(run).waits == [] and world.steps(run) == {"review": "working"}
 
 
 @pytest.mark.parametrize("change, says", [
@@ -270,6 +278,15 @@ def test_at_the_spending_limit_nothing_starts(world, monkeypatch):
     run = world.start(TESTS)
     assert world.go(run).state == "paused" and world.outside.asked == []
     assert world.mission(run).stop_reason == "spending_limit"
+    monkeypatch.setattr(move, "limit_reached", lambda _db, _ws: None)
+    with world.sessions() as db:  # the limit was raised, and the Missions side let it go
+        db.execute(text("UPDATE orchestration_runs SET state = 'running' WHERE id = :id"), {"id": world.run(run).mission_id})
+        db.commit()
+    assert world.go(run).state != "paused"
+    with world.sessions() as db:
+        assert [row.action for row in db.execute(text(
+            "SELECT action FROM audit_logs WHERE workspace_id = :ws AND action IN ('workflow_run:paused', 'workflow_run:resumed') ORDER BY id"),
+            {"ws": world.id})] == ["workflow_run:paused", "workflow_run:resumed"]
 
 
 def test_another_workspace_cannot_see_or_move_a_run(world):
@@ -301,6 +318,14 @@ def test_the_outcome_names_what_was_skipped_and_what_failed(world):
 """)
     ended = world.go(run)
     assert ended.state == "finished" and ended.outcome.startswith("Finished. Failed: ") and ended.outcome.endswith("Skipped: Rest")
+
+
+def test_the_outcome_names_what_was_done_because_of_a_rule(world):
+    run = world.start(TESTS + """  - {id: rest, title: Say so, after: [tests], when: {fact: tests.tests, in: [passed]}, wait: {for: 1s}}
+""")
+    world.go(run)
+    world.later = timedelta(seconds=5)
+    assert world.go(run).outcome == "Finished. Done because of a rule: Say so"
 
 
 def test_a_pause_from_the_missions_side_says_why_and_is_on_the_record(world):

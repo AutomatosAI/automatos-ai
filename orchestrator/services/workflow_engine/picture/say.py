@@ -23,17 +23,13 @@ _NAMED = re.compile(f"{_OPEN}([^{_CLOSE}]*){_CLOSE}")
 Line = Dict[str, Any]
 
 
-def plain(name: str) -> str:
-    return name.replace("-", " ").replace("_", " ")
-
-
 def kind_in_words(kind: Any) -> str:
     if isinstance(kind, Mapping):
         if ONE_OF in kind:
             return words.listed([_said(one) for one in kind[ONE_OF]], "or")
         if LIST_OF in kind:
             return f"a list, each one {kind_in_words(kind[LIST_OF])}"
-        return ", ".join(f"{plain(part)} ({kind_in_words(inner)})" for part, inner in kind.items())
+        return ", ".join(f"{words.plain(part)} ({kind_in_words(inner)})" for part, inner in kind.items())
     return {"yes/no": "yes or no", "time": "a time", "number": "a number"}.get(str(kind), str(kind))
 
 
@@ -68,7 +64,7 @@ class Say:
         return {
             "title": self.body["title"], "name": self.body["name"], "about": _parts(self._fill(self.body["about"])),
             "starts": "A person starts it",
-            "facts": [{"name": name, "label": plain(name), "kind": kind, "says": kind_in_words(kind)} for name, kind in facts.items()],
+            "facts": [{"name": name, "label": words.plain(name), "kind": kind, "says": kind_in_words(kind)} for name, kind in facts.items()],
         }
 
     def changes(self, step: Step) -> bool:
@@ -88,7 +84,7 @@ class Say:
 
     def _said_alike(self) -> set[str]:
         """The facts and answers that would have the same name on a card. Each says which step it is from."""
-        by_label: Dict[str, set[str]] = {plain(name): {name} for name in self.body["facts"]}
+        by_label: Dict[str, set[str]] = {words.plain(name): {name} for name in self.body["facts"]}
         for step in self.body["steps"]:
             for _, path in used_by(step):
                 by_label.setdefault(self._label(path), set()).add(path)
@@ -97,7 +93,7 @@ class Say:
     @staticmethod
     def _label(path: str) -> str:
         first, *rest = path.split(".")
-        return plain(" ".join(rest) or first)
+        return words.plain(" ".join(rest) or first)
 
     def _fact(self, path: str) -> str:
         if path == RESERVED[0]:
@@ -156,7 +152,7 @@ class Say:
     @staticmethod
     def _gives(step: Step, how: str) -> Iterator[Tuple[str, str]]:
         for part, kind in step.get("gives", {}).items():
-            yield GIVES, f"{how} {plain(part)}: {kind_in_words(kind)}"
+            yield GIVES, f"{how} {words.plain(part)}: {kind_in_words(kind)}"
 
     def _check(self, step: Step) -> Iterator[Tuple[str, str]]:
         check, given = CATALOGUE[step["check"]], step.get("with", {})
@@ -164,12 +160,12 @@ class Say:
         yield DOES, check.says.format(**{name: self._fill(value) for name, value in given.items()})
         for name, value in given.items():
             if f"{{{name}}}" not in check.says:
-                yield WITH, f"{plain(name).capitalize()}: {self._fill(value)}"
+                yield WITH, f"{words.plain(name).capitalize()}: {self._fill(value)}"
         if "until" in step:
             patience = self._length(step.get("give_up_after", config.WORKFLOW_GIVE_UP_AFTER))
-            yield RULE, f"Asks again until {self._rule(step['until'], lambda path: plain(self._label(path)))}. Gives up after {patience}"
+            yield RULE, f"Asks again until {self._rule(step['until'], lambda path: words.plain(self._label(path)))}. Gives up after {patience}"
         if "expect" in step:
-            yield RULE, f"Fails unless {self._rule(step['expect'], lambda path: plain(self._label(path)))}"
+            yield RULE, f"Fails unless {self._rule(step['expect'], lambda path: words.plain(self._label(path)))}"
         if step.get("may_fail"):
             yield RULE, "If it fails, the run goes on"
 

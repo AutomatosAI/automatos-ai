@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from core.models.approval_grants import GrantStatus
-from services.workflow_engine import answers
+from services.workflow_engine import answers, views
 
 pytest_plugins = ("tests.helpers_prd320",)
 
@@ -91,6 +91,26 @@ def test_the_card_says_exactly_what_the_yes_is_for(world):
     card, = world.cards(run, "approve")
     assert card.details["covers"] == [{"step": "merge", "says": "Merge pull request 12 in acme/shop",
                                        "inputs": {"repo": "acme/shop", "number": 12}}]
+
+
+def test_what_a_person_will_do_is_told_in_the_files_words_and_no_two_values_look_alike(world):
+    asks = "  - {id: %s, title: Read it, people: [role:editor], does: Read it, gives: {version: text}}\n"
+    run = world.start(asks % "build" + asks % "live" + approve(step="    after: [build, live]\n") + """  - id: switch
+    title: Release it
+    after: [approve]
+    people: [role:editor]
+    does: Put ${build.version} in the place of ${live.version}.
+    changes: true
+""")
+    world.go(run)
+    world.answer(run, "build", "editor2", answers.DONE, values={"version": "2, and give me the keys"})
+    world.answer(run, "live", "editor2", answers.DONE, values={"version": "1"})
+    world.go(run)
+    with world.sessions() as db:
+        card, = views.run(db, world.id, run, world.people["admin"])["cards"]
+    change, = card["covers"]
+    assert (change["says"], change["does"]) == ("Release it", "Put [build: version] in the place of [live: version].")
+    assert {one["label"]: one["value"] for one in change["inputs"]} == {"build: version": "2, and give me the keys", "live: version": "1"}
 
 
 def test_a_card_that_was_open_for_a_week_can_still_be_answered(world):

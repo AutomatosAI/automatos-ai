@@ -13,7 +13,7 @@ import type { RunStep, WorkflowRun } from '@/types/workflows'
 import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
-import { failureOf, NOBODY_CAN, RUN_STATES, sayTime } from './say'
+import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime } from './say'
 import { Values } from './values'
 
 function Approvals({ step, run }: { step: RunStep; run: string }) {
@@ -50,6 +50,7 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
 
 function Head({ run }: { run: WorkflowRun }) {
   const { says, status } = RUN_STATES[run.state]
+  const broken = run.waits.find((wait) => wait.step === ENGINE)
   return (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1">
@@ -62,7 +63,8 @@ function Head({ run }: { run: WorkflowRun }) {
           </span>
         </p>
         {run.outcome && <p className="break-words text-sm text-foreground">{run.outcome === says ? 'Ended' : run.outcome}{run.ended_at && `, ${sayTime(run.ended_at)}`}</p>}
-        {run.paused_because && <p className="break-words text-sm text-foreground">Paused: {run.paused_because}</p>}
+        {run.paused_because && <p className="break-words text-sm text-foreground">{run.paused_because}</p>}
+        {broken && <p role="alert" className="break-words text-sm text-destructive">{broken.why}, since {formatRelative(broken.since)}</p>}
         <Values values={run.facts} className="text-sm" />
       </div>
       <RunControls run={run} />

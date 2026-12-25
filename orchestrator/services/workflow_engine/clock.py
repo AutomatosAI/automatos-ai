@@ -115,14 +115,14 @@ class WorkflowClock:
 
 def runs_to_look_at(db: Session) -> List[UUID]:
     """The open runs that are due, whose agent has ended, or whose Mission was paused, resumed or ended by someone. And those that
-    ended while nobody knew what became of a change. Longest due first."""
+    ended while nobody knew what became of a change. A run that could not be moved waits for its time, whatever the news.
+    Longest due first."""
     past = WorkflowRun.look_again_at <= datetime.now(timezone.utc)
-    due = or_(WorkflowRun.look_again_at.is_(None), past)
-    rows = db.query(WorkflowRun.id).outerjoin(OrchestrationRun, OrchestrationRun.id == WorkflowRun.mission_id).filter(
-        or_(and_(WorkflowRun.state.in_(OPEN_STATES), or_(due, _NOT_THE_SAME, _ITS_AGENT_HAS_ENDED)),
-            and_(WorkflowRun.state.notin_(OPEN_STATES), WorkflowRun.look_again_at.isnot(None), past),
-            )).order_by(WorkflowRun.look_again_at.nullsfirst()).all()
-    return [row.id for row in rows]
+    news = and_(or_(_NOT_THE_SAME, _ITS_AGENT_HAS_ENDED), ~WorkflowRun.waits.contains([{"step": move.ENGINE}]))
+    going = db.query(WorkflowRun.id).outerjoin(OrchestrationRun, OrchestrationRun.id == WorkflowRun.mission_id).filter(
+        WorkflowRun.state.in_(OPEN_STATES), or_(WorkflowRun.look_again_at.is_(None), past, news))
+    over = db.query(WorkflowRun.id).filter(WorkflowRun.state.notin_(OPEN_STATES), past)
+    return [row.id for one in (going, over) for row in one.order_by(WorkflowRun.look_again_at.nullsfirst())]
 
 
 _clock: Optional[WorkflowClock] = None

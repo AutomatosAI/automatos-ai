@@ -22,7 +22,7 @@ from services.workflow_engine.format.spec import ROLES
 from services.workflow_engine.moving import Moving
 from services.workflow_engine.people import People
 from services.workflow_engine.picture import draw
-from services.workflow_engine.picture.say import kind_in_words, plain
+from services.workflow_engine.picture.say import kind_in_words
 
 View = Dict[str, Any]
 # What a step's entry shows as it is. The rest of an entry is the engine's own.
@@ -116,7 +116,7 @@ class _Run:
         return {
             **run_row(run), "latest_version": latest_version, "mission_id": str(run.mission_id) if run.mission_id else None,
             "started_by": self._name(run.started_by), "picture": draw(self.moving.body, SPECS),
-            "facts": [{"label": plain(name), "value": run.facts.get(name)} for name in facts],
+            "facts": [{"label": words.plain(name), "value": run.facts.get(name)} for name in facts],
             "steps": {one: self._step(one) for one in self.moving.graph.order},
             "cards": self._open_cards(), "changed": changed.listed(self.moving),
             "paused_because": run.record.get(journal.PAUSED_BECAUSE) if run.state == PAUSED else None,
@@ -147,7 +147,7 @@ class _Run:
         if "approval" in step or "wait" in step:
             return []
         gave = entry.get("answer") or entry.get("so_far") or entry.get("gave") or {}
-        return [{"label": plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
+        return [{"label": words.plain(name), "value": value} for name, value in self._as_written(one, gave) if not (name == "by" and "people" in step)]
 
     def _as_written(self, one: str, parts: Mapping[str, Any]) -> List[Tuple[str, Any]]:
         """``parts`` in the order that the file, or the check, names them. The database keeps none."""
@@ -187,15 +187,15 @@ class _Run:
             "from": words.some(details["from"]), "yours": why_not is None, "why_not": why_not,
             "covers": [self._change(one) for one in details.get("covers") or []], "does": details.get("does"),
             "says": details.get("says"), "error": details.get("error"), "gone": details.get("gone"), "valid_for": details.get("valid_for"),
-            "gives": [{"name": name, "label": plain(name), "kind": kind, "says": kind_in_words(kind)}
+            "gives": [{"name": name, "label": words.plain(name), "kind": kind, "says": kind_in_words(kind)}
                       for name, kind in self._as_written(details["step"], details.get("gives") or {})],
             "found": self._before(details["step"]), "stand_in": self._name(named["person"]) if named else None,
             "can_name_stand_in": bool(details.get("people")) and self._is_admin(),
         }
 
     def _change(self, change: Mapping[str, Any]) -> View:
-        return {"says": change["says"],
-                "inputs": [{"label": plain(name.rpartition(".")[2]), "value": value} for name, value in (change.get("inputs") or {}).items()]}
+        return {"says": change["says"], "does": change.get("does"),
+                "inputs": [{"label": words.path_in_words(name), "value": value} for name, value in (change.get("inputs") or {}).items()]}
 
     def _before(self, one: str) -> List[View]:
         """What the steps before it found, to read before answering."""

@@ -29,7 +29,7 @@ export const ROW: WorkflowRunRow = {
 
 export const CARD: RunCard = {
   id: 7, step: 'approve', sort: 'approval', opened: '2026-12-25T01:05:00Z', from: 'an owner or admin', yours: true, why_not: null,
-  covers: [{ says: 'Merge pull request 12 in acme/shop', inputs: [{ label: 'commit', value: 'abc123' }] }], does: null, says: null, error: null, gone: null, still_needed: 1,
+  covers: [{ says: 'Merge pull request 12 in acme/shop', does: null, inputs: [{ label: 'commit', value: 'abc123' }] }], does: null, says: null, error: null, gone: null, still_needed: 1,
   valid_for: 86_400, gives: [], found: [{ step: 'Review the change', by: 'Reviewer', found: [{ label: 'risk', value: 'low' }] }], stand_in: null, can_name_stand_in: false,
 }
 

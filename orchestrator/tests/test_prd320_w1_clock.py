@@ -17,10 +17,12 @@ from core.services.notification_dispatcher import VALID_EVENT_TYPES
 from services.mission_view import mission_dict
 from services.needs_you import Answers, needs_you
 from services.proactive.display_state import needs_you_with_status, ticket_status
-from services.workflow_engine import answers, control, move, notices
+from services.push.payload import PUSH_EVENT_TYPES
+from services.workflow_engine import answers, control, move, notices, start, views
 from services.workflow_engine.clock import WorkflowClock, runs_to_look_at
 from services.workflow_engine.mission_side import has_agent_work, with_their_own_agent
-from tests.helpers_prd320 import PASSED
+from services.workflow_engine.format import BadWorkflow
+from tests.helpers_prd320 import FACTS, PASSED
 from tests.test_prd320_w1_approvals import PATH, approve
 from tests.test_prd320_w1_engine import REVIEW, TESTS, WAIT
 
@@ -311,7 +313,8 @@ def test_whoever_was_asked_to_do_something_hears_that_it_is_off(world, told):
     run = world.start("  - {id: look, title: Look, people: ['person:%s'], does: Look at it}\n" % world.email("viewer"))
     world.go(run)
     stop(world, run, "admin")
-    assert sorted(told) == sorted([(world.people["viewer"], "approval_pending"), (world.people["editor"], "mission_failed")])
+    assert sorted(told) == sorted([(world.people["viewer"], "mission_failed"), (world.people["editor"], "mission_failed")])
+    assert "mission_failed" not in PUSH_EVENT_TYPES  # a push would say that an approval is waiting
 
 
 def test_nobody_is_told_of_their_own_stop(world, told):
@@ -339,6 +342,12 @@ def test_a_run_that_cannot_be_moved_says_so_and_is_tried_again(world, told, monk
     broken = world.run(run)
     assert broken.state == "running" and broken.waits[0]["stuck"] and "server's log" in broken.waits[0]["why"]
     assert "could not be moved" in caplog.text and broken.look_again_at > world.now + timedelta(minutes=1)
+    with world.sessions() as db:  # not even news from the Missions side makes it due before its time
+        db.execute(text("UPDATE orchestration_runs SET state = 'paused' WHERE id = :id"), {"id": broken.mission_id})
+        db.commit()
+        assert run not in runs_to_look_at(db)
+        db.execute(text("UPDATE orchestration_runs SET state = 'running' WHERE id = :id"), {"id": broken.mission_id})
+        db.commit()
     monkeypatch.undo()
     assert [wait["title"] for wait in world.go(run).waits] == ["Rest"]
 
@@ -352,6 +361,21 @@ def test_a_file_that_cannot_be_read_any_more_ends_its_run_and_closes_its_cards(w
     ended = world.go(run)
     assert ended.state == "failed" and "cannot read its file" in ended.outcome
     assert world.cards(run, "approve") == [] and ended.look_again_at is None
+
+
+def test_a_rule_that_came_later_does_not_end_a_run_or_close_its_record(world):
+    run = world.start(PATH)
+    world.go(run)
+    with world.sessions() as db:  # as if a later Automatos wanted something of every file that this one does not have
+        db.execute(text("UPDATE workflow_versions SET source = source || 'more: than it may have\n' WHERE definition_id = :id"),
+                   {"id": world.run(run).definition_id})
+        db.commit()
+        with pytest.raises(BadWorkflow):
+            start.start(db, world.id, world.run(run).definition_id, FACTS, start.Starter(world.people["editor"], "1"))
+    world.answer(run, "approve", "admin")
+    assert world.go(run).state == "finished"
+    with world.sessions() as db:
+        assert views.run(db, world.id, run, world.people["admin"])["steps"]["merge"]["state"] == "done"
 
 
 def test_an_agent_that_was_made_a_session_meanwhile_gets_no_step(world):

@@ -14,13 +14,12 @@ from core.models.orchestration import OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState, TaskType
 from services.orchestration_board_bridge import create_task_board_task
 from services.orchestration_state import transition_task
-from services.workflow_engine import journal
+from services.workflow_engine import journal, words
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit, in_words
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.marks import ACTOR, STEP_KEY
 from services.workflow_engine.moving import Moving
-from services.workflow_engine.picture.say import plain
 
 ACTIVE = "active"
 # How often an agent is asked again when its answer does not have the parts the file asks for.
@@ -33,12 +32,15 @@ def go(moving: Moving, step: Step) -> None:
     task = _task(moving.db, moving.entry(step["id"]).get("task"))
     if task is None:
         _start(moving, step)
-    elif task.state == TaskState.VERIFIED.value:
+        return
+    if task.state == TaskState.VERIFIED.value:
         _read(moving, step, task)
     elif task.state in (TaskState.FAILED.value, TaskState.SKIPPED.value):
         moving.fails(step["id"], task.failure_detail or "The agent did not finish")
     elif task.state == TaskState.QUEUED.value and (why := _why_not(moving, step)):
         moving.waits(step["id"], why, stuck=True)
+    elif moving.state(step["id"]) == journal.WAITING:  # its agent is back, and has the step
+        moving.write(step["id"], state=journal.WORKING, why=None, stuck=None, since=None)
 
 
 def cannot_take_a_step(agent: Optional[Agent], name: str) -> Optional[str]:
@@ -94,7 +96,7 @@ def _read(moving: Moving, step: Step, task: OrchestrationTask) -> None:
     except WrongType as problem:
         tries = moving.entry(step["id"]).get("tries", 0) + 1
         if tries >= TRIES:
-            moving.fails(step["id"], f"{step['agent']} was asked {tries} times for {' and '.join(map(plain, step['gives']))}, and did not give it in the form that was asked")
+            moving.fails(step["id"], f"{step['agent']} was asked {tries} times for {' and '.join(map(words.plain, step['gives']))}, and did not give it in the form that was asked")
             return
         moving.write(step["id"], tries=tries, task=None)
         _start(moving, step, str(problem))

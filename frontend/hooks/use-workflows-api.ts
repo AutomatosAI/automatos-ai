@@ -49,11 +49,14 @@ export function useWorkflowRuns(state: 'open' | 'ended', workflow?: string, enab
   })
 }
 
+/** Also after the end, while the engine still finds out what became of a change that was sent. */
+const isMoving = (run: WorkflowRun) => !run.ended_at || Object.values(run.steps).some((step) => step.state === 'working')
+
 export function useWorkflowRun(id: string) {
   return useQuery<WorkflowRun>({
     queryKey: workflowKeys.run(id),
     queryFn: () => apiClient.request(`${RUNS}/${id}`),
-    refetchInterval: (run) => (run && !run.ended_at ? OPEN_RUN_MS : false),
+    refetchInterval: (run) => (run && isMoving(run) ? OPEN_RUN_MS : false),
   })
 }
 

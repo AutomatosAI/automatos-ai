@@ -17,10 +17,10 @@ from core.services.approval_grants import approval_values, is_authorising
 from core.workspaces.audit import AuditService
 from services.push.recipients import roles_by_person
 from services.workflow_engine import cards, journal
-from services.workflow_engine.ends import resource
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import fit
 from services.workflow_engine.format.spec import ROLES
+from services.workflow_engine.marks import resource
 from services.workflow_engine.people import People, subject_of
 
 YES, NO, DONE = "yes", "no", "done"

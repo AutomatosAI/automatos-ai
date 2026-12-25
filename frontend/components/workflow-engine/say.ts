@@ -10,6 +10,8 @@ export const RUN_STATES: Record<RunState, { says: string; status: StatusVariant 
 }
 
 /** What a wait that nobody can end says, in the list and on the run. */
+/** The step of a wait that is about the engine itself: the run could not be moved, and is tried again. */
+export const ENGINE = ''
 export const NOBODY_CAN = 'Nobody here can end this wait as things are.'
 
 export function sayTime(iso: string): string {

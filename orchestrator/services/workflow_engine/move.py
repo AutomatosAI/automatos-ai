@@ -25,6 +25,7 @@ from services.workflow_engine import agents, approvals, ends, journal, notices, 
 from services.workflow_engine.format import BadWorkflow, kinds, rules
 from services.workflow_engine.format.spec import Body, Step, kind_of
 from services.workflow_engine.format.values import look_up, seconds
+from services.workflow_engine.marks import resource
 from services.workflow_engine.moving import Claim, Moving, Refused, StepFailed
 
 logger = logging.getLogger(__name__)
@@ -147,8 +148,10 @@ def _follow_the_mission(moving: Moving) -> bool:
             pause_at_limit(moving.db, mission, reason)
     state = RUNNING if mission.state == RunState.RUNNING.value else PAUSED
     if state == PAUSED and run.state == RUNNING:  # paused on the Missions side, or at the spending limit
-        AuditService(moving.db).add(run.workspace_id, None, "workflow_run:paused", **ends.resource(run),
+        AuditService(moving.db).add(run.workspace_id, None, "workflow_run:paused", **resource(run),
                                     details={"version": run.version, "why": mission.stop_detail})
+    elif state == RUNNING and run.state == PAUSED:  # and let go again there, or because the limit was raised
+        AuditService(moving.db).add(run.workspace_id, None, "workflow_run:resumed", **resource(run), details={"version": run.version})
     run.state = state
     run.record = journal.paused(run, mission.stop_detail if state == PAUSED else None)
     return state == RUNNING
@@ -180,12 +183,14 @@ def _steps(moving: Moving) -> None:
 
 
 def _how_it_finished(moving: Moving) -> str:
-    """``Finished``, and what that leaves out: nobody should take a skipped release for one that was made."""
+    """``Finished``, and which way it went: nobody should take a skipped release for one that was made, or a release that had to
+    be followed by a ticket for one that went well."""
     def titles(which: Callable[[journal.Entry], bool]) -> List[str]:
         return [moving.step(one)["title"] for one in moving.graph.order if which(moving.entry(one))]
+    chosen = titles(lambda entry: entry["state"] == journal.DONE and "rule" in entry)
     failed = titles(lambda entry: entry.get("gave", {}).get("failed") is True)
     skipped = titles(lambda entry: entry["state"] == journal.OFF)
-    said = [f"{how}: {words.listed(names)}" for how, names in (("Failed", failed), ("Skipped", skipped)) if names]
+    said = [f"{how}: {words.listed(names)}" for how, names in (("Failed", failed), ("Done because of a rule", chosen), ("Skipped", skipped)) if names]
     return ". ".join(["Finished", *said])
 
 

@@ -4,17 +4,15 @@ from __future__ import annotations
 from typing import Optional
 
 from core.models.orchestration_enums import TERMINAL_RUN_STATES, ActorType, RunState
-from core.models.workflow_definitions import FAILED, FINISHED, STOPPED, WorkflowRun
+from core.models.workflow_definitions import FAILED, FINISHED, STOPPED
 from core.workspaces.audit import AuditService
 from modules.coordination.mission_cancel import close_open_steps
 from services.orchestration_state import transition_run
-from services.workflow_engine import cards, journal
-from services.workflow_engine.marks import ACTOR
+from services.workflow_engine import cards, changed, journal
+from services.workflow_engine.marks import ACTOR, resource
 from services.workflow_engine.moving import Moving
 
 _ACTIONS = {FINISHED: "workflow_run:finished", FAILED: "workflow_run:failed", STOPPED: "workflow_run:stopped"}
-
-MAY_HAVE_BEGUN = "The run ended while somebody was asked to do this. They may have begun"
 
 
 def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -> None:
@@ -30,7 +28,9 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
         elif entry.get("state") not in journal.OVER and not entry.get("call"):
             asked = moving.step(step_id).get("changes") and entry.get("state") == journal.WAITING and entry.get("began")
             moving.write(step_id, state=journal.STOPPED, ended=moving.now.isoformat(), since=None, stuck=None,
-                         why=MAY_HAVE_BEGUN if asked else entry.get("why"))
+                         why=changed.MAY_HAVE_BEGUN if asked else entry.get("why"))
+            if asked:
+                changed.nobody_knows(moving, moving.step(step_id), by=by, why=changed.MAY_HAVE_BEGUN)
     for card in cards.cards_of(moving.db, run, list(journal.steps(run))):  # also when its file cannot be read any more
         if cards.is_open(card) and card.details["sort"] == cards.WORK:
             moving.called_off.append(card)
@@ -42,10 +42,6 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
     _end_mission(moving, state, outcome)
     AuditService(moving.db).add(run.workspace_id, by, _ACTIONS[state], **resource(run),
                                 details={"version": run.version, "outcome": outcome})
-
-
-def resource(run: WorkflowRun) -> dict:
-    return {"resource_type": "workflow_run", "resource_id": run.id, "resource_name": f"{run.title}: {run.about}"}
 
 
 def _end_mission(moving: Moving, state: str, outcome: str) -> None:

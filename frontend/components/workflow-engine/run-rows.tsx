@@ -5,7 +5,7 @@ import { StatusBadge } from '@/components/shared'
 import { formatRelative } from '@/lib/format-relative'
 import { workflowRunHref } from '@/lib/workflow-links'
 import type { WorkflowRunRow } from '@/types/workflows'
-import { NOBODY_CAN, RUN_STATES } from './say'
+import { ENGINE, NOBODY_CAN, RUN_STATES } from './say'
 
 /** Runs as rows: what each one waits for, on whom and since when. */
 export function RunRows({ runs, label }: { runs: WorkflowRunRow[]; label: string }) {
@@ -26,7 +26,7 @@ export function RunRows({ runs, label }: { runs: WorkflowRunRow[]; label: string
                 {wait.title}: {wait.why}, since {formatRelative(wait.since)}
               </span>
             ))}
-            {run.stuck && (
+            {run.waits.some((wait) => wait.stuck && wait.step !== ENGINE) && (
               <span className="flex items-center gap-1 text-xs font-medium text-foreground">
                 <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-hidden="true" /> {NOBODY_CAN}
               </span>

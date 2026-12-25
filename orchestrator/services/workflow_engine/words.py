@@ -44,3 +44,12 @@ def length(text: str) -> str:
     """``4h`` as ``4 hours``."""
     number, unit = int(text[:-1]), _UNITS[text[-1]]
     return f"{number} {unit}" if number == 1 else f"{number} {unit}s"
+
+
+def plain(name: str) -> str:
+    return name.replace("-", " ").replace("_", " ")
+
+
+def path_in_words(path: str) -> str:
+    """``build.version`` as ``build: version``, so it is never taken for the version that another step gave."""
+    return ": ".join(plain(part) for part in path.split("."))

@@ -161,6 +161,8 @@ def _after_the_end(moving: Moving, step: Step, check: Check, outcome: Outcome) -
     """No answer, or a no, for a step of a run that has ended. A change is looked for a few times more."""
     entry, ended = moving.entry(step["id"]), moving.now.isoformat()
     if not entry.get("unsettled") or outcome.how in (FAILED, NOT_THERE):
+        if entry.get("unsettled"):
+            changed.not_made(moving, step, by=entry.get("acts_for"), error=outcome.error or NOT_THERE_AFTER_ALL)
         why = NOT_THERE_AFTER_ALL if check.spec.changes else ENDED_FIRST
         moving.write(step["id"], state=journal.STOPPED, ended=ended, error=outcome.error, why=why, unsettled=None)
         return
