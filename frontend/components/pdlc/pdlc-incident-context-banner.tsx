@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 
+import { StatusBadge, type StatusVariant } from '@/components/shared'
 import {
   getPdlcIncidentContext,
   type PdlcIncidentContextItem,
@@ -18,39 +19,15 @@ export interface PdlcIncidentContextBannerProps {
   readonly className?: string
 }
 
-const RELEASE_STATUS_STYLE: Record<PdlcReleaseStatus, { label: string; tone: string }> = {
-  released: {
-    label: 'Released',
-    tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  },
-  verifying: {
-    label: 'Verifying',
-    tone: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  },
-  rolled_back: {
-    label: 'Rolled back',
-    tone: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  },
-  releasing: {
-    label: 'Releasing',
-    tone: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  },
-  watching: {
-    label: 'Watching',
-    tone: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-  },
-  awaiting_approval: {
-    label: 'Awaiting signatures',
-    tone: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  },
-  failed: {
-    label: 'Failed',
-    tone: 'border-destructive/40 bg-destructive/10 text-destructive',
-  },
-  pending: {
-    label: 'Pending',
-    tone: 'border-border bg-muted text-muted-foreground',
-  },
+const RELEASE_STATUS_STYLE: Record<PdlcReleaseStatus, { label: string; status: StatusVariant }> = {
+  released: { label: 'Released', status: 'success' },
+  verifying: { label: 'Verifying', status: 'info' },
+  rolled_back: { label: 'Rolled back', status: 'warning' },
+  releasing: { label: 'Releasing', status: 'info' },
+  watching: { label: 'Watching', status: 'info' },
+  awaiting_approval: { label: 'Awaiting signatures', status: 'warning' },
+  failed: { label: 'Failed', status: 'error' },
+  pending: { label: 'Pending', status: 'neutral' },
 }
 
 function parseTaskId(raw?: number | string): number | null {
@@ -98,9 +75,7 @@ function ContextItemRow({ item }: { item: PdlcIncidentContextItem }) {
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-foreground">{item.app_name}</span>
-          <span className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium', statusBadge.tone)}>
-            {statusBadge.label}
-          </span>
+          <StatusBadge status={statusBadge.status}>{statusBadge.label}</StatusBadge>
           <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground">
             {item.link_kind === 'auto' ? 'Auto-linked' : 'Manual link'}
             {item.match_reason ? ` · ${item.match_reason}` : ''}
