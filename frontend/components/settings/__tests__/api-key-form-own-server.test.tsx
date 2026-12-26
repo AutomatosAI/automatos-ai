@@ -39,6 +39,7 @@ const registries = vi.hoisted(() => {
   }
 })
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     get: (path: string) =>

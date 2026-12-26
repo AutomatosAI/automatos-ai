@@ -762,6 +762,49 @@ class WorkspaceToolExecutor:
 
         return {"exit_code": 0, "stdout": rel_str, "stderr": "", "duration_ms": 0}
 
+    @staticmethod
+    def _split_command_segments(command: str) -> list[str]:
+        """Split ``command`` on unquoted separators (``&&``, ``||``, ``;``, ``|``, standalone ``&``)
+        while preserving quoted arguments and fd redirects like ``2>&1``."""
+        segments: list[str] = []
+        buf: list[str] = []
+        quote: Optional[str] = None
+        i, n = 0, len(command)
+        while i < n:
+            ch = command[i]
+            if quote is not None:
+                buf.append(ch)
+                if ch == "\\" and quote == '"' and i + 1 < n:
+                    i += 1
+                    buf.append(command[i])
+                elif ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n:
+                buf.extend((ch, command[i + 1]))
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                i += 1
+                continue
+            sep_len = 2 if command[i:i + 2] in ("&&", "||") else (1 if ch in (";", "|") else 0)
+            if not sep_len and ch == "&":
+                prev_ch = command[i - 1] if i > 0 else ""
+                next_ch = command[i + 1] if i + 1 < n else ""
+                sep_len = 1 if prev_ch not in ("<", ">", "&") and next_ch not in (">", "&") else 0
+            if sep_len:
+                segments.append("".join(buf))
+                buf = []
+                i += sep_len
+                continue
+            buf.append(ch)
+            i += 1
+        segments.append("".join(buf))
+        return segments
+
     def _validate_command(self, command: str) -> Optional[str]:
         """Validate command against whitelist and blocked patterns.
 
@@ -775,12 +818,8 @@ class WorkspaceToolExecutor:
             if pattern.search(command):
                 return f"Command blocked by security policy: matches pattern '{pattern.pattern}'"
 
-        # Extract the first binary from the command
-        # Handle: pipes, &&, ||, semicolons, subshells
-        # We check each command segment
-        # Split on actual command separators (&&, ||, ;, |) — NOT single &
-        # which appears in shell redirects like 2>&1.
-        segments = re.split(r'&&|\|\||[;|]', command)
+        # Extract the first binary from each unquoted command segment.
+        segments = self._split_command_segments(command)
         for segment in segments:
             segment = segment.strip()
             if not segment:
@@ -825,6 +864,8 @@ class WorkspaceToolExecutor:
 
         Only includes essential vars. Removes any sensitive host env vars.
         """
+        ssh_dir = self.ws.root / ".ssh"
+        known_hosts = self.ws.ensure_ssh_known_hosts_path()
         env = {
             # Minimal PATH — only standard locations
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -833,8 +874,13 @@ class WorkspaceToolExecutor:
             "HOME": str(self.ws.root),
             # Git config location
             "GIT_CONFIG_GLOBAL": str(self.ws.root / ".gitconfig"),
-            # SSH config
-            "GIT_SSH_COMMAND": f"ssh -F {self.ws.root / '.ssh' / 'config'} -i {self.ws.root / '.ssh' / 'id_ed25519'} -o StrictHostKeyChecking=no",
+            # SSH config (TOFU host-key verification)
+            "GIT_SSH_COMMAND": (
+                f"ssh -F {ssh_dir / 'config'} "
+                f"-i {ssh_dir / 'id_ed25519'} "
+                f"-o StrictHostKeyChecking=accept-new "
+                f"-o UserKnownHostsFile={known_hosts}"
+            ),
             # Locale
             "LANG": "en_US.UTF-8",
             "LC_ALL": "en_US.UTF-8",

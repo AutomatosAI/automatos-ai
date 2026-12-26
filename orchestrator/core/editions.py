@@ -33,9 +33,10 @@ plain true form (``SWITCH_ON``), off for anything else, so a malformed value nev
 rule.
 
 **Device pairing** (PRD-277 US-601, D-7). In an edition whose row has ``device_pairing_by_setting``
-(``enterprise``), ``current`` keeps ``device_pairing`` on only while ``ENTERPRISE_DEVICE_PAIRING``
-(``DEVICE_PAIRING_SETTING``) is a plain on form; ``config.py`` makes it on when unset (§5.10), and a
-malformed value reads as off. ``local`` and ``saas`` ignore it (``with_device_pairing_setting``).
+(``enterprise``), ``current`` keeps ``device_pairing`` off by default and turns it on only while
+``ENTERPRISE_DEVICE_PAIRING`` (``DEVICE_PAIRING_SETTING``) is a plain on form; ``config.py`` defaults
+it to off when unset, and a malformed value reads as off. ``local`` and ``saas`` ignore it
+(``with_device_pairing_setting``).
 
 Importing this module reads no setting and imports no config, so ``config.py`` can
 use it while it is being built.
@@ -339,7 +340,7 @@ _ENTERPRISE = EditionCapabilities(
     billing=False,
     profile_editable=False,
     step_up=STEP_UP_REAUTH,
-    device_pairing=True,
+    device_pairing=False,
     device_pairing_by_setting=True,
     session_mode=False,
     hosts_automatos_cloud=False,
@@ -438,15 +439,14 @@ def with_hosted_service_settings(
 
 
 def with_device_pairing_setting(capabilities: EditionCapabilities, value: Any) -> EditionCapabilities:
-    """``capabilities``, with ``device_pairing`` off unless ``value`` is a plain on form, where the row says so.
+    """``capabilities``, with ``device_pairing`` on only when ``value`` is a plain on form, where the row says so.
 
     The one place ``ENTERPRISE_DEVICE_PAIRING`` and an edition combine. Where
-    ``device_pairing_by_setting`` is off (``local``, ``saas``) the row is returned as it is. A
-    setting never turns on pairing a row holds off.
+    ``device_pairing_by_setting`` is off (``local``, ``saas``) the row is returned as it is.
     """
     if not capabilities.device_pairing_by_setting:
         return capabilities
-    return replace(capabilities, device_pairing=capabilities.device_pairing and is_switched_on(value))
+    return replace(capabilities, device_pairing=is_switched_on(value))
 
 
 def capabilities_for(edition: str) -> EditionCapabilities:

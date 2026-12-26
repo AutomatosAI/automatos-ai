@@ -36,6 +36,7 @@ from core.qdrant import (
     FieldCondition,
     Filter,
     FilterSelector,
+    HasIdCondition,
     HnswConfigDiff,
     MatchAny,
     MatchValue,
@@ -557,6 +558,39 @@ class DurableMemoryStore:
             points_selector=owned,
         )
         logger.info("[Durable] Deleted %d memor(ies) namespace=%s", len(owned), user_id)
+        return True
+
+    async def delete_if_unmodified(
+        self,
+        items: List[Tuple[str, str]],
+        user_id: str,
+        workspace_id: Optional[str] = None,
+    ) -> bool:
+        """Atomically delete ``(memory_id, created_at)`` points matching both ``namespace == user_id``
+        and their observed ``created_at`` timestamp so a concurrently restated memory is preserved."""
+        if not self._enabled:
+            return False
+        await self.ensure_collection()
+        by_ts: Dict[str, List[str]] = {}
+        for mem_id, created_at in items:
+            if mem_id and created_at:
+                by_ts.setdefault(str(created_at), []).append(str(mem_id))
+        if not by_ts:
+            return False
+        ws = str(workspace_id) if workspace_id else workspace_from_namespace(user_id)
+        for created_at, ids in by_ts.items():
+            must: List[Any] = [
+                HasIdCondition(has_id=ids),
+                FieldCondition(key="namespace", match=MatchValue(value=user_id)),
+                FieldCondition(key="created_at", match=MatchValue(value=created_at)),
+            ]
+            if ws:
+                must.append(FieldCondition(key="workspace_id", match=MatchValue(value=ws)))
+            await self._client.delete(
+                collection_name=self._collection,
+                points_selector=FilterSelector(filter=Filter(must=must)),
+            )
+        logger.info("[Durable] Conditionally deleted %d memor(ies) namespace=%s", len(items), user_id)
         return True
 
     @forgets_cached_searches

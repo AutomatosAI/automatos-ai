@@ -14,6 +14,7 @@ const postMock = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
 const toastSuccess = vi.hoisted(() => vi.fn())
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     get: () => Promise.reject(new Error('not used in this test')),

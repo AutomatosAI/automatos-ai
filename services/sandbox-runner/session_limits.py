@@ -227,21 +227,34 @@ class WorkspaceSessionTracker:
         self._limits = limits
         self._clock = clock
         self._last_used: Dict[str, float] = {}
+        self._generations: Dict[str, int] = {}
+        self._gen_seq: int = 0
 
-    def admit(self, session_id: str) -> None:
-        """Reserve a slot for ``session_id``; a session already live keeps its slot."""
+    def admit(self, session_id: str) -> int:
+        """Reserve a slot for ``session_id`` and return its generation token."""
         if session_id not in self._last_used and len(self._last_used) >= self._limits.max_workspace_sessions:
             raise SessionCapacityError(
                 f"Sandbox runner is at its limit of {self._limits.max_workspace_sessions} workspace sessions."
             )
+        self._gen_seq += 1
         self._last_used[session_id] = self._clock()
+        self._generations[session_id] = self._gen_seq
+        return self._gen_seq
 
-    def touch(self, session_id: str) -> None:
+    def generation(self, session_id: str) -> Optional[int]:
+        """Current admission generation token for ``session_id``, or None if untracked."""
+        return self._generations.get(session_id)
+
+    def touch(self, session_id: str) -> Optional[int]:
         if session_id in self._last_used:
             self._last_used[session_id] = self._clock()
+        return self._generations.get(session_id)
 
-    def forget(self, session_id: str) -> None:
+    def forget(self, session_id: str, *, expected_generation: Optional[int] = None) -> None:
+        if expected_generation is not None and self._generations.get(session_id) != expected_generation:
+            return
         self._last_used.pop(session_id, None)
+        self._generations.pop(session_id, None)
 
     def live_count(self) -> int:
         return len(self._last_used)

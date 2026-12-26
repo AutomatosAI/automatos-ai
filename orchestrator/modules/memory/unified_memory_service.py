@@ -500,6 +500,33 @@ class UnifiedMemoryService:
             )
             return False
 
+    async def delete_memories_scoped_if_unmodified(
+        self,
+        items: List[tuple[str, str]],
+        user_id: str,
+        workspace_id: str,
+    ) -> bool:
+        """Atomically delete ``(memory_id, created_at)`` entries under ``user_id`` only if
+        their stored ``created_at`` has not been refreshed since selection."""
+        ws_ns = self.namespace(workspace_id).workspace()
+        if user_id != ws_ns and not user_id.startswith(f"{ws_ns}:"):
+            logger.warning(
+                "[UnifiedMemoryService] delete_memories_scoped_if_unmodified refused namespace=%s for ws=%s",
+                user_id, workspace_id,
+            )
+            return False
+        try:
+            return await self._durable.delete_if_unmodified(
+                items=list(items), user_id=user_id, workspace_id=workspace_id
+            )
+        except Exception:
+            logger.error(
+                "[UnifiedMemoryService] delete_memories_scoped_if_unmodified failed for namespace=%s",
+                user_id,
+                exc_info=True,
+            )
+            return False
+
     # ------------------------------------------------------------------
     # GDPR erasure (PRD-181 S3/S4)
     # ------------------------------------------------------------------

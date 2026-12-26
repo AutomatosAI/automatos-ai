@@ -270,6 +270,43 @@ def grant_trial(db: Any, workspace_id: Any, *, owner_id: Any, email: Optional[st
     return int(config.TRIAL_CREDITS)
 
 
+def maybe_grant_deferred_trial(db: Any, workspace_id: Any) -> Optional[int]:
+    """Retry a trial grant for an active personal workspace that stayed eligible after a pause.
+
+    Called only when an interactive ask finds zero spendable credits on a metered workspace.
+    Uses a single indexed eligibility query so already-granted, non-personal, paused, or
+    inactive workspaces short-circuit immediately without extra queries or INFO log noise.
+    """
+    from config import config
+
+    if not config.TRIAL_ENABLED or not workspace_id:
+        return None
+    try:
+        with _savepoint(db):
+            row = db.execute(
+                text(
+                    "SELECT w.owner_id FROM workspaces w "
+                    "WHERE w.id = CAST(:ws AS uuid) "
+                    "  AND w.is_personal = TRUE "
+                    "  AND w.deleted_at IS NULL "
+                    "  AND w.is_active = TRUE "
+                    "  AND w.paused_at IS NULL "
+                    "  AND w.owner_id IS NOT NULL "
+                    "  AND NOT EXISTS ("
+                    "    SELECT 1 FROM credit_ledger cl "
+                    "    WHERE cl.source_type = :src AND cl.source_ref = w.owner_id::text"
+                    "  ) "
+                    "LIMIT 1"
+                ),
+                {"ws": str(workspace_id), "src": SOURCE_TRIAL_GRANT},
+            ).fetchone()
+    except Exception:  # noqa: BLE001 — stub DBs in unit tests may lack workspaces/credit_ledger tables
+        return None
+    if not row or row[0] is None:
+        return None
+    return grant_trial(db, workspace_id, owner_id=row[0])
+
+
 def reset_trial(db: Any, workspace_id: Any, *, owner_id: Any) -> Optional[int]:
     """The dev onboarding reset (PRD-222 W1·S10): bring the trial back to full.
 

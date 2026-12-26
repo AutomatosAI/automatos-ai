@@ -23,6 +23,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import type { AddKeyPayload, ApiKeyOut } from './api-keys-types'
 import { refreshAgentReads } from './models/agents/use-move-agents'
 import { WHERE_CALLS_GO_KEY } from './use-where-calls-go'
@@ -46,9 +47,10 @@ export interface AddApiKeyOptions {
 
 export function useAddApiKey(onSaved: (saved: ApiKeyOut) => void, { quiet = false }: AddApiKeyOptions = {}) {
   const queryClient = useQueryClient()
+  const postKey = useStepUp((payload: AddKeyPayload) => apiClient.post<ApiKeyOut>(ADD_KEY_PATH, payload))
   return useMutation({
     mutationKey: [...ADD_KEY_MUTATION_KEY],
-    mutationFn: (payload: AddKeyPayload) => apiClient.post<ApiKeyOut>(ADD_KEY_PATH, payload),
+    mutationFn: (payload: AddKeyPayload) => postKey(payload),
     onSuccess: (saved: ApiKeyOut) => {
       queryClient.invalidateQueries({ queryKey: ['api-keys'] })
       queryClient.invalidateQueries({ queryKey: ['byok-preferences'] })

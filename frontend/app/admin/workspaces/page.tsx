@@ -27,6 +27,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { PageHeader, StatsBar, type StatItem } from '@/components/shared'
 import { usePageAPI } from '@/hooks/use-page-api'
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { formatAbsoluteDate as formatDate, formatRelative } from '@/lib/format-relative'
@@ -185,14 +186,27 @@ function AdminWorkspacesConsole() {
     }
   }
 
+  const pauseWorkspace = useStepUp((id: string, reason: string) =>
+    apiClient.request(`/api/admin/workspaces/${id}/pause`, {
+      method: 'POST',
+      body: { reason },
+    }),
+  )
+  const resumeWorkspace = useStepUp((id: string) =>
+    apiClient.request(`/api/admin/workspaces/${id}/resume`, { method: 'POST' }),
+  )
+  const deleteWorkspace = useStepUp((id: string) =>
+    apiClient.request(`/api/admin/workspaces/${id}`, { method: 'DELETE' }),
+  )
+  const restoreWorkspace = useStepUp((id: string) =>
+    apiClient.request(`/api/admin/workspaces/${id}/restore`, { method: 'POST' }),
+  )
+
   async function handlePause() {
     if (!pauseTarget || !pauseReason.trim()) return
     setActionId(pauseTarget.id)
     try {
-      await apiClient.request(`/api/admin/workspaces/${pauseTarget.id}/pause`, {
-        method: 'POST',
-        body: { reason: pauseReason.trim() },
-      })
+      await pauseWorkspace(pauseTarget.id, pauseReason.trim())
       setPauseTarget(null)
       setPauseReason('')
       await fetchWorkspaces()
@@ -206,9 +220,7 @@ function AdminWorkspacesConsole() {
   async function handleResume(id: string) {
     setActionId(id)
     try {
-      await apiClient.request(`/api/admin/workspaces/${id}/resume`, {
-        method: 'POST',
-      })
+      await resumeWorkspace(id)
       await fetchWorkspaces()
     } catch (err: any) {
       setError(err?.message || 'Failed to resume workspace')
@@ -221,9 +233,7 @@ function AdminWorkspacesConsole() {
     if (!deleteTarget || deleteConfirm !== deleteTarget.name) return
     setActionId(deleteTarget.id)
     try {
-      await apiClient.request(`/api/admin/workspaces/${deleteTarget.id}`, {
-        method: 'DELETE',
-      })
+      await deleteWorkspace(deleteTarget.id)
       setDeleteTarget(null)
       setDeleteConfirm('')
       await fetchWorkspaces()
@@ -237,9 +247,7 @@ function AdminWorkspacesConsole() {
   async function handleRestore(id: string) {
     setActionId(id)
     try {
-      await apiClient.request(`/api/admin/workspaces/${id}/restore`, {
-        method: 'POST',
-      })
+      await restoreWorkspace(id)
       await fetchWorkspaces()
     } catch (err: any) {
       setError(err?.message || 'Failed to restore workspace')

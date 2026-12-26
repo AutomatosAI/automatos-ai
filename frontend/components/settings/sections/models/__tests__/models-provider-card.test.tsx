@@ -20,6 +20,7 @@ const settingsApi = vi.hoisted(() => ({
 const registry = vi.hoisted(() => ({ current: null as unknown }))
 const summary = vi.hoisted(() => ({ current: null as unknown }))
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/api/system-settings', () => settingsApi)
 vi.mock('@/lib/api/model-policy', async (actual) => ({ ...(await actual<object>()), ...policyApi }))

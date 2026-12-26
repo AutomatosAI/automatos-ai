@@ -10,6 +10,7 @@ answer a fixed, generic 500.
 from __future__ import annotations
 
 import os
+import time
 import uuid
 
 os.environ.setdefault("POSTGRES_USER", "test")
@@ -34,8 +35,13 @@ SECRET = "db password is correct-horse-battery-staple at 10.0.0.5:5432"
 def _client() -> TestClient:
     app = FastAPI()
     app.include_router(gdpr_api.router)
-    user = UserContext(id="u-admin", email="admin@example.test", system_role="user",
-                       clerk_user_id="clerk_admin")
+    user = UserContext(
+        id="u-admin",
+        email="admin@example.test",
+        system_role="user",
+        clerk_user_id="clerk_admin",
+        raw_claims={"fva": [0, -1], "iat": time.time()},
+    )
     admin = lambda: RequestContext(workspace_id=WS, user=user, auth_type="clerk")  # noqa: E731
     app.dependency_overrides[require_workspace_admin] = admin
     app.dependency_overrides[require_workspace_eraser] = admin  # the erase route's own caller check (#1442)

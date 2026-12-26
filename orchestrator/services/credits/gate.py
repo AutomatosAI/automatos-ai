@@ -30,6 +30,7 @@ from typing import Any, Optional
 
 from services.credits import asks
 from services.credits.classification import is_overhead
+from services.credits.ledger import BUCKET_TRIAL
 from services.credits.routing import (
     FUNDED_BY_CREDITS,
     CreditsExhaustedError,
@@ -61,13 +62,50 @@ def _within_budget(state: asks.AskState) -> None:
         raise CreditsExhaustedError(own_keys_plan=state.own_keys_plan)
 
 
+def _try_deferred_trial(db: Any, workspace_id: Any) -> bool:
+    """Retry a deferred trial grant once for an eligible interactive workspace.
+
+    On a concurrent race where a sibling request just committed the same owner's trial
+    grant, rolls back the uncommitted transaction and returns True so the caller re-reads
+    the freshly committed balance instead of raising a false ``CreditsExhaustedError``.
+    """
+    from services.credits.trial import maybe_grant_deferred_trial
+
+    try:
+        granted = maybe_grant_deferred_trial(db, workspace_id)
+        if granted is not None:
+            db.commit()
+            return True
+        if hasattr(db, "rollback"):
+            db.rollback()
+        return True
+    except Exception:  # noqa: BLE001 — fail closed to normal credit exhaustion instead of 500
+        logger.exception("[credits] Deferred trial check failed for workspace %s", workspace_id)
+        if hasattr(db, "rollback"):
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001 — best-effort rollback before closing session
+                pass
+        return False
+
+
 def _check_balance(workspace_id: Any, state: Optional[asks.AskState]) -> None:
     from core.database.database import SessionLocal
     from services.credits.caps import cap_left
 
+    background = bool(state and state.background)
+    interactive = state is not None and not state.background
     db = SessionLocal()
     try:
-        funding = workspace_funding(db, workspace_id, background=bool(state and state.background))
+        funding = workspace_funding(db, workspace_id, background=background)
+        if (
+            interactive
+            and funding.funded_by == FUNDED_BY_CREDITS
+            and funding.spendable <= 0
+            and BUCKET_TRIAL in funding.spend_buckets
+        ):
+            if _try_deferred_trial(db, workspace_id):
+                funding = workspace_funding(db, workspace_id, background=background)
         left = cap_left(db, workspace_id) if funding.funded_by == FUNDED_BY_CREDITS else None
     finally:
         db.close()

@@ -26,9 +26,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.actor import resolve_internal_user_id
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import require_step_up
 from core.database.database import get_db
 from core.models.core import Agent, Chat, Document, Message, User
 from core.models.workspaces import Workspace
@@ -42,6 +44,7 @@ from services.workspace_purge import purge_workspace_sync
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/workspaces", tags=["Admin Workspaces"])
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
 
 # ===================================================================
@@ -64,6 +67,12 @@ def _is_admin(ctx: RequestContext) -> bool:
 def _assert_admin(ctx: RequestContext) -> None:
     if not _is_admin(ctx):
         raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def _assert_admin_dep(ctx: RequestContext = Depends(get_request_context_hybrid)) -> RequestContext:
+    """Platform-admin gate resolved before step-up on destructive workspace lifecycle routes."""
+    _assert_admin(ctx)
+    return ctx
 
 
 # ===================================================================
@@ -596,7 +605,7 @@ def get_workspace(
         raise HTTPException(status_code=500, detail="Failed to fetch workspace")
 
 
-@router.post("/{workspace_id}/pause")
+@router.post("/{workspace_id}/pause", dependencies=[Depends(_assert_admin_dep), Depends(STEP_UP)])
 def pause_workspace(
     workspace_id: UUID,
     body: PauseBody,
@@ -633,7 +642,7 @@ def pause_workspace(
     }
 
 
-@router.post("/{workspace_id}/resume")
+@router.post("/{workspace_id}/resume", dependencies=[Depends(_assert_admin_dep), Depends(STEP_UP)])
 def resume_workspace(
     workspace_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -663,7 +672,7 @@ def resume_workspace(
     return {"success": True, "workspace_id": str(workspace_id)}
 
 
-@router.delete("/{workspace_id}")
+@router.delete("/{workspace_id}", dependencies=[Depends(_assert_admin_dep), Depends(STEP_UP)])
 def delete_workspace(
     workspace_id: UUID,
     background_tasks: BackgroundTasks,
@@ -708,7 +717,7 @@ def delete_workspace(
     }
 
 
-@router.post("/{workspace_id}/purge")
+@router.post("/{workspace_id}/purge", dependencies=[Depends(_assert_admin_dep), Depends(STEP_UP)])
 def purge_workspace(
     workspace_id: UUID,
     background_tasks: BackgroundTasks,
@@ -742,7 +751,7 @@ def purge_workspace(
             "held": keeps_workspace(db, workspace_id)}
 
 
-@router.post("/{workspace_id}/restore")
+@router.post("/{workspace_id}/restore", dependencies=[Depends(_assert_admin_dep), Depends(STEP_UP)])
 def restore_workspace(
     workspace_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),

@@ -9,6 +9,7 @@ const { requestMock, useWorkspaceMock, isManagerMock } = vi.hoisted(() => ({
   isManagerMock: vi.fn(),
 }))
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: requestMock, post: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => useWorkspaceMock(),

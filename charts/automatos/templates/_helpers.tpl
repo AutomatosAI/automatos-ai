@@ -344,8 +344,8 @@ root, would fail at the first upload.
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
 {{- fail "config.OIDC_CLIENT_SECRET: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OIDC_CLIENT_SECRET, and remove it from config" }}
 {{- end }}
-{{- /* Your own model server's keys (PRD-285 US-302) and the audit log's (PRD-313 US-204): optional keys of the Secret, in every edition. */}}
-{{- range $key := list "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
+{{- /* Secret keys read exclusively from existingSecret, never from plaintext config values. */}}
+{{- range $key := list "CREDENTIAL_ENCRYPTION_KEY" "CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
 {{- if hasKey $config $key }}
 {{- fail (printf "config.%s: a secret is never a chart value. Put it in the Secret existingSecret names, under the key %s, and remove it from config" $key $key) }}
 {{- end }}
@@ -513,8 +513,8 @@ before any of the release's ordinary resources exist.
 {{- end }}
 {{- end }}
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
-{{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) AZURE_OPENAI_API_KEY (ENT-016) and the two AUDIT_SIGNING keys (PRD-313 US-204): optional keys of existingSecret. */}}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
+{{- /* CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS (PRD-295 MultiFernet rotation), OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302), AZURE_OPENAI_API_KEY (ENT-016) and the two AUDIT_SIGNING keys (PRD-313 US-204): optional keys of existingSecret. */}}
+{{- $optional := list "CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS" "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
 {{- /* The key of the connected apps' service, unless an install already gives it in config, under either name config.py reads. */}}
 {{- $config := .Values.config | default dict }}
 {{- if not (or (hasKey $config "COMPOSIO_API_KEY") (hasKey $config "COMPOSIO_KEY")) }}

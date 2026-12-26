@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delet
 const policyApi = vi.hoisted(() => ({ fetchModelPolicyResult: vi.fn() }))
 const registry = vi.hoisted(() => ({ current: null as unknown }))
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/api/model-policy', async (actual) => ({ ...(await actual<object>()), ...policyApi }))
 vi.mock('@/hooks/use-provider-registry', async (actual) => ({

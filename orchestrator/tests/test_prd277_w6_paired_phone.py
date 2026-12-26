@@ -134,10 +134,10 @@ def test_the_one_place_the_setting_combines_leaves_other_rows_as_they_are(editio
     assert editions.with_device_pairing_setting(row, "false") is row
 
 
-def test_the_one_place_the_setting_combines_never_switches_on_what_the_row_has_off():
+def test_the_one_place_the_setting_combines_follows_the_setting_in_enterprise():
     row = editions.CAPABILITIES["enterprise"]
     assert editions.with_device_pairing_setting(row, "false").device_pairing is False
-    assert editions.with_device_pairing_setting(row, "true").device_pairing is row.device_pairing
+    assert editions.with_device_pairing_setting(row, "true").device_pairing is True
 
 
 def _fresh(**env):
@@ -160,9 +160,9 @@ def _fresh(**env):
                 os.environ[key] = value
 
 
-def test_the_setting_is_on_when_unset_and_an_enterprise_install_starts():
+def test_the_setting_is_off_when_unset_and_an_enterprise_install_starts():
     cfg = _fresh(AUTH_EDITION="enterprise", **OIDC_ENV)
-    assert getattr(cfg, SETTING) == "true"
+    assert getattr(cfg, SETTING) == "false"
     cfg.validate_auth_edition()  # must not raise
 
 

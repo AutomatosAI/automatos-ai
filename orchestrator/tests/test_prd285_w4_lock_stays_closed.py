@@ -17,6 +17,7 @@ In-memory SQLite over the real ORM tables (``helpers_prd285_w1_own_server``). No
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -28,6 +29,7 @@ import core.llm.key_resolver as kr
 from api import user_api_keys
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import STEP_UP_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import own_server_lock
 from core.llm import own_server_models as own
@@ -100,6 +102,10 @@ def _client(router, sessions, workspace_id) -> TestClient:
 
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_request_context_hybrid] = lambda: permitted_context(workspace_id)
+    for route in router.routes:
+        for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
+            if hasattr(dep.call, STEP_UP_MARKER_ATTR):
+                app.dependency_overrides[dep.call] = lambda: None
     return TestClient(app)
 
 

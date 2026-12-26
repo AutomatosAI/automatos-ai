@@ -15,6 +15,7 @@ import { MODEL_CATALOG_KEY } from '@/components/models/catalog-query'
 import { WHERE_CALLS_GO_KEY } from '@/components/settings/use-where-calls-go'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import { EMPTY_KEY } from './copy'
 import { PLATFORM_STATUS_KEY } from './use-models-read'
 
@@ -33,14 +34,20 @@ export function useInstallKeyWrites(): InstallKeyWrites {
     void client.invalidateQueries({ queryKey: [...WHERE_CALLS_GO_KEY] })
     void client.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })
   }, [client])
+  const putPlatformKey = useStepUp((provider: string, apiKey: string) =>
+    apiClient.put(PLATFORM_KEY_PATH, { provider, api_key: apiKey }),
+  )
+  const deletePlatformKey = useStepUp((provider: string) =>
+    apiClient.delete(`${PLATFORM_KEY_PATH}/${encodeURIComponent(provider)}`),
+  )
   return useMemo<InstallKeyWrites>(() => ({
     save: async (provider, value) => {
       const typed = value.trim()
       if (!typed) throw new DraftRefusal(EMPTY_KEY)
-      await apiClient.put(PLATFORM_KEY_PATH, { provider, api_key: typed }).finally(readAgain)
+      await putPlatformKey(provider, typed).finally(readAgain)
     },
     remove: async (provider) => {
-      await apiClient.delete(`${PLATFORM_KEY_PATH}/${encodeURIComponent(provider)}`).finally(readAgain)
+      await deletePlatformKey(provider).finally(readAgain)
     },
-  }), [readAgain])
+  }), [deletePlatformKey, putPlatformKey, readAgain])
 }

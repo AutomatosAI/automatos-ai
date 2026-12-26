@@ -39,6 +39,7 @@ const hooks = vi.hoisted(() => ({
 }))
 const reply = vi.hoisted(() => vi.fn())
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('next/navigation', () => ({
   usePathname: () => '/chat',
   useSearchParams: () => new URLSearchParams(''),

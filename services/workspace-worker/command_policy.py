@@ -70,7 +70,9 @@ BLOCKED_PATTERNS: list[str] = [
     r"\buserdel\b",             # user deletion
     r"\bmount\b",               # filesystem mounting
     r"\bumount\b",              # filesystem unmounting
-    r"`",                        # backtick execution
+    r"`",                        # backtick command substitution
+    r"\$\(",                     # $(...) command substitution
+    r"[<>]\(",                   # <(...) / >(...) process substitution
     r"\n",                       # embedded newlines
 ]
 

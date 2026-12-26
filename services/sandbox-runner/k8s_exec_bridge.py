@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
+from session_limits import SandboxSessionNotFound
+
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _GTOK_RE = re.compile(r"gtok_[A-Za-z0-9._-]+")
 _MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
@@ -129,6 +131,24 @@ def _pump_ws_streams(
     return _parse_exec_exit_code(ws), "".join(stdout_parts), "".join(stderr_parts)
 
 
+def _is_pod_gone_exception(exc: Exception) -> bool:
+    """True when Kubernetes exec reports the target pod is missing or already terminated.
+
+    ``kubernetes.stream.ws_client.websocket_call`` wraps WebSocket handshake errors
+    (including 404 Not Found and 400 completed-pod errors) into ``ApiException(status=0,
+    reason=...)``, so both status codes and the wrapped error text are inspected.
+    """
+    status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    text = f"{getattr(exc, 'reason', '')} {exc}".lower()
+    if status == 404:
+        return True
+    if "handshake status 404" in text or "404 not found" in text:
+        return True
+    if status == 400 or "handshake status 400" in text:
+        return any(tok in text for tok in ("completed pod", "container not found", "not running", "terminated"))
+    return "pods" in text and "not found" in text
+
+
 def _default_pod_exec(
     namespace: str,
     pod_name: str,
@@ -148,19 +168,24 @@ def _default_pod_exec(
     connect_timeout = min(10, max(2, int(timeout_s)))
     read_timeout = max(5, int(timeout_s) + 10)
     deadline = time.monotonic() + max(1, int(timeout_s)) + 5
-    ws = stream(
-        v1.connect_get_namespaced_pod_exec,
-        pod_name,
-        namespace,
-        container=container,
-        command=list(argv),
-        stderr=True,
-        stdin=stdin_bytes is not None,
-        stdout=True,
-        tty=False,
-        _preload_content=False,
-        _request_timeout=(connect_timeout, read_timeout),
-    )
+    try:
+        ws = stream(
+            v1.connect_get_namespaced_pod_exec,
+            pod_name,
+            namespace,
+            container=container,
+            command=list(argv),
+            stderr=True,
+            stdin=stdin_bytes is not None,
+            stdout=True,
+            tty=False,
+            _preload_content=False,
+            _request_timeout=(connect_timeout, read_timeout),
+        )
+    except Exception as exc:  # noqa: BLE001 — normalize K8s ApiException/WSClient errors into 404 or 502
+        if _is_pod_gone_exception(exc):
+            raise SandboxSessionNotFound(f"Sandbox pod '{namespace}/{pod_name}' is missing or terminated.") from None
+        raise RuntimeError(f"Kubernetes pod exec failed for '{namespace}/{pod_name}': {_scrub_gtok(str(exc))}") from None
     try:
         if stdin_bytes is not None:
             _write_stdin_safe(ws, stdin_bytes)

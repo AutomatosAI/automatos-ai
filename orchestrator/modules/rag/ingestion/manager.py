@@ -807,34 +807,41 @@ class DocumentManager:
             from config import config as app_config
             return int(app_config.S3_VECTORS_DIMENSION or 2048)
 
+    def _cache_kwargs(self, space: str) -> Dict[str, Any]:
+        """Cache lookup/write kwargs scoped to this workspace when known."""
+        ws = getattr(self, "workspace_id", None)
+        return {"model": space, "workspace_id": str(ws)} if ws else {"model": space}
+
     async def _generate_embedding(self, text: str) -> List[float]:
         """Generate embedding for text with caching.
 
         The cache is keyed by the embedding manager's space (provider, model and size:
-        ``EmbeddingManager.space_key``), so a vector another model made is never served for this
-        one (PRD-278 Wave 5); within one space a longer cached vector is cut to size, as before.
+        ``EmbeddingManager.space_key``) and scoped to ``workspace_id`` when set, so a
+        vector another model or tenant made is never served for this one (PRD-278 Wave 5);
+        within one space a longer cached vector is cut to size, as before.
         """
         try:
             from core.cache import get_cache_service
             cache = get_cache_service()
             await self.embedding_manager.ready()  # a due load of the provider runs in a thread, not on the loop
             space = self.embedding_manager.space_key()
+            cache_kw = self._cache_kwargs(space)
             target_dim = self._get_target_dimension()
 
-            cached_embedding = cache.get_embedding(text, model=space)
+            cached_embedding = cache.get_embedding(text, **cache_kw)
             if cached_embedding is not None:
                 if len(cached_embedding) == target_dim:
                     logger.debug("Using cached embedding (saved API call)")
                     return cached_embedding
                 if len(cached_embedding) > target_dim:
                     truncated = cached_embedding[:target_dim]
-                    cache.set_embedding(text, truncated, model=space)
+                    cache.set_embedding(text, truncated, **cache_kw)
                     logger.debug(f"Truncated cached embedding {len(cached_embedding)}→{target_dim}")
                     return truncated
                 logger.warning(f"Cached embedding dim {len(cached_embedding)} < {target_dim}, regenerating")
 
             embedding = await self.embedding_manager.generate_embedding(text)
-            cache.set_embedding(text, embedding, model=space)
+            cache.set_embedding(text, embedding, **cache_kw)
             logger.debug("Cached new embedding")
             return embedding
         except Exception as e:
@@ -877,12 +884,13 @@ class DocumentManager:
             cache = get_cache_service()
             await self.embedding_manager.ready()  # a due load of the provider runs in a thread, not on the loop
             space = self.embedding_manager.space_key()
+            cache_kw = self._cache_kwargs(space)
             target_dim = self._get_target_dimension()
-            cached = await asyncio.to_thread(cache.get_embeddings_batch, texts, model=space)
+            cached = await asyncio.to_thread(cache.get_embeddings_batch, texts, **cache_kw)
             results, misses, recache, stale = self._split_cached(texts, cached, target_dim)
             _log_cache_split(len(texts), len(misses), stale, target_dim)
             if recache:
-                await asyncio.to_thread(cache.set_embeddings_batch, recache, model=space)
+                await asyncio.to_thread(cache.set_embeddings_batch, recache, **cache_kw)
                 logger.info(f"Re-cached {len(recache)} truncated embeddings")
             if not misses:
                 return results
@@ -893,7 +901,7 @@ class DocumentManager:
             for idx, emb in zip(misses, new_embeddings):
                 results[idx] = fresh[texts[idx]] = emb
             if fresh:
-                await asyncio.to_thread(cache.set_embeddings_batch, fresh, model=space)
+                await asyncio.to_thread(cache.set_embeddings_batch, fresh, **cache_kw)
                 logger.info(f"Cached {len(fresh)} new embeddings")
             return results
         except EmbeddingUnavailableError:

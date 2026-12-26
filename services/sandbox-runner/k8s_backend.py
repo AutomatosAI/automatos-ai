@@ -23,7 +23,7 @@ from uuid import uuid4
 
 import httpx
 from k8s_exec_bridge import K8sPodExecBridge, _default_pod_exec
-from session_limits import collect_safe_env, evict_terminal_jobs
+from session_limits import SandboxSessionNotFound, collect_safe_env, evict_terminal_jobs
 from workspace_masks import (
     WORKSPACE_MOUNT_PATH,
     is_canonical_workspace_id,
@@ -59,7 +59,7 @@ class K8sRunnerConfig:
     require_pinned_digest: bool = True
     api_base_url: str = "https://kubernetes.default.svc"
     ephemeral_storage_mb: int = 2048
-    ca_bundle_configmap: Optional[str] = "automatos-git-proxy-ca"
+    ca_bundle_configmap: Optional[str] = None
     pod_ready_timeout_s: float = 60.0
     pod_poll_interval_s: float = 0.5
     workspaces_pvc_name: Optional[str] = None
@@ -73,7 +73,7 @@ class K8sRunnerConfig:
         require_digest = (os.getenv("SANDBOX_REQUIRE_IMAGE_DIGEST") or "true").strip().lower() in ("1", "true", "yes")
         host = (os.getenv("KUBERNETES_SERVICE_HOST") or "kubernetes.default.svc").strip()
         port = (os.getenv("KUBERNETES_SERVICE_PORT") or "443").strip()
-        ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "automatos-git-proxy-ca").strip() or None
+        ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "").strip() or None
         ws_pvc = (os.getenv("SANDBOX_WORKSPACES_PVC_NAME") or "").strip() or None
         mirror = (os.getenv("SANDBOX_PACKAGE_MIRROR_URL") or "").strip().rstrip("/") or None
         return cls(
@@ -350,6 +350,8 @@ class K8sRunnerBackend:
         self._transport = transport
         self._exec_executor = exec_executor if exec_executor is not None else K8sPodExecBridge(pod_exec or _default_pod_exec)
         self._pods: Dict[str, str] = {}
+        self._pod_gens: Dict[str, int] = {}
+        self._gen_seq: int = 0
         self._synced: Dict[str, bool] = {}
         self._jobs: Dict[str, Dict[str, Any]] = {}
 
@@ -449,7 +451,9 @@ class K8sRunnerBackend:
                     await client.delete(f"/api/v1/namespaces/{ns}/pods/{pod_name}", params={"gracePeriodSeconds": "0"})
                     raise
         session_id = str(spec["session_id"])
+        self._gen_seq += 1
         self._pods[session_id] = pod_name
+        self._pod_gens[session_id] = self._gen_seq
         self._synced[session_id] = False
         return {
             "session_id": session_id,
@@ -460,6 +464,13 @@ class K8sRunnerBackend:
             "workspace_id": str(spec.get("workspace_id") or ""),
             "workspace_mounted": bool(spec.get("mount_workspace")),
         }
+
+    def _forget_session_state(self, session_id: str, expected_gen: Optional[int] = None) -> None:
+        if expected_gen is not None and self._pod_gens.get(session_id) != expected_gen:
+            return
+        self._pods.pop(session_id, None)
+        self._pod_gens.pop(session_id, None)
+        self._synced.pop(session_id, None)
 
     async def sync_repo(
         self,
@@ -472,14 +483,20 @@ class K8sRunnerBackend:
         depth: Optional[int] = 1,
         checkout_commit: Optional[str] = None,
     ) -> Dict[str, Any]:
+        gen = self._pod_gens.get(session_id)
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
         kwargs: Dict[str, Any] = {
             "proxy_url": proxy_url, "repo": repo, "base_ref": base_ref, "branch_name": branch_name, "depth": depth,
         }
         if checkout_commit is not None:
             kwargs["checkout_commit"] = checkout_commit
-        res = await self._exec_executor.sync_repo(self._cfg.namespace, pod_name, **kwargs)
-        self._synced[session_id] = True
+        try:
+            res = await self._exec_executor.sync_repo(self._cfg.namespace, pod_name, **kwargs)
+        except SandboxSessionNotFound:
+            self._forget_session_state(session_id, expected_gen=gen)
+            raise
+        if gen is None or self._pod_gens.get(session_id) == gen:
+            self._synced[session_id] = True
         return res
 
     async def exec(
@@ -494,11 +511,16 @@ class K8sRunnerBackend:
         cancel_event: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         wrapped = build_k8s_exec_argv(argv, cwd=cwd, timeout_s=timeout_s, env=env)
+        gen = self._pod_gens.get(session_id)
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
         exec_kwargs: Dict[str, Any] = {"argv": wrapped, "cwd": cwd, "timeout_s": timeout_s}
         if cancel_event is not None and "cancel_event" in inspect.signature(self._exec_executor.exec).parameters:
             exec_kwargs["cancel_event"] = cancel_event
-        res = await self._exec_executor.exec(self._cfg.namespace, pod_name, **exec_kwargs)
+        try:
+            res = await self._exec_executor.exec(self._cfg.namespace, pod_name, **exec_kwargs)
+        except SandboxSessionNotFound:
+            self._forget_session_state(session_id, expected_gen=gen)
+            raise
         cap = max(256, min(int(max_output_bytes), 65536))
         out_txt, t_out = _truncate_utf8(_scrub_gtok(str(res.get("stdout") or "")), cap // 2)
         err_cap = max(128, cap - len(out_txt.encode("utf-8")))
@@ -608,19 +630,30 @@ class K8sRunnerBackend:
 
     async def copy_files(self, session_id: str, files_b64: Mapping[str, str]) -> None:
         cleaned = {_validate_rel_path(k): v for k, v in files_b64.items()}
+        gen = self._pod_gens.get(session_id)
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        await self._exec_executor.copy_files(self._cfg.namespace, pod_name, cleaned)
+        try:
+            await self._exec_executor.copy_files(self._cfg.namespace, pod_name, cleaned)
+        except SandboxSessionNotFound:
+            self._forget_session_state(session_id, expected_gen=gen)
+            raise
 
     async def read_artifacts(self, session_id: str, paths: Sequence[str]) -> Dict[str, str]:
         cleaned = [_validate_rel_path(p) for p in paths]
+        gen = self._pod_gens.get(session_id)
         pod_name = self._pods.get(session_id) or _pod_name(session_id)
-        return await self._exec_executor.read_artifacts(self._cfg.namespace, pod_name, cleaned)
+        try:
+            return await self._exec_executor.read_artifacts(self._cfg.namespace, pod_name, cleaned)
+        except SandboxSessionNotFound:
+            self._forget_session_state(session_id, expected_gen=gen)
+            raise
 
     async def destroy_session(self, session_id: str) -> None:
         for job_id, job in list(self._jobs.items()):
             if job.get("session_id") == session_id:
                 await self.cancel_exec(session_id, job_id)
                 self._jobs.pop(job_id, None)
+        self._pod_gens.pop(session_id, None)
         self._synced.pop(session_id, None)
         pod_name = self._pods.pop(session_id, None) or _pod_name(session_id)
         ns = _validate_namespace(self._cfg.namespace)

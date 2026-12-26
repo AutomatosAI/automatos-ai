@@ -17,6 +17,7 @@ const registry = vi.hoisted(() => ({ current: null as unknown }))
 const nav = vi.hoisted(() => ({ search: '' }))
 const summary = vi.hoisted(() => ({ current: null as unknown, failed: false, retry: vi.fn() }))
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/api/system-settings', () => settingsApi)
 vi.mock('@/lib/api/model-policy', async (actual) => ({ ...(await actual<object>()), ...policyApi }))

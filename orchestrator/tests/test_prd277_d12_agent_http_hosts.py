@@ -20,26 +20,31 @@ from modules.tools.execution.http_hosts import fitted_to_edition
 from modules.tools.registry.tool_registry import ToolRegistry
 
 PUBLIC = ("api.automatos.app", "ui.automatos.app")
+INTERNAL = ("api.internal.test", "ui.internal.test")
 
 
-def _before() -> set:
-    """The list as ``_get_allowed_http_domains`` wrote it before D-12, for every edition."""
-    return {config.INTERNAL_API_HOSTNAME, config.INTERNAL_FRONTEND_HOSTNAME, *PUBLIC, "localhost", "127.0.0.1"}
+def _before(*, include_loopback: bool = False) -> set:
+    """Allowed hosts for ``local``/``saas`` with internal hostnames configured."""
+    base = {*INTERNAL, *PUBLIC}
+    return base | {"localhost", "127.0.0.1"} if include_loopback else base
 
 
-def _description(public: str) -> str:
-    """The registry's description, naming the public hosts as ``public`` (``""`` for none)."""
+def _description(hosts: list[str]) -> str:
+    """The registry's description, naming the allowed hosts."""
     return (
         "Make HTTP requests to INTERNAL platform URLs only. "
         "Use for testing API endpoints, checking health status, and verifying responses. "
-        f"RESTRICTED to whitelisted domains: {config.INTERNAL_API_HOSTNAME}, {config.INTERNAL_FRONTEND_HOSTNAME}, "
-        f"{public}localhost. "
+        f"RESTRICTED to whitelisted domains: {', '.join(hosts)}. "
         "Will FAIL on external URLs. For external web requests, use web search tools or Composio actions."
     )
 
 
 @pytest.fixture
 def edition(monkeypatch):
+    monkeypatch.setattr(config, "INTERNAL_API_HOSTNAME", INTERNAL[0])
+    monkeypatch.setattr(config, "INTERNAL_FRONTEND_HOSTNAME", INTERNAL[1])
+    monkeypatch.setattr(config, "AGENT_HTTP_ALLOW_LOOPBACK", False)
+
     def use(name: str) -> None:
         monkeypatch.setattr(config, "AUTH_EDITION", name)
     return use
@@ -84,23 +89,23 @@ def _call(url: str) -> Dict[str, Any]:
 @pytest.mark.parametrize("name", ["local", "saas"])
 def test_local_and_saas_keep_the_list_and_the_text(edition, name):
     edition(name)
+    expected = [*INTERNAL, *PUBLIC]
     assert exec_shell._get_allowed_http_domains() == _before()
     spec = ToolRegistry().get_tool("http_request")
-    assert spec.description == _description("api.automatos.app, ui.automatos.app, ")
-    assert spec.metadata["allowed_domains"] == [
-        config.INTERNAL_API_HOSTNAME, config.INTERNAL_FRONTEND_HOSTNAME, *PUBLIC, "localhost", "127.0.0.1",
-    ]
+    assert spec.description == _description(expected)
+    assert spec.metadata["allowed_domains"] == expected
+    assert "localhost" not in spec.description
 
 
 def test_enterprise_lists_and_names_only_the_installs_hosts(edition):
     edition("enterprise")
+    expected = [*INTERNAL]
     assert exec_shell._get_allowed_http_domains() == _before() - set(PUBLIC)
     spec = ToolRegistry().get_tool("http_request")
-    assert spec.description == _description("")
-    assert spec.metadata["allowed_domains"] == [
-        config.INTERNAL_API_HOSTNAME, config.INTERNAL_FRONTEND_HOSTNAME, "localhost", "127.0.0.1",
-    ]
+    assert spec.description == _description(expected)
+    assert spec.metadata["allowed_domains"] == expected
     assert "automatos.app" not in spec.description
+    assert "localhost" not in spec.description
     assert spec.metadata["max_response_bytes"] == 1_000_000
 
 
@@ -140,7 +145,8 @@ def test_enterprise_still_calls_the_installs_own_api(edition, requests):
     assert requests == ["client", url]
 
 
-def test_outside_enterprise_the_registry_spec_is_returned_as_it_is(edition):
+def test_outside_enterprise_with_loopback_opt_in_the_registry_spec_is_returned_as_it_is(edition, monkeypatch):
     edition("local")
+    monkeypatch.setattr(config, "AGENT_HTTP_ALLOW_LOOPBACK", True)
     spec = object()
     assert fitted_to_edition(spec) is spec

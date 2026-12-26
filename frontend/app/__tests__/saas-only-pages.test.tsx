@@ -62,6 +62,7 @@ vi.mock('@/components/workspace-provider', () => ({
 vi.mock('@clerk/nextjs', () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: false }),
   useClerk: () => ({ signOut: vi.fn() }),
+  useReverification: <T,>(fn: T): T => fn,
   useUser: () => ({ user: null }),
   useSession: () => ({ isLoaded: true, isSignedIn: false, session: null }),
   useOrganization: () => ({ isLoaded: true, organization: null, membership: null }),

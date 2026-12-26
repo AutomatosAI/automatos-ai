@@ -30,6 +30,7 @@ import api.own_server_models as osm
 from api import user_api_keys
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import STEP_UP_MARKER_ATTR
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import key_resolver, own_server_lock
@@ -90,7 +91,7 @@ def _client(router, sessions, workspace_id) -> TestClient:
     app.dependency_overrides[get_request_context_hybrid] = lambda: permitted_context(workspace_id)
     for route in router.routes:
         for dep in getattr(route, "dependant", SimpleNamespace(dependencies=[])).dependencies:
-            if hasattr(dep.call, PERMISSION_MARKER_ATTR):
+            if hasattr(dep.call, PERMISSION_MARKER_ATTR) or hasattr(dep.call, STEP_UP_MARKER_ATTR):
                 app.dependency_overrides[dep.call] = lambda: None
     return TestClient(app)
 
