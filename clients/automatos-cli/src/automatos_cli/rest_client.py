@@ -50,10 +50,14 @@ def _format_pydantic_detail(items: List[Any]) -> str:
     return "; ".join(parts) or "invalid request payload"
 
 
+def _strip_control_chars(text: str) -> str:
+    return "".join(ch for ch in text if not (ord(ch) < 0x20 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F))
+
+
 def _sanitize_scalar(raw: Any, secret: Optional[str], max_len: int = 128) -> str:
-    redacted = redact_secret(str(raw), secret)
-    cleaned = "".join(ch for ch in redacted if ord(ch) >= 0x20 and ord(ch) != 0x7F)
-    return cleaned[:max_len]
+    cleaned = _strip_control_chars(str(raw))
+    redacted = redact_secret(cleaned, secret)
+    return redacted.strip()[:max_len]
 
 
 def _confirmation_extra(detail: Mapping[str, Any], *, secret: Optional[str] = None) -> Dict[str, Any]:
@@ -79,13 +83,17 @@ def _error_detail(resp: httpx.Response, *, secret: Optional[str] = None) -> tupl
     if isinstance(detail, dict):
         extra = _confirmation_extra(detail, secret=secret)
         raw_code = detail.get("code")
-        code = "workflow_confirmation_required" if extra else (redact_secret(str(raw_code), secret) if raw_code else None)
+        code = (
+            "workflow_confirmation_required"
+            if extra
+            else (redact_secret(_strip_control_chars(str(raw_code)), secret) if raw_code else None)
+        )
         msg = str(detail.get("message") or detail.get("code") or "request failed")
         return code, msg, extra
     if isinstance(detail, list):
         return "validation_error", _format_pydantic_detail(detail), {}
     raw_code = body.get("code")
-    code = redact_secret(str(raw_code), secret) if raw_code else None
+    code = redact_secret(_strip_control_chars(str(raw_code)), secret) if raw_code else None
     msg = detail if isinstance(detail, str) else body.get("message")
     return code, str(msg or "request failed"), {}
 
@@ -110,7 +118,7 @@ def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] 
     if 200 <= code < 300:
         return
     err_code, raw_detail, extra = _error_detail(resp, secret=secret)
-    detail = redact_secret(raw_detail, secret)
+    detail = redact_secret(_strip_control_chars(raw_detail), secret)
     if code == 401:
         raise AuthError(
             f"Human authentication failed (401): {(detail or 'session missing or expired').rstrip('.')}. "

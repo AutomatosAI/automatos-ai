@@ -154,7 +154,10 @@ def incidents_context(ctx: AppContext, room_id: Optional[str], task_id: Optional
         data = client.request_json("GET", "/api/v1/pdlc/incidents/context", params=params)
     items: List[Dict[str, Any]] = list(data.get("items") or []) if isinstance(data, dict) else []
     if ctx.output_mode == OutputMode.QUIET:
-        emit_data(items, ctx.output_mode)
+        emit_data(
+            [str(i["link_id"]) for i in items if isinstance(i, dict) and i.get("link_id") is not None],
+            ctx.output_mode,
+        )
         return
     rows = [
         (

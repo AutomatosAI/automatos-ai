@@ -199,7 +199,15 @@ def _make_pdlc_transport(
                 "room_id": ROOM_ID,
                 "task_id": None,
                 "items": [
-                    {"link_id": LINK_ID, "release_id": RELEASE_ID, "app_name": "payments-api", "release_status": "released", "link_kind": "manual", "match_reason": "latency spike"}
+                    {
+                        "link_id": LINK_ID,
+                        "run_id": RUN_ID,
+                        "release_id": RELEASE_ID,
+                        "app_name": "payments-api",
+                        "release_status": "released",
+                        "link_kind": "manual",
+                        "match_reason": "latency spike",
+                    }
                 ],
             },
         ),
@@ -314,6 +322,9 @@ def test_pdlc_status_and_apps_commands(tmp_path: Path):
 
     vr = _invoke(["pdlc", "apps", "verify-releasable", APP_ID, "--json"], transport=transport, config_path=cfg)
     assert vr.exit_code == 0 and json.loads(vr.stdout)["promoted"] is True
+
+    vr_q = _invoke(["pdlc", "apps", "verify-releasable", APP_ID, "-q"], transport=transport, config_path=cfg)
+    assert vr_q.exit_code == 0 and vr_q.stdout.strip() == APP_ID
 
 
 def test_pdlc_changes_commands_and_409_confirmation(tmp_path: Path):
@@ -461,6 +472,42 @@ def test_409_confirmation_redacts_secret_across_all_fields_and_avoids_double_per
     assert "version" not in env  # non-int version dropped
     assert "\n" not in env["definition_id"] and "\x1b" not in env["definition_id"]
     assert ".." not in env["error"]
+
+
+def test_409_strips_c1_and_redacts_control_split_token_before_truncation(tmp_path: Path):
+    tok = "ams_pdlc_test_secret_token"
+    split_tok = "ams_pdlc_\ntest_secret_token"
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg, token=tok)
+
+    def c1_and_split_409(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409,
+            json={
+                "detail": {
+                    "message": f"Confirm \x9b[31mneeded for {split_tok}\x1b[0m.",
+                    "needs_confirmation": True,
+                    "definition_id": ("x" * 120) + "\x9b" + split_tok,
+                    "version": 2,
+                }
+            },
+        )
+
+    res = _invoke(
+        ["pdlc", "changes", "release", RUN_ID, "--digest", DIGEST, "--json"],
+        transport=httpx.MockTransport(c1_and_split_409),
+        config_path=cfg,
+    )
+    assert res.exit_code == int(ExitCode.ACTION_ERROR)
+    for stream in (res.stdout, res.stderr):
+        assert tok not in stream
+        assert "ams_pdlc_" not in stream
+        assert "\x9b" not in stream
+        assert "\x1b" not in stream
+    env = json.loads(res.stdout)
+    assert env["version"] == 2
+    assert len(env["definition_id"]) <= 128
+    assert env["definition_id"].startswith("x" * 120 + "[REDACTE")
 
 
 @pytest.mark.parametrize(

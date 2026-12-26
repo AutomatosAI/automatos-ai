@@ -121,7 +121,6 @@ Human-only workspace routes (`credentials`, `datasources`, `alerts`, and `pdlc`)
 ```sh
 automatos auth login --user --url "https://<your install's API>"
 automatos auth status --user --json
-automatos auth logout --user
 
 # PDLC apps, Change Proofs, signed releases, and incident traceability
 automatos pdlc status --json
@@ -139,6 +138,9 @@ automatos pdlc releases rollback <release_id> --proposal-id <proposal_id> --json
 automatos pdlc incidents context --task-id 42 --json
 automatos pdlc incidents link <release_id> --task-id 42 --reason "post-release regression" --json
 automatos pdlc incidents unlink <release_id> <link_id> --json
+
+# End the human session when done
+automatos auth logout --user
 ```
 
 ---
