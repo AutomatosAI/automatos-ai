@@ -33,10 +33,12 @@ from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 import logging
 
+from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
 from core.auth.principal import resolve_user_pk
+from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.llm import auto_model_sync
 from core.llm.model_policy_install import DisallowedModelError, enforce_system_setting_write
@@ -86,6 +88,7 @@ class ResetPreview(BaseModel):
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/system-settings", tags=["system-settings"])
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
 
 def _require_admin(ctx: RequestContext) -> None:
@@ -95,6 +98,12 @@ def _require_admin(ctx: RequestContext) -> None:
     if ctx.user and getattr(ctx.user, "system_role", "user") in ("admin", "super_admin"):
         return
     raise HTTPException(status_code=403, detail="Admin access required")
+
+
+def _require_admin_dep(ctx: RequestContext = Depends(get_request_context_hybrid)) -> RequestContext:
+    """Admin gate resolved before step-up on system settings mutations."""
+    _require_admin(ctx)
+    return ctx
 
 
 # Categories only the install itself writes (PRD-277 US-601: what it last started as). This API never
@@ -363,7 +372,8 @@ def _apply_bulk_changes(changes: List[Tuple[SystemSetting, str]], user_pk: Optio
     return changed
 
 
-@router.post("/bulk-update", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/bulk-update", dependencies=[
+    Depends(require_workspace_permission("workspace:manage")), Depends(_require_admin_dep), Depends(STEP_UP)])
 def bulk_update_settings(
     request: Request,
     updates: List[BulkUpdateItem] = None,
@@ -497,7 +507,8 @@ def preview_reset(
         raise HTTPException(status_code=500, detail=INTERNAL_ERROR) from exc
 
 
-@router.post("/reset-to-defaults", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("/reset-to-defaults", dependencies=[
+    Depends(require_workspace_permission("workspace:manage")), Depends(_require_admin_dep), Depends(STEP_UP)])
 def reset_settings_to_defaults(
     category: Optional[str] = None,
     key: Optional[str] = None,

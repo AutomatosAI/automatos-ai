@@ -16,8 +16,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.principal import resolve_user_pk
+from core.auth.step_up import require_step_up
 from core.models.secret_set import secret_set_values
 from services.rooms.roster import names_of
 from core.auth.super_admin import require_system_admin
@@ -45,6 +47,7 @@ from core.llm.anthropic_workspace import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/keys", tags=["API Keys"])
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
 # PRD-236: the registry is the one list of providers (core/llm/providers.py).
 SUPPORTED_PROVIDERS = provider_registry.byok_slugs()
@@ -409,7 +412,8 @@ def _switch_on_unless_refused(db: Session, workspace_id: Any, provider: str) -> 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
 
-@router.post("", response_model=ApiKeyOut, status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.post("", response_model=ApiKeyOut, status_code=201, dependencies=[
+    Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)])
 async def add_api_key(
     body: ApiKeyCreate,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -492,7 +496,8 @@ def list_api_keys(
     return [_row_to_out(r, encryption, with_words=with_words, setters=setters) for r in rows]
 
 
-@router.delete("/{key_id}", status_code=204, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.delete("/{key_id}", status_code=204, dependencies=[
+    Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)])
 def delete_api_key(
     key_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -692,7 +697,7 @@ def _store_install_key(db: Session, actor: _Actor, slug: str, encrypted_data: st
 
 
 @router.put("/platform", dependencies=[Depends(require_workspace_permission("workspace:manage")),
-                                       Depends(require_system_admin)])
+                                       Depends(require_system_admin), Depends(STEP_UP)])
 def set_platform_key(
     body: PlatformKeyCreate,
     request: Request,
@@ -729,7 +734,7 @@ def set_platform_key(
 
 
 @router.delete("/platform/{provider}", status_code=200, dependencies=[
-    Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
+    Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin), Depends(STEP_UP)])
 def remove_platform_key(
     provider: str,
     request: Request,

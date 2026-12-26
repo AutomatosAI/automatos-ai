@@ -18,8 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from modules.tools.mcp_out.client import MCPClientError, McpClient
@@ -40,6 +42,7 @@ from modules.tools.mcp_out.runner import _auth_headers_for
 from modules.tools.partner.request import PartnerRefusal
 
 router = APIRouter(prefix="/api/mcp-connectors", tags=["mcp-connectors"])
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
 
 class UpsertMcpServerRequest(BaseModel):
@@ -94,7 +97,7 @@ def list_mcp_servers(
     return {"servers": [_describe_server(s) for s in installed_mcp_servers(db, ctx.workspace_id)]}
 
 
-@router.put("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.put("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)])
 def upsert_mcp_server(
     name: str,
     body: UpsertMcpServerRequest,
@@ -144,7 +147,7 @@ async def refresh_mcp_server_tools(
     return _describe_server(updated)
 
 
-@router.delete("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.delete("/{name}", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)])
 def delete_mcp_server(
     name: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

@@ -18,6 +18,8 @@ fullnameOverride: ""
 #   API_KEY                    the platform API key
 #   CREDENTIAL_ENCRYPTION_KEY  a Fernet key; every pod must share it, or credentials
 #                              saved by one pod can't be read by another
+#   CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS optional; comma-separated prior Fernet keys
+#                              for zero-downtime credential key rotation
 #   WORKER_INTERNAL_TOKEN      required whenever worker.enabled is true; shared secret
 #                              between the API and the worker (must match in
 #                              worker.existingSecret when using a separate worker Secret)
@@ -97,9 +99,9 @@ edition:
       cloudSync: false
       cloudItems: false
     # Whether people may pair their phones (PRD-277 US-601; ENTERPRISE_DEVICE_PAIRING): true or
-    # false, on by default. Each person pairs their own phone from Settings, signed in as
-    # themselves, and the phone acts as them with their current role. Set it here, never in config.
-    devicePairing: true
+    # false, off by default (fail-closed). Set true to let each person pair their own phone from
+    # Settings, signed in as themselves. Set it here, never in config.
+    devicePairing: false
     # How many days a phone keeps its token after its person last paired it or signed in on it
     # (PRD-277 US-601; ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS): a whole number from 1 to 3650, 90 by
     # default. Then the phone is refused and removed, and its person signs in on it or pairs it again.
@@ -442,16 +444,14 @@ worker:
   affinity: {}
   topologySpreadConstraints: []
 
-# Command isolation for the worker (services/sandbox-runner, k8s_sandbox_runner backend). OFF by
-# default, and it must stay off for now: the runner's Kubernetes backend has no pod-exec bridge
-# (services/sandbox-runner/main.py builds it without one), so it can create a workspace's pod but
-# cannot run a command in it; on, every workspace command fails closed with 503. These values
-# exist so the wiring can be reviewed. Off, nothing here renders and the worker runs commands in
-# its own container, as before.
+# Command isolation for the worker (services/sandbox-runner, k8s_sandbox_runner backend with
+# built-in K8sPodExecBridge). Opt-in (OFF by default) so existing installs keep working without
+# extra RBAC until an operator builds and pushes services/sandbox-runner to their registry and
+# provisions a namespace-scoped ServiceAccount.
 # On: a Deployment and a Service for the runner in the release's namespace, and the worker gets
 # SANDBOX_RUNNER_URL, SANDBOX_RUNNER_TOKEN and SANDBOX_WORKSPACE_IMAGE. Both Secrets (the chart's
 # and the worker's) must hold SANDBOX_RUNNER_TOKEN, the same value. The chart creates no RBAC: the
-# account serviceAccountName names needs pods (create, get, delete) and pods/exec in
+# account serviceAccountName names needs pods (create, get, delete) and pods/exec (create, get) in
 # sandboxNamespace (services/sandbox-runner/manifests/rbac.yaml is a reference).
 sandboxRunner:
   enabled: false

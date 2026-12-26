@@ -52,10 +52,15 @@ class CacheService:
     # EMBEDDING CACHE (Most important - OpenAI API costs)
     # =========================================================================
 
-    def get_embedding(self, text: str, model: str = "default") -> Optional[List[float]]:
-        """Get cached embedding by text hash"""
+    def get_embedding(
+        self,
+        text: str,
+        model: str = "default",
+        workspace_id: Optional[str] = None,
+    ) -> Optional[List[float]]:
+        """Get cached embedding by text hash (scoped to ``workspace_id`` when provided)."""
         text_hash = self._hash(text)
-        key = self._key("embedding", f"{model}:{text_hash}")
+        key = self._key("embedding", f"{model}:{text_hash}", workspace_id=workspace_id)
 
         try:
             cached = self.redis.get(key)
@@ -71,11 +76,12 @@ class CacheService:
         self,
         text: str,
         embedding: List[float],
-        model: str = "default"
+        model: str = "default",
+        workspace_id: Optional[str] = None,
     ) -> None:
-        """Cache embedding for ``EMBEDDING_CACHE_TTL_SECONDS``"""
+        """Cache embedding for ``EMBEDDING_CACHE_TTL_SECONDS`` (scoped to ``workspace_id`` when provided)."""
         text_hash = self._hash(text)
-        key = self._key("embedding", f"{model}:{text_hash}")
+        key = self._key("embedding", f"{model}:{text_hash}", workspace_id=workspace_id)
 
         try:
             self.redis.set(key, json.dumps(embedding), ex=config.EMBEDDING_CACHE_TTL_SECONDS)
@@ -86,15 +92,18 @@ class CacheService:
     def get_embeddings_batch(
         self,
         texts: List[str],
-        model: str = "default"
+        model: str = "default",
+        workspace_id: Optional[str] = None,
     ) -> Dict[str, Optional[List[float]]]:
-        """Get multiple embeddings at once (more efficient)"""
+        """Get multiple embeddings at once (scoped to ``workspace_id`` when provided)."""
+        if not texts:
+            return {}
         result = {}
         keys = []
 
         for text in texts:
             text_hash = self._hash(text)
-            keys.append(self._key("embedding", f"{model}:{text_hash}"))
+            keys.append(self._key("embedding", f"{model}:{text_hash}", workspace_id=workspace_id))
 
         try:
             cached_values = self.redis.mget(keys)
@@ -115,14 +124,15 @@ class CacheService:
     def set_embeddings_batch(
         self,
         embeddings: Dict[str, List[float]],
-        model: str = "default"
+        model: str = "default",
+        workspace_id: Optional[str] = None,
     ) -> None:
-        """Cache multiple embeddings at once, each for ``EMBEDDING_CACHE_TTL_SECONDS``"""
+        """Cache multiple embeddings at once, each for ``EMBEDDING_CACHE_TTL_SECONDS``."""
         try:
             pipeline = self.redis.pipeline()
             for text, embedding in embeddings.items():
                 text_hash = self._hash(text)
-                key = self._key("embedding", f"{model}:{text_hash}")
+                key = self._key("embedding", f"{model}:{text_hash}", workspace_id=workspace_id)
                 pipeline.set(key, json.dumps(embedding), ex=config.EMBEDDING_CACHE_TTL_SECONDS)
             pipeline.execute()
             logger.info(f"💾 Cached {len(embeddings)} embeddings")

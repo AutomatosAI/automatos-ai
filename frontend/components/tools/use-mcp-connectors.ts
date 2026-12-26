@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import { isHiddenStatus, LOAD_FAILED_LINE } from './developer-parts'
 import {
   formatAgentIdsError,
@@ -156,10 +157,13 @@ export function useMcpConnectors() {
     fields.fillFrom(srv); setEditing(srv.name); setShowForm(true); setStatusMsg(null)
   }
 
+  const runSubmitMcpServer = useStepUp(submitMcpServer)
+  const runDeleteMcpServer = useStepUp(deleteMcpServer)
+
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ ...fields, servers, editing: editing !== null })
+      const res = await runSubmitMcpServer({ ...fields, servers, editing: editing !== null })
       if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
@@ -173,7 +177,7 @@ export function useMcpConnectors() {
 
   /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the status line. */
   const handleRemove = (name: string) => withBusy(async () => {
-    try { setStatusMsg(await deleteMcpServer(name)); await refresh() }
+    try { setStatusMsg(await runDeleteMcpServer(name)); await refresh() }
     catch (err: unknown) { toast.error(err instanceof Error ? err.message : `Failed to remove "${name}"`); throw err }
   })
 

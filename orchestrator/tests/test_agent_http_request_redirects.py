@@ -21,11 +21,16 @@ from config import config
 from modules.tools.execution import exec_shell
 
 _REAL_CLIENT = httpx.AsyncClient
-START = "http://localhost/api/v1/auth/start"
+START = "http://api.internal.test/api/v1/auth/start"
+PEER = "http://ui.internal.test/api/v1/auth/done"
 
 
 @pytest.fixture
 def edition(monkeypatch):
+    monkeypatch.setattr(config, "INTERNAL_API_HOSTNAME", "api.internal.test")
+    monkeypatch.setattr(config, "INTERNAL_FRONTEND_HOSTNAME", "ui.internal.test")
+    monkeypatch.setattr(config, "AGENT_HTTP_ALLOW_LOOPBACK", False)
+
     def use(name: str) -> None:
         monkeypatch.setattr(config, "AUTH_EDITION", name)
     use("local")
@@ -56,7 +61,16 @@ def _call(url: str) -> Dict[str, Any]:
     return asyncio.run(exec_shell.execute_http_request(None, "http_request", {"url": url}, agent_id=1))
 
 
-@pytest.mark.parametrize("target", ["https://idp.example.com/authorize", "http://169.254.169.254/latest/"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://idp.example.com/authorize",
+        "http://169.254.169.254/latest/",
+        "http://127.0.0.1:6379/",
+        "http://localhost:8000/api/admin",
+        "http://[::1]:8000/health",
+    ],
+)
 def test_a_redirect_off_the_list_is_refused_before_it_is_sent(edition, server, target):
     server["redirects"][START] = target
     answer = _call(START)
@@ -67,21 +81,21 @@ def test_a_redirect_off_the_list_is_refused_before_it_is_sent(edition, server, t
 
 
 def test_a_redirect_between_allowed_hosts_is_still_followed(edition, server):
-    server["redirects"][START] = "http://127.0.0.1/api/v1/auth/done"
+    server["redirects"][START] = PEER
     answer = _call(START)
     assert answer["success"] is True
     assert answer["status_code"] == 200
-    assert answer["body"] == {"at": "http://127.0.0.1/api/v1/auth/done"}
-    assert server["sent"] == [START, "http://127.0.0.1/api/v1/auth/done"]
+    assert answer["body"] == {"at": PEER}
+    assert server["sent"] == [START, PEER]
 
 
 def test_every_hop_of_a_chain_is_checked(edition, server):
-    server["redirects"][START] = "http://127.0.0.1/next"
-    server["redirects"]["http://127.0.0.1/next"] = "https://elsewhere.example.net/"
+    server["redirects"][START] = "http://ui.internal.test/next"
+    server["redirects"]["http://ui.internal.test/next"] = "https://elsewhere.example.net/"
     answer = _call(START)
     assert answer["success"] is False
     assert "'elsewhere.example.net'" in answer["error"]
-    assert server["sent"] == [START, "http://127.0.0.1/next"]
+    assert server["sent"] == [START, "http://ui.internal.test/next"]
 
 
 @pytest.mark.parametrize("name, followed", [("saas", True), ("enterprise", False)])

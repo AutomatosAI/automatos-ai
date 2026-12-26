@@ -30,11 +30,96 @@ import json
 import logging
 import os
 import queue
+import re
 import sys
 import threading
 import time
 import traceback
 from typing import Optional
+
+_REDACTED = "[REDACTED]"
+_SECRET_VALUE_RE = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----|$)"),
+    re.compile(r"\b(?:ak_srv|ak_pub|amd|ams|gtok|amw)_[A-Za-z0-9._-]{8,}\b"),
+    re.compile(r"\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{12,}\b"),
+    re.compile(r"\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"),
+)
+_SECRET_GROUP_RE = (
+    re.compile(r"(?i)((?:proxy-)?authorization['\"]?\s{0,8}[:=]\s{0,8}['\"]?(?:bearer|basic|token)\s{1,8})[^\s\"',;}]+"),
+    re.compile(r"(?i)(\bbearer\s{1,8})[A-Za-z0-9._~+/=-]{12,}"),
+    re.compile(r"(?i)((?:set-)?cookie['\"]?\s{0,8}[:=]\s{0,8}['\"]?)[^\r\n\"',}]+"),
+    re.compile(r"(?i)((?:x-api-key|x-automatos-[a-z-]{1,40})['\"]?\s{0,8}[:=]\s{0,8}['\"]?)[^\s\"',;}]+"),
+    re.compile(r"(?i)(/bot\d{1,20}:)[^/\s\"']+"),
+    re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,24}://[^/\s:@]{0,128}:)[^/\s@]{1,2048}(?=@)"),
+    re.compile(
+        r'(?i)((?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]{0,64}[_.-])?'
+        r'(?:password|passwd|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|'
+        r'auth[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|encryption[_-]?key|'
+        r'signing[_-]?key|webhook[_-]?secret|runner[_-]?token|internal[_-]?token|secret|token)'
+        r'["\']?\s{0,8}[:=]\s{0,8}")'
+        r'(?:[^"\\\r\n]|\\.){1,4096}(?=")'
+    ),
+    re.compile(
+        r"(?i)((?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]{0,64}[_.-])?"
+        r"(?:password|passwd|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|"
+        r"auth[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|encryption[_-]?key|"
+        r"signing[_-]?key|webhook[_-]?secret|runner[_-]?token|internal[_-]?token|secret|token)"
+        r"[\"']?\s{0,8}[:=]\s{0,8}')"
+        r"(?:[^'\\\r\n]|\\.){1,4096}(?=')"
+    ),
+    re.compile(
+        r'(?i)((?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]{0,64}[_.-])?'
+        r'(?:password|passwd|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|'
+        r'auth[_-]?token|id[_-]?token|session[_-]?token|private[_-]?key|encryption[_-]?key|'
+        r'signing[_-]?key|webhook[_-]?secret|runner[_-]?token|internal[_-]?token|secret|token)'
+        r'["\']?\s{0,8}[:=]\s{0,8})(?!["\'])'
+        r'[^\s"\'&;,)}]+'
+    ),
+)
+_SAFE_CONTEXT_KEYS = frozenset({
+    "module", "function", "lineno", "logger", "method",
+    "request_id", "correlation_id", "workspace_id", "user_id",
+    "agent_id", "workflow_id", "run_id", "tenant_id", "task_id", "trace_id", "job_id",
+    "tokens_in", "tokens_out", "prompt_tokens", "completion_tokens",
+    "total_tokens", "max_tokens", "token_count",
+})
+_SENSITIVE_KEY_TOKENS = (
+    "secret", "password", "passwd", "token", "api_key", "private_key",
+    "encryption_key", "signing_key", "authorization", "cookie",
+)
+
+
+def redact_log_secrets(text: str) -> str:
+    """Scrub known credential/token shapes before log shipping or console output."""
+    if not text:
+        return text
+    cleaned = text
+    for pat in _SECRET_VALUE_RE:
+        cleaned = pat.sub(_REDACTED, cleaned)
+    for pat in _SECRET_GROUP_RE:
+        cleaned = pat.sub(r"\1" + _REDACTED, cleaned)
+    return cleaned
+
+
+def _redact_context_value(key: str, value: str) -> str:
+    if key in _SAFE_CONTEXT_KEYS:
+        return value
+    normalized = key.lower().replace("-", "_")
+    if any(tok in normalized for tok in _SENSITIVE_KEY_TOKENS):
+        return _REDACTED
+    return redact_log_secrets(value)
+
+
+class _ScrubbingFormatter(logging.Formatter):
+    """Console formatter wrapper that scrubs secrets from rendered messages and tracebacks."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_log_secrets(super().format(record))
 
 
 # ---------------------------------------------------------------------------
@@ -101,10 +186,10 @@ def _extract_error(record: logging.LogRecord) -> Optional[dict]:
 
     return {
         "type": type_name,
-        "message": message[:500],
+        "message": redact_log_secrets(message)[:500],
         "fingerprint": _error_fingerprint(type_name, filename, func_name),
         "stack_hash": _stack_hash(tb_text) if tb_text else "",
-        "traceback": tb_text[:5000] if tb_text else "",
+        "traceback": redact_log_secrets(tb_text)[:5000] if tb_text else "",
     }
 
 
@@ -183,19 +268,20 @@ class LogRelayHandler(logging.Handler):
             "logger": record.name,
         }
 
-        # Capture known extra fields + any custom extras
+        # Capture known extra fields + any custom extras (scrubbed for secrets)
         for key, val in record.__dict__.items():
             if key in _KNOWN_EXTRA:
-                context[key] = str(val)
+                context[key] = _redact_context_value(key, str(val))
             elif key not in _STANDARD_ATTRS and not key.startswith("_"):
-                context[key] = str(val)
+                context[key] = _redact_context_value(key, str(val))
 
         error = _extract_error(record)
+        raw_message = self.format(record) if self.formatter else record.getMessage()
 
         entry = {
             "service": self.service,
             "level": record.levelname.lower(),
-            "message": self.format(record) if self.formatter else record.getMessage(),
+            "message": redact_log_secrets(raw_message),
             "timestamp": record.created,
             "context": context,
         }
@@ -329,11 +415,11 @@ def setup_logging(
     for noisy in ("httpx", "httpcore", "httpx2", "httpcore2", "urllib3"):
         logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
 
-    # Console handler (always)
+    # Console handler (always, with secret scrubbing)
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
         console = logging.StreamHandler()
         console.setLevel(level)
-        console.setFormatter(logging.Formatter(
+        console.setFormatter(_ScrubbingFormatter(
             "%(asctime)s [%(name)s] %(levelname)s: %(message)s"
         ))
         root.addHandler(console)

@@ -123,7 +123,7 @@ TRUTH_TABLE = {
         "billing": False,                               # §5.1, FR-24
         "profile_editable": False,                      # §5.1: the IdP owns it
         "step_up": "reauth",                            # D-13
-        "device_pairing": True,                         # D-7: on while ENTERPRISE_DEVICE_PAIRING is
+        "device_pairing": False,                        # D-7: off by default until ENTERPRISE_DEVICE_PAIRING=true
         "device_pairing_by_setting": True,              # US-601, §5.10: the setting decides it
         "session_mode": False,                          # §5.1
         "hosts_automatos_cloud": False,                 # §5.1

@@ -332,6 +332,24 @@ tests:
                 name: automatos-secrets
                 key: AWS_SECRET_ACCESS_KEY
                 optional: true
+  - it: wires optional CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS from the Secret for MultiFernet rotation
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
+                optional: true
+  - it: refuses CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS in plaintext config values
+    set:
+      config:
+        CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: "plaintext-key"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: a secret is never a chart value"
   - it: passes extra config through as env
     set:
       config:

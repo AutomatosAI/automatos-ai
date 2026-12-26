@@ -25,6 +25,7 @@ import { refreshAgentReads } from '@/components/settings/models/agents/use-move-
 import { useSystemSettings } from '@/components/settings/shell/use-system-settings'
 import { bulkUpdateSettings, resetSetting, resetSettingsToDefaults } from '@/lib/api/system-settings'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
+import { useStepUp } from '@/lib/theme-host/api'
 import { autoModelsMoved } from './copy'
 import { MODEL_CATEGORIES } from './install-rows'
 import type { ModelCategory } from './install-rows'
@@ -65,32 +66,36 @@ export function useInstallModels(): InstallModels {
     await reload()
   }, [client, reload])
 
+  const runBulkUpdate = useStepUp(bulkUpdateSettings)
+  const runResetSetting = useStepUp(resetSetting)
+  const runResetCategory = useStepUp(resetSettingsToDefaults)
+
   const saveRows = useCallback(async (updates: readonly BulkUpdateRequest[]) => {
     if (updates.length === 0) return
     try {
-      const reply = await bulkUpdateSettings([...updates])
+      const reply = await runBulkUpdate([...updates])
       const moved = reply.auto_models?.moved
       if (typeof moved === 'number' && moved > 0) toast.success(autoModelsMoved(moved))
     } finally {
       await readAgain()
     }
-  }, [readAgain])
+  }, [readAgain, runBulkUpdate])
 
   const resetRow = useCallback(async (category: ModelCategory, key: string) => {
     try {
-      await resetSetting(category, key)
+      await runResetSetting(category, key)
     } finally {
       await readAgain()
     }
-  }, [readAgain])
+  }, [readAgain, runResetSetting])
 
   const resetAll = useCallback(async () => {
     try {
-      for (const category of MODEL_CATEGORIES) await resetSettingsToDefaults(category)
+      for (const category of MODEL_CATEGORIES) await runResetCategory(category)
     } finally {
       await readAgain()
     }
-  }, [readAgain])
+  }, [readAgain, runResetCategory])
 
   const retry = useCallback(() => { void reload() }, [reload])
   return {

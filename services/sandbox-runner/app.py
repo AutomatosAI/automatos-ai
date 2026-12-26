@@ -125,17 +125,20 @@ async def _create_tracked_session(
     backend: RunnerBackend, tracker: WorkspaceSessionTracker, req: CreateSessionRequest,
 ) -> Dict[str, Any]:
     """Create a session; a workspace session needs a free slot (429 when none)."""
+    gen: Optional[int] = None
     try:
         if req.mount_workspace:
-            tracker.admit(req.session_id)
+            gen = tracker.admit(req.session_id)
         return await backend.create_session(req.model_dump())
     except SessionCapacityError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
     except ValueError as exc:
-        tracker.forget(req.session_id)
+        if gen is not None:
+            tracker.forget(req.session_id, expected_generation=gen)
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except RuntimeError as exc:
-        tracker.forget(req.session_id)
+        if gen is not None:
+            tracker.forget(req.session_id, expected_generation=gen)
         raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
@@ -143,14 +146,15 @@ async def _exec_tracked(
     backend: RunnerBackend, tracker: WorkspaceSessionTracker, session_id: str, req: ExecRequest,
 ) -> Dict[str, Any]:
     """Run argv in a session; 404 when its container or pod is gone, so the caller recreates it."""
-    tracker.touch(session_id)
+    gen = tracker.touch(session_id)
     try:
         return await backend.exec(
             session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
             max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)),
         )
     except SandboxSessionNotFound as exc:
-        tracker.forget(session_id)
+        if gen is not None:
+            tracker.forget(session_id, expected_generation=gen)
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -167,7 +171,7 @@ def _register_session_routes(
 
     @app.post("/v1/sessions/{session_id}/sync-repo", dependencies=[auth_dep])
     async def sync_repo(session_id: str, req: SyncRepoRequest) -> Dict[str, Any]:
-        tracker.touch(session_id)
+        gen = tracker.touch(session_id)
         try:
             kwargs: Dict[str, Any] = {
                 "proxy_url": req.proxy_url,
@@ -179,6 +183,10 @@ def _register_session_routes(
             if req.checkout_commit is not None:
                 kwargs["checkout_commit"] = req.checkout_commit
             return await backend.sync_repo(session_id, **kwargs)
+        except SandboxSessionNotFound as exc:
+            if gen is not None:
+                tracker.forget(session_id, expected_generation=gen)
+            raise HTTPException(status_code=404, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except RuntimeError as exc:
@@ -195,13 +203,14 @@ def _register_session_routes(
 
 
 async def _run_job_call(tracker: WorkspaceSessionTracker, session_id: str, job_id: Optional[str], coro: Any) -> Any:
-    tracker.touch(session_id)
+    gen = tracker.touch(session_id)
     try:
         return await coro
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Exec job '{job_id}' not found.") from None
     except SandboxSessionNotFound as exc:
-        tracker.forget(session_id)
+        if gen is not None:
+            tracker.forget(session_id, expected_generation=gen)
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -243,10 +252,14 @@ def _register_io_routes(
 
     @app.post("/v1/sessions/{session_id}/files", dependencies=[auth_dep])
     async def copy_files(session_id: str, req: CopyFilesRequest) -> Dict[str, str]:
-        tracker.touch(session_id)
+        gen = tracker.touch(session_id)
         try:
             await backend.copy_files(session_id, req.files_b64)
             return {"status": "ok"}
+        except SandboxSessionNotFound as exc:
+            if gen is not None:
+                tracker.forget(session_id, expected_generation=gen)
+            raise HTTPException(status_code=404, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except RuntimeError as exc:
@@ -254,9 +267,13 @@ def _register_io_routes(
 
     @app.post("/v1/sessions/{session_id}/artifacts", dependencies=[auth_dep])
     async def read_artifacts(session_id: str, req: ReadArtifactsRequest) -> Dict[str, Any]:
-        tracker.touch(session_id)
+        gen = tracker.touch(session_id)
         try:
             return {"files_b64": await backend.read_artifacts(session_id, req.paths)}
+        except SandboxSessionNotFound as exc:
+            if gen is not None:
+                tracker.forget(session_id, expected_generation=gen)
+            raise HTTPException(status_code=404, detail=str(exc)) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         except RuntimeError as exc:

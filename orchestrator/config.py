@@ -263,6 +263,11 @@ class Config:
     MEMORY_ARCHIVAL_L2_DECAY_THRESHOLD: float = float(os.getenv("MEMORY_ARCHIVAL_L2_DECAY_THRESHOLD", "0.2"))
     MEMORY_ARCHIVAL_L3_RETENTION_DAYS: int = int(os.getenv("MEMORY_ARCHIVAL_L3_RETENTION_DAYS", "180"))
     MEMORY_ARCHIVAL_BATCH_SIZE: int = int(os.getenv("MEMORY_ARCHIVAL_BATCH_SIZE", "500"))
+    # GDPR Art. 5(1)(e): expired memories are purged by default rather than copied indefinitely
+    # into the knowledge graph; even when opted in, subject-scoped memories are never promoted.
+    MEMORY_ARCHIVAL_PROMOTE_TO_GRAPH: bool = (
+        os.getenv("MEMORY_ARCHIVAL_PROMOTE_TO_GRAPH", "false").strip().lower() in ("true", "1", "yes", "on")
+    )
     # PRD-197 S3: Qdrant memory snapshots (durable_memory + field_memory) — the
     # memory planes' DR arm; the document plane is S3 Vectors (PRD-186's DR).
     # Built to the §8-Q3 proposal: daily, 7-day retention, the platform object
@@ -746,8 +751,9 @@ class Config:
     ENTERPRISE_CODING_SANDBOXES_ENABLED: bool = (
         os.getenv("ENTERPRISE_CODING_SANDBOXES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     )
-    # PRD-277 US-601, §5.10: whether phones pair in enterprise (on when unset; read as these three are).
-    ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "true").strip().lower()
+    # PRD-277 US-601: whether phones may pair with a one-time code in enterprise.
+    # Defaults to off (fail-closed) so installs opt into QR pairing explicitly.
+    ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "false").strip().lower()
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.
     ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS: int = _whole_number_setting(
         "ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS", DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT)
@@ -852,6 +858,11 @@ class Config:
     # via env; a fresh local clone must not dial Railway topology by default.
     INTERNAL_API_HOSTNAME: str = os.getenv("INTERNAL_API_HOSTNAME", "localhost")
     INTERNAL_FRONTEND_HOSTNAME: str = os.getenv("INTERNAL_FRONTEND_HOSTNAME", "localhost")
+    # Agent http_request refuses loopback (localhost/127.0.0.0/8/::1) by default across
+    # all editions so a prompt-injected agent cannot call local admin or sidecar ports.
+    AGENT_HTTP_ALLOW_LOOPBACK: bool = (
+        os.getenv("AGENT_HTTP_ALLOW_LOOPBACK", "false").strip().lower() in ("true", "1", "yes", "on")
+    )
     COMPOSIO_API_KEY: str = os.getenv("COMPOSIO_API_KEY") or os.getenv("COMPOSIO_KEY")
     # v3.1 default: tool endpoints automatically serve the latest toolkit version
     # (no `toolkit_versions=latest` param required). Only tool endpoints differ
@@ -1336,11 +1347,16 @@ class Config:
     # fail safe to "off". Ships default OFF; stage flips are ops actions on the
     # deploy env (Railway), never code — each retreat is one env value.
     _POLICY_PLANE_RAW = os.getenv("AUTOMATOS_POLICY_PLANE", "off").strip().lower()
+    _POLICY_PLANE_EXPLICIT: bool = bool((os.getenv("AUTOMATOS_POLICY_PLANE") or "").strip())
+    # Enterprise fails closed on destructive/external/publish risk classes when unset, blank, or invalid.
+    _POLICY_PLANE_DEFAULT: str = "destructive" if AUTH_EDITION == "enterprise" else "off"
+    if not _POLICY_PLANE_EXPLICIT:
+        _POLICY_PLANE_RAW = _POLICY_PLANE_DEFAULT
     POLICY_PLANE_MODE: str = {
         "true": "on", "1": "on", "yes": "on",
-        "false": "off", "0": "off", "no": "off", "": "off",
+        "false": "off", "0": "off", "no": "off", "": _POLICY_PLANE_DEFAULT,
     }.get(_POLICY_PLANE_RAW, _POLICY_PLANE_RAW)
-    POLICY_PLANE_MODE = POLICY_PLANE_MODE if POLICY_PLANE_MODE in ("off", "shadow", "destructive", "on") else "off"
+    POLICY_PLANE_MODE = POLICY_PLANE_MODE if POLICY_PLANE_MODE in ("off", "shadow", "destructive", "on") else _POLICY_PLANE_DEFAULT
     # Derived boolean (mode ≠ off): the audit handler attaches (main.py) on ANY live
     # stage, so shadow records every verdict. What changes a request or an answer reads
     # modules.policy.flag.enforcement_active instead: shadow only watches.
@@ -3117,9 +3133,11 @@ class Config:
     # workspace's own), and how long it may take. A read that fails refuses the request.
     GENERATION_GUARD_MODEL: str = os.getenv("GENERATION_GUARD_MODEL", "")
     GENERATION_GUARD_TIMEOUT_SECONDS: int = int(os.getenv("GENERATION_GUARD_TIMEOUT_SECONDS", "30"))
-    # Off until after Web Summit (Gerard, 23 Oct 2026): no model read, so no cost and no refused
-    # demo when the read fails. Only the CSAM keyword block and the providers' own refusals run.
-    GENERATION_GUARD_READ_ENABLED: bool = os.getenv("GENERATION_GUARD_READ_ENABLED", "false").lower() in ("true", "1", "yes")
+    # PRD-264 ART5-1 (EU AI Act Art. 5, active 2 Dec 2026): model read defaults on (fail-closed)
+    # across all editions; set GENERATION_GUARD_READ_ENABLED=false to disable explicitly.
+    GENERATION_GUARD_READ_ENABLED: bool = (
+        os.getenv("GENERATION_GUARD_READ_ENABLED", "true").strip().lower() not in ("false", "0", "no", "off")
+    )
     # The voices a voice toolkit lists in the Socials voice picker, at most.
     SOCIALS_VOICE_LIST_LIMIT: int = int(os.getenv("SOCIALS_VOICE_LIST_LIMIT", "30"))
     # S1.8 (D12): footage and stills from the workspace's own Composio generation

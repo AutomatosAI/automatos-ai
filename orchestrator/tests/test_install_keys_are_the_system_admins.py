@@ -43,6 +43,7 @@ from api import user_api_keys
 from config import config
 from core.auth import hybrid
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import STEP_UP_MARKER_ATTR
 from core.auth.super_admin import SYSTEM_ADMIN_ONLY, require_system_admin
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.credentials import encryption
@@ -180,6 +181,11 @@ def _client(world, ctx) -> TestClient:
     app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
     for gate in _permission_gates().values():
         app.dependency_overrides[gate] = lambda: None
+    for route in user_api_keys.router.routes:
+        if isinstance(route, APIRoute):
+            for call in _calls(route.dependant):
+                if hasattr(call, STEP_UP_MARKER_ATTR):
+                    app.dependency_overrides[call] = lambda: None
     return TestClient(app)
 
 

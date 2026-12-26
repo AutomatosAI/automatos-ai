@@ -17,7 +17,9 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.dependencies import RequestContext
+from core.auth.step_up import require_step_up
 from core.auth.workspace_admin import require_workspace_admin
 from core.auth.workspace_eraser import require_workspace_eraser
 from core.database.database import get_db
@@ -25,6 +27,8 @@ from services.gdpr_audit import REQUESTED_BY_PERSON
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/gdpr", tags=["gdpr"])
+STEP_UP_ERASER = require_step_up(config.STEP_UP_MAX_AGE_MINUTES, context_dep=require_workspace_eraser)
+STEP_UP_ADMIN = require_step_up(config.STEP_UP_MAX_AGE_MINUTES, context_dep=require_workspace_admin)
 
 
 def _actor_ref(db: Session, ctx: RequestContext) -> str:
@@ -65,7 +69,7 @@ def export_my_workspace(
     return export_answer(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
 
 
-@router.post("/erase")
+@router.post("/erase", dependencies=[Depends(STEP_UP_ERASER)])
 def erase_my_workspace(
     body: Dict[str, Any] = Body(default_factory=dict),
     ctx: RequestContext = Depends(require_workspace_eraser),
@@ -168,7 +172,7 @@ def erasure_answer(results: List[Dict[str, Any]]) -> Any:
     return answer
 
 
-@router.post("/erase-subject")
+@router.post("/erase-subject", dependencies=[Depends(STEP_UP_ADMIN)])
 def erase_subject(
     body: Dict[str, Any] = Body(...),
     ctx: RequestContext = Depends(require_workspace_admin),

@@ -189,7 +189,7 @@ or is one the API would refuse at start.
 | `edition.enterprise.hostedServices.themeRevocations` | `ENTERPRISE_CALLS_THEME_REVOCATIONS` | `false` (the default) or `true`: pull Automatos's theme revocation list from `THEME_REVOCATIONS_URL` (PRD-277 US-704). |
 | `edition.enterprise.hostedServices.cloudSync` | `ENTERPRISE_CALLS_CLOUD_SYNC` | `false` (the default) or `true`: Sync with Automatos Cloud, its catalogue and the themes it lists, from `AUTOMATOS_CLOUD_URL`. Needs `themeRevocations`. |
 | `edition.enterprise.hostedServices.cloudItems` | `ENTERPRISE_CALLS_CLOUD_ITEMS` | `false` (the default) or `true`: the agents, Playbooks, packages and plugins a Sync brings from Automatos Cloud. Needs `cloudSync`. |
-| `edition.enterprise.devicePairing` | `ENTERPRISE_DEVICE_PAIRING` | `true` (the default) or `false`: whether people may pair their phones (PRD-277 US-601). Each person pairs their own phone from Settings, signed in as themselves, and the phone acts as that person with their current role. |
+| `edition.enterprise.devicePairing` | `ENTERPRISE_DEVICE_PAIRING` | `false` (the default) or `true`: whether people may pair their phones (PRD-277 US-601). When enabled, each person pairs their own phone from Settings, signed in as themselves, and the phone acts as that person with their current role. |
 | `edition.enterprise.deviceTokenMaxAgeDays` | `ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS` | `90` (the default): how many days, from 1 to 3650, a phone keeps its token after its person last paired it or signed in on it (PRD-277 US-601). There is no "off". |
 | `edition.enterprise.models.provider` | `ENTERPRISE_LLM_PROVIDER` | Empty (unlocked, the default), `bedrock` (PRD-284 US-201) or `own_server` (PRD-285 US-302). `bedrock` locks the install to AWS Bedrock via workload identity (`config.AWS_USE_WORKLOAD_IDENTITY: "true"` and `config.AWS_REGION` required); `own_server` locks it to your own model server, named under `ownServer`. All-or-none: leave every field under `models` empty when `provider` is empty. |
 | `edition.enterprise.models.chat.foundationModels`, `chat.inferenceProfiles` | `ENTERPRISE_ALLOWED_MODELS` | Direct Bedrock chat model IDs (without a profile prefix, e.g. `amazon.nova-lite-v1:0`) and geographic inference profile IDs (starting with `us.`, `eu.`, `apac.`, `au.`, `jp.` or `global.`). Combined and deduplicated into a comma-separated allowlist. At least one entry is required when locked; embedding model IDs (`amazon.titan-embed-*`, `cohere.embed-*`) are refused here. |
@@ -213,7 +213,7 @@ security policy allows that one source only then (PRD-277 D-12).
 What each one sends and brings back, and what an install gives up with it off, is in
 [the deployment docs](../../docs/deployment-infrastructure/kubernetes-helm-chart.md#automatoss-hosted-services-in-the-enterprise-edition).
 
-Device pairing is on by default. `devicePairing` is `true` or `false`, written without quotes;
+Device pairing is off by default. `devicePairing` is `true` or `false`, written without quotes;
 rendering stops on any other value and on `ENTERPRISE_DEVICE_PAIRING` in `config`. With it off,
 no phone pairs, every paired phone's token is refused, and the discovery document offers phones
 sign-in only. The first time the install starts as an edition other than the one it last started

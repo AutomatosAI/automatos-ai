@@ -70,9 +70,13 @@ class GitTransferError(Exception):
 def _ssh_command(ws: WorkspaceManager) -> str:
     ssh_dir = ws.credentials_root / CREDENTIAL_SSH_DIR
     key, config = ssh_dir / "id_ed25519", ssh_dir / "config"
+    # Keep TOFU known_hosts under private_root so task credential cleanup never wipes it
+    # and fresh workspaces always have a writable directory for first-use persistence.
+    known_hosts = ws.ensure_ssh_known_hosts_path()
+    tofu = f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={known_hosts}"
     if key.exists():
-        return f"ssh -F {config if config.exists() else os.devnull} -i {key} -o StrictHostKeyChecking=no"
-    return f"ssh -F {os.devnull} -o StrictHostKeyChecking=no"
+        return f"ssh -F {config if config.exists() else os.devnull} -i {key} {tofu}"
+    return f"ssh -F {os.devnull} {tofu}"
 
 
 def hardened_git_env(ws: WorkspaceManager) -> Dict[str, str]:

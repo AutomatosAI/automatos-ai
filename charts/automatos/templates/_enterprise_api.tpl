@@ -567,7 +567,7 @@ value left empty is not rendered, so the API's own default holds.
   value: {{ eq (toString (index $hosted (index $pair 0))) "true" | ternary "true" "false" | quote }}
 {{- end }}
 - name: ENTERPRISE_DEVICE_PAIRING
-  value: {{ kindIs "invalid" $enterprise.devicePairing | ternary "true" (toString $enterprise.devicePairing) | quote }}
+  value: {{ kindIs "invalid" $enterprise.devicePairing | ternary "false" (toString $enterprise.devicePairing) | quote }}
 {{- with include "automatos.deviceTokenMaxAgeDays" . }}
 - name: ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS
   value: {{ . | quote }}

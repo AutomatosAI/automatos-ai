@@ -70,13 +70,26 @@ class FieldCondition:
 
 
 @dataclass(frozen=True)
+class HasIdCondition:
+    """Matches only points whose id is in ``has_id``."""
+
+    has_id: Sequence[PointId]
+
+    def to_json(self) -> Dict[str, Any]:
+        return {"has_id": list(self.has_id)}
+
+
+Condition = Union[FieldCondition, HasIdCondition]
+
+
+@dataclass(frozen=True)
 class Filter:
     """Every ``must`` condition, at least one ``should`` one, no ``must_not`` one. A clause
     left None is not sent; an empty list is sent as it is, as qdrant-client did."""
 
-    must: Optional[Sequence[FieldCondition]] = None
-    should: Optional[Sequence[FieldCondition]] = None
-    must_not: Optional[Sequence[FieldCondition]] = None
+    must: Optional[Sequence[Condition]] = None
+    should: Optional[Sequence[Condition]] = None
+    must_not: Optional[Sequence[Condition]] = None
 
     def to_json(self) -> Dict[str, Any]:
         clauses = (("must", self.must), ("should", self.should), ("must_not", self.must_not))

@@ -29,6 +29,7 @@ import { ADD_KEY_PATH } from '@/components/settings/use-add-api-key'
 import { WHERE_CALLS_GO_KEY } from '@/components/settings/use-where-calls-go'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import {
   ADDRESS_NEEDS_THE_KEY, EMPTY_KEY, KEY_TEST_FAILED, addressSavedButFailed, keySavedButFailed, newAddressRefused, newKeyRefused,
 } from './copy'
@@ -101,14 +102,16 @@ export function useKeyWrites(offer: (answer: KeyFollowUpFields) => void): KeyWri
     void client.invalidateQueries({ queryKey: [...MODEL_CATALOG_KEY] })
     refreshAgentReads(client)
   }, [client])
+  const runSaveKey = useStepUp((request: SaveKeyRequest) => addOrReplace(request, offer))
+  const runDeleteKey = useStepUp((keyId: number) => apiClient.delete(`${ADD_KEY_PATH}/${keyId}`))
 
   return useMemo<KeyWrites>(() => ({
-    saveKey: (request) => addOrReplace(request, offer).finally(readAgain),
+    saveKey: (request) => runSaveKey(request).finally(readAgain),
     removeKeys: async (keys) => {
       let removed = 0
       try {
         for (const key of keys) {
-          await apiClient.delete(`${ADD_KEY_PATH}/${key.id}`)
+          await runDeleteKey(key.id)
           removed += 1
         }
       } finally {
@@ -125,5 +128,5 @@ export function useKeyWrites(offer: (answer: KeyFollowUpFields) => void): KeyWri
       await apiClient.put(BYOK_PATH, { byok_overrides: { [provider]: on } })
       readAgain()
     },
-  }), [offer, readAgain])
+  }), [offer, readAgain, runDeleteKey, runSaveKey])
 }

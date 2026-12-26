@@ -240,7 +240,7 @@ class GraphRouter:
         # matching. Reuses the semantic index's bounded/cached embed (a Redis hit
         # on the vector the entry-node ranking just computed). None = no vector →
         # _expand_with_graph skips cluster matching (embedding floor only).
-        query_vec, model_key = await self._match_query_vector(query)
+        query_vec, model_key = await self._match_query_vector(query, workspace_id=workspace_id)
 
         # Step 2: expand through graph edges + affinities (workspace-scoped),
         # cluster-aware when a query vector is available.
@@ -411,7 +411,7 @@ class GraphRouter:
     # ------------------------------------------------------------------
 
     async def _match_query_vector(
-        self, query: str
+        self, query: str, workspace_id: Optional[str] = None
     ) -> Tuple[Optional[List[float]], Optional[str]]:
         """Resolve ``(query_vector, model_key)`` via the semantic index's embed.
 
@@ -423,7 +423,12 @@ class GraphRouter:
         if embed is None:
             return None, None
         try:
-            return await embed(query)
+            if workspace_id is None:
+                return await embed(query)
+            try:
+                return await embed(query, workspace_id=workspace_id)
+            except TypeError:
+                return await embed(query)
         except Exception as e:
             logger.debug("GraphRouter: query embed for cluster match failed: %s", e)
             return None, None

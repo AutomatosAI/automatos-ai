@@ -436,7 +436,11 @@ class ActionSemanticIndex:
         return timeout if timeout > 0 else None
 
     async def _embed_query_bounded(
-        self, query: str, model_key: str, timeout_s: Optional[float]
+        self,
+        query: str,
+        model_key: str,
+        timeout_s: Optional[float],
+        workspace_id: Optional[str] = None,
     ) -> Tuple[Optional[List[float]], bool, bool]:
         """Resolve the query vector: Redis cache first, then a time-bounded
         live embed.
@@ -447,31 +451,32 @@ class ActionSemanticIndex:
         narrowing is an optimization; it must never cost more than it saves
         (observed 37–67s/call when the OpenRouter embedding upstream degrades).
         """
+        # Resolve the query vector: Redis cache first (tenant-scoped when workspace_id is set),
+        # then a time-bounded live embed.
+        ws_key = str(workspace_id) if workspace_id is not None else None
+        cache_kw = self._query_cache_kwargs(model_key, ws_key)
         try:
-            cached = self._cache.get_embeddings_batch([query], model=model_key).get(query)
+            cached = self._cache.get_embeddings_batch([query], **cache_kw).get(query)
         except Exception:
             cached = None
         if cached:
             return cached, True, False
 
-        # One live embed per (loop, model, query) — concurrent callers share
-        # it. The finalize callback owns cleanup + the cache write, so the
-        # vector lands in Redis whether the winner was awaited or timed out.
-        # Lazy-init like _get_lock(): tests construct the index via __new__,
-        # so instance state must not assume __init__ ran.
+        # One live embed per (loop, model, workspace_id, query) — concurrent callers in the
+        # same workspace share it without leaking across tenants.
         inflight = getattr(self, "_inflight", None)
         if inflight is None:
             inflight = self._inflight = {}
-        key = (id(asyncio.get_running_loop()), model_key, query)
+        key = (id(asyncio.get_running_loop()), model_key, ws_key, query)
         task = inflight.get(key)
         if task is None:
             task = asyncio.ensure_future(self._embedding_manager.generate_embedding(query))
             inflight[key] = task
 
-            def _finalize(t: "asyncio.Task", _key: tuple = key) -> None:
+            def _finalize(t: "asyncio.Task", _key: tuple = key, _kw: dict = cache_kw) -> None:
                 inflight.pop(_key, None)
                 try:
-                    self._cache.set_embeddings_batch({query: t.result()}, model=model_key)
+                    self._cache.set_embeddings_batch({query: t.result()}, **_kw)
                 except Exception:
                     logger.debug("query-embed background cache write failed", exc_info=True)
 
@@ -490,13 +495,48 @@ class ActionSemanticIndex:
 
         vec = task.result()  # raises if the embed failed — caller's fallback handles it
         try:
-            self._cache.set_embeddings_batch({query: vec}, model=model_key)
+            self._cache.set_embeddings_batch({query: vec}, **cache_kw)
         except Exception:
             logger.debug("query-embed cache write failed", exc_info=True)
         return vec, False, False
 
+    def _query_cache_kwargs(self, model_key: str, workspace_id: Optional[str]) -> Dict[str, str]:
+        """Pass ``workspace_id`` to cache methods when set and supported by the cache instance."""
+        if not workspace_id:
+            return {"model": model_key}
+        import inspect
+
+        try:
+            params = inspect.signature(self._cache.get_embeddings_batch).parameters
+            if "workspace_id" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return {"model": model_key, "workspace_id": workspace_id}
+        except (TypeError, ValueError):
+            pass
+        return {"model": model_key}
+
+    async def _call_embed_query_bounded(
+        self,
+        query: str,
+        *,
+        model_key: str,
+        timeout_s: Optional[float],
+        workspace_id: Optional[str],
+    ) -> Tuple[Optional[List[float]], bool, bool]:
+        """Call ``_embed_query_bounded`` with ``workspace_id`` while tolerating legacy 3-arg test stubs."""
+        if workspace_id is None:
+            return await self._embed_query_bounded(query, model_key=model_key, timeout_s=timeout_s)
+        try:
+            return await self._embed_query_bounded(
+                query, model_key=model_key, timeout_s=timeout_s, workspace_id=workspace_id
+            )
+        except TypeError:
+            return await self._embed_query_bounded(query, model_key=model_key, timeout_s=timeout_s)
+
     async def embed_query(
-        self, query: str, embed_timeout_s: Optional[float] = None
+        self,
+        query: str,
+        embed_timeout_s: Optional[float] = None,
+        workspace_id: Optional[str] = None,
     ) -> Tuple[Optional[List[float]], str]:
         """Resolve the query embedding + canonical model key (PRD-232 US-010).
 
@@ -513,8 +553,8 @@ class ActionSemanticIndex:
             embed_timeout_s = self._embed_timeout_s()
         elif embed_timeout_s <= 0:
             embed_timeout_s = None
-        vec, _cache_hit, _timed_out = await self._embed_query_bounded(
-            query, model_key=model_key, timeout_s=embed_timeout_s
+        vec, _cache_hit, _timed_out = await self._call_embed_query_bounded(
+            query, model_key=model_key, timeout_s=embed_timeout_s, workspace_id=workspace_id
         )
         return vec, model_key
 
@@ -617,7 +657,9 @@ class ActionSemanticIndex:
         task = inflight.get(loop_key)
         if task is None:
             task = asyncio.ensure_future(
-                self._compute_full_ranking(query, include_super_admin, embed_timeout_s, model_key)
+                self._compute_full_ranking(
+                    query, include_super_admin, embed_timeout_s, model_key, workspace_id=workspace_id
+                )
             )
             inflight[loop_key] = task
             task.add_done_callback(lambda t, _k=loop_key: inflight.pop(_k, None))
@@ -634,6 +676,7 @@ class ActionSemanticIndex:
         include_super_admin: bool,
         embed_timeout_s: Optional[float],
         model_key: str,
+        workspace_id: Optional[str] = None,
     ) -> List[Tuple[str, float]]:
         """Embed ``query`` and cosine-rank the FULL su-gated candidate set.
 
@@ -659,10 +702,11 @@ class ActionSemanticIndex:
         ]
         if not candidate_names:
             return []
-        raw_vec, cache_hit, timed_out = await self._embed_query_bounded(
+        raw_vec, cache_hit, timed_out = await self._call_embed_query_bounded(
             query,
             model_key=model_key,
             timeout_s=embed_timeout_s,
+            workspace_id=workspace_id,
         )
         _t2 = time.monotonic()
         if raw_vec is None:

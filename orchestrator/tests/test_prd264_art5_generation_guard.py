@@ -187,11 +187,11 @@ def test_a_providers_own_refusal_is_logged_and_worded_plainly(caplog):
     assert f"workspace={WS} path={PATH} reason=provider_refused" in caplog.text
 
 
-def test_the_model_read_ships_off_until_after_web_summit():
-    """Gerard, 23 Oct 2026: off by default (cost and demo failures); PRD-264 ART5-1 says when it returns."""
+def test_the_model_read_ships_on_by_default():
+    """PRD-264 ART5-1: EU AI Act Art. 5 model read defaults on (fail-closed)."""
     from config import config
 
-    assert config.GENERATION_GUARD_READ_ENABLED is False
+    assert config.GENERATION_GUARD_READ_ENABLED is True
 
 
 def test_with_the_read_off_nothing_is_read_and_only_the_keyword_block_refuses(monkeypatch, settings):

@@ -1366,9 +1366,12 @@ class UnifiedToolExecutor:
     async def _execute_http_request(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, **kw):
         return await exec_shell.execute_http_request(self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id)
 
-    async def _execute_ssh(self, tool_name, parameters, agent_id, trace_id=None, **kw):
-        # Run without a workspace: only a password or key in the call works, a stored credential is "not found".
-        return await exec_shell.execute_ssh(self, tool_name, parameters, agent_id, trace_id=trace_id)
+    async def _execute_ssh(self, tool_name, parameters, agent_id, workspace_id=None, trace_id=None, **kw):
+        # Pass workspace_id so workspace-scoped stored SSH credentials resolve, paired with
+        # pinned-host binding and operator_host_async validation in exec_shell.
+        return await exec_shell.execute_ssh(
+            self, tool_name, parameters, agent_id, workspace_id=workspace_id, trace_id=trace_id,
+        )
 
     async def _execute_composio_tool(self, tool_spec, parameters, agent_id, workspace_id, trace_id=None):
         return await exec_composio.execute_composio_tool(self, tool_spec, parameters, agent_id, workspace_id, trace_id=trace_id)

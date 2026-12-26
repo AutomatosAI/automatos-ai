@@ -133,7 +133,12 @@ def floor(db_session, seed_workspace, monkeypatch):
     ws = seed_workspace()
     ctx = RequestContext(
         workspace_id=uuid.UUID(ws),
-        user=UserContext(id="owner-1", clerk_user_id="clerk_owner", system_role="user"),
+        user=UserContext(
+            id="owner-1",
+            clerk_user_id="clerk_owner",
+            system_role="user",
+            raw_claims={"fva": [0, -1]},
+        ),
         auth_type="clerk",
     )
     return SimpleNamespace(db=db_session, ws=ws, settings=settings, client=_client(db_session, ctx))

@@ -23,10 +23,10 @@ How it decides:
    answers refuses the request as unchecked, and so does a reference image the caller
    could not read (:func:`unchecked`). Nothing is generated that was not checked.
 
-The model read (2, 3) is OFF until after Web Summit (``GENERATION_GUARD_READ_ENABLED``,
-default false; Gerard, 23 Oct 2026), to keep cost and demo failures down: with it off, only
-the keyword block (1) and the providers' own refusals run, and callers fetch no reference
-images for it (:func:`reads_enabled`). PRD-264 ART5-1 says when it comes back on.
+The model read (2, 3) defaults ON across all editions (``GENERATION_GUARD_READ_ENABLED``,
+default true; PRD-264 ART5-1). Operators may set it to false only in non-regulated
+dev/test environments, in which case only the keyword block (1) and the providers' own
+refusals run and callers fetch no reference images for it (:func:`reads_enabled`).
 
 A provider's own refusal (Higgsfield's ``nsfw`` status) is a refusal too:
 :func:`provider_refusal` logs it and words it, and the caller never sends the request

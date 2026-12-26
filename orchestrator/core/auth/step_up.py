@@ -266,16 +266,23 @@ def _now() -> float:
     return time.time()
 
 
-def require_step_up(max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES) -> Callable:
+def require_step_up(
+    max_age_minutes: int = DEFAULT_MAX_AGE_MINUTES,
+    *,
+    context_dep: Callable = get_request_context_hybrid,
+) -> Callable:
     """Dependency factory: 403 unless the caller signed in within ``max_age_minutes``.
 
     Apply it next to the route's permission gate, e.g.
     ``dependencies=[Depends(require_workspace_permission("workspace:manage")),
     Depends(require_step_up(config.STEP_UP_MAX_AGE_MINUTES))]``.
+    Routes with a specialized context resolver (such as ``require_workspace_eraser``
+    on closed-workspace GDPR retries) pass ``context_dep`` so step-up runs on that
+    resolved context instead of re-entering ``get_request_context_hybrid``.
     """
     max_age = _validated_max_age(max_age_minutes)
 
-    async def _dep(ctx: RequestContext = Depends(get_request_context_hybrid)) -> RequestContext:
+    async def _dep(ctx: RequestContext = Depends(context_dep)) -> RequestContext:
         check_step_up(ctx, max_age, _now())
         return ctx
 

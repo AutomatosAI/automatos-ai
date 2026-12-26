@@ -92,6 +92,7 @@ def _client(monkeypatch, edition: str, *, ctx=None) -> TestClient:
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
     monkeypatch.setattr(config, SETTING, 90)
     monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", "paired")
+    monkeypatch.setattr(config, "ENTERPRISE_DEVICE_PAIRING", "true")
     monkeypatch.setattr(devices_api, "_rate_store", SimpleNamespace(check=lambda *a, **k: (True, 100, 99, 600)))
     monkeypatch.setattr(edition_change, "_status", edition_change.CONFIRMED)
     app = FastAPI()

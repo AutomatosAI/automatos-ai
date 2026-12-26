@@ -8,11 +8,14 @@ from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 from core.security.ssh_host_keys import apply_trust_on_first_use_policy
+from core.security.web_access import operator_host_async
 from modules.tools.discovery.room_reads import runs_off_the_room
 from modules.tools.execution.agent_request import marks_an_agent_request
 from modules.tools.execution.http_hosts import (
     HostNotAllowed,
     allowed_http_hosts,
+    is_loopback_host,
+    loopback_allowed,
     refuse_hosts_off_the_list,
     verifies_tls,
 )
@@ -84,15 +87,18 @@ async def execute_http_request(
     if not url:
         return {"success": False, "error": "Missing required parameter: url", "tool": tool_name}
 
-    # Validate domain against whitelist
+    # Validate scheme & domain against allowlist (loopback refused by default)
     try:
         parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in {"http", "https"}:
+            return {"success": False, "error": f"Invalid URL scheme '{scheme}': only http and https are allowed", "tool": tool_name}
         hostname = (parsed.hostname or "").lower()
         if not hostname:
             return {"success": False, "error": "Invalid URL: no hostname", "tool": tool_name}
 
         allowed = _get_allowed_http_domains()
-        if hostname not in allowed:
+        if (not loopback_allowed() and is_loopback_host(hostname)) or hostname not in allowed:
             return {
                 "success": False,
                 "error": (
@@ -186,23 +192,26 @@ async def execute_http_request(
 def _resolve_stored_ssh_credential(
     executor, workspace_id: Optional[UUID], credential_id: Any, tool_name: str,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    """Look up a stored SSH credential and return its connection field overrides.
+    """Look up a workspace-scoped stored SSH credential and return its connection fields.
 
-    Through the credential store (CodeRabbit on #1448: this read a ``StoredCredential``
-    model that does not exist, so a stored credential never worked): the credential must
-    be this workspace's, and the store refuses an inactive or expired one and audits the
-    access. Another workspace's credential is "not found", as a missing one is.
-
-    Returns (fields, None) on success, or (None, error_response) on failure.
+    Enforces workspace ownership (failing closed when ``workspace_id`` is missing) and
+    restricts lookup to SSH credential types so non-SSH secrets cannot be redirected.
     """
     from core.credentials.service import CredentialNotFoundError, CredentialStore, CredentialValidationError
+    from core.credentials.type_uses import SSH_TYPES
 
     not_found = {"success": False, "error": f"Credential {credential_id} not found", "tool": tool_name}
+    if not workspace_id:
+        return None, not_found
     try:
         store = CredentialStore(executor.db)
         cred = store.get_credential(int(credential_id))
-        if cred is None or str(cred.workspace_id) != str(workspace_id):
+        if cred is None or cred.workspace_id is None or str(cred.workspace_id) != str(workspace_id):
             return None, not_found
+        cred_type = getattr(cred, "credential_type", None)
+        type_name = getattr(cred_type, "name", None) if cred_type is not None else None
+        if type_name and type_name not in SSH_TYPES:
+            return None, {"success": False, "error": "Credential is not an SSH credential", "tool": tool_name}
         cred_data = store.get_decrypted_credential(cred.id, service_name="ssh_execute")
     except (CredentialNotFoundError, ValueError):
         return None, not_found
@@ -212,48 +221,68 @@ def _resolve_stored_ssh_credential(
         logger.exception("[ssh_execute] Credential lookup failed for credential %s", credential_id)
         return None, {"success": False, "error": "Credential lookup failed", "tool": tool_name}
     return {
-            "password": cred_data.get("password"),
-            "private_key": cred_data.get("private_key") or cred_data.get("privateKey"),
-            "username": cred_data.get("username"),
-            "host": cred_data.get("host"),
-            "port": cred_data.get("port"),
-        }, None
+        "password": cred_data.get("password"),
+        "private_key": cred_data.get("private_key") or cred_data.get("privateKey"),
+        "username": cred_data.get("username"),
+        "host": cred_data.get("host"),
+        "port": cred_data.get("port"),
+    }, None
+
+
+def _parse_ssh_private_key(private_key: str):
+    """Parse an RSA or Ed25519 PEM private key before opening any network socket."""
+    import io
+    import paramiko
+
+    key_file = io.StringIO(private_key)
+    try:
+        return paramiko.RSAKey.from_private_key(key_file)
+    except paramiko.ssh_exception.SSHException:
+        key_file.seek(0)
+        return paramiko.Ed25519Key.from_private_key(key_file)
 
 
 def _connect_ssh_client(
     host: str, port: int, username: str, timeout: int,
     password: Optional[str], private_key: Optional[str],
+    pinned_ip: Optional[str] = None,
 ):
-    """Create and connect a paramiko SSH client using key or password auth."""
-    import io
+    """Create and connect a paramiko SSH client using key or password auth.
+
+    Parses key material before opening any socket so malformed keys never leak FDs,
+    and connects directly to ``pinned_ip`` when provided to prevent DNS rebinding
+    while preserving ``host`` for TOFU known_hosts verification.
+    """
+    import socket
     import paramiko
 
-    ssh = paramiko.SSHClient()
-    apply_trust_on_first_use_policy(ssh)
-
+    connect_timeout = min(timeout, 30)
     connect_kwargs: Dict[str, Any] = {
         "hostname": host,
         "port": port,
         "username": username,
-        "timeout": min(timeout, 30),  # Connection timeout
+        "timeout": connect_timeout,
     }
-
     if private_key:
-        # Parse PEM key
-        key_file = io.StringIO(private_key)
-        try:
-            pkey = paramiko.RSAKey.from_private_key(key_file)
-        except paramiko.ssh_exception.SSHException:
-            key_file.seek(0)
-            pkey = paramiko.Ed25519Key.from_private_key(key_file)
-        connect_kwargs["pkey"] = pkey
+        connect_kwargs["pkey"] = _parse_ssh_private_key(private_key)
     elif password:
         connect_kwargs["password"] = password
 
+    ssh = paramiko.SSHClient()
+    apply_trust_on_first_use_policy(ssh)
+    pinned_sock = None
     try:
+        if pinned_ip:
+            pinned_sock = socket.create_connection((pinned_ip, port), timeout=connect_timeout)
+            connect_kwargs["sock"] = pinned_sock
         ssh.connect(**connect_kwargs)
     except Exception:
-        ssh.close()  # a failed connect never leaves the client open (CodeRabbit on #1448)
+        ssh.close()
+        if pinned_sock is not None:
+            try:
+                pinned_sock.close()
+            except OSError:
+                pass
         raise
     return ssh
 
@@ -348,6 +377,120 @@ def _ssh_error_response(exc: Exception, tool_name: str, host: str, t0: float, ti
     }
 
 
+def _normalize_ssh_host(value: Any) -> str:
+    return str(value or "").strip().strip("[]").lower().rstrip(".")
+
+
+def _parse_bounded_int(raw: Any, default: int, *, low: int, high: int, name: str, tool_name: str) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+    val = default if raw in (None, "") else raw
+    if isinstance(val, bool):
+        return None, {"success": False, "error": f"Invalid {name}: must be an integer between {low} and {high}", "tool": tool_name}
+    try:
+        parsed = int(val)
+    except (TypeError, ValueError):
+        return None, {"success": False, "error": f"Invalid {name}: must be an integer between {low} and {high}", "tool": tool_name}
+    if not low <= parsed <= high:
+        return None, {"success": False, "error": f"Invalid {name}: must be between {low} and {high}", "tool": tool_name}
+    return parsed, None
+
+
+def _bind_stored_ssh_fields(
+    parameters: Dict[str, Any],
+    cred_fields: Dict[str, Any],
+    tool_name: str,
+) -> Tuple[Optional[Tuple[str, int, str]], Optional[Dict[str, Any]]]:
+    """Bind host, port, and username strictly from the stored SSH credential; refuse mismatches."""
+    cred_host = str(cred_fields.get("host") or "").strip()
+    if not cred_host:
+        return None, {
+            "success": False,
+            "error": "Stored SSH credential must define a pinned host; refusing to send credentials to an arbitrary host",
+            "tool": tool_name,
+        }
+    req_host = (parameters.get("host") or "").strip()
+    if req_host and _normalize_ssh_host(req_host) != _normalize_ssh_host(cred_host):
+        return None, {"success": False, "error": "Requested host does not match the stored SSH credential's pinned host", "tool": tool_name}
+
+    cred_port, port_err = _parse_bounded_int(cred_fields.get("port"), 22, low=1, high=65535, name="port", tool_name=tool_name)
+    if port_err:
+        return None, port_err
+    if parameters.get("port") is not None:
+        req_port, req_port_err = _parse_bounded_int(parameters.get("port"), cred_port, low=1, high=65535, name="port", tool_name=tool_name)
+        if req_port_err:
+            return None, req_port_err
+        if req_port != cred_port:
+            return None, {"success": False, "error": "Requested port does not match the stored SSH credential's pinned port", "tool": tool_name}
+
+    cred_user = str(cred_fields.get("username") or "").strip() or "automatos"
+    req_user = str(parameters.get("username") or "").strip()
+    if req_user and req_user != cred_user:
+        return None, {"success": False, "error": "Requested username does not match the stored SSH credential's username", "tool": tool_name}
+    return (cred_host, cred_port, cred_user), None
+
+
+def _prepare_ssh_params(
+    executor,
+    parameters: Dict[str, Any],
+    workspace_id: Optional[UUID],
+    tool_name: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Validate parameters and resolve any workspace-scoped stored SSH credential."""
+    command = (parameters.get("command") or "").strip()
+    if not command:
+        return None, {"success": False, "error": "Missing required parameter: command", "tool": tool_name}
+    timeout, timeout_err = _parse_bounded_int(parameters.get("timeout"), 60, low=1, high=300, name="timeout", tool_name=tool_name)
+    if timeout_err:
+        return None, timeout_err
+
+    password = parameters.get("password")
+    private_key = parameters.get("private_key")
+    credential_id = parameters.get("credential_id")
+    if credential_id and (password or private_key):
+        return None, {"success": False, "error": "Provide either credential_id or inline password/private_key, not both", "tool": tool_name}
+
+    if credential_id:
+        cred_fields, cred_error = _resolve_stored_ssh_credential(executor, workspace_id, credential_id, tool_name)
+        if cred_error:
+            return None, cred_error
+        bound, bind_error = _bind_stored_ssh_fields(parameters, cred_fields, tool_name)
+        if bind_error:
+            return None, bind_error
+        host, port, username = bound
+        password, private_key = cred_fields["password"], cred_fields["private_key"]
+        logger.info("[ssh_execute] Using stored credential %s", credential_id)
+    else:
+        host = (parameters.get("host") or "").strip()
+        if not host:
+            return None, {"success": False, "error": "Missing required parameter: host", "tool": tool_name}
+        port, port_err = _parse_bounded_int(parameters.get("port"), 22, low=1, high=65535, name="port", tool_name=tool_name)
+        if port_err:
+            return None, port_err
+        username = (parameters.get("username") or "automatos").strip() or "automatos"
+
+    if not password and not private_key:
+        return None, {
+            "success": False,
+            "error": "SSH authentication required: provide password, private_key, or credential_id",
+            "tool": tool_name,
+        }
+    return {
+        "host": host, "port": port, "username": username, "command": command,
+        "timeout": timeout, "password": password, "private_key": private_key,
+        "credential_id": credential_id,
+    }, None
+
+
+def _connect_and_run_ssh(
+    params: Dict[str, Any], tool_name: str, pinned_ip: Optional[str], t0: float,
+) -> Dict[str, Any]:
+    """Run blocking Paramiko connect + command off the asyncio event loop."""
+    ssh = _connect_ssh_client(
+        params["host"], params["port"], params["username"], params["timeout"],
+        params["password"], params["private_key"], pinned_ip=pinned_ip,
+    )
+    return _run_ssh_command(ssh, params["command"], params["timeout"], tool_name, params["host"], params["username"], t0)
+
+
 @runs_off_the_room  # PRD-289 §5.6: in a room's turn no remote command runs
 async def execute_ssh(
     executor,
@@ -357,56 +500,30 @@ async def execute_ssh(
     workspace_id: Optional[UUID] = None,
     trace_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Execute a command on a remote server via SSH using paramiko.
-
-    Supports password auth, private key auth, and stored credential lookup.
-    """
+    """Execute a command on a remote server via SSH with outbound-host pinning and stored-host binding."""
+    import asyncio
     import time
 
-    host = (parameters.get("host") or "").strip()
-    command = (parameters.get("command") or "").strip()
-    username = parameters.get("username", "automatos")
-    port = int(parameters.get("port", 22))
-    password = parameters.get("password")
-    private_key = parameters.get("private_key")
-    credential_id = parameters.get("credential_id")
-    timeout = min(int(parameters.get("timeout", 60)), 300)
+    params, error = _prepare_ssh_params(executor, parameters, workspace_id, tool_name)
+    if error:
+        return error
 
-    if not host:
-        return {"success": False, "error": "Missing required parameter: host", "tool": tool_name}
-    if not command:
-        return {"success": False, "error": "Missing required parameter: command", "tool": tool_name}
-
-    # Resolve stored credential if provided
-    if credential_id and not password and not private_key:
-        cred_fields, cred_error = _resolve_stored_ssh_credential(executor, workspace_id, credential_id, tool_name)
-        if cred_error:
-            return cred_error
-        password = cred_fields["password"]
-        private_key = cred_fields["private_key"]
-        username = cred_fields["username"] or username
-        host = cred_fields["host"] or host
-        port = int(cred_fields["port"] or port)
-        logger.info(f"[ssh_execute] Using stored credential {credential_id}")
-
-    if not password and not private_key:
+    target = await operator_host_async(params["host"], params["port"], purpose="partner")
+    if not target.ok:
         return {
             "success": False,
-            "error": "SSH authentication required: provide password, private_key, or credential_id",
+            "error": f"SSH target blocked by outbound policy: {target.reason}",
             "tool": tool_name,
+            "host": params["host"],
         }
 
     logger.info(
         "[ssh_execute] agent=%s timeout=%ss credential_id=%s",
-        agent_id,
-        timeout,
-        credential_id,
+        agent_id, params["timeout"], params["credential_id"],
     )
-
     t0 = time.time()
     try:
-        ssh = _connect_ssh_client(host, port, username, timeout, password, private_key)
-        return _run_ssh_command(ssh, command, timeout, tool_name, host, username, t0)
-    except Exception as e:
-        return _ssh_error_response(e, tool_name, host, t0, timeout)
+        pinned_ip = target.ip if target.pinned else None
+        return await asyncio.to_thread(_connect_and_run_ssh, params, tool_name, pinned_ip, t0)
+    except Exception as e:  # noqa: BLE001 — formatted into structured SSH tool error response
+        return _ssh_error_response(e, tool_name, params["host"], t0, params["timeout"])

@@ -321,6 +321,7 @@ tests:
                       - {name: API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: API_KEY}}}
                       - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEY}}}
                       - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN}}}
+                      - {name: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS, optional: true}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
@@ -421,6 +422,7 @@ tests:
                       - {name: API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: API_KEY}}}
                       - {name: CREDENTIAL_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEY}}}
                       - {name: WORKER_INTERNAL_TOKEN, valueFrom: {secretKeyRef: {name: automatos-secrets, key: WORKER_INTERNAL_TOKEN}}}
+                      - {name: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS, valueFrom: {secretKeyRef: {name: automatos-secrets, key: CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS, optional: true}}}
                       - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_ACCESS_KEY_ID, optional: true}}}
                       - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AWS_SECRET_ACCESS_KEY, optional: true}}}
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}

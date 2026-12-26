@@ -49,13 +49,14 @@ from config import config
 from core import editions
 # PRD-282 US-301: LOG_FORMAT and LOG_LEVEL, the JSON line, and uvicorn's own lines (standard library only).
 from core.monitoring import log_settings
-from core.monitoring.json_log_format import JsonLineFormatter
+from core.monitoring.json_log_format import EXCEPTION_FIELD, JsonLineFormatter
 from core.monitoring.server_log_lines import format_server_lines, level_server_lines
 # PRD-264 FR-17, #1642: no file hash or webhook key from a request path in a log line (logging and re only).
 from core.monitoring.path_digests import guard_access_log_digests, redact_path
 # The request-log guard (#1051, #1178): its own module, which imports nothing but logging,
 # so a script that sets up logging itself can use it without config.
 from core.monitoring.request_log_guard import REQUEST_LIBRARIES, guard_request_logs
+from core.monitoring.secret_scrubber import redact_context_value, redact_log_secrets
 
 
 # ─────────────────────────────────────────────
@@ -162,10 +163,10 @@ def extract_error_info(record: logging.LogRecord) -> Optional[dict]:
 
     return {
         "type": type_name,
-        "message": message[:500],  # Truncate long error messages
+        "message": redact_log_secrets(message)[:500],  # Scrub secrets & truncate long error messages
         "fingerprint": fingerprint,
         "stack_hash": stack_hash,
-        "traceback": tb_text[:5000] if tb_text else "",  # Truncate massive traces
+        "traceback": redact_log_secrets(tb_text)[:5000] if tb_text else "",  # Scrub & truncate massive traces
     }
 
 
@@ -230,13 +231,14 @@ class LogRelayHandler(logging.Handler):
             val = ctx_var.get("")
             if val:
                 # A request path never leaves with a file hash or a key in it (PRD-264 FR-17, #1659).
-                context[var_name] = logged_path() if var_name == "path" else val
+                raw_val = logged_path() if var_name == "path" else val
+                context[var_name] = redact_context_value(var_name, str(raw_val))
 
         # Override with explicit extra fields (extra={} takes precedence)
         for key in _EXTRA_FIELDS:
             val = getattr(record, key, None)
             if val is not None:
-                context[key] = str(val)
+                context[key] = redact_context_value(key, str(val))
 
         # Capture any non-standard extra fields
         standard_attrs = _STANDARD_RECORD_ATTRS
@@ -246,7 +248,7 @@ class LogRelayHandler(logging.Handler):
                 and key not in context
                 and not key.startswith("_")
             ):
-                context[key] = str(val)
+                context[key] = redact_context_value(key, str(val))
 
         # Module info — always included
         context["module"] = record.module
@@ -257,11 +259,13 @@ class LogRelayHandler(logging.Handler):
         # Error info — auto-fingerprinted
         error = extract_error_info(record)
 
+        raw_message = self.format(record) if self.formatter else record.getMessage()
+
         # Build the structured entry
         entry = {
             "service": self.service,
             "level": record.levelname.lower(),
-            "message": self.format(record) if self.formatter else record.getMessage(),
+            "message": redact_log_secrets(raw_message),
             "timestamp": record.created,
             "context": context,
         }
@@ -443,10 +447,33 @@ def _own(handler: logging.Handler) -> logging.Handler:
     return handler
 
 
+class _ScrubbingTextFormatter(logging.Formatter):
+    """Text formatter wrapper that scrubs secrets from rendered messages and tracebacks."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_log_secrets(super().format(record))
+
+
+class _ScrubbingJsonLineFormatter(JsonLineFormatter):
+    """JsonLineFormatter subclass that scrubs secrets from message and exception fields."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        raw = super().format(record)
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return redact_log_secrets(raw)
+        if isinstance(payload.get("message"), str):
+            payload["message"] = redact_log_secrets(payload["message"])
+        if isinstance(payload.get(EXCEPTION_FIELD), str):
+            payload[EXCEPTION_FIELD] = redact_log_secrets(payload[EXCEPTION_FIELD])
+        return json.dumps(payload, default=str)
+
+
 def _console_formatter(service: str, log_format: str) -> logging.Formatter:
     if log_format == log_settings.LOG_FORMAT_JSON:
-        return JsonLineFormatter(service, config.AUTOMATOS_VERSION, request_log_fields)
-    return logging.Formatter(TEXT_FORMAT)
+        return _ScrubbingJsonLineFormatter(service, config.AUTOMATOS_VERSION, request_log_fields)
+    return _ScrubbingTextFormatter(TEXT_FORMAT)
 
 
 def _resolve_startup_logging(

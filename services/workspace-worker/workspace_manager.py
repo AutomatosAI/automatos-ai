@@ -110,6 +110,18 @@ class WorkspaceManager:
         """
         return self.private_root if sandbox_runner_enabled() else self.root
 
+    @property
+    def ssh_known_hosts_path(self) -> Path:
+        """Persistent TOFU SSH known_hosts file stored outside ``.ssh`` and outside the
+        mounted workspace so ``clear_credentials()`` wipes deploy keys completely while
+        preserving host-key pins across tasks."""
+        return self.private_root / "ssh_known_hosts"
+
+    def ensure_ssh_known_hosts_path(self) -> Path:
+        """Ensure the private directory exists and return ``ssh_known_hosts_path``."""
+        self.private_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return self.ssh_known_hosts_path
+
     def prepare_for_sandbox(self) -> None:
         """Make this workspace safe to mount into a sandbox container.
 
@@ -261,21 +273,23 @@ class WorkspaceManager:
         # SSH key
         if credentials.get("ssh_private_key"):
             ssh_dir = cred_root / CREDENTIAL_SSH_DIR
-            ssh_dir.mkdir(exist_ok=True)
+            ssh_dir.mkdir(mode=0o700, exist_ok=True)
+            ssh_dir.chmod(0o700)
             key_file = ssh_dir / "id_ed25519"
             key_file.write_text(credentials["ssh_private_key"])
             key_file.chmod(0o600)
 
-            # SSH config to skip host key checking for github.com
+            # SSH config with trust-on-first-use host-key verification
             ssh_config = ssh_dir / "config"
+            known_hosts = self.ensure_ssh_known_hosts_path()
             if not ssh_config.exists():
                 ssh_config.write_text(
                     "Host github.com\n"
-                    "  StrictHostKeyChecking no\n"
-                    "  UserKnownHostsFile /dev/null\n"
+                    "  StrictHostKeyChecking accept-new\n"
+                    f"  UserKnownHostsFile {known_hosts}\n"
                     "Host gitlab.com\n"
-                    "  StrictHostKeyChecking no\n"
-                    "  UserKnownHostsFile /dev/null\n"
+                    "  StrictHostKeyChecking accept-new\n"
+                    f"  UserKnownHostsFile {known_hosts}\n"
                 )
                 ssh_config.chmod(0o600)
 
@@ -298,7 +312,7 @@ class WorkspaceManager:
             task_env.chmod(0o600)
 
     def clear_credentials(self) -> None:
-        """Remove all injected credentials from workspace."""
+        """Remove all injected credentials from workspace (TOFU known_hosts lives in private_root)."""
         ssh_dir = self.credentials_root / CREDENTIAL_SSH_DIR
         if ssh_dir.exists():
             shutil.rmtree(ssh_dir, ignore_errors=True)

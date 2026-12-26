@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const ws = vi.hoisted(() => ({ role: 'owner' }))
 const chatMocks = vi.hoisted(() => ({ setMessages: vi.fn(), regenerate: vi.fn() }))
 
+vi.mock('@/lib/theme-host/api', async (actual) => ({ ...(await actual<object>()), useStepUp: <T,>(action: T): T => action }))
 vi.mock('../message', () => ({
   Message: ({ message }: { message: ChatMessage }) => <div data-testid="the-message">{message.content}</div>,
 }))
