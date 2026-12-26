@@ -15,6 +15,8 @@ import {
   listPdlcApps,
   listPdlcChanges,
   runPdlcBaseline,
+  verifyPdlcAppReleasable,
+  verifyPdlcAppTraceable,
   type PdlcApp,
   type PdlcAppLevel,
   type PdlcApprovalPolicy,
@@ -42,15 +44,173 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function extractApiError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
+    const detail =
+      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
+        ? (rec.body as { detail: unknown }).detail
+        : rec.detail
+    if (typeof detail === 'string' && detail.trim()) return detail
+    if (detail && typeof detail === 'object' && 'message' in detail) {
+      const msg = (detail as { message: unknown }).message
+      if (typeof msg === 'string' && msg.trim()) return msg
+    }
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
+  }
+  return fallback
+}
+
+function AppLevelVerifyControls({
+  app,
+  canManage,
+  pollMs,
+  onVerified,
+}: {
+  app: PdlcApp
+  canManage: boolean
+  pollMs: number
+  onVerified: () => void
+}) {
+  const [verifyingTraceable, setVerifyingTraceable] = useState(false)
+  const [verifyingReleasable, setVerifyingReleasable] = useState(false)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const showTraceable =
+    canManage &&
+    app.level === 'checkable' &&
+    Boolean(app.runbook_path?.trim()) &&
+    Boolean(app.alert_rules_path?.trim())
+  const showReleasable =
+    canManage &&
+    (app.level === 'checkable' || app.level === 'traceable') &&
+    Boolean(app.release_executor_name?.trim()) &&
+    Boolean(app.release_template_name?.trim())
+
+  if (!showTraceable && !showReleasable) return null
+
+  const handleVerifyTraceable = async () => {
+    setVerifyingTraceable(true)
+    setErrorMsg(null)
+    setStatusMsg('Verifying runbook and alert rules in sandbox...')
+    let runId: string | undefined
+    try {
+      for (let attempt = 0; attempt < MAX_BASELINE_POLLS; attempt += 1) {
+        const res = await verifyPdlcAppTraceable(app.id, runId ? { run_id: runId } : undefined)
+        if (!mountedRef.current) return
+        runId = res.run_id
+        if (res.status === 'completed') {
+          if (res.verified) {
+            setStatusMsg(
+              res.promoted
+                ? 'Traceable check passed — app promoted to traceable.'
+                : 'Traceable check passed.',
+            )
+            onVerified()
+          } else {
+            setStatusMsg(null)
+            setErrorMsg(res.check?.why || res.check?.error || 'Alert rules or runbook verification failed.')
+          }
+          return
+        }
+        if (pollMs > 0) await sleep(pollMs)
+      }
+      if (mountedRef.current) {
+        setStatusMsg(null)
+        setErrorMsg('Traceable verification is still running. Try again shortly.')
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setStatusMsg(null)
+        setErrorMsg(extractApiError(err, 'Traceable verification failed.'))
+      }
+    } finally {
+      if (mountedRef.current) setVerifyingTraceable(false)
+    }
+  }
+
+  const handleVerifyReleasable = async () => {
+    setVerifyingReleasable(true)
+    setErrorMsg(null)
+    setStatusMsg('Checking signed build provenance and release Executor readiness...')
+    try {
+      const res = await verifyPdlcAppReleasable(app.id)
+      if (!mountedRef.current) return
+      if (res.verified) {
+        setStatusMsg(
+          res.promoted
+            ? 'Releasable readiness verified — app promoted to releasable.'
+            : 'Releasable readiness verified.',
+        )
+        onVerified()
+      } else {
+        setStatusMsg(null)
+        setErrorMsg(
+          res.reasons.length > 0
+            ? res.reasons.join(' ')
+            : 'App did not pass releasable readiness checks.',
+        )
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setStatusMsg(null)
+        setErrorMsg(extractApiError(err, 'Releasable verification failed.'))
+      }
+    } finally {
+      if (mountedRef.current) setVerifyingReleasable(false)
+    }
+  }
+
+  return (
+    <div className="space-y-1.5 border-t border-border pt-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        {showTraceable && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={verifyingTraceable || verifyingReleasable}
+            onClick={() => void handleVerifyTraceable()}
+          >
+            {verifyingTraceable ? 'Verifying traceable...' : 'Verify traceable'}
+          </Button>
+        )}
+        {showReleasable && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={verifyingReleasable || verifyingTraceable}
+            onClick={() => void handleVerifyReleasable()}
+          >
+            {verifyingReleasable ? 'Verifying releasable...' : 'Verify releasable'}
+          </Button>
+        )}
+      </div>
+      {statusMsg && !errorMsg && <p role="status" className="text-muted-foreground">{statusMsg}</p>}
+      {errorMsg && <p role="alert" className="text-destructive">{errorMsg}</p>}
+    </div>
+  )
+}
+
 function AppCard({
   app,
   protection,
+  canManage,
   baselinePollMs,
   onEdit,
   onBaselineDone,
 }: {
   app: PdlcApp
   protection?: PdlcBranchProtection
+  canManage: boolean
   baselinePollMs: number
   onEdit: () => void
   onBaselineDone: () => void
@@ -174,6 +334,12 @@ function AppCard({
       </div>
       {baselineMsg && !baselineError && <p role="status" className="text-xs text-muted-foreground">{baselineMsg}</p>}
       {baselineError && <p role="alert" className="text-xs text-destructive">{baselineError}</p>}
+      <AppLevelVerifyControls
+        app={app}
+        canManage={canManage}
+        pollMs={baselinePollMs}
+        onVerified={onBaselineDone}
+      />
     </article>
   )
 }
@@ -340,6 +506,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
                 key={app.id}
                 app={app}
                 protection={protections[app.id]}
+                canManage={canManage}
                 baselinePollMs={baselinePollMs}
                 onEdit={() => setEditing(app)}
                 onBaselineDone={() => void loadAll()}

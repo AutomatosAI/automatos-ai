@@ -7,7 +7,18 @@ import { apiClient } from '@/lib/api-client'
 export type PdlcAppLevel = 'connected' | 'checkable' | 'traceable' | 'releasable'
 export type PdlcApprovalPolicyValue = 'separate' | 'separate_when_sensitive' | 'flexible'
 export type PdlcRiskTier = 'routine' | 'standard' | 'sensitive'
-export type PdlcWorkflowKind = 'prove_pr' | 'ticket_to_merge'
+export type PdlcWorkflowKind = 'prove_pr' | 'ticket_to_merge' | 'release_build'
+export type PdlcProvenanceMode = 'github_attestations' | 'cosign_key' | 'both'
+export type PdlcAlertRulesOutcome = 'passed' | 'skipped' | 'failed' | 'could not check'
+export type PdlcReleaseStatus =
+  | 'pending'
+  | 'awaiting_approval'
+  | 'releasing'
+  | 'watching'
+  | 'released'
+  | 'rolled_back'
+  | 'failed'
+export type PdlcIncidentLinkKind = 'auto' | 'manual'
 export type PdlcCheckOutcome =
   | 'passed'
   | 'passed (uncounted)'
@@ -48,6 +59,21 @@ export interface PdlcApp {
   readonly dockerfile_path?: string | null
   readonly container_build_context?: string | null
   readonly container_build_command?: string | null
+  readonly image_repository?: string | null
+  readonly provenance_mode?: PdlcProvenanceMode
+  readonly cosign_public_key_pem?: string | null
+  readonly trusted_workflow_ref?: string | null
+  readonly release_executor_name?: string | null
+  readonly release_template_name?: string | null
+  readonly release_digest_field?: string | null
+  readonly release_resource?: string | null
+  readonly release_paths?: readonly string[]
+  readonly release_pass_if?: string | null
+  readonly release_window_seconds?: number | null
+  readonly runbook_path?: string | null
+  readonly alert_rules_path?: string | null
+  readonly alert_test_command?: string | null
+  readonly service_labels?: readonly string[]
   readonly sensitive_paths: readonly string[]
   readonly main_baseline: PdlcMainBaseline | null
   readonly detected_config: Readonly<Record<string, unknown>> | null
@@ -73,6 +99,21 @@ export interface PdlcAppCreate {
   dockerfile_path?: string | null
   container_build_context?: string | null
   container_build_command?: string | null
+  image_repository?: string | null
+  provenance_mode?: PdlcProvenanceMode
+  cosign_public_key_pem?: string | null
+  trusted_workflow_ref?: string | null
+  release_executor_name?: string | null
+  release_template_name?: string | null
+  release_digest_field?: string | null
+  release_resource?: string | null
+  release_paths?: string[]
+  release_pass_if?: string | null
+  release_window_seconds?: number | null
+  runbook_path?: string | null
+  alert_rules_path?: string | null
+  alert_test_command?: string | null
+  service_labels?: string[]
   sensitive_paths?: string[]
 }
 
@@ -91,9 +132,69 @@ export interface PdlcAppDetectResult {
   readonly dockerfile_path?: string | null
   readonly container_build_context?: string | null
   readonly container_build_command?: string | null
+  readonly image_repository?: string | null
+  readonly provenance_mode?: PdlcProvenanceMode | null
+  readonly trusted_workflow_ref?: string | null
+  readonly release_executor_name?: string | null
+  readonly release_template_name?: string | null
+  readonly release_digest_field?: string | null
+  readonly release_resource?: string | null
+  readonly release_paths?: readonly string[]
+  readonly release_pass_if?: string | null
+  readonly release_window_seconds?: number | null
+  readonly runbook_path?: string | null
+  readonly alert_rules_path?: string | null
+  readonly alert_test_command?: string | null
+  readonly service_labels?: readonly string[]
+  readonly observability?: {
+    readonly runbook?: string | null
+    readonly alert_rules?: string | null
+    readonly alert_test_command?: string | null
+    readonly service_labels?: readonly string[]
+  } | null
+  readonly release?: {
+    readonly image_repository?: string | null
+    readonly provenance_mode?: PdlcProvenanceMode | null
+    readonly trusted_workflow_ref?: string | null
+    readonly executor?: string | null
+    readonly template?: string | null
+    readonly digest_field?: string | null
+    readonly resource?: string | null
+    readonly paths?: readonly string[]
+    readonly pass_if?: string | null
+    readonly window_seconds?: number | null
+  } | null
   readonly sensitive_paths?: readonly string[]
   readonly source?: string
   readonly notes?: readonly string[]
+}
+
+export type PdlcDetectedApp = PdlcAppDetectResult
+
+export interface PdlcVerifyTraceableResponse {
+  readonly status: 'running' | 'completed'
+  readonly run_id: string
+  readonly app_id?: string
+  readonly commit?: string
+  readonly verified?: boolean
+  readonly promoted?: boolean
+  readonly app?: PdlcApp
+  readonly check?: PdlcAlertRulesInfo
+}
+
+export interface PdlcVerifyReleasableChecks {
+  readonly level_eligible: boolean
+  readonly provenance_configured: boolean
+  readonly executor_ready: boolean
+  readonly rollback_enforced_by_contract: boolean
+}
+
+export interface PdlcVerifyReleasableResponse {
+  readonly verified: boolean
+  readonly promoted: boolean
+  readonly reasons: readonly string[]
+  readonly checks: PdlcVerifyReleasableChecks
+  readonly app: PdlcApp
 }
 
 export interface PdlcBranchProtection {
@@ -167,7 +268,10 @@ export interface PdlcModuleStatus {
   readonly webhook_triggers_allowed: boolean
   readonly workflow: PdlcWorkflowSummary
   readonly ticket_workflow?: PdlcWorkflowSummary
+  readonly release_workflow?: PdlcWorkflowSummary
 }
+
+export type PdlcChangesStatus = PdlcModuleStatus
 
 export interface PdlcChangeSummary {
   readonly run_id: string
@@ -345,6 +449,129 @@ export interface PdlcMergeInfo {
   readonly error: string | null
 }
 
+export interface PdlcAlertRulesInfo {
+  readonly state: string | null
+  readonly outcome: PdlcAlertRulesOutcome | null
+  readonly passed: boolean | null
+  readonly skipped: boolean | null
+  readonly rules_checked: number | null
+  readonly tests_run: number | null
+  readonly runbook_found: boolean | null
+  readonly log: string
+  readonly why: string
+  readonly error: string | null
+}
+
+export interface PdlcProvenanceInfo {
+  readonly state?: string | null
+  readonly verified?: boolean | null
+  readonly mode?: string | null
+  readonly verified_by?: string | null
+  readonly repository?: string | null
+  readonly commit?: string | null
+  readonly digest?: string | null
+  readonly image_ref?: string | null
+  readonly workflow_ref?: string | null
+  readonly issuer?: string | null
+  readonly predicate_type?: string | null
+  readonly builder_id?: string | null
+  readonly why?: string
+  readonly reason?: string | null
+  readonly error?: string | null
+}
+
+export interface PdlcProposalSummary {
+  readonly id: string
+  readonly state: string
+  readonly executor_id: string
+  readonly risk: string | null
+  readonly signed_by: readonly string[]
+  readonly outcome_code: string | null
+  readonly outcome_detail: string | null
+  readonly updated_at: string | null
+}
+
+export interface PdlcIncidentLinkRecord {
+  readonly link_id: string
+  readonly release_id: string
+  readonly link_kind: PdlcIncidentLinkKind
+  readonly match_reason: string | null
+  readonly linked_by: number | null
+  readonly created_at: string | null
+  readonly incident_room_id: string | null
+  readonly room_title: string | null
+  readonly room_kind: string | null
+  readonly incident_task_id: number | null
+  readonly task_title: string | null
+  readonly task_status: string | null
+}
+
+export interface PdlcReleaseRecord {
+  readonly id: string
+  readonly workspace_id: string
+  readonly app_id: string
+  readonly app_name: string | null
+  readonly repository: string | null
+  readonly source_run_id: string | null
+  readonly release_run_id: string | null
+  readonly change_proposal_id: string | null
+  readonly rollback_proposal_id: string | null
+  readonly commit_sha: string
+  readonly image_digest: string
+  readonly image_ref: string | null
+  readonly provenance_verified: boolean
+  readonly provenance_summary: Readonly<Record<string, unknown>>
+  readonly status: PdlcReleaseStatus
+  readonly signed_by: readonly string[]
+  readonly released_by: number | null
+  readonly released_by_name: string | null
+  readonly released_at: string | null
+  readonly rolled_back_at: string | null
+  readonly created_at: string | null
+  readonly updated_at: string | null
+  readonly proposal: PdlcProposalSummary | null
+  readonly rollback: PdlcProposalSummary | null
+  readonly incidents: readonly PdlcIncidentLinkRecord[]
+}
+
+export interface PdlcIncidentContextTestsSummary {
+  readonly outcome: string | null
+  readonly passed: boolean | null
+  readonly tests_run: number | null
+  readonly failed_count: number | null
+}
+
+export interface PdlcIncidentContextItem {
+  readonly link_id: string
+  readonly link_kind: PdlcIncidentLinkKind
+  readonly match_reason: string | null
+  readonly linked_at: string | null
+  readonly release_id: string
+  readonly run_id: string | null
+  readonly source_run_id: string | null
+  readonly release_run_id: string | null
+  readonly change_proof_url: string | null
+  readonly app_id: string
+  readonly app_name: string
+  readonly repository: string
+  readonly commit_sha: string
+  readonly image_digest: string
+  readonly image_ref: string | null
+  readonly release_status: PdlcReleaseStatus
+  readonly released_at: string | null
+  readonly rolled_back_at: string | null
+  readonly approved_by: readonly string[]
+  readonly signed_by: readonly string[]
+  readonly tests_summary: PdlcIncidentContextTestsSummary | null
+  readonly pr_url: string | null
+}
+
+export interface PdlcIncidentContextResponse {
+  readonly room_id: string | null
+  readonly task_id: number | null
+  readonly items: readonly PdlcIncidentContextItem[]
+}
+
 export interface PdlcChangeProof {
   readonly run_id: string
   readonly definition_id: string
@@ -378,7 +605,11 @@ export interface PdlcChangeProof {
   readonly agreement?: PdlcAgreementInfo | null
   readonly rounds?: PdlcRoundsInfo | null
   readonly container_build?: PdlcContainerBuildInfo | null
+  readonly alert_rules?: PdlcAlertRulesInfo | null
   readonly merge?: PdlcMergeInfo | null
+  readonly provenance?: PdlcProvenanceInfo | null
+  readonly releases?: readonly PdlcReleaseRecord[]
+  readonly incidents?: readonly PdlcIncidentLinkRecord[]
   readonly risk: PdlcRiskInfo
   readonly check: PdlcCheckInfo
   readonly policy: {
@@ -412,6 +643,7 @@ export interface TicketToMergeRequest {
 const APPS = '/api/v1/pdlc/apps'
 const PDLC = '/api/v1/pdlc'
 const CHANGES = '/api/v1/pdlc/changes'
+const RELEASES = '/api/v1/pdlc/releases'
 
 export function listPdlcApps(): Promise<{ items: PdlcApp[]; total: number }> {
   return apiClient.get<{ items: PdlcApp[]; total: number }>(APPS)
@@ -508,4 +740,92 @@ export function answerPdlcCard(
     `/api/workflow-runs/${encodeURIComponent(runId)}/cards/${cardId}/answer`,
     body,
   )
+}
+
+export function verifyPdlcAppTraceable(
+  appId: string,
+  body?: { commit?: string; run_id?: string },
+): Promise<PdlcVerifyTraceableResponse> {
+  return apiClient.post<PdlcVerifyTraceableResponse>(
+    `${APPS}/${encodeURIComponent(appId)}/verify-traceable`,
+    body ?? {},
+  )
+}
+
+export function verifyPdlcAppReleasable(appId: string): Promise<PdlcVerifyReleasableResponse> {
+  return apiClient.post<PdlcVerifyReleasableResponse>(
+    `${APPS}/${encodeURIComponent(appId)}/verify-releasable`,
+    {},
+  )
+}
+
+export function startPdlcRelease(
+  runId: string,
+  body: { digest: string; app_id?: string; commit?: string },
+): Promise<PdlcChangeProof> {
+  return apiClient.post<PdlcChangeProof>(
+    `${CHANGES}/${encodeURIComponent(runId)}/release`,
+    body,
+  )
+}
+
+export function listPdlcReleases(params?: {
+  app_id?: string
+  source_run_id?: string
+  status?: PdlcReleaseStatus | string
+  limit?: number
+  offset?: number
+}): Promise<{ items: PdlcReleaseRecord[]; total: number }> {
+  const qs = new URLSearchParams()
+  if (params?.app_id) qs.set('app_id', params.app_id)
+  if (params?.source_run_id) qs.set('source_run_id', params.source_run_id)
+  if (params?.status) qs.set('status', params.status)
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params?.offset !== undefined) qs.set('offset', String(params.offset))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return apiClient.get<{ items: PdlcReleaseRecord[]; total: number }>(`${RELEASES}${suffix}`)
+}
+
+export function getPdlcRelease(releaseId: string): Promise<PdlcReleaseRecord> {
+  return apiClient.get<PdlcReleaseRecord>(`${RELEASES}/${encodeURIComponent(releaseId)}`)
+}
+
+export function linkPdlcReleaseRollback(
+  releaseId: string,
+  rollbackProposalId: string,
+): Promise<PdlcReleaseRecord> {
+  return apiClient.post<PdlcReleaseRecord>(
+    `${RELEASES}/${encodeURIComponent(releaseId)}/rollback`,
+    { rollback_proposal_id: rollbackProposalId },
+  )
+}
+
+export function linkPdlcReleaseIncident(
+  releaseId: string,
+  body: { incident_room_id?: string; incident_task_id?: number; match_reason?: string },
+): Promise<{ created: boolean; link: PdlcIncidentLinkRecord | null }> {
+  return apiClient.post<{ created: boolean; link: PdlcIncidentLinkRecord | null }>(
+    `${RELEASES}/${encodeURIComponent(releaseId)}/incidents`,
+    body,
+  )
+}
+
+export function unlinkPdlcReleaseIncident(
+  releaseId: string,
+  linkId: string,
+): Promise<{ deleted: boolean; release_id: string; link_id: string }> {
+  return apiClient.delete<{ deleted: boolean; release_id: string; link_id: string }>(
+    `${RELEASES}/${encodeURIComponent(releaseId)}/incidents/${encodeURIComponent(linkId)}`,
+  )
+}
+
+export function getPdlcIncidentContext(params: {
+  room_id?: string
+  task_id?: number
+}): Promise<PdlcIncidentContextResponse> {
+  const qs = new URLSearchParams()
+  if (params.room_id) qs.set('room_id', params.room_id)
+  if (params.task_id !== undefined) qs.set('task_id', String(params.task_id))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return apiClient.get<PdlcIncidentContextResponse>(`${PDLC}/incidents/context${suffix}`)
 }

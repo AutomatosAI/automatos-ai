@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Hash } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
+import { PdlcIncidentContextBanner } from '@/components/pdlc/pdlc-incident-context-banner'
 import { Button } from '@/components/ui/button'
 import { useRoomInterviews } from '@/hooks/use-room-interviews'
 import { useOpenRoom } from '@/hooks/use-open-room'
@@ -109,9 +110,12 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
   }
 
   const answering = room.turnInFlight === true && !send.sending
+  const roomKindLower = (room.roomKind ?? '').toLowerCase()
+  const isIncidentRoom = roomKindLower.endsWith('/incident') || roomKindLower.endsWith(':incident')
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label={room.title}>
       <RoomHeader room={room} abilities={abilities} me={me} workspaceId={workspaceId} onBack={onBack} onChanged={changed} onGone={onGone} />
+      {isIncidentRoom && <PdlcIncidentContextBanner roomId={room.id} className="mx-4 mt-3" />}
       {!messages.loaded && messages.error && (
         <ErrorState title="Messages failed to load" description={messages.error} onRetry={() => void messages.reloadLatest()} />
       )}

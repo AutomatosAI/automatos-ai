@@ -15,6 +15,14 @@ import {
   type PdlcAppDetectResult,
   type PdlcAppUpdate,
 } from '@/lib/api/pdlc'
+import {
+  Wave3EditorFields,
+  addWave3AdminDiffs,
+  initialWave3State,
+  mergeDetectedWave3,
+  wave3CreateFields,
+  type Wave3EditorState,
+} from './pdlc-app-wave3-fields'
 
 export interface PdlcAppEditorProps {
   existing?: PdlcApp | null
@@ -23,7 +31,7 @@ export interface PdlcAppEditorProps {
   onCancel: () => void
 }
 
-interface EditorState {
+interface EditorState extends Wave3EditorState {
   name: string
   repository: string
   folder: string
@@ -64,6 +72,7 @@ function initialState(app?: PdlcApp | null): EditorState {
     dockerfilePath: app?.dockerfile_path ?? '',
     containerBuildContext: app?.container_build_context ?? '',
     containerBuildCommand: app?.container_build_command ?? '',
+    ...initialWave3State(app),
   }
 }
 
@@ -117,6 +126,7 @@ function buildCreatePayload(form: EditorState, canManage: boolean): PdlcAppCreat
     dockerfile_path: form.dockerfilePath.trim() || null,
     container_build_context: form.containerBuildContext.trim() || null,
     container_build_command: form.containerBuildCommand.trim() || null,
+    ...wave3CreateFields(form),
   }
 }
 
@@ -155,6 +165,7 @@ function addAdminDiffs(payload: PdlcAppUpdate, form: EditorState, existing: Pdlc
     payload.allow_public_registries = form.allowPublicRegistries
   }
   addBuildAndMergeDiffs(payload, form, existing)
+  addWave3AdminDiffs(payload, form, existing)
 }
 
 function buildUpdatePayload(form: EditorState, existing: PdlcApp, canManage: boolean): PdlcAppUpdate {
@@ -192,6 +203,7 @@ function mergeDetectedIntoForm(
     containerBuildContext: found.container_build_context ?? prev.containerBuildContext,
     containerBuildCommand: found.container_build_command ?? prev.containerBuildCommand,
     sensitivePathsText: detectedPaths !== null ? detectedPaths.join('\n') : prev.sensitivePathsText,
+    ...mergeDetectedWave3(prev, found),
   }
 }
 
@@ -268,11 +280,13 @@ function AppEditorFields({
   isExisting,
   canManage,
   patch,
+  onPatchWave3,
 }: {
   form: EditorState
   isExisting: boolean
   canManage: boolean
   patch: <K extends keyof EditorState>(key: K, value: EditorState[K]) => void
+  onPatchWave3: (updates: Partial<Wave3EditorState>) => void
 }) {
   return (
     <>
@@ -341,10 +355,11 @@ function AppEditorFields({
         </label>
       </div>
       <BuildAndMergeFields form={form} canManage={canManage} patch={patch} />
+      <Wave3EditorFields form={form} canManage={canManage} onPatch={onPatchWave3} />
 
       {!canManage && (
         <p className="text-xs text-muted-foreground">
-          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, and sensitive paths require workspace admin permission.
+          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, observability, signed release settings, and sensitive paths require workspace admin permission.
         </p>
       )}
     </>
@@ -372,6 +387,10 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
 
   const patch = <K extends keyof EditorState>(key: K, value: EditorState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const patchWave3 = (updates: Partial<Wave3EditorState>) => {
+    setForm((prev) => ({ ...prev, ...updates }))
   }
 
   const handleDetect = async () => {
@@ -439,7 +458,13 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
         </Button>
       </div>
 
-      <AppEditorFields form={form} isExisting={Boolean(existing)} canManage={canManage} patch={patch} />
+      <AppEditorFields
+        form={form}
+        isExisting={Boolean(existing)}
+        canManage={canManage}
+        patch={patch}
+        onPatchWave3={patchWave3}
+      />
 
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
