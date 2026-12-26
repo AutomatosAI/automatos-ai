@@ -14,6 +14,7 @@ from automatos_cli.session import resolve_human_connection
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 _UUID_CANONICAL_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
@@ -68,6 +69,17 @@ def validate_commit_sha(raw: str) -> str:
     return cleaned
 
 
+def validate_repo_slug(raw: str) -> str:
+    """Strictly validate a GitHub repository slug (``owner/repo`` without traversal)."""
+    cleaned = (raw or "").strip()
+    if not cleaned or ".." in cleaned or not _REPO_SLUG_RE.fullmatch(cleaned):
+        raise ConfigError(f"Invalid repository '{raw}': expected 'owner/repo'.")
+    owner, name = cleaned.split("/", 1)
+    if owner in (".", "..") or name in (".", ".."):
+        raise ConfigError(f"Invalid repository '{raw}': expected 'owner/repo'.")
+    return cleaned
+
+
 def short_digest(digest: Optional[str]) -> str:
     """Format an image digest concisely for terminal tables."""
     if not digest:
@@ -77,7 +89,10 @@ def short_digest(digest: Optional[str]) -> str:
 
 def emit_kv_table(ctx: AppContext, data: Any) -> None:
     """Emit a flat mapping as a FIELD/VALUE table or raw JSON."""
-    rows: List[Tuple[Any, Any]] = [(k, v) for k, v in data.items()] if isinstance(data, dict) else []
+    if not isinstance(data, dict):
+        emit_data(data, ctx.output_mode)
+        return
+    rows: List[Tuple[Any, Any]] = [(k, v) for k, v in data.items()]
     emit_data(data, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
@@ -117,5 +132,6 @@ __all__ = [
     "short_digest",
     "validate_commit_sha",
     "validate_digest",
+    "validate_repo_slug",
     "validate_uuid",
 ]

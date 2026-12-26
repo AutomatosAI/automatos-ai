@@ -76,7 +76,7 @@ def render_table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
 
 
 _QUIET_ID_KEYS = (
-    "approval_id", "number", "id", "run_id", "release_id", "link_id", "task_id", "public_id",
+    "approval_id", "number", "id", "run_id", "link_id", "release_id", "task_id", "public_id",
     "chat_id", "execution_id", "mission_id", "slug", "name",
 )
 _QUIET_NESTED_KEYS = ("approval", "task", "agent", "playbook", "mission", "document", "deliverable", "dashboard", "link")
@@ -215,7 +215,8 @@ def emit_error(
     msg = redact_secret(str(error), secret)
     err = stderr or sys.stderr
     if mode == OutputMode.JSON:
-        envelope: Dict[str, Any] = {"error": msg, "code": error.code, "exit_code": int(error.exit_code)}
+        safe_code = redact_secret(str(error.code), secret)
+        envelope: Dict[str, Any] = {"error": msg, "code": safe_code, "exit_code": int(error.exit_code)}
         for key, val in (error.extra or {}).items():
             safe_key = redact_secret(str(key), secret)
             if safe_key in ("error", "code", "exit_code"):

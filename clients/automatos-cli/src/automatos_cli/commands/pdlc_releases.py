@@ -153,6 +153,9 @@ def incidents_context(ctx: AppContext, room_id: Optional[str], task_id: Optional
     with human_client(ctx) as client:
         data = client.request_json("GET", "/api/v1/pdlc/incidents/context", params=params)
     items: List[Dict[str, Any]] = list(data.get("items") or []) if isinstance(data, dict) else []
+    if ctx.output_mode == OutputMode.QUIET:
+        emit_data(items, ctx.output_mode)
+        return
     rows = [
         (
             i.get("link_id"),

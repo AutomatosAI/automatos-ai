@@ -12,6 +12,7 @@ from automatos_cli.commands.pdlc_common import (
     human_client,
     validate_commit_sha,
     validate_digest,
+    validate_repo_slug,
     validate_uuid,
 )
 from automatos_cli.commands.pdlc_releases import incidents_group, releases_group
@@ -34,13 +35,15 @@ def _build_prove_payload(
     pr_number: Optional[int],
     app_id: Optional[str],
 ) -> Dict[str, Any]:
-    clean_url = (pr_url or "").strip() or None
-    clean_repo = (repo or "").strip() or None
-    if clean_url and (clean_repo or pr_number is not None):
+    if (pr_url is not None) and (repo is not None or pr_number is not None):
         raise ConfigError("Pass either --pr-url or --repo with --pr, not both.")
-    if not clean_url and not (clean_repo and pr_number is not None):
+    clean_url = (pr_url or "").strip() or None
+    if clean_url:
+        body: Dict[str, Any] = {"pr_url": clean_url}
+    elif repo is not None and pr_number is not None:
+        body = {"repo": validate_repo_slug(repo), "pull": pr_number}
+    else:
         raise ConfigError("Provide --pr-url or both --repo <owner/repo> and --pr <number>.")
-    body: Dict[str, Any] = {"pr_url": clean_url} if clean_url else {"repo": clean_repo, "pull": pr_number}
     if app_id is not None:
         body["app_id"] = validate_uuid(app_id, "app_id")
     return body
@@ -123,9 +126,7 @@ def apps_get(ctx: AppContext, app_id: str) -> None:
 @click.option("--branch", default="main", show_default=True, help="Protected branch name to inspect.")
 @click.pass_obj
 def apps_detect(ctx: AppContext, repository: str, folder: str, branch: str) -> None:
-    clean_repo = (repository or "").strip()
-    if not clean_repo or "/" not in clean_repo or any(ch.isspace() for ch in clean_repo):
-        raise ConfigError(f"Invalid repository '{repository}': expected 'owner/repo'.")
+    clean_repo = validate_repo_slug(repository)
     with human_client(ctx) as client:
         data = client.request_json(
             "POST",

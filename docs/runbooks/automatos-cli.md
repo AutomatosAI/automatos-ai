@@ -250,7 +250,7 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 | `read_everything` | 14 / 13,525 (2,705/turn) | 148 / 125,290 (25,058/turn) | 1,220 (244/turn) | 1,784 (+564 describe) | **86.8%** | **98.6%** |
 | `read_and_write` | 17 / 19,490 (3,898/turn) | 271 / 302,075 (60,415/turn) | 1,220 (244/turn) | 2,742 (+1,522 describe) | **85.9%** | **99.1%** |
 
-*Note:* measured with dashboards switched off. `automatos agent-guide` is `974` bytes (`244` estimated tokens, under the
+*Note:* measured with dashboards switched off. `automatos agent-guide` is `992` bytes (`248` estimated tokens, under the
 `<= 250` token budget). These figures
 measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
 runs against a deployed install (PRD-302 §10).

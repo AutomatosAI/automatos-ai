@@ -205,7 +205,15 @@ def _make_pdlc_transport(
         ),
         ("POST", f"/api/v1/pdlc/releases/{RELEASE_ID}/incidents"): lambda p: httpx.Response(
             201,
-            json={"created": True, "link": {"link_id": LINK_ID, "link_kind": "manual", "match_reason": p.get("match_reason")}},
+            json={
+                "created": True,
+                "link": {
+                    "link_id": LINK_ID,
+                    "release_id": RELEASE_ID,
+                    "link_kind": "manual",
+                    "match_reason": p.get("match_reason"),
+                },
+            },
         ),
         ("DELETE", f"/api/v1/pdlc/releases/{RELEASE_ID}/incidents/{LINK_ID}"): lambda _p: httpx.Response(
             200,
@@ -405,17 +413,71 @@ def test_pdlc_releases_and_incidents_commands(tmp_path: Path):
     unlnk_json = _invoke(["pdlc", "incidents", "unlink", RELEASE_ID, LINK_ID, "--json"], transport=transport, config_path=cfg)
     assert unlnk_json.exit_code == 0 and json.loads(unlnk_json.stdout)["deleted"] is True
 
+    # Quiet (-q) extracts link_id (never release_id or caller task_id) and prints nothing on empty context
+    lnk_q = _invoke(["pdlc", "incidents", "link", RELEASE_ID, "--task-id", "42", "-q"], transport=transport, config_path=cfg)
+    assert lnk_q.exit_code == 0 and lnk_q.stdout.strip() == LINK_ID
+
+    unlnk_q = _invoke(["pdlc", "incidents", "unlink", RELEASE_ID, LINK_ID, "-q"], transport=transport, config_path=cfg)
+    assert unlnk_q.exit_code == 0 and unlnk_q.stdout.strip() == LINK_ID
+
+    ctx_q = _invoke(["pdlc", "incidents", "context", "--task-id", "42", "-q"], transport=transport, config_path=cfg)
+    assert ctx_q.exit_code == 0 and ctx_q.stdout.strip() == LINK_ID
+
+    empty_ctx = httpx.MockTransport(lambda _r: httpx.Response(200, json={"room_id": None, "task_id": 42, "items": []}))
+    ctx_empty_q = _invoke(["pdlc", "incidents", "context", "--task-id", "42", "-q"], transport=empty_ctx, config_path=cfg)
+    assert ctx_empty_q.exit_code == 0 and ctx_empty_q.stdout == ""
+
+
+def test_409_confirmation_redacts_secret_across_all_fields_and_avoids_double_period(tmp_path: Path):
+    tok = "ams_pdlc_test_secret_token"
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg, token=tok)
+
+    def leaky_409(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409,
+            json={
+                "detail": {
+                    "code": f"leak_{tok}",
+                    "message": f"Confirm needed for {tok}.",
+                    "needs_confirmation": True,
+                    "definition_id": f"{DEF_ID}\n{tok}\x1b[31m",
+                    "version": f"ver-{tok}",
+                }
+            },
+        )
+
+    res = _invoke(
+        ["pdlc", "changes", "release", RUN_ID, "--digest", DIGEST, "--json"],
+        transport=httpx.MockTransport(leaky_409),
+        config_path=cfg,
+    )
+    assert res.exit_code == int(ExitCode.ACTION_ERROR)
+    assert tok not in res.stdout
+    assert tok not in res.stderr
+    env = json.loads(res.stdout)
+    assert env["code"] == "workflow_confirmation_required"
+    assert env["needs_confirmation"] is True
+    assert "version" not in env  # non-int version dropped
+    assert "\n" not in env["definition_id"] and "\x1b" not in env["definition_id"]
+    assert ".." not in env["error"]
+
 
 @pytest.mark.parametrize(
     "bad_args",
     [
         ["pdlc", "apps", "get", "../../secret"],
+        ["pdlc", "apps", "detect", "../evil"],
+        ["pdlc", "apps", "detect", "acme/bad..repo"],
+        ["pdlc", "apps", "detect", "./repo"],
         ["pdlc", "apps", "protection", "not-a-uuid"],
         ["pdlc", "apps", "verify-traceable", "bad-uuid"],
         ["pdlc", "apps", "verify-traceable", APP_ID, "--commit", "not-a-sha"],
         ["pdlc", "apps", "verify-releasable", "bad-uuid"],
         ["pdlc", "changes", "get", "../other"],
         ["pdlc", "changes", "prove"],
+        ["pdlc", "changes", "prove", "--pr-url", "", "--repo", "acme/payments", "--pr", "1"],
+        ["pdlc", "changes", "prove", "--repo", "../evil", "--pr", "1"],
         ["pdlc", "changes", "prove", "--pr-url", "https://github.com/a/b/pull/1", "--repo", "a/b", "--pr", "1"],
         ["pdlc", "changes", "prove", "--repo", "a/b"],
         ["pdlc", "changes", "prove", "--pr-url", "https://github.com/a/b/pull/1", "--app-id", "bad-uuid"],
