@@ -435,6 +435,18 @@ def _wave3_override_fields(override: Optional[AppYamlConfig]) -> Dict[str, Any]:
     }
 
 
+def _detect_stack_proposal(norm: Mapping[str, str], clean_folder: str) -> Dict[str, Any]:
+    return (
+        _detect_python(norm, clean_folder)
+        or _detect_node(norm, clean_folder)
+        or _detect_go(norm, clean_folder)
+        or _detect_rust(norm, clean_folder)
+        or _detect_makefile(norm, clean_folder)
+        or _detect_github_workflows(norm)
+        or {"stack": "unknown", "setup": None, "check": None, "junit": None, "image": None, "needs_packages": False, "sources": []}
+    )
+
+
 def detect_app_from_files(
     files: Mapping[str, str],
     *,
@@ -451,15 +463,7 @@ def detect_app_from_files(
     if override and override.folder:
         clean_folder = override.folder
 
-    proposal = (
-        _detect_python(norm, clean_folder)
-        or _detect_node(norm, clean_folder)
-        or _detect_go(norm, clean_folder)
-        or _detect_rust(norm, clean_folder)
-        or _detect_makefile(norm, clean_folder)
-        or _detect_github_workflows(norm)
-        or {"stack": "unknown", "setup": None, "check": None, "junit": None, "image": None, "needs_packages": False, "sources": []}
-    )
+    proposal = _detect_stack_proposal(norm, clean_folder)
     sources = list(proposal["sources"])
     dc_image, dc_setup, dc_src = _extract_devcontainer(norm, clean_folder)
     if dc_src:
