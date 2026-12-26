@@ -108,6 +108,14 @@ async def test_native_github_pr_comment_and_graphql_actions():
 
     r_create = await ex.execute(action="GITHUB_CREATE_A_PULL_REQUEST", params={"owner": "acme", "repo": "demo", "title": "Fix", "head": "automatos/task-1-fix", "base": "main", "draft": True})
     assert r_create["success"] is True and r_create["data"]["number"] == 12
+    token_reqs = [item for item in seen if item["url"].endswith("/access_tokens")]
+    assert token_reqs[0]["body"]["permissions"] == {"pull_requests": "write", "contents": "read"}
+    fmt_422 = NativeGitHubExecutor._format_response(
+        422,
+        {"message": "Validation Failed", "errors": [{"resource": "PullRequest", "message": "not all refs are readable"}]},
+        is_graphql=False,
+    )
+    assert fmt_422["success"] is False and "not all refs are readable" in fmt_422["error"]
     r_list = await ex.execute(action="GITHUB_LIST_PULL_REQUESTS", params={"owner": "acme", "repo": "demo", "head": "acme:automatos/task-1-fix", "base": "main"})
     assert r_list["success"] is True and len(r_list["data"]["items"]) == 1
     r_upd = await ex.execute(action="GITHUB_UPDATE_A_PULL_REQUEST", params={"owner": "acme", "repo": "demo", "pull_number": 12, "title": "Updated"})

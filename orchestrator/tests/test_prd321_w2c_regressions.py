@@ -565,3 +565,25 @@ def test_cr10_ticket_run_refreshes_pr_and_commit_authors_before_approval(db_sess
     # Bob (linked commit author) MUST be refused under Separate policy!
     with pytest.raises(answers.NotYours):
         answers.answer(db_session, ws.id, card.id, users["bob"].id, answers.YES, run_id=run_id, not_an_author=True)
+
+
+def test_live_e2e_agent_json_prompt_and_workflow_scope_notes():
+    """Live kind E2E regressions: agents._json_parts emits JSON boolean/comma syntax and workflow prompts clarify scope."""
+    import yaml
+    from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_WORKFLOW_YAML
+    from services.workflow_engine import agents as wf_agents
+
+    parts = wf_agents._json_parts({"clear": "yes/no", "summary": "text", "count": "number"})
+    assert '"clear": JSON boolean (true or false)' in parts
+    assert '"summary": JSON string' in parts
+    assert '"count": JSON number' in parts
+    assert ";" not in parts
+    assert "argv" in wf_agents.SANDBOX_BRIEF
+
+    parsed = yaml.safe_load(TICKET_TO_MERGE_WORKFLOW_YAML)
+    steps = {s["id"]: s for s in parsed["steps"]}
+    assert "Do NOT include opening a pull request" in steps["agree"]["does"]
+    assert "do NOT try to open a pull request" in steps["change-r1"]["does"]
+    for vid in ("verify-r1", "verify-r2", "verify-r3"):
+        assert "shallow clone" in steps[vid]["does"]
+        assert "foreground" in steps[vid]["does"]
