@@ -17,12 +17,17 @@ import {
   type PdlcRiskTier,
 } from '@/lib/api/pdlc'
 import {
+  ChangeProofVerdictStrip,
+  filterDuplicateChangedTestReasons,
+  formatUtcTimestamp,
+} from './pdlc-change-proof-helpers'
+import {
   AlertRulesProofCard,
   LinkedIncidentsCard,
   ReleaseAndRollbackCard,
   SignedBuildProvenanceCard,
 } from './pdlc-release-proof-cards'
-import { BuildAndMergeCards, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
+import { ContainerBuildCard, MergeStatusCard, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
 
 const RISK_STYLE: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
   sensitive: { label: 'Sensitive risk', status: 'error' },
@@ -42,6 +47,8 @@ const CHECK_STYLE: Record<PdlcCheckOutcome, { label: string; status: StatusVaria
 function RiskBannerCard({ proof }: { proof: PdlcChangeProof }) {
   const tier = proof.risk.tier
   const badge = tier ? RISK_STYLE[tier] : { label: 'Risk pending', status: 'neutral' as const }
+  const visibleReasons = filterDuplicateChangedTestReasons(proof.risk.reasons, proof.risk.changed_tests)
+  const hasRiskDetails = visibleReasons.length > 0 || proof.risk.changed_tests.length > 0
 
   return (
     <section aria-label="Risk assessment" data-testid="pdlc-risk-section" className="rounded-xl border border-border bg-card p-5 space-y-3">
@@ -49,13 +56,14 @@ function RiskBannerCard({ proof }: { proof: PdlcChangeProof }) {
         <h2 className="text-lg font-semibold text-foreground">Risk &amp; what changed in tests</h2>
         <StatusBadge status={badge.status}>{badge.label}</StatusBadge>
       </div>
-      {proof.risk.reasons.length > 0 ? (
+      {visibleReasons.length > 0 && (
         <ul className="list-disc pl-5 space-y-1 text-sm text-foreground">
-          {proof.risk.reasons.map((reason) => (
+          {visibleReasons.map((reason) => (
             <li key={reason}>{reason}</li>
           ))}
         </ul>
-      ) : (
+      )}
+      {!hasRiskDetails && (
         <p className="text-sm text-muted-foreground">Risk evaluation has not completed yet.</p>
       )}
       {proof.risk.changed_tests.length > 0 && (
@@ -297,7 +305,14 @@ function AuditTrailCard({ proof }: { proof: PdlcChangeProof }) {
               <span className="font-mono text-foreground">{row.action}</span>
               <span className="text-muted-foreground">
                 {row.actor_name || row.actor_type}
-                {row.created_at ? ` · ${row.created_at}` : ''}
+                {row.created_at ? (
+                  <>
+                    {' · '}
+                    <time dateTime={row.created_at} title={row.created_at}>
+                      {formatUtcTimestamp(row.created_at)}
+                    </time>
+                  </>
+                ) : null}
               </span>
             </li>
           ))}
@@ -360,7 +375,7 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
     : null
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-24">
       <div className="space-y-2">
         <Link href="/pdlc" className="text-xs underline underline-offset-2 text-muted-foreground hover:text-foreground">
           Back to PDLC Apps
@@ -373,6 +388,8 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
           actions={<Button size="sm" variant="outline" onClick={() => void load()}>Refresh</Button>}
         />
       </div>
+
+      <ChangeProofVerdictStrip proof={proof} />
 
       {errorBanner && (
         <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -398,40 +415,46 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
         </div>
       )}
 
-      {proof.workflow_kind === 'release_build' ? (
-        <>
-          <SignedBuildProvenanceCard proof={proof} />
-          <ReleaseAndRollbackCard
-            proof={proof}
-            onRefresh={() => void load()}
-            onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
-          />
-          <LinkedIncidentsCard proof={proof} onRefresh={() => void load()} />
-          <AlertRulesProofCard proof={proof} />
-        </>
-      ) : (
-        <>
-          <RiskBannerCard proof={proof} />
-          {proof.workflow_kind === 'ticket_to_merge' && (
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-5">
+          {proof.workflow_kind === 'release_build' ? (
             <>
-              <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
-              <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
-              <BuildAndMergeCards proof={proof} />
+              <SignedBuildProvenanceCard proof={proof} />
+              <AlertRulesProofCard proof={proof} />
+            </>
+          ) : (
+            <>
+              <RiskBannerCard proof={proof} />
+              {proof.workflow_kind === 'ticket_to_merge' && (
+                <>
+                  <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
+                  <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
+                  <ContainerBuildCard proof={proof} />
+                </>
+              )}
+              <TestProofCard proof={proof} />
+              <AlertRulesProofCard proof={proof} />
             </>
           )}
-          <AlertRulesProofCard proof={proof} />
-          <TestProofCard proof={proof} />
-          <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
-          <SignedBuildProvenanceCard proof={proof} />
+          <AuditTrailCard proof={proof} />
+        </div>
+
+        <div className="min-w-0 space-y-4 xl:sticky xl:top-6">
+          {proof.workflow_kind !== 'release_build' && (
+            <>
+              <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
+              {proof.workflow_kind === 'ticket_to_merge' && <MergeStatusCard proof={proof} />}
+              <SignedBuildProvenanceCard proof={proof} />
+            </>
+          )}
           <ReleaseAndRollbackCard
             proof={proof}
             onRefresh={() => void load()}
             onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
           />
           <LinkedIncidentsCard proof={proof} onRefresh={() => void load()} />
-        </>
-      )}
-      <AuditTrailCard proof={proof} />
+        </div>
+      </div>
     </div>
   )
 }

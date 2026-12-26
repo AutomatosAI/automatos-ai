@@ -235,64 +235,77 @@ export function RoundsSummaryCard({ proof, onRefresh }: { proof: PdlcChangeProof
   )
 }
 
-/** D5 rootless container build digest and D6 safe merge posture cards. */
-export function BuildAndMergeCards({ proof }: { proof: PdlcChangeProof }) {
+/** D5 rootless container build digest card. */
+export function ContainerBuildCard({ proof }: { proof: PdlcChangeProof }) {
   const build = proof.container_build
-  const merge = proof.merge
-  if (!build && !merge) return null
+  if (!build) return null
 
-  const buildBadge = build?.outcome
+  const buildBadge = build.outcome
     ? BUILD_BADGE[build.outcome]
-    : { label: build?.state || 'Pending', status: 'neutral' as const }
+    : { label: build.state || 'Pending', status: 'neutral' as const }
   const buildFailed =
-    build?.passed === false || build?.outcome === 'failed' || build?.outcome === 'could not build'
+    build.passed === false || build.outcome === 'failed' || build.outcome === 'could not build'
+
+  return (
+    <section aria-label="Rootless container build" data-testid="pdlc-build-section" className="rounded-xl border border-border bg-card p-5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-foreground">Rootless container build</h2>
+        <StatusBadge status={buildBadge.status}>{buildBadge.label}</StatusBadge>
+      </div>
+      {build.digest ? (
+        <p className="text-xs font-mono break-all text-foreground">Digest: {build.digest}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {build.skipped ? 'Container build is disabled for this app.' : 'No container digest recorded yet.'}
+        </p>
+      )}
+      {build.oci_tar_sha256 && (
+        <p className="text-xs font-mono break-all text-muted-foreground">OCI tar: {build.oci_tar_sha256}</p>
+      )}
+      {build.error && <p role="alert" className="text-xs text-destructive">{build.error}</p>}
+      {buildFailed && build.log && (
+        <details className="rounded-lg border border-border bg-background p-2.5">
+          <summary className="cursor-pointer text-xs font-medium text-foreground">Bounded build log</summary>
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+            {build.log}
+          </pre>
+        </details>
+      )}
+    </section>
+  )
+}
+
+/** D6 safe merge posture card. */
+export function MergeStatusCard({ proof }: { proof: PdlcChangeProof }) {
+  const merge = proof.merge
+  if (!merge) return null
   const mergeBadge = mergeStatusBadge(merge)
 
   return (
+    <section aria-label="Merge status" data-testid="pdlc-merge-section" className="rounded-xl border border-border bg-card p-5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-foreground">Merge status</h2>
+        <StatusBadge status={mergeBadge.status}>{mergeBadge.label}</StatusBadge>
+      </div>
+      {merge.merged && merge.sha ? (
+        <p className="text-xs font-mono break-all text-foreground">Merged commit: {merge.sha}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {merge.reason || 'Workflow merge waits for required approvals and GitHub check.'}
+        </p>
+      )}
+      {merge.error && <p role="alert" className="text-xs text-destructive">{merge.error}</p>}
+    </section>
+  )
+}
+
+/** D5 rootless container build digest and D6 safe merge posture cards. */
+export function BuildAndMergeCards({ proof }: { proof: PdlcChangeProof }) {
+  if (!proof.container_build && !proof.merge) return null
+  return (
     <div className="grid gap-4 md:grid-cols-2">
-      {build && (
-        <section aria-label="Rootless container build" data-testid="pdlc-build-section" className="rounded-xl border border-border bg-card p-5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">Rootless container build</h2>
-            <StatusBadge status={buildBadge.status}>{buildBadge.label}</StatusBadge>
-          </div>
-          {build.digest ? (
-            <p className="text-xs font-mono break-all text-foreground">Digest: {build.digest}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {build.skipped ? 'Container build is disabled for this app.' : 'No container digest recorded yet.'}
-            </p>
-          )}
-          {build.oci_tar_sha256 && (
-            <p className="text-xs font-mono break-all text-muted-foreground">OCI tar: {build.oci_tar_sha256}</p>
-          )}
-          {build.error && <p role="alert" className="text-xs text-destructive">{build.error}</p>}
-          {buildFailed && build.log && (
-            <details className="rounded-lg border border-border bg-background p-2.5">
-              <summary className="cursor-pointer text-xs font-medium text-foreground">Bounded build log</summary>
-              <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                {build.log}
-              </pre>
-            </details>
-          )}
-        </section>
-      )}
-      {merge && (
-        <section aria-label="Merge status" data-testid="pdlc-merge-section" className="rounded-xl border border-border bg-card p-5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">Merge status</h2>
-            <StatusBadge status={mergeBadge.status}>{mergeBadge.label}</StatusBadge>
-          </div>
-          {merge.merged && merge.sha ? (
-            <p className="text-xs font-mono text-foreground">Merged commit: {merge.sha}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {merge.reason || 'Workflow merge waits for required approvals and GitHub check.'}
-            </p>
-          )}
-          {merge.error && <p role="alert" className="text-xs text-destructive">{merge.error}</p>}
-        </section>
-      )}
+      <ContainerBuildCard proof={proof} />
+      <MergeStatusCard proof={proof} />
     </div>
   )
 }

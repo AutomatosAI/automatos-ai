@@ -32,9 +32,9 @@ import { PdlcTicketBar } from './pdlc-ticket-bar'
 
 const LEVEL_BADGE: Record<PdlcAppLevel, { label: string; status: StatusVariant }> = {
   connected: { label: 'Connected', status: 'neutral' },
-  checkable: { label: 'Checkable', status: 'success' },
+  checkable: { label: 'Checkable', status: 'info' },
   traceable: { label: 'Traceable', status: 'info' },
-  releasable: { label: 'Releasable', status: 'primary' },
+  releasable: { label: 'Releasable', status: 'success' },
 }
 
 const MAX_BASELINE_POLLS = 120
@@ -328,7 +328,7 @@ function AppCard({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs">
         <div className="text-muted-foreground">
           {app.main_baseline ? (
             <span>
@@ -342,11 +342,11 @@ function AppCard({
             <span>No main baseline recorded yet.</span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:justify-end">
           <Input
             aria-label={`Baseline commit SHA for ${app.name}`}
-            className="h-8 w-52 font-mono text-xs"
-            placeholder="40-char main commit SHA"
+            className="h-8 min-w-0 flex-1 font-mono text-xs sm:min-w-[280px]"
+            placeholder={`40-char commit SHA on ${app.default_branch}`}
             value={commitSha}
             onChange={(e) => setCommitSha(e.target.value)}
             disabled={running}
@@ -480,7 +480,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       <PageHeader
         eyebrow="PDLC"
         title="Apps &"
@@ -502,7 +502,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 xl:grid-cols-2">
         <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
         <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
       </div>

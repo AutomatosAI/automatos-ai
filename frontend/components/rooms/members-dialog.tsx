@@ -86,7 +86,9 @@ export function MembersDialog({ open, onOpenChange, room, abilities, me, workspa
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Members</DialogTitle>
-          <DialogDescription>{`${room.peopleCount} people and ${room.agentCount} agents in ${room.title}.`}</DialogDescription>
+          <DialogDescription>
+            {`${room.peopleCount === 1 ? '1 person' : `${room.peopleCount} people`} and ${room.agentCount === 1 ? '1 agent' : `${room.agentCount} agents`} in ${room.title}.`}
+          </DialogDescription>
         </DialogHeader>
         <ul className="max-h-72 divide-y divide-border overflow-y-auto" aria-label="Room members">
           {room.members.map((member) => (

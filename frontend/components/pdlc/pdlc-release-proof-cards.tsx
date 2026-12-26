@@ -7,7 +7,6 @@ import { StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useWorkspaceOptional } from '@/components/workspace-provider'
 import {
   linkPdlcReleaseIncident,
   startPdlcRelease,
@@ -18,6 +17,7 @@ import {
   type PdlcProvenanceInfo,
   type PdlcReleaseRecord,
 } from '@/lib/api/pdlc'
+import { formatImageRefWithoutDigest, formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
 
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/i
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -86,14 +86,6 @@ function releaseStatusBadge(rel: PdlcReleaseRecord): { label: string; status: St
     return { label: 'Awaiting signatures', status: 'info' }
   }
   return { label: 'Pending', status: 'neutral' }
-}
-
-const ACT_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'editor'])
-
-function useCanActPdlc(): boolean {
-  const wsCtx = useWorkspaceOptional()
-  if (!wsCtx?.workspace) return true
-  return ACT_ROLES.has(wsCtx.workspace.role)
 }
 
 /** US-304: Alert rules & runbook verification proof card. */
@@ -197,17 +189,19 @@ export function SignedBuildProvenanceCard({ proof }: { proof: PdlcChangeProof })
         </p>
       )}
 
-      <dl className="grid gap-3 text-xs sm:grid-cols-2">
+      <dl className="grid gap-3 text-xs sm:grid-cols-2 xl:grid-cols-1">
         {prov.digest && (
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-2 xl:col-span-1">
             <dt className="text-muted-foreground">{badge.status === 'success' ? 'Verified digest' : 'Artifact digest'}</dt>
             <dd className="font-mono break-all text-foreground">{prov.digest}</dd>
           </div>
         )}
         {prov.image_ref && (
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-2 xl:col-span-1">
             <dt className="text-muted-foreground">Image reference</dt>
-            <dd className="font-mono break-all text-foreground">{prov.image_ref}</dd>
+            <dd className="font-mono break-all text-foreground" title={prov.image_ref}>
+              {formatImageRefWithoutDigest(prov.image_ref, prov.digest)}
+            </dd>
           </div>
         )}
         {verifiedBy && (
@@ -247,14 +241,21 @@ export function SignedBuildProvenanceCard({ proof }: { proof: PdlcChangeProof })
 
 function ReleaseRecordItem({ rel, currentRunId }: { rel: PdlcReleaseRecord; currentRunId: string }) {
   const badge = releaseStatusBadge(rel)
+  const displayImageRef = rel.image_ref ? formatImageRefWithoutDigest(rel.image_ref, rel.image_digest) : null
   return (
     <li className="rounded-lg border border-border p-3.5 space-y-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <StatusBadge status={badge.status}>{badge.label}</StatusBadge>
-          <span className="font-mono text-foreground break-all">{rel.image_digest}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <StatusBadge status={badge.status} className="shrink-0">{badge.label}</StatusBadge>
+          <span
+            className="min-w-0 truncate font-mono text-foreground"
+            title={rel.image_digest}
+            data-digest={rel.image_digest}
+          >
+            {rel.image_digest}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {rel.release_run_id && rel.release_run_id !== currentRunId && (
             <Link
               href={`/pdlc/changes/${encodeURIComponent(rel.release_run_id)}`}
@@ -274,16 +275,32 @@ function ReleaseRecordItem({ rel, currentRunId }: { rel: PdlcReleaseRecord; curr
         </div>
       </div>
 
-      {rel.image_ref && (
-        <p className="font-mono break-all text-muted-foreground">Image: {rel.image_ref}</p>
+      {displayImageRef && (
+        <p className="font-mono break-all text-muted-foreground" title={rel.image_ref ?? undefined}>
+          Image: {displayImageRef}
+        </p>
       )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
         <span>
           Signed by: <strong className="text-foreground">{rel.signed_by.length > 0 ? rel.signed_by.join(', ') : 'Pending'}</strong>
         </span>
-        {rel.released_at && <span>Released: {rel.released_at}</span>}
-        {rel.rolled_back_at && <span>Rolled back: {rel.rolled_back_at}</span>}
+        {rel.released_at && (
+          <span>
+            Released:{' '}
+            <time dateTime={rel.released_at} title={rel.released_at}>
+              {formatUtcTimestamp(rel.released_at)}
+            </time>
+          </span>
+        )}
+        {rel.rolled_back_at && (
+          <span>
+            Rolled back:{' '}
+            <time dateTime={rel.rolled_back_at} title={rel.rolled_back_at}>
+              {formatUtcTimestamp(rel.rolled_back_at)}
+            </time>
+          </span>
+        )}
       </div>
 
       {rel.proposal?.outcome_detail && badge.status === 'error' && (
@@ -366,7 +383,7 @@ function StartReleaseForm({
           Verify CI provenance for the exact digest and open a signed PRD-316 release change.
         </p>
       </div>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end xl:flex-col xl:items-stretch">
         <div className="flex-1 space-y-1">
           <Label htmlFor={`pdlc-release-digest-${proof.run_id}`}>CI artifact digest (sha256)</Label>
           <Input
@@ -410,9 +427,10 @@ export function ReleaseAndRollbackCard({
 
   return (
     <section
+      id="pdlc-releases"
       aria-label="Signed releases and rollback"
       data-testid="pdlc-releases-section"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
+      className="scroll-mt-6 rounded-xl border border-border bg-card p-5 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-foreground">Signed releases &amp; rollback</h2>
@@ -575,9 +593,9 @@ function LinkIncidentForm({
       className="rounded-lg border border-border bg-background p-3.5 space-y-2.5"
     >
       <p className="text-xs font-semibold text-foreground">Link incident</p>
-      <div className="grid gap-2 sm:grid-cols-4 sm:items-end">
+      <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-1">
         {releases.length > 1 && (
-          <div className="space-y-1 sm:col-span-4">
+          <div className="space-y-1 sm:col-span-2 xl:col-span-1">
             <Label htmlFor={`pdlc-inc-rel-${runId}`}>Release</Label>
             <select
               id={`pdlc-inc-rel-${runId}`}
@@ -634,7 +652,7 @@ function LinkIncidentForm({
             disabled={busy}
           />
         </div>
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" className="self-end" disabled={busy}>
           {busy ? 'Linking...' : 'Link incident'}
         </Button>
       </div>
@@ -673,9 +691,10 @@ export function LinkedIncidentsCard({
 
   return (
     <section
+      id="pdlc-incidents"
       aria-label="Linked incidents"
       data-testid="pdlc-incidents-section"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
+      className="scroll-mt-6 rounded-xl border border-border bg-card p-5 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-foreground">Linked incidents</h2>
