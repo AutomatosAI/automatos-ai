@@ -209,6 +209,8 @@ After a refusal, `get_request_context_hybrid` also logs `Auth failed: Invalid or
 
 The response is the same as for an expired or badly signed token. Only the API log says that the `azp` check refused it.
 
+A `503` with `Sign-in can't be checked right now. Try again in a moment.` is not a refusal: the API could not fetch Clerk's signing keys. `core.auth.clerk` logs `Clerk's signing keys could not be fetched: ...` at error level. Check that the API can reach `CLERK_JWKS_URL`.
+
 ### Diagnosing a 401
 
 1. **Find the request's `core.auth.clerk_azp` line.** If there is none, the token failed before the check. `core.auth.clerk` logs `Token expired` and `Invalid token: ...` (a bad signature or a wrong `aud`, for example) at debug level, and `JWKS client not initialized. Cannot verify token.` at error level [orchestrator/core/auth/clerk.py:79-116]().
