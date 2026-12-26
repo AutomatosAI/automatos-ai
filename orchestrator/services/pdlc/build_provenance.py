@@ -8,16 +8,12 @@ wrong OIDC issuer, wrong repository, wrong commit SHA, wrong workflow ref, or wr
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
-from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
@@ -29,34 +25,43 @@ from core.models.pdlc_apps import (
     PROVENANCE_MODE_GITHUB_ATTESTATIONS,
 )
 from services.pdlc.app_check import find_pdlc_app
-from services.pdlc.fulcio_roots import (
-    DEFAULT_FULCIO_INTERMEDIATE_PEMS,
-    DEFAULT_FULCIO_ROOT_PEMS,
+from services.pdlc.fulcio_verify import (
+    GITHUB_OIDC_ISSUER,
+    OID_FULCIO_BUILD_SIGNER_URI,
+    OID_FULCIO_ISSUER_V1,
+    OID_FULCIO_ISSUER_V2,
+    OID_FULCIO_SOURCE_REPO_URI,
+    ProvenanceVerificationError,
+    b64decode_strict,
+    matches_workflow_ref,
+    verify_fulcio_material,
 )
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.checks import github
-from services.workflow_engine.checks.base import CheckFailed
+from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 MAX_PEM_BYTES = 16 * 1024
-MAX_CHAIN_DEPTH = 5
-GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+MIN_RSA_KEY_BITS = 2048
+MAX_DSSE_PAYLOAD_BYTES = 1024 * 1024
+MAX_DSSE_SIGNATURES = 16
+MAX_ATTESTATION_BUNDLES = 50
+ALLOWED_EC_CURVES = (ec.SECP256R1, ec.SECP384R1, ec.SECP521R1)
 
-OID_FULCIO_ISSUER_V1 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.1")
-OID_FULCIO_ISSUER_V2 = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.8")
-OID_FULCIO_BUILD_SIGNER_URI = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.9")
-OID_FULCIO_SOURCE_REPO_URI = x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.12")
-
+IN_TOTO_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 IN_TOTO_STATEMENT_TYPES = frozenset({
     "https://in-toto.io/Statement/v1",
     "https://in-toto.io/Statement/v0.1",
 })
+SLSA_V1_PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
+SLSA_V02_PREDICATE_TYPE = "https://slsa.dev/provenance/v0.2"
+ALLOWED_SLSA_PREDICATE_TYPES = frozenset({SLSA_V1_PREDICATE_TYPE, SLSA_V02_PREDICATE_TYPE})
+
 _LIST_ATTESTATIONS_ACTION = "GITHUB_LIST_ARTIFACT_ATTESTATIONS"
-_GITHUB_URI_PREFIX_RE = re.compile(r"^(?:git\+)?https://github\.com/([^/@#?]+/[^/@#?]+?)(?:\.git)?(?:[@/#?].*)?$", re.I)
-
-
-class ProvenanceVerificationError(ValueError):
-    """Raised whenever build provenance verification fails closed."""
+_GITHUB_URI_PREFIX_RE = re.compile(
+    r"^(?:git\+)?https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*?)(?:\.git)?(?:[@/#?].*)?$",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -80,7 +85,7 @@ def validate_digest(raw: Any) -> str:
 
 
 def validate_cosign_public_key_pem(pem: Any) -> Any:
-    """Reject private key markers and parse a Cosign PEM public key (ECDSA, Ed25519, or RSA)."""
+    """Reject private keys and weak/unsupported keys; parse a Cosign PEM public key."""
     if not isinstance(pem, str) or not pem.strip():
         raise ProvenanceVerificationError("Cosign public key PEM must be a non-empty string.")
     cleaned = pem.strip()
@@ -92,9 +97,17 @@ def validate_cosign_public_key_pem(pem: Any) -> Any:
         key = serialization.load_pem_public_key(cleaned.encode("utf-8"))
     except (ValueError, TypeError) as exc:
         raise ProvenanceVerificationError(f"Invalid PEM public key: {exc}") from None
-    if not isinstance(key, (ec.EllipticCurvePublicKey, ed25519.Ed25519PublicKey, rsa.RSAPublicKey)):
-        raise ProvenanceVerificationError("Unsupported Cosign public key type; expected ECDSA, Ed25519, or RSA.")
-    return key
+    if isinstance(key, rsa.RSAPublicKey):
+        if key.key_size < MIN_RSA_KEY_BITS:
+            raise ProvenanceVerificationError(f"RSA public key must be at least {MIN_RSA_KEY_BITS} bits.")
+        return key
+    if isinstance(key, ec.EllipticCurvePublicKey):
+        if not isinstance(key.curve, ALLOWED_EC_CURVES):
+            raise ProvenanceVerificationError("Unsupported EC curve; only NIST P-256, P-384, and P-521 are allowed.")
+        return key
+    if isinstance(key, ed25519.Ed25519PublicKey):
+        return key
+    raise ProvenanceVerificationError("Unsupported Cosign public key type; expected ECDSA, Ed25519, or RSA.")
 
 
 def normalize_cosign_public_key_pem(pem: Any) -> Optional[str]:
@@ -121,21 +134,25 @@ def dsse_pae(payload_type: str, payload: bytes) -> bytes:
     )
 
 
-def _b64decode_strict(raw: Any, label: str) -> bytes:
-    if not isinstance(raw, str) or not raw.strip():
-        raise ProvenanceVerificationError(f"{label} must be a non-empty base64 string.")
-    try:
-        return base64.b64decode(raw.strip(), validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise ProvenanceVerificationError(f"Invalid base64 in {label}: {exc}") from None
-
-
 def _ecdsa_hash_for_curve(curve: ec.EllipticCurve) -> hashes.HashAlgorithm:
     if isinstance(curve, ec.SECP384R1):
         return hashes.SHA384()
     if isinstance(curve, ec.SECP521R1):
         return hashes.SHA512()
     return hashes.SHA256()
+
+
+def _verify_rsa_signature(public_key: rsa.RSAPublicKey, sig_bytes: bytes, message: bytes) -> bool:
+    for pad in (
+        padding.PKCS1v15(),
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.AUTO),
+    ):
+        try:
+            public_key.verify(sig_bytes, message, pad, hashes.SHA256())
+            return True
+        except InvalidSignature:
+            continue
+    return False
 
 
 def _verify_single_signature(public_key: Any, sig_bytes: bytes, message: bytes) -> bool:
@@ -153,30 +170,23 @@ def _verify_single_signature(public_key: Any, sig_bytes: bytes, message: bytes) 
     return False
 
 
-def _verify_rsa_signature(public_key: rsa.RSAPublicKey, sig_bytes: bytes, message: bytes) -> bool:
-    for pad in (
-        padding.PKCS1v15(),
-        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.AUTO),
-    ):
-        try:
-            public_key.verify(sig_bytes, message, pad, hashes.SHA256())
-            return True
-        except InvalidSignature:
-            continue
-    return False
-
-
 def verify_dsse_with_public_key(envelope: Mapping[str, Any], public_key: Any) -> bytes:
-    """Verify at least one DSSE envelope signature over ``dsse_pae`` with ``public_key``."""
+    """Verify DSSE in-toto envelope signature over ``dsse_pae`` with bounded payload & signature counts."""
     if not isinstance(envelope, Mapping):
         raise ProvenanceVerificationError("DSSE envelope must be a JSON object.")
     payload_type = envelope.get("payloadType")
-    if not isinstance(payload_type, str) or not payload_type.strip():
-        raise ProvenanceVerificationError("DSSE envelope missing payloadType.")
-    payload_bytes = _b64decode_strict(envelope.get("payload"), "DSSE payload")
+    if payload_type != IN_TOTO_PAYLOAD_TYPE:
+        raise ProvenanceVerificationError(
+            f"Unsupported DSSE payloadType {payload_type!r}; expected {IN_TOTO_PAYLOAD_TYPE!r}."
+        )
+    payload_bytes = b64decode_strict(
+        envelope.get("payload"), "DSSE payload", max_decoded_bytes=MAX_DSSE_PAYLOAD_BYTES,
+    )
     sigs = envelope.get("signatures")
     if not isinstance(sigs, list) or not sigs:
         raise ProvenanceVerificationError("DSSE envelope has no signatures.")
+    if len(sigs) > MAX_DSSE_SIGNATURES:
+        raise ProvenanceVerificationError(f"DSSE envelope exceeds maximum signature count ({MAX_DSSE_SIGNATURES}).")
 
     pae = dsse_pae(payload_type, payload_bytes)
     for entry in sigs:
@@ -186,220 +196,12 @@ def verify_dsse_with_public_key(envelope: Mapping[str, Any], public_key: Any) ->
         if not isinstance(raw_sig, str) or not raw_sig.strip():
             continue
         try:
-            sig_bytes = _b64decode_strict(raw_sig, "DSSE signature")
+            sig_bytes = b64decode_strict(raw_sig, "DSSE signature", max_decoded_bytes=4096)
         except ProvenanceVerificationError:
             continue
         if _verify_single_signature(public_key, sig_bytes, pae):
             return payload_bytes
     raise ProvenanceVerificationError("DSSE cryptographic signature verification failed.")
-
-
-def _load_der_cert(raw_b64: Any, label: str) -> x509.Certificate:
-    der = _b64decode_strict(raw_b64, label)
-    try:
-        return x509.load_der_x509_certificate(der)
-    except ValueError as exc:
-        raise ProvenanceVerificationError(f"Invalid DER X.509 certificate in {label}: {exc}") from None
-
-
-def _extract_bundle_certs(material: Mapping[str, Any]) -> Tuple[x509.Certificate, List[x509.Certificate]]:
-    cert_obj = material.get("certificate")
-    if isinstance(cert_obj, Mapping) and cert_obj.get("rawBytes"):
-        return _load_der_cert(cert_obj["rawBytes"], "verificationMaterial.certificate"), []
-    chain_obj = material.get("x509CertificateChain")
-    raw_list = chain_obj.get("certificates") if isinstance(chain_obj, Mapping) else None
-    if isinstance(raw_list, list) and raw_list:
-        certs = [
-            _load_der_cert(item.get("rawBytes"), f"x509CertificateChain[{idx}]")
-            for idx, item in enumerate(raw_list)
-            if isinstance(item, Mapping) and item.get("rawBytes")
-        ]
-        if certs:
-            return certs[0], certs[1:]
-    raise ProvenanceVerificationError("Sigstore bundle missing X.509 signing certificate.")
-
-
-def _extract_verification_time(material: Mapping[str, Any], leaf: x509.Certificate) -> Tuple[datetime, str]:
-    """Use bundle tlog integratedTime when present, else leaf not_valid_before_utc (verified-chain only)."""
-    entries = material.get("tlogEntries")
-    if isinstance(entries, list):
-        for entry in entries:
-            raw_ts = entry.get("integratedTime") if isinstance(entry, Mapping) else None
-            if raw_ts is None:
-                continue
-            try:
-                ts_int = int(str(raw_ts).strip())
-                return datetime.fromtimestamp(ts_int, tz=timezone.utc), "tlog_integrated_time"
-            except (ValueError, OverflowError, OSError):
-                raise ProvenanceVerificationError("Invalid tlogEntries.integratedTime timestamp.") from None
-    # Fulcio leaf certs are short-lived (~10 min) and only trusted after full X.509 chain verification.
-    return leaf.not_valid_before_utc, "cert_not_before"
-
-
-def _is_ca_cert(cert: x509.Certificate) -> bool:
-    try:
-        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
-        return bool(bc.ca)
-    except x509.ExtensionNotFound:
-        return False
-
-
-def _within_validity(cert: x509.Certificate, at: datetime) -> bool:
-    return cert.not_valid_before_utc <= at <= cert.not_valid_after_utc
-
-
-def _verify_cert_chain(
-    leaf: x509.Certificate,
-    intermediates: Sequence[x509.Certificate],
-    roots: Sequence[x509.Certificate],
-    verify_time: datetime,
-) -> x509.Certificate:
-    """Verify ``leaf`` chains cryptographically to one of ``roots`` at ``verify_time``."""
-    if not roots:
-        raise ProvenanceVerificationError("No trusted Fulcio root CA certificates configured.")
-    if _is_ca_cert(leaf) or leaf.issuer == leaf.subject:
-        raise ProvenanceVerificationError("Signing certificate must be a non-CA leaf issued by a trusted CA.")
-    if not _within_validity(leaf, verify_time):
-        raise ProvenanceVerificationError("Signing certificate is outside its validity period at verification time.")
-
-    current = leaf
-    used_intermediates: set[bytes] = set()
-    for _ in range(MAX_CHAIN_DEPTH):
-        matched_root = _find_direct_issuer(current, roots, verify_time)
-        if matched_root is not None:
-            return matched_root
-        matched_inter = _find_direct_issuer(current, intermediates, verify_time, exclude=used_intermediates)
-        if matched_inter is None:
-            break
-        used_intermediates.add(matched_inter.fingerprint(hashes.SHA256()))
-        current = matched_inter
-    raise ProvenanceVerificationError("Signing certificate chain does not verify to a trusted Fulcio root CA.")
-
-
-def _find_direct_issuer(
-    cert: x509.Certificate,
-    candidates: Sequence[x509.Certificate],
-    verify_time: datetime,
-    *,
-    exclude: Optional[set[bytes]] = None,
-) -> Optional[x509.Certificate]:
-    for cand in candidates:
-        if exclude is not None and cand.fingerprint(hashes.SHA256()) in exclude:
-            continue
-        if not _is_ca_cert(cand) or not _within_validity(cand, verify_time):
-            continue
-        try:
-            cert.verify_directly_issued_by(cand)
-            return cand
-        except (ValueError, TypeError, InvalidSignature):
-            continue
-    return None
-
-
-def _decode_fulcio_string(raw: bytes) -> str:
-    """Decode Fulcio extension value (either DER UTF8String or raw UTF-8 bytes for v1 OID)."""
-    if len(raw) >= 2 and raw[0] == 0x0C:
-        length = raw[1]
-        offset = 2
-        if length & 0x80:
-            num_len_bytes = length & 0x7F
-            if len(raw) < 2 + num_len_bytes:
-                return raw.decode("utf-8", errors="replace").strip()
-            length = int.from_bytes(raw[2 : 2 + num_len_bytes], "big")
-            offset = 2 + num_len_bytes
-        if len(raw) == offset + length:
-            return raw[offset : offset + length].decode("utf-8", errors="strict").strip()
-    return raw.decode("utf-8", errors="strict").strip()
-
-
-def _get_oid_text(cert: x509.Certificate, oid: x509.ObjectIdentifier) -> Optional[str]:
-    try:
-        ext = cert.extensions.get_extension_for_oid(oid).value
-    except x509.ExtensionNotFound:
-        return None
-    raw = getattr(ext, "value", None)
-    if not isinstance(raw, bytes):
-        return None
-    try:
-        return _decode_fulcio_string(raw)
-    except UnicodeDecodeError:
-        return None
-
-
-def _san_uris(cert: x509.Certificate) -> List[str]:
-    try:
-        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        return [str(u).strip() for u in san.get_values_for_type(x509.UniformResourceIdentifier) if str(u).strip()]
-    except x509.ExtensionNotFound:
-        return []
-
-
-def _matches_workflow_ref(candidate_uri: str, expected_repo: str, expected_workflow_ref: str) -> bool:
-    """Strict workflow ref match supporting full GitHub URI or repo-relative workflow path[@ref]."""
-    exp = expected_workflow_ref.strip()
-    cand = candidate_uri.strip()
-    if not exp or not cand:
-        return False
-    if exp.lower().startswith("https://"):
-        expected_full = exp
-    else:
-        rel = exp.lstrip("/")
-        expected_full = f"https://github.com/{expected_repo}/{rel}"
-    if "@" in expected_full:
-        return cand.lower() == expected_full.lower()
-    cand_base = cand.split("@", 1)[0]
-    return cand_base.lower() == expected_full.lower()
-
-
-def _check_fulcio_identity(
-    leaf: x509.Certificate,
-    *,
-    expected_repo: str,
-    expected_workflow_ref: Optional[str],
-) -> Dict[str, Any]:
-    issuer = _get_oid_text(leaf, OID_FULCIO_ISSUER_V2) or _get_oid_text(leaf, OID_FULCIO_ISSUER_V1)
-    if issuer != GITHUB_OIDC_ISSUER:
-        raise ProvenanceVerificationError(
-            f"Untrusted OIDC issuer {issuer!r}; expected {GITHUB_OIDC_ISSUER!r}."
-        )
-    source_repo_uri = _get_oid_text(leaf, OID_FULCIO_SOURCE_REPO_URI)
-    san_uris = _san_uris(leaf)
-    expected_repo_uri = f"https://github.com/{expected_repo}"
-    if source_repo_uri is not None:
-        if source_repo_uri.lower() != expected_repo_uri.lower():
-            raise ProvenanceVerificationError(
-                f"Certificate source repository {source_repo_uri!r} does not match '{expected_repo}'."
-            )
-    else:
-        prefix = f"{expected_repo_uri}/".lower()
-        if not any(uri.lower().startswith(prefix) for uri in san_uris):
-            raise ProvenanceVerificationError(
-                f"Certificate SAN URI does not match repository '{expected_repo}'."
-            )
-
-    signer_uri = _get_oid_text(leaf, OID_FULCIO_BUILD_SIGNER_URI) or (san_uris[0] if san_uris else "")
-    if expected_workflow_ref:
-        candidates = [u for u in (signer_uri, *san_uris) if u]
-        if not any(_matches_workflow_ref(c, expected_repo, expected_workflow_ref) for c in candidates):
-            raise ProvenanceVerificationError(
-                f"Certificate workflow signer {signer_uri!r} does not match trusted workflow '{expected_workflow_ref}'."
-            )
-    return {
-        "issuer": issuer,
-        "source_repo_uri": source_repo_uri or expected_repo_uri,
-        "signer_uri": signer_uri,
-        "san_uris": san_uris,
-    }
-
-
-def _load_pem_certs(pems: Sequence[bytes], label: str) -> List[x509.Certificate]:
-    certs: List[x509.Certificate] = []
-    for raw in pems:
-        try:
-            certs.append(x509.load_pem_x509_certificate(raw))
-        except ValueError as exc:
-            raise ProvenanceVerificationError(f"Invalid PEM certificate in {label}: {exc}") from None
-    return certs
 
 
 def verify_sigstore_bundle(
@@ -418,48 +220,37 @@ def verify_sigstore_bundle(
     if not isinstance(material, Mapping) or not isinstance(envelope, Mapping):
         raise ProvenanceVerificationError("Sigstore bundle missing verificationMaterial or dsseEnvelope.")
 
-    leaf, bundled_inters = _extract_bundle_certs(material)
-    verify_time, ts_source = _extract_verification_time(material, leaf)
-    use_default_roots = trusted_root_pems is None
-    root_pems = DEFAULT_FULCIO_ROOT_PEMS if use_default_roots else trusted_root_pems
-    inter_pems = (
-        DEFAULT_FULCIO_INTERMEDIATE_PEMS
-        if (intermediate_pems is None and use_default_roots)
-        else (intermediate_pems or ())
-    )
-    roots = _load_pem_certs(root_pems, "trusted_root_pems")
-    intermediates = [*bundled_inters, *_load_pem_certs(inter_pems, "intermediate_pems")]
-
-    matched_root = _verify_cert_chain(leaf, intermediates, roots, verify_time)
-    identity = _check_fulcio_identity(
-        leaf, expected_repo=expected_repo, expected_workflow_ref=expected_workflow_ref,
+    leaf, cert_info = verify_fulcio_material(
+        material,
+        expected_repo=expected_repo,
+        expected_workflow_ref=expected_workflow_ref,
+        trusted_root_pems=trusted_root_pems,
+        intermediate_pems=intermediate_pems,
     )
     payload_bytes = verify_dsse_with_public_key(envelope, leaf.public_key())
-    return payload_bytes, {
-        **identity,
-        "timestamp_source": ts_source,
-        "verified_at": verify_time.isoformat(),
-        "root_subject": matched_root.subject.rfc4514_string(),
-    }
+    return payload_bytes, cert_info
 
 
 def _repo_slug_from_uri(uri: Any) -> Optional[str]:
     if not isinstance(uri, str):
         return None
-    match = _GITHUB_URI_PREFIX_RE.match(uri.strip())
-    return match.group(1).lower() if match else None
+    cleaned = uri.strip()
+    if ".." in cleaned or "\\" in cleaned:
+        return None
+    match = _GITHUB_URI_PREFIX_RE.match(cleaned)
+    if not match:
+        return None
+    owner, repo = match.group(1), match.group(2)
+    if owner in (".", "..") or repo in (".", ".."):
+        return None
+    return f"{owner}/{repo}".lower()
 
 
-def _extract_source_dependencies(predicate: Mapping[str, Any]) -> List[Tuple[str, str]]:
-    """Extract ``(repo_slug, commit_sha)`` pairs from SLSA v1.0 resolvedDependencies or SLSA v0.2 materials."""
-    entries: List[Any] = []
-    build_def = predicate.get("buildDefinition")
-    if isinstance(build_def, Mapping) and isinstance(build_def.get("resolvedDependencies"), list):
-        entries.extend(build_def["resolvedDependencies"])
-    if isinstance(predicate.get("materials"), list):
-        entries.extend(predicate["materials"])
+def _extract_github_entries(raw_entries: Any) -> List[Tuple[str, str]]:
+    if not isinstance(raw_entries, list):
+        return []
     found: List[Tuple[str, str]] = []
-    for item in entries:
+    for item in raw_entries:
         if not isinstance(item, Mapping):
             continue
         slug = _repo_slug_from_uri(item.get("uri"))
@@ -470,87 +261,80 @@ def _extract_source_dependencies(predicate: Mapping[str, Any]) -> List[Tuple[str
     return found
 
 
-def _extract_predicate_workflow_uri(predicate: Mapping[str, Any]) -> Optional[str]:
+def _verify_primary_source_entries(
+    entries: Sequence[Tuple[str, str]],
+    *,
+    expected_repo: str,
+    expected_commit: str,
+    context_repo_uri: Optional[str],
+) -> None:
+    target_slug = expected_repo.strip().lower()
+    target_commit = expected_commit.lower()
+    if context_repo_uri is not None:
+        ctx_slug = _repo_slug_from_uri(context_repo_uri)
+        if ctx_slug != target_slug:
+            raise ProvenanceVerificationError(
+                f"in-toto provenance workflow repository {context_repo_uri!r} does not match '{expected_repo}'."
+            )
+    if not entries:
+        raise ProvenanceVerificationError(f"in-toto provenance missing source dependency for {expected_repo}@{expected_commit}.")
+    primary_slug, primary_commit = entries[0]
+    if primary_slug != target_slug or primary_commit != target_commit:
+        raise ProvenanceVerificationError(
+            f"in-toto primary provenance source ({primary_slug}@{primary_commit[:12]}) "
+            f"does not match {expected_repo}@{expected_commit[:12]}."
+        )
+    conflicting = [sha for slug, sha in entries if slug == target_slug and sha != target_commit]
+    if conflicting:
+        raise ProvenanceVerificationError(
+            f"in-toto provenance contains conflicting commit SHA(s) for '{expected_repo}'."
+        )
+
+
+def _verify_slsa_v1_predicate(
+    predicate: Mapping[str, Any], *, expected_repo: str, expected_commit: str,
+) -> Optional[str]:
     build_def = predicate.get("buildDefinition")
-    ext = build_def.get("externalParameters") if isinstance(build_def, Mapping) else None
+    if not isinstance(build_def, Mapping):
+        raise ProvenanceVerificationError("SLSA v1 predicate missing buildDefinition.")
+    ext = build_def.get("externalParameters")
     wf = ext.get("workflow") if isinstance(ext, Mapping) else None
+    repo_uri: Optional[str] = None
+    wf_uri: Optional[str] = None
     if isinstance(wf, Mapping):
-        repo_uri = str(wf.get("repository") or "").strip().rstrip("/")
+        raw_repo = wf.get("repository")
+        if raw_repo is not None:
+            repo_uri = str(raw_repo).strip().rstrip("/")
         path = str(wf.get("path") or "").strip().lstrip("/")
         ref = str(wf.get("ref") or "").strip()
         if repo_uri and path:
-            return f"{repo_uri}/{path}@{ref}" if ref else f"{repo_uri}/{path}"
+            wf_uri = f"{repo_uri}/{path}@{ref}" if ref else f"{repo_uri}/{path}"
+    entries = _extract_github_entries(build_def.get("resolvedDependencies"))
+    _verify_primary_source_entries(
+        entries, expected_repo=expected_repo, expected_commit=expected_commit, context_repo_uri=repo_uri,
+    )
+    return wf_uri
+
+
+def _verify_slsa_v02_predicate(
+    predicate: Mapping[str, Any], *, expected_repo: str, expected_commit: str,
+) -> Optional[str]:
     inv = predicate.get("invocation")
     cfg = inv.get("configSource") if isinstance(inv, Mapping) else None
-    if isinstance(cfg, Mapping):
-        uri = str(cfg.get("uri") or "").strip()
+    cfg_uri: Optional[str] = None
+    wf_uri: Optional[str] = None
+    if isinstance(cfg, Mapping) and cfg.get("uri") is not None:
+        cfg_uri = str(cfg["uri"]).strip()
         ep = str(cfg.get("entryPoint") or "").strip().lstrip("/")
-        slug = _repo_slug_from_uri(uri)
+        slug = _repo_slug_from_uri(cfg_uri)
         if slug and ep:
-            ref = uri.split("@", 1)[1] if "@" in uri else ""
-            return f"https://github.com/{slug}/{ep}@{ref}" if ref else f"https://github.com/{slug}/{ep}"
-    return None
-
-
-def verify_in_toto_provenance(
-    payload_bytes: bytes,
-    *,
-    expected_digest: str,
-    expected_repo: str,
-    expected_commit: str,
-    expected_workflow_ref: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Verify in-toto SLSA statement binds exact artifact digest, GitHub repository, commit SHA, and optional workflow."""
-    clean_digest = validate_digest(expected_digest)
-    try:
-        clean_commit = validate_commit_sha(expected_commit)
-    except SandboxError as exc:
-        raise ProvenanceVerificationError(str(exc)) from None
-    expected_hex = clean_digest.split(":", 1)[1]
-
-    try:
-        stmt = json.loads(payload_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ProvenanceVerificationError(f"in-toto payload is not valid UTF-8 JSON: {exc}") from None
-    if not isinstance(stmt, Mapping):
-        raise ProvenanceVerificationError("in-toto statement must be a JSON object.")
-    stmt_type = stmt.get("_type")
-    if stmt_type not in IN_TOTO_STATEMENT_TYPES:
-        raise ProvenanceVerificationError(f"Unsupported in-toto statement type {stmt_type!r}.")
-
-    subjects = stmt.get("subject")
-    if not isinstance(subjects, list) or not subjects:
-        raise ProvenanceVerificationError("in-toto statement has no subjects.")
-    matched_subject = _match_subject_digest(subjects, expected_hex)
-    if matched_subject is None:
-        raise ProvenanceVerificationError(f"in-toto statement subject digest does not match {clean_digest}.")
-
-    predicate = stmt.get("predicate")
-    if not isinstance(predicate, Mapping):
-        raise ProvenanceVerificationError("in-toto statement missing predicate object.")
-    deps = _extract_source_dependencies(predicate)
-    target_slug = expected_repo.strip().lower()
-    if not any(slug == target_slug and sha == clean_commit.lower() for slug, sha in deps):
-        raise ProvenanceVerificationError(
-            f"in-toto provenance source does not match {expected_repo}@{clean_commit}."
-        )
-
-    wf_uri = _extract_predicate_workflow_uri(predicate)
-    if expected_workflow_ref:
-        if not wf_uri or not _matches_workflow_ref(wf_uri, expected_repo, expected_workflow_ref):
-            raise ProvenanceVerificationError(
-                f"in-toto provenance workflow {wf_uri!r} does not match trusted workflow '{expected_workflow_ref}'."
-            )
-
-    return {
-        "statement_type": stmt_type,
-        "predicate_type": str(stmt.get("predicateType") or ""),
-        "subject_name": str(matched_subject.get("name") or ""),
-        "digest": clean_digest,
-        "repository": expected_repo,
-        "commit": clean_commit,
-        "workflow_ref": wf_uri or "",
-    }
+            ref = cfg_uri.split("@", 1)[1] if "@" in cfg_uri else ""
+            wf_uri = f"https://github.com/{slug}/{ep}@{ref}" if ref else f"https://github.com/{slug}/{ep}"
+    entries = _extract_github_entries(predicate.get("materials"))
+    _verify_primary_source_entries(
+        entries, expected_repo=expected_repo, expected_commit=expected_commit, context_repo_uri=cfg_uri,
+    )
+    return wf_uri
 
 
 def _match_subject_digest(subjects: Sequence[Any], expected_hex: str) -> Optional[Mapping[str, Any]]:
@@ -561,6 +345,71 @@ def _match_subject_digest(subjects: Sequence[Any], expected_hex: str) -> Optiona
         if isinstance(dig, Mapping) and str(dig.get("sha256") or "").strip().lower() == expected_hex:
             return subj
     return None
+
+
+def _parse_in_toto_statement(payload_bytes: bytes) -> Tuple[str, str, Sequence[Any], Mapping[str, Any]]:
+    try:
+        stmt = json.loads(payload_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ProvenanceVerificationError(f"in-toto payload is not valid UTF-8 JSON: {exc}") from None
+    if not isinstance(stmt, Mapping):
+        raise ProvenanceVerificationError("in-toto statement must be a JSON object.")
+    stmt_type = stmt.get("_type")
+    if stmt_type not in IN_TOTO_STATEMENT_TYPES:
+        raise ProvenanceVerificationError(f"Unsupported in-toto statement type {stmt_type!r}.")
+    pred_type = str(stmt.get("predicateType") or "")
+    if pred_type not in ALLOWED_SLSA_PREDICATE_TYPES:
+        raise ProvenanceVerificationError(f"Unsupported SLSA predicateType {pred_type!r}.")
+    subjects = stmt.get("subject")
+    if not isinstance(subjects, list) or not subjects:
+        raise ProvenanceVerificationError("in-toto statement has no subjects.")
+    predicate = stmt.get("predicate")
+    if not isinstance(predicate, Mapping):
+        raise ProvenanceVerificationError("in-toto statement missing predicate object.")
+    return str(stmt_type), pred_type, subjects, predicate
+
+
+def verify_in_toto_provenance(
+    payload_bytes: bytes,
+    *,
+    expected_digest: str,
+    expected_repo: str,
+    expected_commit: str,
+    expected_workflow_ref: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verify in-toto SLSA v1/v0.2 statement binds exact artifact digest, repo, commit, and optional workflow."""
+    clean_digest = validate_digest(expected_digest)
+    try:
+        clean_commit = validate_commit_sha(expected_commit)
+    except SandboxError as exc:
+        raise ProvenanceVerificationError(str(exc)) from None
+    expected_hex = clean_digest.split(":", 1)[1]
+
+    stmt_type, pred_type, subjects, predicate = _parse_in_toto_statement(payload_bytes)
+    matched_subject = _match_subject_digest(subjects, expected_hex)
+    if matched_subject is None:
+        raise ProvenanceVerificationError(f"in-toto statement subject digest does not match {clean_digest}.")
+
+    if pred_type == SLSA_V1_PREDICATE_TYPE:
+        wf_uri = _verify_slsa_v1_predicate(predicate, expected_repo=expected_repo, expected_commit=clean_commit)
+    else:
+        wf_uri = _verify_slsa_v02_predicate(predicate, expected_repo=expected_repo, expected_commit=clean_commit)
+
+    if expected_workflow_ref:
+        if not wf_uri or not matches_workflow_ref(wf_uri, expected_repo, expected_workflow_ref):
+            raise ProvenanceVerificationError(
+                f"in-toto provenance workflow {wf_uri!r} does not match trusted workflow '{expected_workflow_ref}'."
+            )
+
+    return {
+        "statement_type": stmt_type,
+        "predicate_type": pred_type,
+        "subject_name": str(matched_subject.get("name") or ""),
+        "digest": clean_digest,
+        "repository": expected_repo,
+        "commit": clean_commit,
+        "workflow_ref": wf_uri or "",
+    }
 
 
 def _load_app_provenance_config_sync(workspace_id: UUID, app_ref: str) -> Optional[_AppProvenanceConfig]:
@@ -591,11 +440,15 @@ async def _fetch_github_attestations(
                 _LIST_ATTESTATIONS_ACTION,
                 {"owner": owner, "repo": repo_name, "subject_digest": digest},
             )
-    except CheckFailed as exc:
+    except (CheckFailed, NoAnswer) as exc:
         raise ProvenanceVerificationError(f"Could not fetch GitHub attestations: {exc}") from None
     raw_items = resp.get("attestations") if isinstance(resp, Mapping) else None
     if not isinstance(raw_items, list) or not raw_items:
         raise ProvenanceVerificationError(f"No GitHub artifact attestations found for {digest}.")
+    if len(raw_items) > MAX_ATTESTATION_BUNDLES:
+        raise ProvenanceVerificationError(
+            f"GitHub attestations response exceeds maximum allowed bundle count ({MAX_ATTESTATION_BUNDLES})."
+        )
     bundles: List[Mapping[str, Any]] = []
     for item in raw_items:
         if not isinstance(item, Mapping):
@@ -609,7 +462,7 @@ async def _fetch_github_attestations(
 
 
 def _extract_candidate_bundles(raw_bundle: Mapping[str, Any]) -> Tuple[List[Mapping[str, Any]], List[Mapping[str, Any]]]:
-    """Return ``(sigstore_bundles, dsse_envelopes)`` from a bundle, DSSE envelope, or attestations response."""
+    """Return bounded ``(sigstore_bundles, dsse_envelopes)`` from a bundle, envelope, or attestations list."""
     sigstore_list: List[Mapping[str, Any]] = []
     dsse_list: List[Mapping[str, Any]] = []
 
@@ -617,6 +470,10 @@ def _extract_candidate_bundles(raw_bundle: Mapping[str, Any]) -> Tuple[List[Mapp
         if not isinstance(item, Mapping):
             return
         if isinstance(item.get("attestations"), list):
+            if len(item["attestations"]) > MAX_ATTESTATION_BUNDLES:
+                raise ProvenanceVerificationError(
+                    f"Attestations bundle count exceeds maximum allowed ({MAX_ATTESTATION_BUNDLES})."
+                )
             for entry in item["attestations"]:
                 _collect(entry.get("bundle") if isinstance(entry, Mapping) and "bundle" in entry else entry)
             return
@@ -631,6 +488,8 @@ def _extract_candidate_bundles(raw_bundle: Mapping[str, Any]) -> Tuple[List[Mapp
             dsse_list.append(item)
 
     _collect(raw_bundle)
+    if len(sigstore_list) > MAX_ATTESTATION_BUNDLES or len(dsse_list) > MAX_ATTESTATION_BUNDLES:
+        raise ProvenanceVerificationError(f"Attestations bundle count exceeds maximum allowed ({MAX_ATTESTATION_BUNDLES}).")
     return sigstore_list, dsse_list
 
 
@@ -747,3 +606,33 @@ async def verify_app_build_provenance(
         "summary": {**prov_summary, **({"certificate": cert_info} if cert_info else {})},
         "why": "",
     }
+
+
+__all__ = [
+    "ALLOWED_EC_CURVES",
+    "ALLOWED_SLSA_PREDICATE_TYPES",
+    "DIGEST_RE",
+    "GITHUB_OIDC_ISSUER",
+    "IN_TOTO_PAYLOAD_TYPE",
+    "IN_TOTO_STATEMENT_TYPES",
+    "MAX_ATTESTATION_BUNDLES",
+    "MAX_DSSE_PAYLOAD_BYTES",
+    "MAX_DSSE_SIGNATURES",
+    "MAX_PEM_BYTES",
+    "MIN_RSA_KEY_BITS",
+    "OID_FULCIO_BUILD_SIGNER_URI",
+    "OID_FULCIO_ISSUER_V1",
+    "OID_FULCIO_ISSUER_V2",
+    "OID_FULCIO_SOURCE_REPO_URI",
+    "ProvenanceVerificationError",
+    "SLSA_V02_PREDICATE_TYPE",
+    "SLSA_V1_PREDICATE_TYPE",
+    "dsse_pae",
+    "normalize_cosign_public_key_pem",
+    "validate_cosign_public_key_pem",
+    "validate_digest",
+    "verify_app_build_provenance",
+    "verify_dsse_with_public_key",
+    "verify_in_toto_provenance",
+    "verify_sigstore_bundle",
+]

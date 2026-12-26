@@ -75,6 +75,8 @@ import json, os, re, shutil, subprocess, sys
 
 MARKER = "AUTOMATOS_ALERT_RULES_JSON:"
 DURATION_RE = re.compile(r"^([0-9]+(y|w|d|h|m|s|ms))+$")
+MAX_RULE_FILES = 200
+MAX_RULE_FILE_BYTES = 1024 * 1024
 NO_PROMTOOL_MSG = "Alert rule test files require promtool in the sandbox image or an explicit alert_test_command."
 
 def emit(passed, rules_checked, tests_run, runbook_found, why, extra_log=""):
@@ -90,7 +92,34 @@ def emit(passed, rules_checked, tests_run, runbook_found, why, extra_log=""):
     print(MARKER + json.dumps(payload, sort_keys=True))
     sys.exit(0 if passed else 1)
 
-def assert_safe_relpath(base_dir, ws_root, rel_path, label):
+def _assert_inside(real_target, real_boundary, label):
+    if real_target != real_boundary and not real_target.startswith(real_boundary + os.sep):
+        raise ValueError(f"{label} escapes repository boundary.")
+
+def assert_safe_cwd(cwd, ws_root, app_folder=""):
+    repo_root = os.path.join(ws_root, "repo")
+    if os.path.islink(repo_root):
+        raise ValueError("Repository root must not be a symlink.")
+    real_repo = os.path.realpath(repo_root)
+    real_ws = os.path.realpath(ws_root)
+    _assert_inside(real_repo, real_ws, "repo_root")
+    if app_folder and app_folder != ".":
+        assert_safe_relpath(repo_root, real_repo, app_folder, "folder")
+    rel_cwd = os.path.relpath(cwd, repo_root)
+    if rel_cwd == ".." or rel_cwd.startswith(".." + os.sep):
+        raise ValueError("Working directory escapes repository root.")
+    cur = repo_root
+    if rel_cwd != ".":
+        for part in rel_cwd.split(os.sep):
+            if part in ("", "."):
+                continue
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                raise ValueError(f"App folder traverses a symlink ({rel_cwd}).")
+    _assert_inside(os.path.realpath(cwd), real_repo, "cwd")
+    return real_repo
+
+def assert_safe_relpath(base_dir, real_repo, rel_path, label):
     if not rel_path or rel_path.startswith("/") or "\\" in rel_path:
         raise ValueError(f"{label} must be a relative path inside the repository.")
     cur = base_dir
@@ -102,39 +131,59 @@ def assert_safe_relpath(base_dir, ws_root, rel_path, label):
         cur = os.path.join(cur, part)
         if os.path.islink(cur):
             raise ValueError(f"{label} must not traverse or point to a symlink ({rel_path}).")
-    real_ws = os.path.realpath(ws_root)
-    real_target = os.path.realpath(cur)
-    if real_target != real_ws and not real_target.startswith(real_ws + os.sep):
-        raise ValueError(f"{label} escapes workspace boundary.")
+    _assert_inside(os.path.realpath(cur), real_repo, label)
     return cur
 
-def collect_yaml_files(target, ws_root):
-    real_ws = os.path.realpath(ws_root)
-    if os.path.isfile(target):
-        return [target]
+def assert_tree_contained(target, real_repo):
+    if os.path.islink(target):
+        raise ValueError(f"Symlink forbidden at {target}")
+    _assert_inside(os.path.realpath(target), real_repo, "alert_rules_path")
     if not os.path.isdir(target):
-        raise ValueError(f"alert_rules_path does not exist: {target}")
-    found = []
+        return
+    seen = 0
     for root, dirs, files in os.walk(target, followlinks=False):
         dirs.sort()
         for d in dirs:
             p = os.path.join(root, d)
             if os.path.islink(p):
                 raise ValueError(f"Symlink directory forbidden under alert_rules_path: {p}")
+            _assert_inside(os.path.realpath(p), real_repo, "alert_rules_path")
         for name in sorted(files):
             p = os.path.join(root, name)
             if os.path.islink(p):
                 raise ValueError(f"Symlink file forbidden under alert_rules_path: {p}")
-            real_p = os.path.realpath(p)
-            if not real_p.startswith(real_ws + os.sep):
-                raise ValueError(f"File escapes workspace boundary: {p}")
-            if name.endswith((".yml", ".yaml")):
-                found.append(p)
+            _assert_inside(os.path.realpath(p), real_repo, "alert_rules_path")
+            seen += 1
+            if seen > MAX_RULE_FILES * 5:
+                raise ValueError(f"alert_rules_path contains too many files (limit {MAX_RULE_FILES * 5}).")
+
+def collect_yaml_files(target, real_repo):
+    assert_tree_contained(target, real_repo)
+    if os.path.isfile(target):
+        if os.path.getsize(target) > MAX_RULE_FILE_BYTES:
+            raise ValueError(f"{target}: exceeds maximum rule file size ({MAX_RULE_FILE_BYTES} bytes).")
+        return [target]
+    if not os.path.isdir(target):
+        raise ValueError(f"alert_rules_path does not exist: {target}")
+    found = []
+    for root, dirs, files in os.walk(target, followlinks=False):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith((".yml", ".yaml")):
+                continue
+            p = os.path.join(root, name)
+            if os.path.getsize(p) > MAX_RULE_FILE_BYTES:
+                raise ValueError(f"{p}: exceeds maximum rule file size ({MAX_RULE_FILE_BYTES} bytes).")
+            found.append(p)
+            if len(found) > MAX_RULE_FILES:
+                raise ValueError(f"Too many alert rule YAML files (limit {MAX_RULE_FILES}).")
     return found
 
 def validate_yaml_rules(rule_files, yaml_mod):
     count = 0
     for path in rule_files:
+        if os.path.getsize(path) > MAX_RULE_FILE_BYTES:
+            raise ValueError(f"{path}: exceeds maximum rule file size ({MAX_RULE_FILE_BYTES} bytes).")
         with open(path, "r", encoding="utf-8") as fh:
             doc = yaml_mod.safe_load(fh.read())
         if not isinstance(doc, dict) or not isinstance(doc.get("groups"), list) or not doc["groups"]:
@@ -174,12 +223,14 @@ def main():
     require_runbook = sys.argv[3] == "1"
     custom_cmd_json = sys.argv[4]
     ws_root = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else "/workspace"
+    app_folder = sys.argv[6] if len(sys.argv) > 6 else ""
     cwd = os.getcwd()
     runbook_found = False
 
     try:
+        real_repo = assert_safe_cwd(cwd, ws_root, app_folder)
         if runbook_path:
-            rb = assert_safe_relpath(cwd, ws_root, runbook_path, "runbook_path")
+            rb = assert_safe_relpath(cwd, real_repo, runbook_path, "runbook_path")
             if os.path.isfile(rb):
                 runbook_found = True
             elif require_runbook:
@@ -187,9 +238,10 @@ def main():
         elif require_runbook:
             emit(False, 0, 0, False, "App has no runbook_path configured.")
 
-        target = assert_safe_relpath(cwd, ws_root, alert_path, "alert_rules_path")
+        target = assert_safe_relpath(cwd, real_repo, alert_path, "alert_rules_path")
         if not os.path.exists(target):
             emit(False, 0, 0, runbook_found, f"alert_rules_path '{alert_path}' not found.")
+        assert_tree_contained(target, real_repo)
 
         if custom_cmd_json:
             argv = json.loads(custom_cmd_json)
@@ -199,7 +251,7 @@ def main():
                 emit(False, 0, 0, runbook_found, f"alert_test_command failed (exit {res.returncode}).", combined)
             emit(True, 1, 1, runbook_found, "", combined)
 
-        all_files = collect_yaml_files(target, ws_root)
+        all_files = collect_yaml_files(target, real_repo)
         test_files = [p for p in all_files if p.endswith(("_test.yml", "_test.yaml"))]
         rule_files = [p for p in all_files if p not in test_files]
         if not rule_files:
@@ -252,6 +304,7 @@ class _AlertPlan:
     credential_id: Optional[int]
     commit: str
     task_id: str
+    owner_kind: str
     alert_rules_path: str
     runbook_path: str
     require_runbook: bool
@@ -339,6 +392,7 @@ def _build_alert_argv(
     alert_rules_path: str,
     runbook_path: str,
     *,
+    folder: str = ".",
     require_runbook: bool,
     alert_test_command: Optional[str],
 ) -> Tuple[str, ...]:
@@ -356,6 +410,7 @@ def _build_alert_argv(
         "1" if require_runbook else "0",
         cmd_json,
         "/workspace",
+        folder,
     )
 
 
@@ -365,6 +420,7 @@ def _make_alert_plan(
     run_id: UUID,
     app: PdlcApp,
     clean_commit: str,
+    owner_kind: str,
     alert_path: str,
     runbook_path: str,
     verify_runbook: bool,
@@ -382,6 +438,7 @@ def _make_alert_plan(
         credential_id=credential_id,
         commit=clean_commit,
         task_id=_alert_task_id(app.id, run_id, clean_commit),
+        owner_kind=owner_kind,
         alert_rules_path=alert_path,
         runbook_path=runbook_path,
         require_runbook=verify_runbook,
@@ -398,6 +455,7 @@ def _preflight_sync(
     is_fork: bool,
     require_configured: bool,
     verify_runbook: bool,
+    owner_kind: str,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[_AlertPlan]]:
     app = find_pdlc_app(db, workspace_id, app_ref)
     if app is None:
@@ -417,25 +475,29 @@ def _preflight_sync(
             else ""
         )
         argv = _build_alert_argv(
-            alert_path, runbook_path, require_runbook=verify_runbook, alert_test_command=app.alert_test_command,
+            alert_path,
+            runbook_path,
+            folder=str(app.folder or "."),
+            require_runbook=verify_runbook,
+            alert_test_command=app.alert_test_command,
         )
     except AppYamlError as exc:
         return _could_not_check(clean_commit, str(exc)), None
     plan = _make_alert_plan(
-        db, workspace_id, run_id, app, clean_commit, alert_path, runbook_path, verify_runbook, argv,
+        db, workspace_id, run_id, app, clean_commit, owner_kind, alert_path, runbook_path, verify_runbook, argv,
     )
     return None, plan
 
 
 def _find_active_alert_session_sync(
-    db: Session, workspace_id: UUID, run_id: UUID, commit: str, task_id: str,
+    db: Session, workspace_id: UUID, run_id: UUID, commit: str, task_id: str, owner_kind: str,
 ) -> Optional[Tuple[str, Optional[str]]]:
     row = (
         db.query(SandboxSession.id, SandboxSession.active_exec_job_id)
         .filter(
             SandboxSession.workspace_id == workspace_id,
             SandboxSession.workflow_run_id == run_id,
-            SandboxSession.owner_kind == OWNER_KIND_WORKFLOW_CHECK,
+            SandboxSession.owner_kind == owner_kind,
             SandboxSession.status == STATUS_ACTIVE,
             SandboxSession.checked_commit == commit,
             SandboxSession.task_id == task_id,
@@ -542,6 +604,9 @@ async def _poll_or_finalize(
     except (SandboxError, SandboxPathError) as exc:
         await _destroy_best_effort(manager, db, workspace_id, session_id)
         return _could_not_check(plan.commit, f"Sandbox polling failed: {exc}")
+    except BaseException:
+        await _destroy_best_effort(manager, db, workspace_id, session_id)
+        raise
     if status.status == "running":
         raise AppCheckRunningError(ALERT_RUNNING_MESSAGE)
     try:
@@ -603,7 +668,7 @@ async def _provision_and_start(
                 allow_write=False,
                 egress_mode="proxy_only",
                 ttl_seconds=plan.timeout_seconds + 120,
-                owner_kind=OWNER_KIND_WORKFLOW_CHECK,
+                owner_kind=plan.owner_kind,
                 workflow_run_id=run_id,
                 package_mirror_url=None,
                 allow_public_registries=False,
@@ -612,8 +677,14 @@ async def _provision_and_start(
     except (SandboxPolicyError, SandboxPathError, SandboxError) as exc:
         return _could_not_check(plan.commit, str(exc))
 
-    await _run_db(db, _update_session_fields_sync, session_id, plan.commit, None)
-    return await _sync_and_start(manager, db, workspace_id, session_id, grant, plan=plan)
+    try:
+        await _run_db(db, _update_session_fields_sync, session_id, plan.commit, None)
+        return await _sync_and_start(manager, db, workspace_id, session_id, grant, plan=plan)
+    except AppCheckRunningError:
+        raise
+    except BaseException:
+        await _destroy_best_effort(manager, db, workspace_id, session_id)
+        raise
 
 
 async def execute_alert_rules_check(
@@ -626,6 +697,7 @@ async def execute_alert_rules_check(
     is_fork: bool = False,
     require_configured: bool = False,
     verify_runbook: bool = False,
+    owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
     manager: Optional[SandboxManager] = None,
 ) -> Dict[str, Any]:
     """Run or resume polling an alert-rules check inside a read-only no-network sandbox."""
@@ -645,12 +717,15 @@ async def execute_alert_rules_check(
         is_fork,
         require_configured,
         verify_runbook,
+        owner_kind,
     )
     if early is not None or plan is None:
         return early or _could_not_check(clean_commit, "Alert rules check preflight failed.")
 
     mgr = manager or _build_manager()
-    existing = await _run_db(db, _find_active_alert_session_sync, workspace_id, run_id, plan.commit, plan.task_id)
+    existing = await _run_db(
+        db, _find_active_alert_session_sync, workspace_id, run_id, plan.commit, plan.task_id, plan.owner_kind,
+    )
     if existing is not None:
         existing_sid, existing_job = existing
         if existing_job:

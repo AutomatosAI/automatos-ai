@@ -43,6 +43,7 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
 
 
 _PDLC_IMPORT_RESET_NONE = (
+    "image_repository",
     "cosign_public_key_pem",
     "trusted_workflow_ref",
     "release_executor_name",
@@ -62,8 +63,13 @@ def _sanitize_imported_pdlc_release_and_obs(meta: TableMeta, prepared: Dict[str,
             prepared[col] = None
     if "release_paths" in meta.columns:
         prepared["release_paths"] = []
+    if "service_labels" in meta.columns:
+        prepared["service_labels"] = []
     if "provenance_mode" in meta.columns:
         prepared["provenance_mode"] = "github_attestations"
+    if "level" in meta.columns and prepared.get("level") in ("traceable", "releasable"):
+        has_check = bool(str(prepared.get("check_command") or "").strip())
+        prepared["level"] = "checkable" if has_check else "connected"
     for path_col in ("runbook_path", "alert_rules_path"):
         if prepared.get(path_col) is not None:
             try:

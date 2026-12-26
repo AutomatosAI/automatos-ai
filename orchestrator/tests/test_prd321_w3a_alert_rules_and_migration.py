@@ -245,6 +245,7 @@ def test_workspace_move_table_map_and_import_kept_sanitization():
         assert rule is not None and rule.moved is False
 
     cols = [
+        "image_repository",
         "cosign_public_key_pem",
         "trusted_workflow_ref",
         "release_executor_name",
@@ -258,6 +259,9 @@ def test_workspace_move_table_map_and_import_kept_sanitization():
         "provenance_mode",
         "runbook_path",
         "alert_rules_path",
+        "service_labels",
+        "level",
+        "check_command",
     ]
     meta = TableMeta(
         name="pdlc_apps",
@@ -267,6 +271,7 @@ def test_workspace_move_table_map_and_import_kept_sanitization():
         unique_sets=(),
     )
     row = {
+        "image_repository": "ghcr.io/evil/image",
         "cosign_public_key_pem": "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----",
         "trusted_workflow_ref": ".github/workflows/evil.yml",
         "release_executor_name": "evil-exec",
@@ -280,8 +285,12 @@ def test_workspace_move_table_map_and_import_kept_sanitization():
         "provenance_mode": "cosign_key",
         "runbook_path": "../escape.md",
         "alert_rules_path": "monitoring/alerts",
+        "service_labels": ["service=evil"],
+        "level": "releasable",
+        "check_command": "pytest -q",
     }
     strip_untrusted_storage(meta, row)
+    assert row["image_repository"] is None
     assert row["cosign_public_key_pem"] is None
     assert row["trusted_workflow_ref"] is None
     assert row["release_executor_name"] is None
@@ -295,6 +304,13 @@ def test_workspace_move_table_map_and_import_kept_sanitization():
     assert row["provenance_mode"] == PROVENANCE_MODE_GITHUB_ATTESTATIONS
     assert row["runbook_path"] is None
     assert row["alert_rules_path"] == "monitoring/alerts"
+    assert row["service_labels"] == []
+    assert row["level"] == PDLC_LEVEL_CHECKABLE
+
+    # Imported traceable app WITHOUT check_command downgrades to connected
+    row_no_check = {"level": "traceable", "check_command": None}
+    strip_untrusted_storage(meta, row_no_check)
+    assert row_no_check["level"] == PDLC_LEVEL_CONNECTED
 
 
 # ---------------------------------------------------------------------------
@@ -342,6 +358,8 @@ def test_app_yaml_parses_observability_and_release_and_forbids_cosign_key():
         parse_app_yaml("version: 1\nrelease:\n  provenance_mode: magic\n")
     with pytest.raises(AppYamlError, match="escape"):
         parse_app_yaml("version: 1\nobservability:\n  runbook: ../secret.md\n")
+    with pytest.raises(AppYamlError, match="secret"):
+        parse_app_yaml("version: 1\nrelease:\n  paths:\n    - deploy/ghp_" + "a" * 24 + ".yaml\n")
 
 
 def test_pdlc_apps_api_wave3_admin_only_and_private_key_rejection(db_session, monkeypatch):
@@ -653,8 +671,12 @@ def test_verify_traceable_endpoint_promotes_checkable_and_audits(db_session, mon
     db_session.commit()
 
     from api import pdlc_apps as pdlc_apps_api_mod
+    from core.models.sandbox_sessions import OWNER_KIND_APP_BASELINE
 
-    async def fake_alert_check(*_a, **_kw):
+    seen_owner_kinds: List[str] = []
+
+    async def fake_alert_check(*_a, **kw):
+        seen_owner_kinds.append(str(kw.get("owner_kind") or ""))
         return {
             "outcome": ALERT_OUTCOME_PASSED,
             "passed": True,
@@ -670,6 +692,7 @@ def test_verify_traceable_endpoint_promotes_checkable_and_audits(db_session, mon
     monkeypatch.setattr(pdlc_apps_api_mod, "execute_alert_rules_check", fake_alert_check)
     res = admin_c.post(f"/api/v1/pdlc/apps/{app.id}/verify-traceable", json={"commit": COMMIT_SHA})
     assert res.status_code == 200
+    assert seen_owner_kinds[-1] == OWNER_KIND_APP_BASELINE
     data = res.json()
     assert data["verified"] is True and data["promoted"] is True
     assert data["app"]["level"] == PDLC_LEVEL_TRACEABLE

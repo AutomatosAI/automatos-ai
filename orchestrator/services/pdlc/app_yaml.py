@@ -283,7 +283,13 @@ def validate_release_paths(raw: Any, *, field: str = "release_paths") -> Tuple[s
         raise AppYamlError(f"{field} must be a list of relative paths.")
     if len(raw) > MAX_RELEASE_PATHS:
         raise AppYamlError(f"{field} exceeds {MAX_RELEASE_PATHS} entries.")
-    return tuple(validate_relative_repo_path(item, field=field, allow_dot=False) for item in raw)
+    paths = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise AppYamlError(f"Every {field} entry must be a string.")
+        _reject_secret_like(item, field)
+        paths.append(validate_relative_repo_path(item, field=field, allow_dot=False))
+    return tuple(paths)
 
 
 def validate_service_labels(raw: Any, *, field: str = "service_labels") -> Tuple[str, ...]:

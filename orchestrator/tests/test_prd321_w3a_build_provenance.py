@@ -14,7 +14,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from core.models.pdlc_apps import (
     PROVENANCE_MODE_BOTH,
@@ -130,14 +130,28 @@ def _build_test_pki(
     *,
     issuer_url: str = GITHUB_OIDC_ISSUER,
     source_repo_uri: Optional[str] = f"https://github.com/{REPO}",
-    signer_uri: str = WORKFLOW_URI,
+    signer_uri: Optional[str] = WORKFLOW_URI,
     san_uri: str = WORKFLOW_URI,
     use_v1_issuer: bool = False,
+    also_add_v1_issuer: Optional[str] = None,
+    raw_v2_issuer_bytes: Optional[bytes] = None,
     self_signed_leaf: bool = False,
     leaf_is_ca: bool = False,
+    leaf_lifetime: timedelta = timedelta(minutes=10),
+    include_code_signing_eku: bool = True,
+    leaf_digital_signature: bool = True,
+    ca_key_cert_sign: bool = True,
+    root_path_length: Optional[int] = 2,
+    inter_path_length: Optional[int] = 0,
+    extra_critical_oid: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> Tuple[bytes, bytes, x509.Certificate, ec.EllipticCurvePrivateKey]:
     t0 = now or datetime(2026, 12, 26, 12, 0, 0, tzinfo=timezone.utc)
+    ca_ku = x509.KeyUsage(
+        digital_signature=False, content_commitment=False, key_encipherment=False,
+        data_encipherment=False, key_agreement=False, key_cert_sign=ca_key_cert_sign,
+        crl_sign=True, encipher_only=False, decipher_only=False,
+    )
     root_key = ec.generate_private_key(ec.SECP256R1())
     root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-fulcio-root")])
     root_cert = (
@@ -148,7 +162,8 @@ def _build_test_pki(
         .serial_number(x509.random_serial_number())
         .not_valid_before(t0 - timedelta(days=365))
         .not_valid_after(t0 + timedelta(days=3650))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=2), critical=True)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=root_path_length), critical=True)
+        .add_extension(ca_ku, critical=True)
         .sign(root_key, hashes.SHA256())
     )
 
@@ -162,12 +177,18 @@ def _build_test_pki(
         .serial_number(x509.random_serial_number())
         .not_valid_before(t0 - timedelta(days=30))
         .not_valid_after(t0 + timedelta(days=365))
-        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=inter_path_length), critical=True)
+        .add_extension(ca_ku, critical=True)
         .sign(root_key, hashes.SHA256())
     )
 
     leaf_key = ec.generate_private_key(ec.SECP256R1())
     leaf_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "github-actions-leaf")])
+    leaf_ku = x509.KeyUsage(
+        digital_signature=leaf_digital_signature, content_commitment=False, key_encipherment=False,
+        data_encipherment=False, key_agreement=False, key_cert_sign=False,
+        crl_sign=False, encipher_only=False, decipher_only=False,
+    )
     builder = (
         x509.CertificateBuilder()
         .subject_name(leaf_name)
@@ -175,18 +196,32 @@ def _build_test_pki(
         .public_key(leaf_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(t0)
-        .not_valid_after(t0 + timedelta(minutes=10))
+        .not_valid_after(t0 + leaf_lifetime)
         .add_extension(x509.BasicConstraints(ca=leaf_is_ca, path_length=None), critical=True)
+        .add_extension(leaf_ku, critical=True)
         .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(san_uri)]), critical=False)
     )
+    if include_code_signing_eku:
+        builder = builder.add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING]), critical=False,
+        )
+    if extra_critical_oid:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(x509.ObjectIdentifier(extra_critical_oid), b"\x05\x00"), critical=True,
+        )
     if use_v1_issuer:
         builder = builder.add_extension(
             x509.UnrecognizedExtension(OID_FULCIO_ISSUER_V1, issuer_url.encode("utf-8")), critical=False,
         )
     else:
+        val = raw_v2_issuer_bytes if raw_v2_issuer_bytes is not None else _der_utf8(issuer_url)
         builder = builder.add_extension(
-            x509.UnrecognizedExtension(OID_FULCIO_ISSUER_V2, _der_utf8(issuer_url)), critical=False,
+            x509.UnrecognizedExtension(OID_FULCIO_ISSUER_V2, val), critical=False,
         )
+        if also_add_v1_issuer is not None:
+            builder = builder.add_extension(
+                x509.UnrecognizedExtension(OID_FULCIO_ISSUER_V1, also_add_v1_issuer.encode("utf-8")), critical=False,
+            )
     if source_repo_uri is not None:
         builder = builder.add_extension(
             x509.UnrecognizedExtension(OID_FULCIO_SOURCE_REPO_URI, _der_utf8(source_repo_uri)), critical=False,
@@ -438,7 +473,7 @@ def test_in_toto_provenance_slsa_v1_v02_and_mismatches():
         verify_in_toto_provenance(payload_v1, expected_digest=OTHER_DIGEST, expected_repo=REPO, expected_commit=COMMIT_SHA)
     with pytest.raises(ProvenanceVerificationError, match="provenance source"):
         verify_in_toto_provenance(payload_v1, expected_digest=DIGEST, expected_repo=REPO, expected_commit=OTHER_SHA)
-    with pytest.raises(ProvenanceVerificationError, match="provenance source"):
+    with pytest.raises(ProvenanceVerificationError, match="workflow repository"):
         verify_in_toto_provenance(payload_v1, expected_digest=DIGEST, expected_repo="acme/other", expected_commit=COMMIT_SHA)
     with pytest.raises(ProvenanceVerificationError, match="trusted workflow"):
         verify_in_toto_provenance(
@@ -581,7 +616,7 @@ def test_native_github_executor_plans_artifact_attestations_and_validates_digest
         "billing",
     )
     assert method == "GET"
-    assert path == f"/repos/acme/billing/attestations/{DIGEST}"
+    assert path == f"/repos/acme/billing/attestations/{DIGEST}?per_page=100"
     assert perms == {"attestations": "read"}
     assert body is None
 

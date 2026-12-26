@@ -657,30 +657,46 @@ async def run_pdlc_app_baseline(
     return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "check": result, "baseline": baseline}
 
 
-async def _resolve_traceable_commit(workspace_id: UUID, row: PdlcApp, raw_commit: Optional[str]) -> str:
+async def _resolve_traceable_commit(
+    workspace_id: UUID, repository: str, default_branch: str, raw_commit: Optional[str],
+) -> str:
     if raw_commit:
         try:
             return validate_commit_sha(raw_commit)
         except SandboxError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-    owner, repo_name = row.repository.split("/", 1)
+    owner, repo_name = repository.split("/", 1)
     try:
-        exists, head_sha = await _fetch_branch_head_raw(workspace_id, owner, repo_name, row.default_branch)
+        exists, head_sha = await _fetch_branch_head_raw(workspace_id, owner, repo_name, default_branch)
     except (CheckFailed, NoAnswer) as exc:
         raise HTTPException(status_code=422, detail=f"Could not resolve default branch head: {exc}") from None
     if not exists or not head_sha:
-        raise HTTPException(status_code=422, detail=f"Default branch '{row.default_branch}' not found on GitHub.")
+        raise HTTPException(status_code=422, detail=f"Default branch '{default_branch}' not found on GitHub.")
     return head_sha
 
 
 def _record_traceable_verification(
     db: Session,
     ctx: RequestContext,
-    row: PdlcApp,
+    app_id: UUID,
     commit: str,
     result: Dict[str, Any],
-) -> tuple[bool, bool]:
-    verified = bool(result.get("passed")) and not bool(result.get("skipped")) and bool(result.get("runbook_found"))
+) -> tuple[PdlcApp, bool, bool]:
+    row = (
+        db.query(PdlcApp)
+        .filter(PdlcApp.id == app_id, PdlcApp.workspace_id == ctx.workspace_id)
+        .with_for_update()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="PDLC app not found.")
+    still_configured = bool((row.runbook_path or "").strip()) and bool((row.alert_rules_path or "").strip())
+    verified = (
+        still_configured
+        and bool(result.get("passed"))
+        and not bool(result.get("skipped"))
+        and bool(result.get("runbook_found"))
+    )
     level_before = row.level
     if verified and row.level == PDLC_LEVEL_CHECKABLE:
         row.level = PDLC_LEVEL_TRACEABLE
@@ -704,7 +720,7 @@ def _record_traceable_verification(
     )
     db.commit()
     db.refresh(row)
-    return verified, row.level != level_before
+    return row, verified, row.level != level_before
 
 
 @router.post("/{app_id}/verify-traceable", dependencies=[ADMIN])
@@ -721,27 +737,31 @@ async def verify_pdlc_app_traceable(
             status_code=400,
             detail="Both runbook_path and alert_rules_path must be configured before verifying traceable status.",
         )
+    app_ref, repository, default_branch = str(row.id), str(row.repository), str(row.default_branch)
+    # Release the initial read transaction before any GitHub or sandbox I/O.
+    db.commit()
     req = body or PdlcAppVerifyTraceableRequest()
-    commit = await _resolve_traceable_commit(ctx.workspace_id, row, req.commit)
+    commit = await _resolve_traceable_commit(ctx.workspace_id, repository, default_branch, req.commit)
     run_id = req.run_id or uuid4()
     try:
         result = await execute_alert_rules_check(
             db,
             workspace_id=ctx.workspace_id,
             run_id=run_id,
-            app_ref=str(row.id),
+            app_ref=app_ref,
             commit=commit,
             require_configured=True,
             verify_runbook=True,
+            owner_kind=OWNER_KIND_APP_BASELINE,
         )
     except AppCheckRunningError:
         return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
-    verified, promoted = _record_traceable_verification(db, ctx, row, commit, result)
+    locked_row, verified, promoted = _record_traceable_verification(db, ctx, app_id, commit, result)
     return {
         "status": "completed",
         "run_id": str(run_id),
         "verified": verified,
         "promoted": promoted,
-        "app": _serialize_app(row),
+        "app": _serialize_app(locked_row),
         "check": result,
     }

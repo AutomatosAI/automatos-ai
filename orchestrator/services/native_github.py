@@ -345,7 +345,7 @@ class NativeGitHubExecutor:
             digest = str(params.get("subject_digest") or "").strip().lower()
             if not _ATTESTATION_DIGEST_RE.match(digest):
                 raise GitHubAppError("subject_digest must match sha256:<64-lowercase-hex>.")
-            return "GET", f"/repos/{owner}/{repo}/attestations/{digest}", {"attestations": "read"}, None
+            return "GET", f"/repos/{owner}/{repo}/attestations/{digest}?per_page=100", {"attestations": "read"}, None
         if action in _READS:  # PRD-320 US-405: the workflow files of a workspace's repository
             path, named = _READS[action]
             return "GET", f"/repos/{owner}/{repo}/{path.format(quote(str(params[named]), safe='/'))}", {"contents": "read"}, None
