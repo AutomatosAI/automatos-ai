@@ -119,7 +119,7 @@ function ContextItemRow({ item }: { item: PdlcIncidentContextItem }) {
       {href && (
         <Link
           href={href}
-          className="inline-flex shrink-0 items-center rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex shrink-0 items-center rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           What changed?
         </Link>
@@ -139,6 +139,7 @@ export function PdlcIncidentContextBanner({
   const cleanRoomId = roomId?.trim() || undefined
   const canQuery = enabled && (Boolean(cleanRoomId) || numericTaskId !== null)
   const targetKey = canQuery ? `${cleanRoomId ?? ''}:${numericTaskId ?? ''}` : null
+  const [expanded, setExpanded] = useState(true)
   const [fetched, setFetched] = useState<{
     readonly targetKey: string | null
     readonly items: readonly PdlcIncidentContextItem[]
@@ -176,20 +177,47 @@ export function PdlcIncidentContextBanner({
   const items = targetKey !== null && fetched.targetKey === targetKey ? fetched.items : []
   if (items.length === 0) return null
 
+  const appNames = [...new Set(items.map((item) => item.app_name))].join(', ')
+  const primaryHref = items.map((item) => safeProofHref(item.change_proof_url)).find((url): url is string => url !== null) ?? null
+
   return (
     <aside
       data-testid="pdlc-incident-context-banner"
       aria-label="Linked release changes"
       className={cn('rounded-xl border border-warning/40 bg-warning/10 p-3.5 space-y-2', className)}
     >
-      <p className="text-xs font-semibold text-foreground">
-        Recent release linked to this incident ({items.length})
-      </p>
-      <ul className="space-y-2">
-        {items.map((item) => (
-          <ContextItemRow key={item.link_id} item={item} />
-        ))}
-      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 text-xs font-semibold text-foreground">
+          {expanded
+            ? `Recent release linked to this incident (${items.length})`
+            : `Recent release linked to this incident (${items.length}) · ${appNames}`}
+        </p>
+        <div className="flex shrink-0 items-center gap-2">
+          {!expanded && primaryHref && (
+            <Link
+              href={primaryHref}
+              className="inline-flex shrink-0 items-center rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              What changed?
+            </Link>
+          )}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex shrink-0 items-center rounded-md border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {expanded ? 'Hide details' : 'Show details'}
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <ul className="space-y-2">
+          {items.map((item) => (
+            <ContextItemRow key={item.link_id} item={item} />
+          ))}
+        </ul>
+      )}
     </aside>
   )
 }

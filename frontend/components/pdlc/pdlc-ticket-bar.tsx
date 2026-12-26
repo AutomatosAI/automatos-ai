@@ -84,12 +84,12 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
           Agree on acceptance criteria, code in an isolated sandbox, run blind verification, and prove the PR.
         </p>
       </div>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-        <div className="flex-1 space-y-1">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(180px,1fr)_130px_auto] sm:items-end">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="pdlc-ticket-app">App</Label>
           <select
             id="pdlc-ticket-app"
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground"
             value={resolvedAppId}
             onChange={(e) => setSelectedAppId(e.target.value)}
             disabled={submitting || apps.length === 0}
@@ -102,10 +102,11 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
             ))}
           </select>
         </div>
-        <div className="w-full sm:w-44 space-y-1">
+        <div className="min-w-0 space-y-1">
           <Label htmlFor="pdlc-ticket-id">Ticket ID</Label>
           <Input
             id="pdlc-ticket-id"
+            className="w-full min-w-0"
             inputMode="numeric"
             placeholder="42 or #42"
             value={ticketInput}
@@ -113,7 +114,7 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
             disabled={submitting || apps.length === 0}
           />
         </div>
-        <Button type="submit" disabled={submitting || apps.length === 0}>
+        <Button type="submit" className="shrink-0" disabled={submitting || apps.length === 0}>
           {submitting ? 'Starting...' : 'Start from ticket'}
         </Button>
       </div>

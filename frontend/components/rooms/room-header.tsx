@@ -66,7 +66,9 @@ export function RoomHeader({ room, abilities, me, workspaceId, onBack, onChanged
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-base font-semibold text-foreground">{room.title}</h2>
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="shrink-0">{`${room.peopleCount} people · ${room.agentCount} agents`}</span>
+          <span className="shrink-0">
+            {`${room.peopleCount === 1 ? '1 person' : `${room.peopleCount} people`} · ${room.agentCount === 1 ? '1 agent' : `${room.agentCount} agents`}`}
+          </span>
           {room.linked_task && (
             <>
               <span aria-hidden className="shrink-0">·</span>
