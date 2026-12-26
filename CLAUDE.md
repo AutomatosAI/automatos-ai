@@ -6,7 +6,7 @@
 
 ## 1. Where this project is
 
-Automatos is **at PRD 136+**, not greenfield. The platform has 109 SQLAlchemy tables, 103 API routers, 599 frontend TS files, and a Knowledge Graph mapping every code path. **Most "new" work isn't new** — it's rehousing, refactoring, consolidating, or extending what already exists.
+Automatos is **well past PRD 320**, not greenfield. It is a large, multi-surface platform (backend orchestrator, Next.js frontend, Python CLI, and MCP surface) with a Knowledge Graph mapping its code paths. **Most "new" work isn't new** — it's rehousing, refactoring, consolidating, or extending what already exists.
 
 Treat this codebase like a mature product, not a startup MVP.
 
@@ -18,7 +18,7 @@ Before writing any code for a PRD, work through this order:
 
 1. **Search the graph first.** `graphify-out/graph.json`, `GRAPH_REPORT.md`, `db.json` — these exist for a reason. Use them.
 2. **Search the codebase.** Component, hook, table, endpoint — does it already exist?
-3. **Read the relevant memory files** at `~/.claude/projects/-Users-gkavanagh-Development-Automatos-AI-Platform-automatos-ai/memory/MEMORY.md` — many concepts (Playbooks, Missions, Tasks, tools, plumbing) are documented there.
+3. **Read your local Claude project memory** (`~/.claude/projects/<project-key>/memory/MEMORY.md`, if present) — many concepts (Playbooks, Missions, Tasks, tools, plumbing) are documented there. Repo-wide engineering rules live in [AGENTS.md](AGENTS.md).
 4. **Then** decide: reuse, extend, refactor, or build new.
 
 If you're about to write a new component/hook/table/endpoint, the burden is on you to justify *why* the existing one isn't enough.
@@ -90,7 +90,7 @@ Never go "[user request] → code". Always go "[user request] → research → p
 
 ## 8. Auto-memory — read before research, write after learning
 
-The `MEMORY.md` index at `~/.claude/projects/-Users-gkavanagh-Development-Automatos-AI-Platform-automatos-ai/memory/` is project history. **Check it first for any topic that appears there** — the answer to many "how does X work?" questions is already written down.
+Your local Claude project memory (`~/.claude/projects/<project-key>/memory/MEMORY.md`, if present) holds session and project history. **Check it first for any topic that appears there** — the answer to many "how does X work?" questions is already written down. Put rules that every contributor and coding agent should follow in [AGENTS.md](AGENTS.md) rather than private memory.
 
 After learning something new about the platform during a PRD, update memory:
 - New architectural patterns → save
@@ -129,7 +129,7 @@ New is a privilege earned by ruling out reuse, not a starting position.
 
 ---
 
-**Last updated:** 2026-04-25
+**Last updated:** 2026-12-26
 
 ## 12. Descoping is the user's call — NEVER defer unilaterally
 
@@ -143,4 +143,4 @@ Gerard writes the PRDs. Silently shrinking their scope wastes that work and erod
 
 ---
 
-**TL;DR:** This is a mature codebase. Reuse first, build last. Delete what you replace. Ask before assuming. Read the graph and memory before grepping. Don't reinvent what shipped in PRDs 1–135. **Don't defer scope — that's Gerard's call (§12).**
+**TL;DR:** This is a mature codebase. Reuse first, build last. Delete what you replace. Ask before assuming. Read the graph and memory before grepping. Don't reinvent what already shipped in earlier PRDs. **Don't defer scope — that's Gerard's call (§12).**
