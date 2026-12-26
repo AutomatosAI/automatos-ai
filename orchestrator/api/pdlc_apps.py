@@ -16,12 +16,21 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
-from core.models.pdlc_apps import DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, PdlcApp
+from core.models.pdlc_apps import (
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_RELEASE_WINDOW_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    PDLC_LEVEL_CHECKABLE,
+    PDLC_LEVEL_TRACEABLE,
+    PROVENANCE_MODE_GITHUB_ATTESTATIONS,
+    PdlcApp,
+)
 from core.models.sandbox_sessions import OWNER_KIND_APP_BASELINE, STATUS_ACTIVE, SandboxSession
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.pdlc.alert_rules import execute_alert_rules_check
 from services.pdlc.app_check import AppCheckRunningError, execute_app_check, record_main_baseline
 from services.pdlc.app_yaml import (
     AppYamlError,
@@ -30,12 +39,21 @@ from services.pdlc.app_yaml import (
     validate_build_command,
     validate_command_string,
     validate_image_ref,
+    validate_provenance_mode,
     validate_relative_repo_path,
+    validate_release_paths,
+    validate_release_window_seconds,
+    validate_safe_field_text,
     validate_sensitive_paths,
+    validate_service_labels,
+    validate_trusted_workflow_ref,
 )
+from services.pdlc.build_provenance import ProvenanceVerificationError, normalize_cosign_public_key_pem
 from services.pdlc.detect import DetectionError, detect_app_from_github
 from services.pdlc.github_checks import check_branch_protection
 from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate_commit_sha, validate_package_mirror_url
+from services.workflow_engine.checks.base import CheckFailed, NoAnswer
+from services.workflow_engine.checks.github_pr import _fetch_branch_head_raw
 
 router = APIRouter(prefix="/api/v1/pdlc/apps", tags=["pdlc-apps"])
 
@@ -58,6 +76,21 @@ ADMIN_ONLY_FIELDS = frozenset({
     "dockerfile_path",
     "container_build_context",
     "container_build_command",
+    "image_repository",
+    "provenance_mode",
+    "cosign_public_key_pem",
+    "trusted_workflow_ref",
+    "release_executor_name",
+    "release_template_name",
+    "release_digest_field",
+    "release_resource",
+    "release_paths",
+    "release_pass_if",
+    "release_window_seconds",
+    "runbook_path",
+    "alert_rules_path",
+    "alert_test_command",
+    "service_labels",
 })
 
 
@@ -80,6 +113,21 @@ class PdlcAppCreate(BaseModel):
     dockerfile_path: Optional[str] = Field(default=None, max_length=300)
     container_build_context: Optional[str] = Field(default=None, max_length=300)
     container_build_command: Optional[str] = Field(default=None, max_length=500)
+    image_repository: Optional[str] = Field(default=None, max_length=300)
+    provenance_mode: Optional[str] = Field(default=None, max_length=32)
+    cosign_public_key_pem: Optional[str] = Field(default=None, max_length=16384)
+    trusted_workflow_ref: Optional[str] = Field(default=None, max_length=300)
+    release_executor_name: Optional[str] = Field(default=None, max_length=256)
+    release_template_name: Optional[str] = Field(default=None, max_length=120)
+    release_digest_field: Optional[str] = Field(default=None, max_length=120)
+    release_resource: Optional[str] = Field(default=None, max_length=300)
+    release_paths: Optional[List[str]] = None
+    release_pass_if: Optional[str] = Field(default=None, max_length=300)
+    release_window_seconds: Optional[int] = Field(default=None, ge=1, le=MAX_RELEASE_WINDOW_SECONDS)
+    runbook_path: Optional[str] = Field(default=None, max_length=300)
+    alert_rules_path: Optional[str] = Field(default=None, max_length=300)
+    alert_test_command: Optional[str] = Field(default=None, max_length=500)
+    service_labels: Optional[List[str]] = None
     sensitive_paths: Optional[List[str]] = None
     detected_config: Optional[Dict[str, Any]] = None
 
@@ -101,6 +149,21 @@ class PdlcAppUpdate(BaseModel):
     dockerfile_path: Optional[str] = Field(default=None, max_length=300)
     container_build_context: Optional[str] = Field(default=None, max_length=300)
     container_build_command: Optional[str] = Field(default=None, max_length=500)
+    image_repository: Optional[str] = Field(default=None, max_length=300)
+    provenance_mode: Optional[str] = Field(default=None, max_length=32)
+    cosign_public_key_pem: Optional[str] = Field(default=None, max_length=16384)
+    trusted_workflow_ref: Optional[str] = Field(default=None, max_length=300)
+    release_executor_name: Optional[str] = Field(default=None, max_length=256)
+    release_template_name: Optional[str] = Field(default=None, max_length=120)
+    release_digest_field: Optional[str] = Field(default=None, max_length=120)
+    release_resource: Optional[str] = Field(default=None, max_length=300)
+    release_paths: Optional[List[str]] = None
+    release_pass_if: Optional[str] = Field(default=None, max_length=300)
+    release_window_seconds: Optional[int] = Field(default=None, ge=1, le=MAX_RELEASE_WINDOW_SECONDS)
+    runbook_path: Optional[str] = Field(default=None, max_length=300)
+    alert_rules_path: Optional[str] = Field(default=None, max_length=300)
+    alert_test_command: Optional[str] = Field(default=None, max_length=500)
+    service_labels: Optional[List[str]] = None
     sensitive_paths: Optional[List[str]] = None
 
 
@@ -115,6 +178,11 @@ class PdlcAppBaselineRequest(BaseModel):
     run_id: Optional[UUID] = None
 
 
+class PdlcAppVerifyTraceableRequest(BaseModel):
+    commit: Optional[str] = Field(default=None, min_length=40, max_length=40)
+    run_id: Optional[UUID] = None
+
+
 _NON_NULLABLE_UPDATE_FIELDS = frozenset({
     "name",
     "default_branch",
@@ -123,6 +191,9 @@ _NON_NULLABLE_UPDATE_FIELDS = frozenset({
     "allow_public_registries",
     "merge_enabled",
     "container_build_enabled",
+    "provenance_mode",
+    "release_paths",
+    "service_labels",
     "sensitive_paths",
 })
 
@@ -164,7 +235,7 @@ def _validate_app_fields(values: Dict[str, Any], *, is_update: bool = False) -> 
                 raise HTTPException(status_code=422, detail=f"{key} cannot be null.")
     try:
         _validate_text_fields(cleaned)
-    except (GitGrantError, AppYamlError) as exc:
+    except (GitGrantError, AppYamlError, ProvenanceVerificationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     if "package_mirror_url" in cleaned:
         cleaned["package_mirror_url"] = _validate_mirror_url(cleaned["package_mirror_url"])
@@ -186,6 +257,44 @@ def _validate_build_fields(cleaned: Dict[str, Any]) -> None:
         )
 
 
+def _validate_release_and_obs_fields(cleaned: Dict[str, Any]) -> None:
+    if "image_repository" in cleaned:
+        cleaned["image_repository"] = validate_image_ref(cleaned["image_repository"], field="image_repository")
+    if cleaned.get("provenance_mode") is not None:
+        cleaned["provenance_mode"] = validate_provenance_mode(cleaned["provenance_mode"], field="provenance_mode")
+    if "cosign_public_key_pem" in cleaned:
+        cleaned["cosign_public_key_pem"] = normalize_cosign_public_key_pem(cleaned["cosign_public_key_pem"])
+    if "trusted_workflow_ref" in cleaned:
+        cleaned["trusted_workflow_ref"] = validate_trusted_workflow_ref(
+            cleaned["trusted_workflow_ref"], field="trusted_workflow_ref",
+        )
+    for field_name, max_len in (
+        ("release_executor_name", 256),
+        ("release_template_name", 120),
+        ("release_digest_field", 120),
+        ("release_resource", 300),
+        ("release_pass_if", 300),
+    ):
+        if field_name in cleaned:
+            cleaned[field_name] = validate_safe_field_text(cleaned[field_name], field=field_name, max_len=max_len)
+    if cleaned.get("release_paths") is not None:
+        cleaned["release_paths"] = list(validate_release_paths(cleaned["release_paths"], field="release_paths"))
+    if "release_window_seconds" in cleaned:
+        cleaned["release_window_seconds"] = validate_release_window_seconds(
+            cleaned["release_window_seconds"], field="release_window_seconds",
+        )
+    if cleaned.get("runbook_path") is not None:
+        cleaned["runbook_path"] = validate_relative_repo_path(cleaned["runbook_path"], field="runbook_path", allow_dot=False)
+    if cleaned.get("alert_rules_path") is not None:
+        cleaned["alert_rules_path"] = validate_relative_repo_path(
+            cleaned["alert_rules_path"], field="alert_rules_path", allow_dot=False,
+        )
+    if "alert_test_command" in cleaned:
+        cleaned["alert_test_command"] = validate_build_command(cleaned["alert_test_command"], field="alert_test_command")
+    if cleaned.get("service_labels") is not None:
+        cleaned["service_labels"] = list(validate_service_labels(cleaned["service_labels"], field="service_labels"))
+
+
 def _validate_text_fields(cleaned: Dict[str, Any]) -> None:
     if cleaned.get("name") is not None:
         cleaned["name"] = validate_app_name(cleaned["name"], field="name")
@@ -204,6 +313,7 @@ def _validate_text_fields(cleaned: Dict[str, Any]) -> None:
     if "check_command" in cleaned:
         cleaned["check_command"] = validate_command_string(cleaned["check_command"], field="check_command")
     _validate_build_fields(cleaned)
+    _validate_release_and_obs_fields(cleaned)
     if cleaned.get("sensitive_paths") is not None:
         cleaned["sensitive_paths"] = list(validate_sensitive_paths(cleaned["sensitive_paths"]))
 
@@ -256,6 +366,21 @@ def _serialize_app(row: PdlcApp) -> Dict[str, Any]:
         "dockerfile_path": row.dockerfile_path,
         "container_build_context": row.container_build_context,
         "container_build_command": row.container_build_command,
+        "image_repository": row.image_repository,
+        "provenance_mode": row.provenance_mode,
+        "cosign_public_key_pem": row.cosign_public_key_pem,
+        "trusted_workflow_ref": row.trusted_workflow_ref,
+        "release_executor_name": row.release_executor_name,
+        "release_template_name": row.release_template_name,
+        "release_digest_field": row.release_digest_field,
+        "release_resource": row.release_resource,
+        "release_paths": list(row.release_paths or []),
+        "release_pass_if": row.release_pass_if,
+        "release_window_seconds": row.release_window_seconds,
+        "runbook_path": row.runbook_path,
+        "alert_rules_path": row.alert_rules_path,
+        "alert_test_command": row.alert_test_command,
+        "service_labels": list(row.service_labels or []),
         "sensitive_paths": list(row.sensitive_paths or []),
         "main_baseline": row.main_baseline,
         "detected_config": row.detected_config,
@@ -316,6 +441,21 @@ def _build_pdlc_app_row(
         dockerfile_path=cleaned.get("dockerfile_path"),
         container_build_context=cleaned.get("container_build_context"),
         container_build_command=cleaned.get("container_build_command"),
+        image_repository=cleaned.get("image_repository"),
+        provenance_mode=cleaned.get("provenance_mode") or PROVENANCE_MODE_GITHUB_ATTESTATIONS,
+        cosign_public_key_pem=cleaned.get("cosign_public_key_pem"),
+        trusted_workflow_ref=cleaned.get("trusted_workflow_ref"),
+        release_executor_name=cleaned.get("release_executor_name"),
+        release_template_name=cleaned.get("release_template_name"),
+        release_digest_field=cleaned.get("release_digest_field"),
+        release_resource=cleaned.get("release_resource"),
+        release_paths=cleaned.get("release_paths") or [],
+        release_pass_if=cleaned.get("release_pass_if"),
+        release_window_seconds=cleaned.get("release_window_seconds"),
+        runbook_path=cleaned.get("runbook_path"),
+        alert_rules_path=cleaned.get("alert_rules_path"),
+        alert_test_command=cleaned.get("alert_test_command"),
+        service_labels=cleaned.get("service_labels") or [],
         sensitive_paths=cleaned.get("sensitive_paths") or [],
         detected_config=cleaned.get("detected_config"),
         created_by=actor_id,
@@ -515,3 +655,93 @@ async def run_pdlc_app_baseline(
     db.commit()
     db.refresh(row)
     return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "check": result, "baseline": baseline}
+
+
+async def _resolve_traceable_commit(workspace_id: UUID, row: PdlcApp, raw_commit: Optional[str]) -> str:
+    if raw_commit:
+        try:
+            return validate_commit_sha(raw_commit)
+        except SandboxError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    owner, repo_name = row.repository.split("/", 1)
+    try:
+        exists, head_sha = await _fetch_branch_head_raw(workspace_id, owner, repo_name, row.default_branch)
+    except (CheckFailed, NoAnswer) as exc:
+        raise HTTPException(status_code=422, detail=f"Could not resolve default branch head: {exc}") from None
+    if not exists or not head_sha:
+        raise HTTPException(status_code=422, detail=f"Default branch '{row.default_branch}' not found on GitHub.")
+    return head_sha
+
+
+def _record_traceable_verification(
+    db: Session,
+    ctx: RequestContext,
+    row: PdlcApp,
+    commit: str,
+    result: Dict[str, Any],
+) -> tuple[bool, bool]:
+    verified = bool(result.get("passed")) and not bool(result.get("skipped")) and bool(result.get("runbook_found"))
+    level_before = row.level
+    if verified and row.level == PDLC_LEVEL_CHECKABLE:
+        row.level = PDLC_LEVEL_TRACEABLE
+    AuditService(db).add(
+        ctx.workspace_id,
+        the_person(db, ctx),
+        "pdlc_app:traceable_verified",
+        resource_type="pdlc_app",
+        resource_id=str(row.id),
+        resource_name=row.name,
+        details={
+            "commit": commit,
+            "verified": verified,
+            "outcome": result.get("outcome"),
+            "rules_checked": result.get("rules_checked"),
+            "tests_run": result.get("tests_run"),
+            "runbook_found": result.get("runbook_found"),
+            "level_before": level_before,
+            "level_after": row.level,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    return verified, row.level != level_before
+
+
+@router.post("/{app_id}/verify-traceable", dependencies=[ADMIN])
+async def verify_pdlc_app_traceable(
+    app_id: UUID,
+    body: Optional[PdlcAppVerifyTraceableRequest] = None,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Verify runbook + alert rules on the default branch and promote ``checkable`` -> ``traceable`` (PRD-321 US-304)."""
+    row = _get_app_or_404(db, ctx.workspace_id, app_id)
+    if not (row.runbook_path or "").strip() or not (row.alert_rules_path or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Both runbook_path and alert_rules_path must be configured before verifying traceable status.",
+        )
+    req = body or PdlcAppVerifyTraceableRequest()
+    commit = await _resolve_traceable_commit(ctx.workspace_id, row, req.commit)
+    run_id = req.run_id or uuid4()
+    try:
+        result = await execute_alert_rules_check(
+            db,
+            workspace_id=ctx.workspace_id,
+            run_id=run_id,
+            app_ref=str(row.id),
+            commit=commit,
+            require_configured=True,
+            verify_runbook=True,
+        )
+    except AppCheckRunningError:
+        return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
+    verified, promoted = _record_traceable_verification(db, ctx, row, commit, result)
+    return {
+        "status": "completed",
+        "run_id": str(run_id),
+        "verified": verified,
+        "promoted": promoted,
+        "app": _serialize_app(row),
+        "check": result,
+    }

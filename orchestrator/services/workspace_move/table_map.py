@@ -194,6 +194,8 @@ _NOT_MOVED = (
     not_moved("workspace_members", _PEOPLE),
     not_moved("user_github_links", _PEOPLE),
     not_moved("pdlc_approval_settings", "Workspace PDLC approval separation policy stays with this install so imports cannot downgrade it (PRD-321)."),
+    not_moved("pdlc_releases", "Verified artifact releases and their signed proposals belong to this install (PRD-321)."),
+    not_moved("pdlc_incident_links", "Release-to-incident traceability links belong to this install's runs, rooms, and tickets (PRD-321)."),
     not_moved("workspace_invitations", _PEOPLE, secret_columns=("token",)),
     not_moved("workspace_shares", _PEOPLE),
     not_moved("workspace_models", "The models this install offers; the target keeps its own (§8-Q7)."),

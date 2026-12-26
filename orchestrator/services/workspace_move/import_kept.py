@@ -42,8 +42,40 @@ _KEPT_COLUMNS: Mapping[str, Tuple[str, ...]] = MappingProxyType({
 })
 
 
+_PDLC_IMPORT_RESET_NONE = (
+    "cosign_public_key_pem",
+    "trusted_workflow_ref",
+    "release_executor_name",
+    "release_template_name",
+    "release_digest_field",
+    "release_resource",
+    "release_pass_if",
+    "release_window_seconds",
+    "alert_test_command",
+)
+
+
+def _sanitize_imported_pdlc_release_and_obs(meta: TableMeta, prepared: Dict[str, Any]) -> None:
+    """Clear Wave 3 admin-only trust/release/exec fields so imports cannot smuggle release trust."""
+    for col in _PDLC_IMPORT_RESET_NONE:
+        if col in meta.columns:
+            prepared[col] = None
+    if "release_paths" in meta.columns:
+        prepared["release_paths"] = []
+    if "provenance_mode" in meta.columns:
+        prepared["provenance_mode"] = "github_attestations"
+    for path_col in ("runbook_path", "alert_rules_path"):
+        if prepared.get(path_col) is not None:
+            try:
+                prepared[path_col] = validate_relative_repo_path(
+                    prepared[path_col], field=path_col, allow_dot=False,
+                )
+            except AppYamlError:
+                prepared[path_col] = None
+
+
 def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> None:
-    """Enforce edition merge/registry gates and sanitize container build config on imported ``pdlc_apps``."""
+    """Enforce edition merge/registry gates and sanitize container build/release config on imported ``pdlc_apps``."""
     caps = editions.current()
     if "allow_public_registries" in meta.columns and not caps.allows_public_package_registries:
         prepared["allow_public_registries"] = False
@@ -76,6 +108,7 @@ def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> No
             invalid_build = True
     if invalid_build and "container_build_enabled" in meta.columns:
         prepared["container_build_enabled"] = False
+    _sanitize_imported_pdlc_release_and_obs(meta, prepared)
 
 
 def strip_untrusted_storage(meta: TableMeta, prepared: Dict[str, Any]) -> None:

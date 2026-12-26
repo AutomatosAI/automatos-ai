@@ -7,6 +7,7 @@ Composio dependency when the workspace has an active ``github_app`` credential (
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
@@ -23,6 +24,7 @@ from core.security import web_access
 logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 15.0
+_ATTESTATION_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 # What reads a repository's files: the path of each, and the input that is in it.
 _READS: Mapping[str, Tuple[str, str]] = {
     "GITHUB_GET_A_BRANCH": ("branches/{}", "branch"), "GITHUB_GET_A_TREE": ("git/trees/{}?recursive=1", "tree_sha"),
@@ -339,6 +341,11 @@ class NativeGitHubExecutor:
             ref = str(params["ref"])
             per_page = int(params.get("per_page") or 100)
             return "GET", f"/repos/{owner}/{repo}/commits/{ref}/check-runs?per_page={per_page}", {"checks": "read"}, None
+        if action == "GITHUB_LIST_ARTIFACT_ATTESTATIONS":
+            digest = str(params.get("subject_digest") or "").strip().lower()
+            if not _ATTESTATION_DIGEST_RE.match(digest):
+                raise GitHubAppError("subject_digest must match sha256:<64-lowercase-hex>.")
+            return "GET", f"/repos/{owner}/{repo}/attestations/{digest}", {"attestations": "read"}, None
         if action in _READS:  # PRD-320 US-405: the workflow files of a workspace's repository
             path, named = _READS[action]
             return "GET", f"/repos/{owner}/{repo}/{path.format(quote(str(params[named]), safe='/'))}", {"contents": "read"}, None
