@@ -113,6 +113,34 @@ automatos profile use prod
 automatos auth logout
 ```
 
+### Human auth & PDLC (`automatos pdlc`)
+
+Human-only workspace routes (`credentials`, `datasources`, `alerts`, and `pdlc`) require a human session signed in via
+`--user` (server keys `ak_srv_` are never accepted on human endpoints):
+
+```sh
+automatos auth login --user --url "https://<your install's API>"
+automatos auth status --user --json
+automatos auth logout --user
+
+# PDLC apps, Change Proofs, signed releases, and incident traceability
+automatos pdlc status --json
+automatos pdlc apps list
+automatos pdlc apps detect owner/repo --folder . --branch main --json
+automatos pdlc apps protection <app_id> --json
+automatos pdlc apps verify-traceable <app_id> --json
+automatos pdlc apps verify-releasable <app_id> --json
+automatos pdlc changes list --limit 20 --offset 0 --json
+automatos pdlc changes prove --pr-url "https://github.com/owner/repo/pull/42" --json
+automatos pdlc changes from-ticket 42 --app-id <app_id> --json
+automatos pdlc changes release <run_id> --digest sha256:<64-hex> --json
+automatos pdlc releases list --status released --json
+automatos pdlc releases rollback <release_id> --proposal-id <proposal_id> --json
+automatos pdlc incidents context --task-id 42 --json
+automatos pdlc incidents link <release_id> --task-id 42 --reason "post-release regression" --json
+automatos pdlc incidents unlink <release_id> <link_id> --json
+```
+
 ---
 
 ## 4. Coding agents (`CLAUDE.md` / `AGENTS.md`)

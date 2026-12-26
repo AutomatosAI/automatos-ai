@@ -76,10 +76,10 @@ def render_table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
 
 
 _QUIET_ID_KEYS = (
-    "approval_id", "number", "id", "task_id", "public_id",
+    "approval_id", "number", "id", "run_id", "release_id", "link_id", "task_id", "public_id",
     "chat_id", "execution_id", "mission_id", "slug", "name",
 )
-_QUIET_NESTED_KEYS = ("approval", "task", "agent", "playbook", "mission", "document", "deliverable", "dashboard")
+_QUIET_NESTED_KEYS = ("approval", "task", "agent", "playbook", "mission", "document", "deliverable", "dashboard", "link")
 _QUIET_LIST_KEYS = (
     "items", "tasks", "agents", "matches", "playbooks",
     "missions", "approvals", "documents", "deliverables", "profiles", "memories", "results", "alerts", "dashboards",

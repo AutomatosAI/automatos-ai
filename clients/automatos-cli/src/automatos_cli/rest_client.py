@@ -50,31 +50,56 @@ def _format_pydantic_detail(items: List[Any]) -> str:
     return "; ".join(parts) or "invalid request payload"
 
 
-def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str]:
+def _confirmation_extra(detail: Mapping[str, Any]) -> Dict[str, Any]:
+    if detail.get("needs_confirmation") is not True:
+        return {}
+    extra: Dict[str, Any] = {"needs_confirmation": True}
+    if detail.get("definition_id") is not None:
+        extra["definition_id"] = str(detail["definition_id"])
+    if detail.get("version") is not None:
+        extra["version"] = detail["version"]
+    return extra
+
+
+def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str, Dict[str, Any]]:
     try:
         body = resp.json()
     except ValueError:
-        return None, (resp.text or "").strip()[:300]
-    if isinstance(body, dict):
-        detail = body.get("detail")
-        if isinstance(detail, dict):
-            return (
-                str(detail["code"]) if detail.get("code") else None,
-                str(detail.get("message") or detail.get("code") or "request failed"),
-            )
-        if isinstance(detail, list):
-            return "validation_error", _format_pydantic_detail(detail)
-        code = body.get("code")
-        msg = detail if isinstance(detail, str) else body.get("message")
-        return (str(code) if code else None), str(msg or "request failed")
-    return None, "request failed"
+        return None, (resp.text or "").strip()[:300], {}
+    if not isinstance(body, dict):
+        return None, "request failed", {}
+    detail = body.get("detail")
+    if isinstance(detail, dict):
+        extra = _confirmation_extra(detail)
+        code = str(detail["code"]) if detail.get("code") else ("workflow_confirmation_required" if extra else None)
+        msg = str(detail.get("message") or detail.get("code") or "request failed")
+        return code, msg, extra
+    if isinstance(detail, list):
+        return "validation_error", _format_pydantic_detail(detail), {}
+    code = body.get("code")
+    msg = detail if isinstance(detail, str) else body.get("message")
+    return (str(code) if code else None), str(msg or "request failed"), {}
+
+
+def _raise_conflict_error(detail: str, err_code: Optional[str], extra: Dict[str, Any]) -> None:
+    if extra.get("needs_confirmation"):
+        def_id = extra.get("definition_id") or "?"
+        ver = extra.get("version") if extra.get("version") is not None else "?"
+        raise ActionError(
+            f"Workflow confirmation required (409): {detail} "
+            f"(definition_id={def_id}, version={ver}). "
+            "Have a second workspace member confirm the workflow in Studio, then retry.",
+            code=err_code or "workflow_confirmation_required",
+            extra=extra,
+        )
+    raise ActionError(f"Conflict (409): {detail}")
 
 
 def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] = None) -> None:
     code = resp.status_code
     if 200 <= code < 300:
         return
-    err_code, raw_detail = _error_detail(resp)
+    err_code, raw_detail, extra = _error_detail(resp)
     detail = redact_secret(raw_detail, secret)
     if code == 401:
         raise AuthError(
@@ -90,7 +115,7 @@ def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] 
     if code in (404, 405):
         raise RouteUnavailableError(f"Endpoint unavailable ({code}) at {url}: {detail or 'not enabled'}.")
     if code == 409:
-        raise ActionError(f"Conflict (409): {detail}")
+        _raise_conflict_error(detail, err_code, extra)
     if code == 422:
         raise ActionError(f"Validation failed (422): {detail}")
     if code == 429 or code >= 500:
