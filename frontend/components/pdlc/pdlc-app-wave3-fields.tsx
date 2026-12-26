@@ -35,6 +35,13 @@ const VALID_PROVENANCE_MODES: ReadonlySet<string> = new Set([
   'both',
 ])
 
+const PRIVATE_KEY_RE = /PRIVATE\s+KEY/i
+
+/** Returns true if the PEM input looks like it contains private key material (must never be submitted). */
+export function hasPrivateKeyPem(pem: string): boolean {
+  return PRIVATE_KEY_RE.test(pem)
+}
+
 function toProvenanceMode(raw: string | null | undefined, fallback: PdlcProvenanceMode): PdlcProvenanceMode {
   return raw && VALID_PROVENANCE_MODES.has(raw) ? (raw as PdlcProvenanceMode) : fallback
 }
@@ -263,6 +270,11 @@ export function Wave3EditorFields({
             <p className="text-xs text-muted-foreground">
               Public key PEM only — never paste a private key. Required for Cosign key or Both provenance modes.
             </p>
+            {hasPrivateKeyPem(form.cosignPublicKeyPem) && (
+              <p role="alert" className="text-xs text-destructive">
+                Private keys are forbidden here. Remove the private key and supply a PEM-encoded public key only.
+              </p>
+            )}
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label htmlFor="pdlc-app-trusted-wf">Trusted GitHub workflow ref (optional)</Label>

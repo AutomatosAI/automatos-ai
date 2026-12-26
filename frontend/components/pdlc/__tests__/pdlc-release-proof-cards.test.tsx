@@ -600,7 +600,10 @@ describe('PdlcAppsView Wave 3 level verification & editor fields', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Verify traceable' }))
     await waitFor(() => {
       expect(api.post).toHaveBeenNthCalledWith(1, '/api/v1/pdlc/apps/app-w3/verify-traceable', {})
-      expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/pdlc/apps/app-w3/verify-traceable', { run_id: 'tr-1' })
+      expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/pdlc/apps/app-w3/verify-traceable', {
+        run_id: 'tr-1',
+        commit: COMMIT_A,
+      })
     })
     expect(await screen.findByText(/app promoted to traceable/i)).toBeTruthy()
 
@@ -725,5 +728,314 @@ describe('PdlcAppsView Wave 3 level verification & editor fields', () => {
         }),
       )
     })
+  })
+})
+
+describe('Neon Adversarial Review Wave 3C regressions', () => {
+  it('Finding #1: enforces failure/could-not-check precedence over Passed/Verified badges', () => {
+    const { rerender } = render(
+      <>
+        <AlertRulesProofCard
+          proof={makeProof({
+            alert_rules: {
+              state: 'done',
+              outcome: 'could not check',
+              passed: false,
+              skipped: false,
+              rules_checked: 0,
+              tests_run: 0,
+              runbook_found: null,
+              log: 'sandbox image missing promtool',
+              why: 'Could not run alert checks',
+              error: null,
+            },
+          })}
+        />
+        <SignedBuildProvenanceCard
+          proof={makeProof({
+            provenance: {
+              state: 'failed',
+              verified: true,
+              mode: 'github_attestations',
+              digest: DIGEST_A,
+              error: 'Certificate chain expired',
+            },
+          })}
+        />
+      </>,
+    )
+
+    const alertSection = screen.getByTestId('pdlc-alert-rules-section')
+    expect(alertSection.textContent).toContain('Could not check')
+    expect(alertSection.textContent).not.toContain('Passed')
+    expect(alertSection.textContent).toContain('sandbox image missing promtool')
+
+    const provSection = screen.getByTestId('pdlc-provenance-section')
+    expect(provSection.textContent).toContain('Refused')
+    expect(provSection.textContent).not.toContain('Verified')
+    expect(provSection.textContent).toContain('Certificate chain expired')
+
+    rerender(
+      <AlertRulesProofCard
+        proof={makeProof({
+          alert_rules: {
+            state: 'failed',
+            outcome: 'passed',
+            passed: false,
+            skipped: false,
+            rules_checked: 2,
+            tests_run: 1,
+            runbook_found: true,
+            log: '',
+            why: '',
+            error: 'Post-step error',
+          },
+        })}
+      />,
+    )
+    expect(screen.getByTestId('pdlc-alert-rules-section').textContent).toContain('Failed')
+    expect(screen.getByTestId('pdlc-alert-rules-section').textContent).not.toContain('Passed')
+  })
+
+  it('Finding #2: clears pending verify-traceable poll timer on unmount without issuing follow-up polls', async () => {
+    const appReady: PdlcApp = {
+      id: 'app-unmount',
+      workspace_id: 'ws-1',
+      name: 'Checkout API',
+      repository: 'acme/checkout',
+      folder: '.',
+      default_branch: 'main',
+      setup_command: 'pip install -e .',
+      check_command: 'pytest',
+      junit_report_path: 'junit.xml',
+      sandbox_image: 'python:3.12-slim',
+      timeout_seconds: 600,
+      owner_user_id: 1,
+      level: 'checkable',
+      allow_forks: false,
+      package_mirror_url: null,
+      allow_public_registries: false,
+      runbook_path: 'docs/runbook.md',
+      alert_rules_path: 'monitoring/alerts',
+      sensitive_paths: [],
+      main_baseline: null,
+      detected_config: null,
+      created_at: '2026-12-26T00:00:00Z',
+      updated_at: '2026-12-26T00:00:00Z',
+    }
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [appReady], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-unmount/protection') {
+        return {
+          app_id: 'app-unmount',
+          repository: 'acme/checkout',
+          branch: 'main',
+          status: 'protected',
+          protected: true,
+          requires_check: true,
+          requires_our_app: true,
+          expected_check_name: 'automatos/approved (main)',
+          expected_app_id: 1,
+          missing_reasons: [],
+        }
+      }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') {
+        return {
+          policy: 'separate',
+          is_default: true,
+          updated_by: null,
+          updated_at: null,
+          asker_may_approve_standard: false,
+          asker_may_approve_sensitive: false,
+          sensitive_approvals_needed: 2,
+        }
+      }
+      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.post.mockResolvedValue({ status: 'running', run_id: 'tr-unmount', app_id: 'app-unmount', commit: COMMIT_A })
+
+    const { unmount } = render(<PdlcAppsView baselinePollMs={50} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify traceable' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    unmount()
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(api.post).toHaveBeenCalledTimes(1)
+  })
+
+  it('Finding #3 & Polish #5/#6: clears stale incident banner immediately on target switch, supports verifying status, and rejects unsafe change_proof_url', async () => {
+    const itemA: PdlcIncidentContextItem = {
+      link_id: 'link-a',
+      link_kind: 'auto',
+      match_reason: 'app_name:Checkout API',
+      linked_at: '2026-12-26T00:30:00Z',
+      release_id: 'rel-a',
+      run_id: 'run-a',
+      source_run_id: 'run-a',
+      release_run_id: 'rel-run-a',
+      change_proof_url: '/pdlc/changes/run-a',
+      app_id: 'app-1',
+      app_name: 'Checkout API',
+      repository: 'acme/checkout',
+      commit_sha: COMMIT_A,
+      image_digest: DIGEST_A,
+      image_ref: null,
+      release_status: 'verifying',
+      released_at: null,
+      rolled_back_at: null,
+      approved_by: [],
+      signed_by: [],
+      tests_summary: null,
+      pr_url: null,
+    }
+    let resolveRoomB!: (value: unknown) => void
+    const pendingRoomB = new Promise((resolve) => {
+      resolveRoomB = resolve
+    })
+    api.get
+      .mockResolvedValueOnce({ room_id: ROOM_UUID, task_id: null, items: [itemA] })
+      .mockReturnValueOnce(pendingRoomB)
+
+    const { rerender } = render(<PdlcIncidentContextBanner roomId={ROOM_UUID} />)
+    const bannerA = await screen.findByTestId('pdlc-incident-context-banner')
+    expect(bannerA.textContent).toContain('Verifying')
+
+    rerender(<PdlcIncidentContextBanner roomId="99999999-2222-3333-4444-555555555555" />)
+    // Stale Room A banner MUST disappear immediately while Room B request is in flight.
+    expect(screen.queryByTestId('pdlc-incident-context-banner')).toBeNull()
+
+    resolveRoomB({
+      room_id: '99999999-2222-3333-4444-555555555555',
+      task_id: null,
+      items: [{ ...itemA, link_id: 'link-b', change_proof_url: '/pdlc/changes/../admin?x=1' }],
+    })
+    await screen.findByTestId('pdlc-incident-context-banner')
+    expect(screen.queryByRole('link', { name: 'What changed?' })).toBeNull()
+  })
+
+  it('Finding #4: warns inline and blocks form submission when a private key PEM is pasted', async () => {
+    const appBase: PdlcApp = {
+      id: 'app-priv-guard',
+      workspace_id: 'ws-1',
+      name: 'Checkout API',
+      repository: 'acme/checkout',
+      folder: '.',
+      default_branch: 'main',
+      setup_command: 'pip install -e .',
+      check_command: 'pytest',
+      junit_report_path: 'junit.xml',
+      sandbox_image: 'python:3.12-slim',
+      timeout_seconds: 600,
+      owner_user_id: 1,
+      level: 'checkable',
+      allow_forks: false,
+      package_mirror_url: null,
+      allow_public_registries: false,
+      sensitive_paths: [],
+      main_baseline: null,
+      detected_config: null,
+      created_at: '2026-12-26T00:00:00Z',
+      updated_at: '2026-12-26T00:00:00Z',
+    }
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [appBase], total: 1 }
+      if (path === '/api/v1/pdlc/apps/app-priv-guard/protection') {
+        return {
+          app_id: 'app-priv-guard',
+          repository: 'acme/checkout',
+          branch: 'main',
+          status: 'protected',
+          protected: true,
+          requires_check: true,
+          requires_our_app: true,
+          expected_check_name: 'automatos/approved (main)',
+          expected_app_id: 1,
+          missing_reasons: [],
+        }
+      }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') {
+        return {
+          policy: 'separate',
+          is_default: true,
+          updated_by: null,
+          updated_at: null,
+          asker_may_approve_standard: false,
+          asker_may_approve_sensitive: false,
+          sensitive_approvals_needed: 2,
+        }
+      }
+      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcAppsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Cosign public key PEM (optional)'), {
+      target: { value: '-----BEGIN EC PRIVATE KEY-----\nFAKE\n-----END EC PRIVATE KEY-----' },
+    })
+
+    expect(screen.getByRole('alert').textContent).toContain('Private keys are forbidden')
+    fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
+    expect(api.patch).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('Polish #5/#7/#8/#9: supports verifying release badge, avoids redundant refresh on release nav, surfaces unlink errors without releases, and rejects unsafe integer ticket IDs', async () => {
+    const onReleaseStarted = vi.fn()
+    const onRefresh = vi.fn()
+    api.post.mockResolvedValueOnce(makeProof({ run_id: 'run-rel-only-nav', workflow_kind: 'release_build' }))
+
+    render(
+      <ReleaseAndRollbackCard
+        proof={makeProof({
+          releases: [makeRelease({ status: 'verifying', proposal: null })],
+        })}
+        onReleaseStarted={onReleaseStarted}
+        onRefresh={onRefresh}
+      />,
+    )
+    expect(screen.getByTestId('pdlc-releases-section').textContent).toContain('Verifying')
+
+    fireEvent.change(screen.getByLabelText('CI artifact digest (sha256)'), { target: { value: DIGEST_A } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start signed release' }))
+    await waitFor(() => expect(onReleaseStarted).toHaveBeenCalledTimes(1))
+    expect(onRefresh).not.toHaveBeenCalled()
+
+    cleanup()
+    api.delete.mockRejectedValueOnce(new Error('Permission denied to unlink'))
+    render(
+      <LinkedIncidentsCard
+        proof={makeProof({
+          releases: [],
+          incidents: [
+            {
+              link_id: 'link-orphan',
+              release_id: 'rel-1',
+              link_kind: 'manual',
+              match_reason: 'Manual',
+              linked_by: 1,
+              created_at: null,
+              incident_room_id: null,
+              room_title: null,
+              room_kind: null,
+              incident_task_id: 99,
+              task_title: 'Outage',
+              task_status: 'in_progress',
+            },
+          ],
+        })}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink incident Outage' }))
+    expect(await screen.findByText('Permission denied to unlink')).toBeTruthy()
+
+    cleanup()
+    render(<LinkedIncidentsCard proof={makeProof({ releases: [makeRelease()], incidents: [] })} />)
+    fireEvent.change(screen.getByLabelText('Ticket ID'), { target: { value: '999999999999999999999' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Link incident' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/valid positive ticket ID/i)
+    expect(api.post).toHaveBeenCalledTimes(1)
   })
 })

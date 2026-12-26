@@ -40,20 +40,20 @@ function extractReleaseError(err: unknown, fallback: string): string {
 }
 
 function alertRulesBadge(info: PdlcAlertRulesInfo): { label: string; status: StatusVariant } {
-  if (info.skipped || info.outcome === 'skipped') return { label: 'Skipped', status: 'neutral' }
-  if (info.passed === true || info.outcome === 'passed') return { label: 'Passed', status: 'success' }
-  if (info.passed === false || info.outcome === 'failed' || info.state === 'failed') {
+  if (info.outcome === 'could not check') return { label: 'Could not check', status: 'warning' }
+  if (info.passed === false || info.outcome === 'failed' || info.state === 'failed' || Boolean(info.error)) {
     return { label: 'Failed', status: 'error' }
   }
-  if (info.outcome === 'could not check' || info.error) return { label: 'Could not check', status: 'warning' }
+  if (info.skipped || info.outcome === 'skipped') return { label: 'Skipped', status: 'neutral' }
+  if (info.passed === true || info.outcome === 'passed') return { label: 'Passed', status: 'success' }
   return { label: info.state || 'Pending', status: 'neutral' }
 }
 
 function provenanceBadge(prov: PdlcProvenanceInfo): { label: string; status: StatusVariant } {
-  if (prov.verified === true) return { label: 'Verified', status: 'success' }
   if (prov.verified === false || prov.state === 'failed' || Boolean(prov.error)) {
     return { label: 'Refused', status: 'error' }
   }
+  if (prov.verified === true) return { label: 'Verified', status: 'success' }
   return { label: 'Pending', status: 'neutral' }
 }
 
@@ -73,6 +73,9 @@ function releaseStatusBadge(rel: PdlcReleaseRecord): { label: string; status: St
   if (proposalState === 'verified' || rel.status === 'released') {
     return { label: 'Verified', status: 'success' }
   }
+  if (rel.status === 'verifying') {
+    return { label: 'Verifying', status: 'info' }
+  }
   if (rel.status === 'watching' || proposalState === 'applied' || proposalState === 'held') {
     return { label: 'Watching', status: 'info' }
   }
@@ -85,10 +88,12 @@ function releaseStatusBadge(rel: PdlcReleaseRecord): { label: string; status: St
   return { label: 'Pending', status: 'neutral' }
 }
 
+const ACT_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'editor'])
+
 function useCanActPdlc(): boolean {
   const wsCtx = useWorkspaceOptional()
   if (!wsCtx?.workspace) return true
-  return wsCtx.workspace.role !== 'viewer'
+  return ACT_ROLES.has(wsCtx.workspace.role)
 }
 
 /** US-304: Alert rules & runbook verification proof card. */
@@ -105,7 +110,12 @@ export function AlertRulesProofCard({ proof }: { proof: PdlcChangeProof }) {
   if (!hasContent) return null
 
   const badge = alertRulesBadge(info)
-  const failed = info.passed === false || info.outcome === 'failed' || info.state === 'failed' || Boolean(info.error)
+  const failed =
+    info.passed === false ||
+    info.outcome === 'failed' ||
+    info.outcome === 'could not check' ||
+    info.state === 'failed' ||
+    Boolean(info.error)
 
   return (
     <section
@@ -190,7 +200,7 @@ export function SignedBuildProvenanceCard({ proof }: { proof: PdlcChangeProof })
       <dl className="grid gap-3 text-xs sm:grid-cols-2">
         {prov.digest && (
           <div className="sm:col-span-2">
-            <dt className="text-muted-foreground">Verified digest</dt>
+            <dt className="text-muted-foreground">{badge.status === 'success' ? 'Verified digest' : 'Artifact digest'}</dt>
             <dd className="font-mono break-all text-foreground">{prov.digest}</dd>
           </div>
         )}
@@ -202,7 +212,7 @@ export function SignedBuildProvenanceCard({ proof }: { proof: PdlcChangeProof })
         )}
         {verifiedBy && (
           <div>
-            <dt className="text-muted-foreground">Verified by</dt>
+            <dt className="text-muted-foreground">{badge.status === 'success' ? 'Verified by' : 'Verification mode'}</dt>
             <dd className="font-mono text-foreground">{verifiedBy}</dd>
           </div>
         )}
@@ -332,8 +342,11 @@ function StartReleaseForm({
         commit: proof.merge?.sha || proof.commit || undefined,
       })
       setNotice(`Signed release run ${next.run_id} started.`)
-      onReleaseStarted?.(next)
-      onRefresh?.()
+      if (onReleaseStarted) {
+        onReleaseStarted(next)
+      } else {
+        onRefresh?.()
+      }
     } catch (err) {
       setError(extractReleaseError(err, 'Could not start signed release.'))
     } finally {
@@ -519,11 +532,12 @@ export function LinkedIncidentsCard({
     let body: { incident_room_id?: string; incident_task_id?: number; match_reason?: string }
     if (targetType === 'ticket') {
       const cleanNum = raw.replace(/^#/, '')
-      if (!/^\d+$/.test(cleanNum) || Number(cleanNum) < 1) {
+      const parsedId = Number(cleanNum)
+      if (!/^\d+$/.test(cleanNum) || !Number.isSafeInteger(parsedId) || parsedId < 1) {
         setError('Enter a valid positive ticket ID (e.g. 42 or #42).')
         return
       }
-      body = { incident_task_id: Number(cleanNum) }
+      body = { incident_task_id: parsedId }
     } else {
       if (!UUID_PATTERN.test(raw)) {
         setError('Enter a valid incident room UUID.')
@@ -588,6 +602,8 @@ export function LinkedIncidentsCard({
       ) : (
         <p className="text-xs text-muted-foreground">No incidents linked to this release yet.</p>
       )}
+
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
       {canAct && releases.length > 0 && (
         <form
@@ -659,7 +675,6 @@ export function LinkedIncidentsCard({
               {busy ? 'Linking...' : 'Link incident'}
             </Button>
           </div>
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         </form>
       )}
     </section>

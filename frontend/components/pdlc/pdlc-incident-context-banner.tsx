@@ -23,6 +23,10 @@ const RELEASE_STATUS_STYLE: Record<PdlcReleaseStatus, { label: string; tone: str
     label: 'Released',
     tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   },
+  verifying: {
+    label: 'Verifying',
+    tone: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+  },
   rolled_back: {
     label: 'Rolled back',
     tone: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
@@ -75,8 +79,10 @@ function formatTestsSummary(summary: PdlcIncidentContextTestsSummary | null): st
   return summary.outcome || null
 }
 
+const SAFE_PROOF_HREF_RE = /^\/pdlc\/changes\/[A-Za-z0-9._-]+$/
+
 function safeProofHref(url: string | null): string | null {
-  if (!url || !url.startsWith('/pdlc/changes/')) return null
+  if (!url || url.includes('..') || !SAFE_PROOF_HREF_RE.test(url)) return null
   return url
 }
 
@@ -157,11 +163,15 @@ export function PdlcIncidentContextBanner({
   const numericTaskId = parseTaskId(taskId)
   const cleanRoomId = roomId?.trim() || undefined
   const canQuery = enabled && (Boolean(cleanRoomId) || numericTaskId !== null)
-  const [items, setItems] = useState<readonly PdlcIncidentContextItem[]>([])
+  const targetKey = canQuery ? `${cleanRoomId ?? ''}:${numericTaskId ?? ''}` : null
+  const [fetched, setFetched] = useState<{
+    readonly targetKey: string | null
+    readonly items: readonly PdlcIncidentContextItem[]
+  }>({ targetKey: null, items: [] })
 
   useEffect(() => {
-    if (!canQuery) {
-      setItems([])
+    if (!targetKey) {
+      setFetched((prev) => (prev.items.length === 0 && prev.targetKey === null ? prev : { targetKey: null, items: [] }))
       return
     }
     let active = true
@@ -173,12 +183,12 @@ export function PdlcIncidentContextBanner({
         })
         if (active) {
           const next = Array.isArray(res?.items) ? res.items : []
-          setItems((prev) => (prev.length === 0 && next.length === 0 ? prev : next))
+          setFetched((prev) => (prev.items.length === 0 && next.length === 0 ? prev : { targetKey, items: next }))
         }
       } catch {
         // Fail silently: never disrupt room or ticket rendering if PDLC is disabled or no link exists.
         if (active) {
-          setItems((prev) => (prev.length === 0 ? prev : []))
+          setFetched((prev) => (prev.items.length === 0 ? prev : { targetKey, items: [] }))
         }
       }
     }
@@ -186,8 +196,9 @@ export function PdlcIncidentContextBanner({
     return () => {
       active = false
     }
-  }, [canQuery, cleanRoomId, numericTaskId])
+  }, [targetKey, cleanRoomId, numericTaskId])
 
+  const items = targetKey !== null && fetched.targetKey === targetKey ? fetched.items : []
   if (items.length === 0) return null
 
   return (

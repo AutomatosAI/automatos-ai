@@ -18,6 +18,7 @@ import {
 import {
   Wave3EditorFields,
   addWave3AdminDiffs,
+  hasPrivateKeyPem,
   initialWave3State,
   mergeDetectedWave3,
   wave3CreateFields,
@@ -429,6 +430,10 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
+    if (canManage && hasPrivateKeyPem(form.cosignPublicKeyPem)) {
+      setError('Private keys are forbidden. Remove the private key and supply a PEM-encoded public key only.')
+      return
+    }
     setSaving(true)
     setError(null)
     try {

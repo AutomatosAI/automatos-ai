@@ -40,8 +40,13 @@ const LEVEL_BADGE: Record<PdlcAppLevel, { label: string; status: StatusVariant }
 const MAX_BASELINE_POLLS = 120
 const DEFAULT_BASELINE_POLL_MS = 2000
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function waitWithRef(ms: number, timerRef: { current: ReturnType<typeof setTimeout> | null }): Promise<void> {
+  return new Promise((resolve) => {
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      resolve()
+    }, ms)
+  })
 }
 
 function extractApiError(err: unknown, fallback: string): string {
@@ -77,11 +82,16 @@ function AppLevelVerifyControls({
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     }
   }, [])
 
@@ -103,11 +113,19 @@ function AppLevelVerifyControls({
     setErrorMsg(null)
     setStatusMsg('Verifying runbook and alert rules in sandbox...')
     let runId: string | undefined
+    let pinnedCommit: string | undefined
     try {
       for (let attempt = 0; attempt < MAX_BASELINE_POLLS; attempt += 1) {
-        const res = await verifyPdlcAppTraceable(app.id, runId ? { run_id: runId } : undefined)
+        const body: { run_id?: string; commit?: string } = {}
+        if (runId) body.run_id = runId
+        if (pinnedCommit) body.commit = pinnedCommit
+        const res = await verifyPdlcAppTraceable(
+          app.id,
+          Object.keys(body).length > 0 ? body : undefined,
+        )
         if (!mountedRef.current) return
         runId = res.run_id
+        pinnedCommit = res.commit ?? pinnedCommit
         if (res.status === 'completed') {
           if (res.verified) {
             setStatusMsg(
@@ -122,7 +140,10 @@ function AppLevelVerifyControls({
           }
           return
         }
-        if (pollMs > 0) await sleep(pollMs)
+        if (pollMs > 0) {
+          await waitWithRef(pollMs, timerRef)
+          if (!mountedRef.current) return
+        }
       }
       if (mountedRef.current) {
         setStatusMsg(null)
@@ -221,12 +242,17 @@ function AppCard({
   const [baselineMsg, setBaselineMsg] = useState<string | null>(null)
   const [baselineError, setBaselineError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const baselineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const level = LEVEL_BADGE[app.level]
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (baselineTimerRef.current !== null) {
+        clearTimeout(baselineTimerRef.current)
+        baselineTimerRef.current = null
+      }
     }
   }, [])
 
@@ -252,7 +278,10 @@ function AppCard({
           onBaselineDone()
           return
         }
-        if (baselinePollMs > 0) await sleep(baselinePollMs)
+        if (baselinePollMs > 0) {
+          await waitWithRef(baselinePollMs, baselineTimerRef)
+          if (!mountedRef.current) return
+        }
       }
       if (mountedRef.current) {
         setBaselineError('Baseline check is still running. Click Retry resume to continue polling.')

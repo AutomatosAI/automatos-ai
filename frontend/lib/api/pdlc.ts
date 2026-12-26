@@ -12,6 +12,7 @@ export type PdlcProvenanceMode = 'github_attestations' | 'cosign_key' | 'both'
 export type PdlcAlertRulesOutcome = 'passed' | 'skipped' | 'failed' | 'could not check'
 export type PdlcReleaseStatus =
   | 'pending'
+  | 'verifying'
   | 'awaiting_approval'
   | 'releasing'
   | 'watching'
