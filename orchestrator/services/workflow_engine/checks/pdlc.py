@@ -1,4 +1,4 @@
-"""PRD-321 workflow checks: `app.check`, `app.container-build`, `app.risk`, `pdlc.approval-policy`, `pdlc.merge-policy`, `github.commit-check`."""
+"""PRD-321 workflow checks: `app.check`, `app.container-build`, `app.verified-build`, `app.alert-rules-check`, `app.risk`, `pdlc.approval-policy`, `pdlc.merge-policy`, `github.commit-check`."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from core.database.database import SessionLocal
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.pdlc_approvals import PDLC_APPROVAL_POLICIES
 from core.models.workflow_definitions import WorkflowRun
+from services.pdlc.alert_rules import ALL_ALERT_OUTCOMES, execute_alert_rules_check
 from services.pdlc.app_check import (
     ALL_CHECK_OUTCOMES,
     AppCheckRunningError,
@@ -18,6 +19,7 @@ from services.pdlc.app_check import (
 )
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.approvals import read_approval_policy_rules
+from services.pdlc.build_provenance import ProvenanceVerificationError, verify_app_build_provenance
 from services.pdlc.container_build import ALL_BUILD_OUTCOMES, execute_container_build
 from services.pdlc.github_checks import (
     COMMIT_CHECK_PERMISSION,
@@ -83,6 +85,56 @@ async def do_container_build(call: Call) -> Answer:
         )
     except AppCheckRunningError as exc:
         raise NotYet(str(exc)) from None
+
+
+async def do_verified_build(call: Call) -> Answer:
+    """Cryptographically verify build provenance for ``(app, commit, digest)`` (PRD-321 US-301)."""
+    app_ref = str(call.inputs.get("app") or "")
+    commit = str(call.inputs.get("commit") or "")
+    digest = str(call.inputs.get("digest") or "")
+    try:
+        res = await verify_app_build_provenance(
+            call.workspace_id, app_ref=app_ref, commit=commit, digest=digest,
+        )
+    except ProvenanceVerificationError as exc:
+        return {
+            "verified": False,
+            "mode": "",
+            "repository": "",
+            "commit": commit,
+            "digest": digest,
+            "image_ref": "",
+            "workflow_ref": "",
+            "issuer": "",
+            "why": str(exc),
+        }
+    return {
+        "verified": bool(res["verified"]),
+        "mode": str(res["mode"]),
+        "repository": str(res["repository"]),
+        "commit": str(res["commit"]),
+        "digest": str(res["digest"]),
+        "image_ref": str(res["image_ref"]),
+        "workflow_ref": str(res["workflow_ref"]),
+        "issuer": str(res["issuer"]),
+        "why": str(res.get("why") or ""),
+    }
+
+
+async def do_alert_rules_check(call: Call) -> Answer:
+    """Run or resume polling an alert-rules check inside a read-only sandbox (PRD-321 US-304)."""
+    try:
+        res = await execute_alert_rules_check(
+            None,
+            workspace_id=call.workspace_id,
+            run_id=call.run_id,
+            app_ref=str(call.inputs.get("app") or ""),
+            commit=str(call.inputs.get("commit") or ""),
+            is_fork=bool(call.inputs.get("is_fork", False)),
+        )
+    except AppCheckRunningError as exc:
+        raise NotYet(str(exc)) from None
+    return {k: v for k, v in res.items() if k != "config_fingerprint"}
 
 
 async def do_merge_policy(call: Call) -> Answer:
@@ -359,6 +411,53 @@ APP_CONTAINER_BUILD = Check(
     title="Build an app's container image (rootless)",
     says="Build container image for {app} at commit {commit}",
     do=do_container_build,
+    take_back=take_back_app_check,
+    looks=False,
+    timeout_seconds=120,
+)
+
+APP_VERIFIED_BUILD = Check(
+    spec=CheckSpec(
+        takes={"app": "text", "commit": "text", "digest": "text"},
+        gives={
+            "verified": "yes/no",
+            "mode": "text",
+            "repository": "text",
+            "commit": "text",
+            "digest": "text",
+            "image_ref": "text",
+            "workflow_ref": "text",
+            "issuer": "text",
+            "why": "text",
+        },
+        changes=False,
+    ),
+    title="Verify cryptographic build provenance",
+    says="Verify build provenance for {app} at commit {commit} ({digest})",
+    do=do_verified_build,
+    looks=True,
+    timeout_seconds=60,
+)
+
+APP_ALERT_RULES_CHECK = Check(
+    spec=CheckSpec(
+        takes={"app": "text", "commit": "text", "is_fork": "yes/no"},
+        gives={
+            "outcome": {"one_of": list(ALL_ALERT_OUTCOMES)},
+            "passed": "yes/no",
+            "skipped": "yes/no",
+            "commit": "text",
+            "rules_checked": "number",
+            "tests_run": "number",
+            "runbook_found": "yes/no",
+            "log": "text",
+            "why": "text",
+        },
+        changes=False,
+    ),
+    title="Validate an app's alert rules",
+    says="Validate alert rules for {app} at commit {commit}",
+    do=do_alert_rules_check,
     take_back=take_back_app_check,
     looks=False,
     timeout_seconds=120,

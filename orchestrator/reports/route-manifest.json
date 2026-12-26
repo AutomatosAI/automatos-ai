@@ -1,5 +1,5 @@
 {
-  "route_count": 1278,
+  "route_count": 1279,
   "routes": [
     {
       "method": "GET",
@@ -3952,6 +3952,10 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/apps/{app_id}/protection"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/verify-traceable"
     },
     {
       "method": "GET",

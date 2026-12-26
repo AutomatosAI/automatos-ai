@@ -85,9 +85,9 @@ def test_the_revision_chains_onto_the_head_before_it_and_the_head_pins_follow():
     heads = set(revisions) - {parent for down in revisions.values() for parent in _parents(down)}
     assert len(heads) == 1
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
-    # prd321_w2_pdlc_ticket_to_merge_20261226 is now the last on it: the pin names this revision in its history, and that one as
+    # prd321_w3_pdlc_release_and_after_20261226 is now the last on it: the pin names this revision in its history, and that one as
     # the head.
-    assert REVISION in single_head and 'EXPECTED_HEAD = "prd321_w2_pdlc_ticket_to_merge_20261226"' in single_head
+    assert REVISION in single_head and 'EXPECTED_HEAD = "prd321_w3_pdlc_release_and_after_20261226"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")

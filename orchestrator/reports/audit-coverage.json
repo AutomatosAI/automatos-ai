@@ -1237,6 +1237,9 @@
     "POST /api/v1/pdlc/apps/{app_id}/baseline": [
       "pdlc_app:baseline_recorded"
     ],
+    "POST /api/v1/pdlc/apps/{app_id}/verify-traceable": [
+      "pdlc_app:traceable_verified"
+    ],
     "POST /api/v1/pdlc/changes/from-ticket": [
       "pdlc_change:ticket_started"
     ],

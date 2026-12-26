@@ -17,8 +17,13 @@ MAX_YAML_BYTES = 64 * 1024
 MAX_COMMAND_LEN = 2000
 MAX_BUILD_COMMAND_LEN = 500
 MAX_TIMEOUT_SECONDS = 3600
+MAX_RELEASE_WINDOW_SECONDS = 86400
 MAX_SENSITIVE_PATHS = 100
+MAX_RELEASE_PATHS = 50
+MAX_SERVICE_LABELS = 50
 SUPPORTED_VERSION = 1
+
+PROVENANCE_MODES = frozenset({"github_attestations", "cosign_key", "both"})
 
 ALLOWED_KEYS = frozenset({
     "version",
@@ -31,8 +36,23 @@ ALLOWED_KEYS = frozenset({
     "timeout_seconds",
     "sensitive_paths",
     "build",
+    "observability",
+    "release",
 })
 ALLOWED_BUILD_KEYS = frozenset({"dockerfile", "context", "command"})
+ALLOWED_OBSERVABILITY_KEYS = frozenset({"runbook", "alert_rules", "alert_test_command", "service_labels"})
+ALLOWED_RELEASE_KEYS = frozenset({
+    "image_repository",
+    "provenance_mode",
+    "trusted_workflow_ref",
+    "executor",
+    "template",
+    "digest_field",
+    "resource",
+    "paths",
+    "pass_if",
+    "window_seconds",
+})
 
 _SAFE_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,299}$")
 _SAFE_BRANCH_RE = re.compile(r"^(?!/)(?!.*(?:\.\.|//|@\{|/$))[A-Za-z0-9._/-]{1,120}$")
@@ -74,6 +94,20 @@ class AppYamlConfig:
     dockerfile_path: Optional[str] = None
     container_build_context: Optional[str] = None
     container_build_command: Optional[str] = None
+    image_repository: Optional[str] = None
+    provenance_mode: Optional[str] = None
+    trusted_workflow_ref: Optional[str] = None
+    release_executor_name: Optional[str] = None
+    release_template_name: Optional[str] = None
+    release_digest_field: Optional[str] = None
+    release_resource: Optional[str] = None
+    release_paths: Tuple[str, ...] = ()
+    release_pass_if: Optional[str] = None
+    release_window_seconds: Optional[int] = None
+    runbook_path: Optional[str] = None
+    alert_rules_path: Optional[str] = None
+    alert_test_command: Optional[str] = None
+    service_labels: Tuple[str, ...] = ()
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -196,6 +230,142 @@ def validate_build_command(raw: Any, *, field: str = "container_build_command") 
     return cleaned
 
 
+def validate_safe_field_text(raw: Any, *, field: str, max_len: int = 300) -> Optional[str]:
+    """Validate an optional bounded text field without control characters or secret-like tokens."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise AppYamlError(f"{field} must be a string.")
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_len:
+        raise AppYamlError(f"{field} exceeds {max_len} characters.")
+    _reject_control_chars(cleaned, field)
+    _reject_secret_like(cleaned, field)
+    return cleaned
+
+
+def validate_provenance_mode(raw: Any, *, field: str = "provenance_mode") -> str:
+    """Validate build provenance verification mode."""
+    if not isinstance(raw, str) or raw.strip() not in PROVENANCE_MODES:
+        allowed = ", ".join(sorted(PROVENANCE_MODES))
+        raise AppYamlError(f"{field} must be one of: {allowed}.")
+    return raw.strip()
+
+
+def validate_trusted_workflow_ref(raw: Any, *, field: str = "trusted_workflow_ref") -> Optional[str]:
+    """Validate an optional trusted GitHub Actions workflow reference."""
+    cleaned = validate_safe_field_text(raw, field=field, max_len=300)
+    if cleaned is None:
+        return None
+    if any(ch.isspace() for ch in cleaned) or ".." in cleaned:
+        raise AppYamlError(f"{field} must not contain whitespace or path traversal.")
+    return cleaned
+
+
+def validate_release_window_seconds(raw: Any, *, field: str = "release_window_seconds") -> Optional[int]:
+    """Validate optional post-release watch window in seconds (1..86400)."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise AppYamlError(f"{field} must be an integer.")
+    if raw < 1 or raw > MAX_RELEASE_WINDOW_SECONDS:
+        raise AppYamlError(f"{field} must be between 1 and {MAX_RELEASE_WINDOW_SECONDS}.")
+    return raw
+
+
+def validate_release_paths(raw: Any, *, field: str = "release_paths") -> Tuple[str, ...]:
+    """Validate a bounded list of relative repository paths for release config changes."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise AppYamlError(f"{field} must be a list of relative paths.")
+    if len(raw) > MAX_RELEASE_PATHS:
+        raise AppYamlError(f"{field} exceeds {MAX_RELEASE_PATHS} entries.")
+    paths = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise AppYamlError(f"Every {field} entry must be a string.")
+        _reject_secret_like(item, field)
+        paths.append(validate_relative_repo_path(item, field=field, allow_dot=False))
+    return tuple(paths)
+
+
+def validate_service_labels(raw: Any, *, field: str = "service_labels") -> Tuple[str, ...]:
+    """Validate a bounded list of service label strings (for example ``service=billing``)."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise AppYamlError(f"{field} must be a list of label strings.")
+    if len(raw) > MAX_SERVICE_LABELS:
+        raise AppYamlError(f"{field} exceeds {MAX_SERVICE_LABELS} entries.")
+    labels = []
+    for item in raw:
+        cleaned = validate_safe_field_text(item, field=field, max_len=120)
+        if not cleaned:
+            raise AppYamlError(f"Every {field} entry must be a non-empty string.")
+        labels.append(cleaned)
+    return tuple(labels)
+
+
+def _parse_observability_block(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise AppYamlError("observability must be a YAML mapping.")
+    if not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("All keys in observability must be strings.")
+    unknown = sorted(set(raw) - ALLOWED_OBSERVABILITY_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in observability: {', '.join(unknown)}.")
+    runbook = (
+        validate_relative_repo_path(raw["runbook"], field="observability.runbook", allow_dot=False)
+        if raw.get("runbook") is not None
+        else None
+    )
+    alert_rules = (
+        validate_relative_repo_path(raw["alert_rules"], field="observability.alert_rules", allow_dot=False)
+        if raw.get("alert_rules") is not None
+        else None
+    )
+    return {
+        "runbook_path": runbook,
+        "alert_rules_path": alert_rules,
+        "alert_test_command": validate_build_command(raw.get("alert_test_command"), field="observability.alert_test_command"),
+        "service_labels": validate_service_labels(raw.get("service_labels"), field="observability.service_labels"),
+    }
+
+
+def _parse_release_block(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise AppYamlError("release must be a YAML mapping.")
+    if not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("All keys in release must be strings.")
+    unknown = sorted(set(raw) - ALLOWED_RELEASE_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in release: {', '.join(unknown)}.")
+    mode = (
+        validate_provenance_mode(raw["provenance_mode"], field="release.provenance_mode")
+        if raw.get("provenance_mode") is not None
+        else None
+    )
+    return {
+        "image_repository": validate_image_ref(raw.get("image_repository"), field="release.image_repository"),
+        "provenance_mode": mode,
+        "trusted_workflow_ref": validate_trusted_workflow_ref(raw.get("trusted_workflow_ref"), field="release.trusted_workflow_ref"),
+        "release_executor_name": validate_safe_field_text(raw.get("executor"), field="release.executor", max_len=256),
+        "release_template_name": validate_safe_field_text(raw.get("template"), field="release.template", max_len=120),
+        "release_digest_field": validate_safe_field_text(raw.get("digest_field"), field="release.digest_field", max_len=120),
+        "release_resource": validate_safe_field_text(raw.get("resource"), field="release.resource", max_len=300),
+        "release_paths": validate_release_paths(raw.get("paths"), field="release.paths"),
+        "release_pass_if": validate_safe_field_text(raw.get("pass_if"), field="release.pass_if", max_len=300),
+        "release_window_seconds": validate_release_window_seconds(raw.get("window_seconds"), field="release.window_seconds"),
+    }
+
+
 def _parse_build_block(raw: Any) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     if raw is None:
         return None, None, None
@@ -270,6 +440,8 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
     folder = validate_relative_repo_path(loaded["folder"], field="folder", allow_dot=True) if loaded.get("folder") is not None else None
     junit = validate_relative_repo_path(loaded["junit_report"], field="junit_report", allow_dot=False) if loaded.get("junit_report") is not None else None
     dockerfile_path, build_context, build_command = _parse_build_block(loaded.get("build"))
+    obs = _parse_observability_block(loaded.get("observability"))
+    rel = _parse_release_block(loaded.get("release"))
     return AppYamlConfig(
         version=version,
         name=_parse_optional_name(loaded.get("name")),
@@ -283,4 +455,6 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         dockerfile_path=dockerfile_path,
         container_build_context=build_context,
         container_build_command=build_command,
+        **obs,
+        **rel,
     )

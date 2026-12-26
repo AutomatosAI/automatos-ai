@@ -8,9 +8,11 @@ from services.workflow_engine.checks import changes, github, pdlc, tickets
 from services.workflow_engine.checks.base import Check
 
 _CHECKS: Dict[str, Check] = {
+    "app.alert-rules-check": pdlc.APP_ALERT_RULES_CHECK,
     "app.check": pdlc.APP_CHECK,
     "app.container-build": pdlc.APP_CONTAINER_BUILD,
     "app.risk": pdlc.APP_RISK,
+    "app.verified-build": pdlc.APP_VERIFIED_BUILD,
     "change.signed": changes.SIGNED,
     "github.branch-head": github.BRANCH_HEAD,
     "github.commit-check": pdlc.GITHUB_COMMIT_CHECK,

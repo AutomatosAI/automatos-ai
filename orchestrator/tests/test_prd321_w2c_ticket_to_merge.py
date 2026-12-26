@@ -29,6 +29,7 @@ from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditLog
 from core.workspaces.models import WorkspaceMember
 from services.orchestration_state import transition_task
+from services.pdlc import alert_rules as pdlc_alert_rules_mod
 from services.pdlc import approvals as pdlc_approvals_mod
 from services.pdlc import merge_policy as pdlc_merge_policy_mod
 from services.pdlc.approvals import set_approval_policy
@@ -259,6 +260,7 @@ def _patch_local_db(monkeypatch, db) -> None:
     def _yield_db():
         yield db
 
+    monkeypatch.setattr(pdlc_alert_rules_mod, "SessionLocal", lambda: db)
     monkeypatch.setattr(pdlc_approvals_mod, "SessionLocal", lambda: db)
     monkeypatch.setattr(pdlc_merge_policy_mod, "SessionLocal", lambda: db)
     monkeypatch.setattr(tickets_checks, "get_db_session", _yield_db)

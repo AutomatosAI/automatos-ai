@@ -39,6 +39,9 @@ steps:
         checks, blind verification, approvals, and ticket updates automatically afterward.
       - Rule 9 ("Stopping is a good answer"): if the work cannot be completed safely or is out of
         scope, set cannot-do to true, clear to false, and explain why in question.
+      - Traceable apps: if the repository has a runbook or Prometheus alert rules and this change
+        alters failure modes, SLIs, or operational procedures, include updating the runbook and
+        alert rules (and alert rule tests) in the acceptance criteria and plan.
       - US-201: if the ticket is unclear or underspecified, set clear to false and put the exact
         clarifying question in question. Do NOT guess or proceed to code.
       - Otherwise set clear to true, cannot-do to false, question to "", and fill
@@ -106,6 +109,9 @@ steps:
       workflow engine opens the draft PR, runs app checks, and updates the ticket automatically
       after you push commits to ${branch}. Set done to true once your code and test changes are
       committed and pushed to ${branch}.
+      Traceable apps: if this change affects operational behavior, SLIs, or alertable failures and
+      the repository contains a runbook or alert rules, keep them (and any alert rule tests) in sync
+      because the workflow validates alert rules before approval.
 
       Rule 9: if you cannot complete the change safely, set cannot-do to true, done to false, and
       explain why in summary.
@@ -832,10 +838,27 @@ steps:
     with:
       ticket: "#${ticket}"
       body: "Rootless container build failed on ticket #${ticket} (${build.outcome}) at commit ${final-head.commit}."
-  - id: risk
-    title: Evaluate pull request risk
+  - id: alert-rules-check
+    title: Validate alert rules
     after: [build]
     when: {fact: build.passed, in: [true]}
+    check: app.alert-rules-check
+    with:
+      app: "${app}"
+      commit: "${final-head.commit}"
+      is_fork: false
+  - id: note-alert-rules-failed
+    title: Record alert rules check failure on ticket
+    after: [alert-rules-check]
+    when: {fact: alert-rules-check.passed, in: [false]}
+    check: ticket.comment
+    with:
+      ticket: "#${ticket}"
+      body: "Alert rules check failed on ticket #${ticket} (${alert-rules-check.outcome}) at commit ${final-head.commit}: ${alert-rules-check.why}"
+  - id: risk
+    title: Evaluate pull request risk
+    after: [alert-rules-check]
+    when: {fact: alert-rules-check.passed, in: [true]}
     check: app.risk
     with:
       app: "${app}"
@@ -851,6 +874,7 @@ steps:
       all:
         - {fact: final-check.passed, in: [true]}
         - {fact: build.passed, in: [true]}
+        - {fact: alert-rules-check.passed, in: [true]}
         - {fact: risk.is_sensitive, in: [true]}
         - {fact: policy.policy, in: [separate, separate_when_sensitive]}
     approval:
@@ -864,6 +888,7 @@ steps:
       all:
         - {fact: final-check.passed, in: [true]}
         - {fact: build.passed, in: [true]}
+        - {fact: alert-rules-check.passed, in: [true]}
         - {fact: risk.is_sensitive, in: [false]}
         - {fact: policy.policy, in: [separate]}
     approval:
@@ -877,6 +902,7 @@ steps:
       all:
         - {fact: final-check.passed, in: [true]}
         - {fact: build.passed, in: [true]}
+        - {fact: alert-rules-check.passed, in: [true]}
         - any:
             - {fact: policy.policy, in: [flexible]}
             - all:

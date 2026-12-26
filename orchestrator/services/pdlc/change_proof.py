@@ -380,6 +380,25 @@ def _extract_container_build(run: WorkflowRun, kind: str) -> Optional[Dict[str, 
     }
 
 
+def _extract_alert_rules(run: WorkflowRun, kind: str) -> Optional[Dict[str, Any]]:
+    entry = _step_entry(run, "alert-rules-check")
+    if kind != "ticket_to_merge" and not entry:
+        return None
+    ans = _step_answer(entry)
+    return {
+        "state": entry.get("state"),
+        "outcome": ans.get("outcome"),
+        "passed": ans.get("passed"),
+        "skipped": ans.get("skipped"),
+        "rules_checked": ans.get("rules_checked"),
+        "tests_run": ans.get("tests_run"),
+        "runbook_found": ans.get("runbook_found"),
+        "log": str(ans.get("log") or ""),
+        "why": str(ans.get("why") or entry.get("why") or ""),
+        "error": entry.get("error"),
+    }
+
+
 def _terminal_step_error(entry: Mapping[str, Any]) -> Optional[str]:
     err = entry.get("error")
     if err:
@@ -635,6 +654,7 @@ def build_change_proof(
         "agreement": _extract_agreement(db, run, kind, members, reader),
         "rounds": _extract_rounds(db, run, kind, members, reader),
         "container_build": _extract_container_build(run, kind),
+        "alert_rules": _extract_alert_rules(run, kind),
         "merge": _extract_merge(run, kind),
         "risk": _extract_risk(run),
         "check": _extract_check(run),
