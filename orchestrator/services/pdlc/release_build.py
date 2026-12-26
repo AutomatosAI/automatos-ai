@@ -1,12 +1,13 @@
 """PRD-321 Wave 3B (US-302): Signed release via PRD-316 Executor and ``release-a-build`` workflow.
 
 Security invariants:
-* ``pdlc.release-change`` refuses to create a PRD-316 ``ChangeProposal`` unless THIS workflow run's
-  ``verify-build`` step (``app.verified-build``) completed with ``verified is True`` for the exact
-  ``(commit, digest)`` (and matching repository / image_ref). The Executor applies the digest that
-  was proved, and no other.
-* ``source_run_id`` is strictly workspace-scoped; when starting from a Change Proof run, the target
-  app and commit must match the source run's app and verified/merged commit.
+* ``pdlc.release-change`` verifies the saved ``WorkflowVersion`` declares step ``verify-build``
+  with ``check == "app.verified-build"``, AND that THIS run's completed ``verify-build`` step proved
+  ``verified is True`` for the exact ``(repository, commit, digest, image_ref)``. The Executor
+  applies the digest that was proved, and no other.
+* ``source_run_id`` is strictly workspace-scoped; when starting from a Change Proof run, the source
+  run must be a ``FINISHED`` PDLC workflow with a completed ``github-check`` or ``merge`` step,
+  and the target app and commit must match the source run's app and verified/merged commit.
 * Multi-person confirmation (PRD-320 US-307) applies identically to ``release-a-build``: auto-confirm
   occurs only on fresh seed when ``confirm.is_alone`` holds.
 """
@@ -27,7 +28,7 @@ from core.models.change_proposals import ChangeExecutor, ChangeProposal
 from core.models.core import BoardTask
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_releases import RELEASE_STATUS_FAILED, PdlcRelease
-from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
+from core.models.workflow_definitions import FINISHED, WorkflowDefinition, WorkflowRun, WorkflowVersion
 from core.workspaces.audit import AuditService
 from services.changes import states
 from services.changes.asking import Ask, Asker, ask_for_change
@@ -43,8 +44,10 @@ from services.pdlc.release_state import (
     effective_image_ref,
     map_proposal_state_to_release_status,
     resolve_executor_and_template,
+    resolve_release_paths_pass_window,
     signed_by_names,
     sync_release_status,
+    validate_release_template_inputs,
 )
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.ticket_numbers import ticket_number
@@ -64,6 +67,9 @@ RELEASE_BUILD_TITLE = "Release a build"
 RELEASE_BUILD_SOURCE = "pdlc_release_build"
 RELEASE_PERMISSION = "missions:create"
 NO_SOURCE_RUN_SENTINEL = "none"
+_VERIFIED_BUILD_CHECK = "app.verified-build"
+_SOURCE_WORKFLOW_NAMES = ("prove-pull-request", "take-ticket-to-merge")
+_SOURCE_COMPLETION_STEPS = ("github-check", "merge")
 
 RELEASE_BUILD_WORKFLOW_YAML = Path(__file__).with_name("release-a-build.yaml").read_text(encoding="utf-8")
 
@@ -147,10 +153,29 @@ def _run_ticket(db: Session, call: Call, *, lock: bool = False) -> BoardTask:
     return found
 
 
+def _verify_workflow_declares_provenance_step(db: Session, run: WorkflowRun) -> None:
+    """Ensure the saved ``WorkflowVersion`` actually binds ``verify-build`` to ``app.verified-build``."""
+    from services.workflow_engine import store
+
+    saved = db.get(WorkflowVersion, (run.definition_id, run.version))
+    if saved is None:
+        raise CheckFailed("Cannot release: saved workflow version for this run could not be verified.")
+    try:
+        body = store.body_of(saved)
+    except Exception as exc:  # noqa: BLE001 — fail closed on malformed saved workflow
+        raise CheckFailed(f"Cannot release: could not parse workflow version: {exc}") from None
+    steps = body.get("steps") if isinstance(body, Mapping) else ()
+    decl = next((s for s in (steps or ()) if isinstance(s, Mapping) and s.get("id") == "verify-build"), None)
+    if decl is None or decl.get("check") != _VERIFIED_BUILD_CHECK:
+        raise CheckFailed(
+            "Cannot release: workflow must declare step 'verify-build' using check 'app.verified-build'."
+        )
+
+
 def _verify_run_build_step(
     run: WorkflowRun, *, expected_commit: str, expected_digest: str, expected_image_ref: str,
 ) -> Dict[str, Any]:
-    """Fail closed unless this run's ``verify-build`` step proved the exact ``(commit, digest)``."""
+    """Fail closed unless this run's ``verify-build`` step proved the exact ``(commit, digest, image_ref)``."""
     record = run.record if isinstance(run.record, Mapping) else {}
     steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
     entry = steps.get("verify-build")
@@ -167,15 +192,15 @@ def _verify_run_build_step(
     if expected_image_ref:
         if not expected_image_ref.lower().endswith(f"@{expected_digest.lower()}"):
             raise CheckFailed("Cannot release: image_ref is not pinned to the verified digest.")
-        if proved_ref and proved_ref != expected_image_ref:
+        if not proved_ref or proved_ref != expected_image_ref:
             raise CheckFailed("Cannot release: image_ref does not match verify-build output.")
     return {
         "verified": True,
         "mode": str(ans.get("mode") or ""),
-        "repository": str(ans.get("repository") or ""),
+        "repository": str(ans.get("repository") or "").strip(),
         "commit": str(ans.get("commit") or expected_commit),
         "digest": str(ans.get("digest") or expected_digest),
-        "image_ref": proved_ref or expected_image_ref,
+        "image_ref": proved_ref,
         "workflow_ref": str(ans.get("workflow_ref") or ""),
         "issuer": str(ans.get("issuer") or ""),
     }
@@ -193,21 +218,10 @@ def _build_release_ask(
     image_ref: str,
 ) -> Ask:
     params = build_release_params(app, template, commit=commit, digest=digest, image_ref=image_ref)
-    paths = [str(p).strip() for p in (app.release_paths or []) if str(p).strip()]
-    if not paths:
-        paths = [str(p) for p in (template.get("path_globs") or [])[:1] if str(p).strip()]
-    if not paths:
-        raise CheckFailed(f"App '{app.name}' has no release_paths and template '{template['name']}' has no path_globs.")
-    pass_if = (app.release_pass_if or "").strip()
-    if not pass_if:
-        p_spec = template.get("pass_if") or {}
-        ops = p_spec.get("ops") or ["eq"]
-        pass_if = f"{ops[0]} {p_spec.get('threshold_min', '0')}"
-    w_spec = template.get("window_seconds") or {}
-    w_min, w_max = int(w_spec.get("min", 60)), int(w_spec.get("max", 3600))
-    window_seconds = int(app.release_window_seconds) if app.release_window_seconds is not None else w_min
-    if window_seconds < w_min or window_seconds > w_max:
-        raise CheckFailed(f"release_window_seconds ({window_seconds}) must be between {w_min} and {w_max}.")
+    paths, pass_if, window_seconds = resolve_release_paths_pass_window(app, template)
+    validate_release_template_inputs(
+        template, params=params, paths=paths, pass_if=pass_if, window_seconds=window_seconds,
+    )
     return Ask(
         task_id=task_id,
         template=str(template["name"]),
@@ -287,19 +301,40 @@ def _upsert_release_row(
     return rel
 
 
-def _release_answer(release: PdlcRelease, proposal: ChangeProposal) -> Answer:
-    return {
-        "release_id": str(release.id),
-        "change": str(proposal.id),
-        "digest": str(release.image_digest),
-        "signed_by": ", ".join(signed_by_names(proposal)),
-        "status": "verified",
-    }
+def _capture_outcome(
+    db: Session, release: PdlcRelease, proposal: ChangeProposal, ticket: Optional[BoardTask],
+) -> Tuple[str, Any]:
+    """Snapshot return/raise outcome before ``db.commit()`` expires ORM attributes."""
+    if proposal.state == states.VERIFIED:
+        return (
+            "done",
+            {
+                "release_id": str(release.id),
+                "change": str(proposal.id),
+                "digest": str(release.image_digest),
+                "signed_by": ", ".join(signed_by_names(proposal)),
+                "status": "verified",
+            },
+        )
+    if proposal.state in _WAITS:
+        return ("wait", _how_it_waits(db, proposal, ticket))
+    detail = proposal.outcome_detail or proposal.outcome_code or ""
+    return ("ended", (proposal.state, detail, proposal.collected_at is not None))
+
+
+def _dispatch_outcome(outcome: Tuple[str, Any]) -> Answer:
+    kind, payload = outcome
+    if kind == "done":
+        return payload
+    if kind == "wait":
+        raise NotYet(payload)
+    state, detail, collected = payload
+    _raise_ended(state, detail, collected)
 
 
 def _resolve_validated_release_context(
     db: Session, call: Call, *, commit: str, digest: str, raw_ref: str, now: datetime,
-) -> Tuple[WorkflowRun, PdlcApp, ChangeExecutor, Dict[str, Any], Dict[str, Any]]:
+) -> Tuple[WorkflowRun, PdlcApp, ChangeExecutor, Dict[str, Any], Dict[str, Any], str]:
     run = (
         db.query(WorkflowRun)
         .filter(WorkflowRun.id == call.run_id, WorkflowRun.workspace_id == call.workspace_id)
@@ -307,17 +342,41 @@ def _resolve_validated_release_context(
     )
     if run is None:
         raise CheckFailed("Workflow run not found.")
+    _verify_workflow_declares_provenance_step(db, run)
     prov = _verify_run_build_step(run, expected_commit=commit, expected_digest=digest, expected_image_ref=raw_ref)
     app = find_pdlc_app(db, call.workspace_id, str(call.inputs.get("app") or ""))
     if app is None:
         raise CheckFailed("PDLC app not found in this workspace.")
-    if prov["repository"] and prov["repository"].lower() != app.repository.lower():
-        raise CheckFailed("Cannot release: verify-build repository does not match configured PDLC app.")
+    if not prov["repository"] or prov["repository"].lower() != app.repository.lower():
+        raise CheckFailed("Cannot release: verify-build repository is missing or does not match configured PDLC app.")
+    eff_ref = effective_image_ref(app, digest, raw_ref or prov.get("image_ref", ""))
+    app_img_repo = (app.image_repository or "").strip()
+    if app_img_repo and eff_ref != f"{app_img_repo}@{digest}":
+        raise CheckFailed("Cannot release: image_ref does not match app's configured image_repository@digest.")
     executor, template = resolve_executor_and_template(db, call.workspace_id, app, now=now)
     starter = run.started_by
     if starter is None or not people.People(people.members_of(db, call.workspace_id), {}).may(starter, RELEASE_PERMISSION):
         raise CheckFailed(f"{people.name_of(db, starter)} started this run, and may not ask for a release change")
-    return run, app, executor, template, prov
+    return run, app, executor, template, prov, eff_ref
+
+
+def _reuse_existing_release(
+    db: Session, call: Call, *, now: datetime,
+) -> Optional[Tuple[PdlcRelease, ChangeProposal]]:
+    rel = (
+        db.query(PdlcRelease)
+        .filter(PdlcRelease.workspace_id == call.workspace_id, PdlcRelease.release_run_id == call.run_id)
+        .order_by(PdlcRelease.created_at.desc())
+        .first()
+    )
+    if rel is None or rel.change_proposal_id is None:
+        return None
+    proposal, _ = sync_release_status(db, rel, now=now, promote_app=True)
+    if proposal is None:
+        return None
+    if proposal.state == states.VERIFIED or proposal.state not in states.ENDED:
+        return rel, proposal
+    return None
 
 
 def _do_release_change_sync(call: Call) -> Answer:
@@ -330,30 +389,31 @@ def _do_release_change_sync(call: Call) -> Answer:
     db = SessionLocal()
     try:
         now = utc_now()
-        run, app, executor, template, prov = _resolve_validated_release_context(
+        run, app, executor, template, prov, eff_ref = _resolve_validated_release_context(
             db, call, commit=commit, digest=digest, raw_ref=raw_ref, now=now,
         )
         ticket = _run_ticket(db, call, lock=True)
-        source_run_id = _validate_source_run_id(db, call.workspace_id, str(call.inputs.get("source_run") or ""))
-        eff_ref = effective_image_ref(app, digest, raw_ref or prov.get("image_ref", ""))
-        wanted = _build_release_ask(
-            app, executor, template, task_id=ticket.id, step=call.step, commit=commit, digest=digest, image_ref=eff_ref,
-        )
-        try:
-            proposal = ask_for_change(db, call.workspace_id, wanted, Asker(user_pk=run.started_by), now=now)
-        except ChangeProblem as problem:
-            raise CheckFailed(problem.message.rstrip(".")) from problem
-        rel = _upsert_release_row(
-            db, workspace_id=call.workspace_id, app=app, run_id=call.run_id, source_run_id=source_run_id,
-            proposal=proposal, commit=commit, digest=digest, image_ref=eff_ref,
-            provenance_summary=prov, released_by=run.started_by, now=now,
-        )
+        reused = _reuse_existing_release(db, call, now=now)
+        if reused is not None:
+            rel, proposal = reused
+        else:
+            source_run_id = _validate_source_run_id(db, call.workspace_id, str(call.inputs.get("source_run") or ""))
+            wanted = _build_release_ask(
+                app, executor, template, task_id=ticket.id, step=call.step,
+                commit=commit, digest=digest, image_ref=eff_ref,
+            )
+            try:
+                proposal = ask_for_change(db, call.workspace_id, wanted, Asker(user_pk=run.started_by), now=now)
+            except ChangeProblem as problem:
+                raise CheckFailed(problem.message.rstrip(".")) from problem
+            rel = _upsert_release_row(
+                db, workspace_id=call.workspace_id, app=app, run_id=call.run_id, source_run_id=source_run_id,
+                proposal=proposal, commit=commit, digest=digest, image_ref=eff_ref,
+                provenance_summary=prov, released_by=run.started_by, now=now,
+            )
+        outcome = _capture_outcome(db, rel, proposal, ticket)
         db.commit()
-        if proposal.state == states.VERIFIED:
-            return _release_answer(rel, proposal)
-        if proposal.state in _WAITS:
-            raise NotYet(_how_it_waits(db, proposal, ticket))
-        _raise_ended(proposal.state, proposal.outcome_detail or proposal.outcome_code or "", proposal.collected_at is not None)
+        return _dispatch_outcome(outcome)
     finally:
         db.close()
 
@@ -372,19 +432,16 @@ def _already_release_change_sync(call: Call) -> Optional[Answer]:
         proposal, _ = sync_release_status(db, rel, now=utc_now(), promote_app=True)
         if proposal is None:
             return None
+        ticket = (
+            db.query(BoardTask)
+            .filter(BoardTask.id == proposal.task_id, BoardTask.workspace_id == call.workspace_id)
+            .first()
+            if proposal.task_id is not None
+            else None
+        )
+        outcome = _capture_outcome(db, rel, proposal, ticket)
         db.commit()
-        if proposal.state == states.VERIFIED:
-            return _release_answer(rel, proposal)
-        if proposal.state in _WAITS:
-            ticket = (
-                db.query(BoardTask)
-                .filter(BoardTask.id == proposal.task_id, BoardTask.workspace_id == call.workspace_id)
-                .first()
-                if proposal.task_id is not None
-                else None
-            )
-            raise NotYet(_how_it_waits(db, proposal, ticket))
-        _raise_ended(proposal.state, proposal.outcome_detail or proposal.outcome_code or "", proposal.collected_at is not None)
+        return _dispatch_outcome(outcome)
     finally:
         db.close()
 
@@ -485,29 +542,31 @@ def ensure_release_build_workflow(
     return found, False
 
 
+def _step_answer_text(steps: Mapping[str, Any], step_id: str, field: str) -> str:
+    entry = steps.get(step_id)
+    if not isinstance(entry, Mapping) or entry.get("state") in (None, "off"):
+        return ""
+    ans = entry.get("answer") or entry.get("gave") or {}
+    return str(ans.get(field) or "").strip() if isinstance(ans, Mapping) else ""
+
+
+def _append_unique_sha(candidates: List[str], sha: str) -> None:
+    if sha and sha.lower() not in {c.lower() for c in candidates}:
+        candidates.append(sha)
+
+
 def _source_run_commits(source_run: WorkflowRun) -> Tuple[Optional[str], List[str]]:
     record = source_run.record if isinstance(source_run.record, Mapping) else {}
     steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
     facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
     candidates: List[str] = []
-    merge_entry = steps.get("merge")
-    if isinstance(merge_entry, Mapping):
-        ans = merge_entry.get("answer") or merge_entry.get("gave") or {}
-        merged = str(ans.get("merged_as") or "").strip() if isinstance(ans, Mapping) else ""
-        if merged:
-            candidates.append(merged)
+    _append_unique_sha(candidates, _step_answer_text(steps, "merge", "merged_as"))
     for sid in _COMMIT_STEPS:
-        entry = steps.get(sid)
-        if not isinstance(entry, Mapping) or entry.get("state") in (None, "off"):
-            continue
-        ans = entry.get("answer") or entry.get("gave") or {}
-        sha = str(ans.get("commit") or "").strip() if isinstance(ans, Mapping) else ""
-        if sha and sha.lower() not in {c.lower() for c in candidates}:
-            candidates.append(sha)
+        sha = _step_answer_text(steps, sid, "commit")
+        if sha:
+            _append_unique_sha(candidates, sha)
             break
-    raw_fact = str(facts.get("commit") or "").strip()
-    if raw_fact and raw_fact.lower() not in {c.lower() for c in candidates}:
-        candidates.append(raw_fact)
+    _append_unique_sha(candidates, str(facts.get("commit") or "").strip())
     return (candidates[0] if candidates else None), candidates
 
 
@@ -525,6 +584,59 @@ def _validate_digest_or_raise(raw: str) -> str:
         raise ReleaseBuildError(str(exc)) from None
 
 
+def _validate_source_run(db: Session, workspace_id: UUID, source_run: WorkflowRun) -> None:
+    if source_run.workspace_id != workspace_id:
+        raise ReleaseNotFoundError("Source change proof run not found in this workspace.")
+    defn_name = (
+        db.query(WorkflowDefinition.name)
+        .filter(WorkflowDefinition.id == source_run.definition_id, WorkflowDefinition.workspace_id == workspace_id)
+        .scalar()
+    )
+    if defn_name not in _SOURCE_WORKFLOW_NAMES:
+        raise ReleaseBuildError("Source run is not a PDLC change proof workflow.")
+    if source_run.state != FINISHED:
+        raise ReleaseBuildError("Source change proof run has not finished yet.")
+    record = source_run.record if isinstance(source_run.record, Mapping) else {}
+    steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
+    completed = any(
+        isinstance(steps.get(sid), Mapping) and steps[sid].get("state") == "done"
+        for sid in _SOURCE_COMPLETION_STEPS
+    )
+    if not completed:
+        raise ReleaseBuildError("Source change proof run has no completed proof or merge step.")
+
+
+def _resolve_source_app(
+    db: Session, workspace_id: UUID, source_run: WorkflowRun, app: Optional[PdlcApp],
+) -> PdlcApp:
+    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
+    source_app_ref = str(facts.get("app") or facts.get("repo") or "")
+    source_app = find_pdlc_app(db, workspace_id, source_app_ref) if source_app_ref else None
+    if app is None:
+        if source_app is None:
+            raise ReleaseNotFoundError("Could not resolve PDLC app from source change proof run.")
+        return source_app
+    if app.workspace_id != workspace_id:
+        raise ReleaseNotFoundError("PDLC app does not belong to this workspace.")
+    if source_app is not None and app.id != source_app.id:
+        raise ReleaseBuildError(f"App '{app.name}' does not match source run's app '{source_app.name}'.")
+    return app
+
+
+def _resolve_source_run_commit(source_run: WorkflowRun, commit: Optional[str]) -> str:
+    default_sha, allowed_shas = _source_run_commits(source_run)
+    if not allowed_shas:
+        raise ReleaseBuildError("Source run has no verified or merged commit SHA.")
+    if commit and commit.strip():
+        clean_commit = _validate_commit_or_raise(commit)
+        if clean_commit.lower() not in {s.lower() for s in allowed_shas}:
+            raise ReleaseBuildError(
+                f"Commit {clean_commit[:12]} does not match source run's verified or merged commit."
+            )
+        return clean_commit
+    return _validate_commit_or_raise(default_sha or "")
+
+
 def _resolve_release_target(
     db: Session,
     workspace_id: UUID,
@@ -539,31 +651,10 @@ def _resolve_release_target(
         if not (commit or "").strip():
             raise ReleaseBuildError("Commit SHA is required.")
         return app, _validate_commit_or_raise(commit or "")
-    if source_run.workspace_id != workspace_id:
-        raise ReleaseNotFoundError("Source change proof run not found in this workspace.")
-    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
-    source_app_ref = str(facts.get("app") or facts.get("repo") or "")
-    source_app = find_pdlc_app(db, workspace_id, source_app_ref) if source_app_ref else None
-    if app is not None:
-        if app.workspace_id != workspace_id:
-            raise ReleaseNotFoundError("PDLC app does not belong to this workspace.")
-        if source_app is not None and app.id != source_app.id:
-            raise ReleaseBuildError(f"App '{app.name}' does not match source run's app '{source_app.name}'.")
-    else:
-        app = source_app
-    if app is None:
-        raise ReleaseNotFoundError("Could not resolve PDLC app from source change proof run.")
-    default_sha, allowed_shas = _source_run_commits(source_run)
-    if commit and commit.strip():
-        clean_commit = _validate_commit_or_raise(commit)
-        if allowed_shas and clean_commit.lower() not in {s.lower() for s in allowed_shas}:
-            raise ReleaseBuildError(
-                f"Commit {clean_commit[:12]} does not match source run's verified or merged commit."
-            )
-        return app, clean_commit
-    if not default_sha:
-        raise ReleaseBuildError("Source run has no verified or merged commit SHA; specify commit explicitly.")
-    return app, _validate_commit_or_raise(default_sha)
+    _validate_source_run(db, workspace_id, source_run)
+    resolved_app = _resolve_source_app(db, workspace_id, source_run, app)
+    resolved_commit = _resolve_source_run_commit(source_run, commit)
+    return resolved_app, resolved_commit
 
 
 def _require_app_release_fields(app: PdlcApp) -> None:

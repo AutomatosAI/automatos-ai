@@ -12,10 +12,12 @@ from sqlalchemy.orm import Session
 from core.auth.a_person import require_a_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
+from core.models.core import Chat
 from core.models.pdlc_apps import PdlcApp
-from core.models.pdlc_releases import PDLC_RELEASE_STATUSES, PdlcRelease
+from core.models.pdlc_releases import PDLC_RELEASE_STATUSES, PdlcIncidentLink, PdlcRelease
+from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_PRODUCT
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.pdlc.change_proof import build_change_proof
 from services.pdlc.incident_links import (
@@ -41,6 +43,7 @@ from services.pdlc.release_state import (
     sync_release_status,
 )
 from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_NAME
+from services.rooms.access import MANAGE_ROOMS, room_open_to
 from services.workflow_engine import people
 from services.workflow_engine.origin import KeptElsewhere
 from services.workflow_engine.start import CannotStart
@@ -73,6 +76,26 @@ class LinkIncidentRequest(BaseModel):
 def _created_by_label(ctx: RequestContext, actor_id: int) -> str:
     user = getattr(ctx, "user", None)
     return str(getattr(user, "clerk_user_id", None) or getattr(user, "email", None) or f"user:{actor_id}")
+
+
+def _require_room_access(db: Session, ctx: RequestContext, room_id: UUID) -> None:
+    """Enforce room membership or ``rooms:manage`` (non-product rooms only); return 404 to prevent existence leaks."""
+    if room_open_to(db, ctx, room_id) is not None:
+        return
+    if workspace_permission_granted(db, ctx, MANAGE_ROOMS):
+        exists = (
+            db.query(Chat.id)
+            .filter(
+                Chat.id == room_id,
+                Chat.workspace_id == ctx.workspace_id,
+                Chat.kind == CHAT_KIND_ROOM,
+                Chat.room_kind != ROOM_KIND_PRODUCT,
+            )
+            .first()
+        )
+        if exists is not None:
+            return
+    raise HTTPException(status_code=404, detail="Incident room not found in this workspace.")
 
 
 def _serialize_releases_batch(
@@ -259,6 +282,8 @@ def add_pdlc_release_incident(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Explicitly link a workspace-scoped incident room or board ticket to a PDLC release."""
+    if body.incident_room_id is not None:
+        _require_room_access(db, ctx, body.incident_room_id)
     try:
         link, created = link_incident_to_release(
             db,
@@ -288,6 +313,19 @@ def delete_pdlc_release_incident(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Remove an incident link from a PDLC release."""
+    existing = (
+        db.query(PdlcIncidentLink)
+        .filter(
+            PdlcIncidentLink.id == link_id,
+            PdlcIncidentLink.release_id == release_id,
+            PdlcIncidentLink.workspace_id == ctx.workspace_id,
+        )
+        .first()
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Incident link not found for this release.")
+    if existing.incident_room_id is not None:
+        _require_room_access(db, ctx, existing.incident_room_id)
     try:
         unlink_incident_from_release(
             db, ctx.workspace_id, release_id=release_id, link_id=link_id, actor_id=person,
@@ -306,6 +344,8 @@ def get_pdlc_incident_context(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """One-click 'What changed?' Change Proof context for an incident room or ticket."""
+    if room_id is not None:
+        _require_room_access(db, ctx, room_id)
     try:
         items = get_incident_change_context(db, ctx.workspace_id, room_id=room_id, task_id=task_id)
     except IncidentLinkNotFoundError as exc:

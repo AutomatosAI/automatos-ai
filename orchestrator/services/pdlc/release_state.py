@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fnmatch
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
@@ -31,7 +33,7 @@ from core.models.pdlc_releases import (
 )
 from core.workspaces.audit import AuditService
 from services.changes import states
-from services.changes.executors import active_executors
+from services.changes.executors import active_executors, is_quiet
 from services.changes.hello import template_named
 from services.changes.records import ChangeProblem, change_in, utc_now
 from services.pdlc.build_provenance import ProvenanceVerificationError, validate_cosign_public_key_pem
@@ -131,6 +133,90 @@ def build_release_params(
     return params
 
 
+def _validate_one_param(name: str, val: Any, spec: Mapping[str, Any]) -> None:
+    kind = spec.get("type")
+    if kind == "int":
+        if type(val) is not int or val < spec["min"] or val > spec["max"]:
+            raise CheckFailed(f"Release parameter '{name}' must be an int in [{spec['min']}, {spec['max']}].")
+        return
+    if kind == "enum":
+        if val not in (spec.get("values") or ()):
+            raise CheckFailed(f"Release parameter '{name}' is not an allowed enum value.")
+        return
+    if not isinstance(val, str):
+        raise CheckFailed(f"Release parameter '{name}' must be a string.")
+    max_len = spec.get("max_length")
+    if max_len is not None and len(val) > int(max_len):
+        raise CheckFailed(f"Release parameter '{name}' exceeds max_length {max_len}.")
+    pattern = spec.get("pattern")
+    if pattern:
+        try:
+            matched = re.search(str(pattern), val) is not None
+        except re.error as exc:
+            raise CheckFailed(f"Release parameter '{name}' has invalid template pattern: {exc}") from None
+        if not matched:
+            raise CheckFailed(f"Release parameter '{name}' does not match template pattern '{pattern}'.")
+
+
+def _validate_paths_against_globs(paths: Sequence[str], globs: Sequence[str]) -> None:
+    if not paths:
+        raise CheckFailed("Release paths must contain at least one path.")
+    if not globs:
+        raise CheckFailed("Release template declares no path_globs.")
+    for path in paths:
+        if not any(fnmatch.fnmatchcase(path, str(glob)) for glob in globs):
+            raise CheckFailed(f"Configured release path '{path}' does not match any template path_globs.")
+
+
+def _validate_pass_if(pass_if: str, pass_spec: Mapping[str, Any]) -> None:
+    parts = pass_if.strip().split()
+    ops = [str(op) for op in (pass_spec.get("ops") or ())]
+    if len(parts) < 2 or (ops and parts[0] not in ops):
+        raise CheckFailed(
+            f"Configured release_pass_if '{pass_if}' must use an allowed template operator: {', '.join(ops) or 'none'}."
+        )
+
+
+def resolve_release_paths_pass_window(
+    app: PdlcApp, template: Mapping[str, Any],
+) -> Tuple[List[str], str, int]:
+    """Resolve effective ``(paths, pass_if, window_seconds)`` from app config and Executor template defaults."""
+    paths = [str(p).strip() for p in (app.release_paths or []) if str(p).strip()]
+    if not paths:
+        paths = [str(p) for p in (template.get("path_globs") or [])[:1] if str(p).strip()]
+    pass_if = (app.release_pass_if or "").strip()
+    if not pass_if:
+        p_spec = template.get("pass_if") or {}
+        ops = p_spec.get("ops") or ["eq"]
+        pass_if = f"{ops[0]} {p_spec.get('threshold_min', '0')}"
+    w_spec = template.get("window_seconds") or {}
+    w_min = int(w_spec.get("min", 60))
+    window_seconds = int(app.release_window_seconds) if app.release_window_seconds is not None else w_min
+    return paths, pass_if, window_seconds
+
+
+def validate_release_template_inputs(
+    template: Mapping[str, Any],
+    *,
+    params: Mapping[str, Any],
+    paths: Sequence[str],
+    pass_if: str,
+    window_seconds: int,
+) -> None:
+    """Validate release params, paths, pass_if, and window_seconds against the Executor template contract."""
+    _validate_paths_against_globs(paths, template.get("path_globs") or ())
+    _validate_pass_if(pass_if, template.get("pass_if") or {})
+    w_spec = template.get("window_seconds") or {}
+    w_min, w_max = int(w_spec.get("min", 1)), int(w_spec.get("max", 86400))
+    if window_seconds < w_min or window_seconds > w_max:
+        raise CheckFailed(f"release_window_seconds ({window_seconds}) must be between {w_min} and {w_max}.")
+    for spec in template.get("params") or ():
+        name = spec["name"]
+        if name not in params:
+            raise CheckFailed(f"Missing required release parameter '{name}'.")
+        _validate_one_param(name, params[name], spec)
+
+
 def resolve_executor_and_template(
     db: Session, workspace_id: UUID, app: PdlcApp, *, now: datetime,
 ) -> Tuple[ChangeExecutor, Dict[str, Any]]:
@@ -224,17 +310,20 @@ def _check_provenance_config(app: PdlcApp) -> Tuple[bool, List[str]]:
 
 def _check_executor_readiness(db: Session, workspace_id: UUID, app: PdlcApp, *, now: datetime) -> Tuple[bool, List[str]]:
     try:
-        _, template = resolve_executor_and_template(db, workspace_id, app, now=now)
+        executor, template = resolve_executor_and_template(db, workspace_id, app, now=now)
+        if is_quiet(executor, now):
+            raise CheckFailed(f"Configured release Executor '{executor.executor_id}' has not checked in recently.")
+        if bool((executor.hello or {}).get("paused")):
+            raise CheckFailed(f"Configured release Executor '{executor.executor_id}' is currently paused.")
         dummy_digest = "sha256:" + ("0" * 64)
-        build_release_params(
+        params = build_release_params(
             app, template, commit="0" * 40, digest=dummy_digest,
             image_ref=effective_image_ref(app, dummy_digest, ""),
         )
-        w_spec = template.get("window_seconds") or {}
-        if app.release_window_seconds is not None:
-            w_min, w_max = int(w_spec.get("min", 1)), int(w_spec.get("max", 86400))
-            if not (w_min <= int(app.release_window_seconds) <= w_max):
-                raise CheckFailed(f"release_window_seconds must be between {w_min} and {w_max}.")
+        paths, pass_if, window_seconds = resolve_release_paths_pass_window(app, template)
+        validate_release_template_inputs(
+            template, params=params, paths=paths, pass_if=pass_if, window_seconds=window_seconds,
+        )
     except CheckFailed as exc:
         return False, [str(exc)]
     return True, []
@@ -372,6 +461,14 @@ def _serialize_proposal_summary(proposal: Optional[ChangeProposal]) -> Optional[
     }
 
 
+def _opt_str(value: Any) -> Optional[str]:
+    return str(value) if value else None
+
+
+def _opt_iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
 def serialize_release(
     release: PdlcRelease,
     *,
@@ -386,12 +483,12 @@ def serialize_release(
         "id": str(release.id),
         "workspace_id": str(release.workspace_id),
         "app_id": str(release.app_id),
-        "app_name": app.name if app is not None else None,
-        "repository": app.repository if app is not None else None,
-        "source_run_id": str(release.source_run_id) if release.source_run_id else None,
-        "release_run_id": str(release.release_run_id) if release.release_run_id else None,
-        "change_proposal_id": str(release.change_proposal_id) if release.change_proposal_id else None,
-        "rollback_proposal_id": str(release.rollback_proposal_id) if release.rollback_proposal_id else None,
+        "app_name": getattr(app, "name", None),
+        "repository": getattr(app, "repository", None),
+        "source_run_id": _opt_str(release.source_run_id),
+        "release_run_id": _opt_str(release.release_run_id),
+        "change_proposal_id": _opt_str(release.change_proposal_id),
+        "rollback_proposal_id": _opt_str(release.rollback_proposal_id),
         "commit_sha": release.commit_sha,
         "image_digest": release.image_digest,
         "image_ref": release.image_ref,
@@ -401,10 +498,10 @@ def serialize_release(
         "signed_by": signed_by_names(proposal),
         "released_by": release.released_by,
         "released_by_name": names.get(release.released_by) if release.released_by is not None else None,
-        "released_at": release.released_at.isoformat() if release.released_at else None,
-        "rolled_back_at": release.rolled_back_at.isoformat() if release.rolled_back_at else None,
-        "created_at": release.created_at.isoformat() if release.created_at else None,
-        "updated_at": release.updated_at.isoformat() if release.updated_at else None,
+        "released_at": _opt_iso(release.released_at),
+        "rolled_back_at": _opt_iso(release.rolled_back_at),
+        "created_at": _opt_iso(release.created_at),
+        "updated_at": _opt_iso(release.updated_at),
         "proposal": _serialize_proposal_summary(proposal),
         "rollback": _serialize_proposal_summary(rollback),
         "incidents": list(incidents),

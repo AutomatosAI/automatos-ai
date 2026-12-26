@@ -41,7 +41,7 @@ from core.models.pdlc_releases import (
     PdlcRelease,
 )
 from core.models.sdk_api_keys import SdkApiKey
-from core.models.workflow_definitions import WorkflowRun
+from core.models.workflow_definitions import FINISHED, WorkflowRun
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditLog
 from core.workspaces.models import WorkspaceMember
@@ -356,7 +356,7 @@ def test_release_change_refuses_unverified_or_mismatched_digest_and_commit():
     with SessionLocal() as db:
         run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
         _attach_verified_step(db, run, verified=True, repo="evil/other")
-    with pytest.raises(CheckFailed, match="repository does not match"):
+    with pytest.raises(CheckFailed, match="repository"):
         asyncio.run(do_release_change(Call(ws_id, run_id, "release", base_inputs, None)))
 
     # Confirm zero ChangeProposals or PdlcReleases were created!
@@ -402,7 +402,13 @@ def test_signed_release_happy_path_syncs_states_and_promotes_app_to_releasable()
     with pytest.raises(NotYet, match="Executor"):
         asyncio.run(do_release_change(call))
 
+    # Retry call reuses the existing open ChangeProposal idempotently (Finding 7)
+    with pytest.raises(NotYet, match="Executor"):
+        asyncio.run(do_release_change(call))
+
     with SessionLocal() as db:
+        assert db.query(ChangeProposal).filter(ChangeProposal.workspace_id == ws_id).count() == 1
+        assert db.query(PdlcRelease).filter(PdlcRelease.release_run_id == run_id).count() == 1
         rel = db.query(PdlcRelease).filter(PdlcRelease.release_run_id == run_id).one()
         prop = db.query(ChangeProposal).filter(ChangeProposal.id == rel.change_proposal_id).one()
         assert rel.status == RELEASE_STATUS_PENDING
@@ -556,12 +562,44 @@ def test_routes_start_release_from_source_run_and_multi_person_confirmation():
         source_run = start_prove_pr_run(
             db, ws.id, actor_id=users["owner"].id, created_by=users["owner"].clerk_user_id, app=app, meta=meta,
         )
+        # Mark source_run FINISHED with completed github-check proof step (Finding 2)
+        source_run.state = FINISHED
+        source_run.record = {
+            **(source_run.record or {}),
+            "steps": {"github-check": {"state": "done", "answer": {"conclusion": "success", "check_run_id": 1}}},
+        }
+        # Also create an unfinished source_run and an unproved FINISHED run to test Finding 2 rejections
+        running_source = start_prove_pr_run(
+            db, ws.id, actor_id=users["owner"].id, created_by=users["owner"].clerk_user_id, app=app, meta=meta,
+        )
+        unproved_source = start_prove_pr_run(
+            db, ws.id, actor_id=users["owner"].id, created_by=users["owner"].clerk_user_id, app=app, meta=meta,
+        )
+        unproved_source.state = FINISHED
+        unproved_source.record = {**(unproved_source.record or {}), "steps": {"check": {"state": "done"}}}
+        no_commit_source = start_prove_pr_run(
+            db, ws.id, actor_id=users["owner"].id, created_by=users["owner"].clerk_user_id, app=app, meta=meta,
+        )
+        no_commit_source.state = FINISHED
+        no_commit_source.facts = {**dict(no_commit_source.facts or {}), "commit": ""}
+        no_commit_source.record = {
+            **(no_commit_source.record or {}),
+            "steps": {"github-check": {"state": "done", "answer": {"conclusion": "success"}}},
+        }
         db.commit()
         source_run_id, ws_id = source_run.id, ws.id
+        running_id, unproved_id, no_commit_id = running_source.id, unproved_source.id, no_commit_source.id
         owner_info = _user_info(users["owner"])
         editor_id = users["editor"].id
 
     owner_client = _make_client(ws_id, owner_info, role="owner")
+
+    # Finding 2: unfinished / unproved / empty-commit source runs are rejected (422)
+    assert owner_client.post(f"/api/v1/pdlc/changes/{running_id}/release", json={"digest": DIGEST_A}).status_code == 422
+    assert owner_client.post(f"/api/v1/pdlc/changes/{unproved_id}/release", json={"digest": DIGEST_A}).status_code == 422
+    assert owner_client.post(
+        f"/api/v1/pdlc/changes/{no_commit_id}/release", json={"digest": DIGEST_A, "commit": COMMIT_A},
+    ).status_code == 422
 
     # First call in multi-person workspace triggers US-307 confirmation (409)
     r409 = owner_client.post(f"/api/v1/pdlc/changes/{source_run_id}/release", json={"digest": DIGEST_A})

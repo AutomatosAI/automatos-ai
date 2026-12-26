@@ -23,11 +23,18 @@ from core.models.pdlc_apps import PDLC_LEVEL_RELEASABLE, PdlcApp
 from core.models.pdlc_releases import (
     INCIDENT_LINK_KIND_AUTO,
     INCIDENT_LINK_KIND_MANUAL,
+    RELEASE_STATUS_AWAITING_APPROVAL,
+    RELEASE_STATUS_PENDING,
     RELEASE_STATUS_RELEASED,
     PdlcIncidentLink,
     PdlcRelease,
 )
-from core.models.rooms import CHAT_KIND_ROOM
+from core.models.rooms import (
+    CHAT_KIND_ROOM,
+    MEMBER_ROLE_MEMBER,
+    ROOM_KIND_PRODUCT,
+    ChatMember,
+)
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditLog
 from core.workspaces.models import WorkspaceMember
@@ -350,6 +357,61 @@ def test_try_auto_link_is_fail_safe(monkeypatch):
     assert try_auto_link_incident(None, uuid4(), incident_room_id=uuid4(), text_signals=("billing-api",)) == []
 
 
+def test_try_auto_link_savepoint_prevents_outer_transaction_poisoning(monkeypatch):
+    """Finding 5: SQL failure inside try_auto_link_incident must NOT poison outer transaction."""
+    with SessionLocal() as db:
+        ws, owner, _, _, _ = _seed_ws_with_release(db, released_hours_ago=1.0, with_source_run=False)
+        db.commit()
+
+        def _sql_error(session, *args, **kwargs):
+            session.execute(text("SELECT * FROM table_that_definitely_does_not_exist_w3b"))
+            return []
+
+        monkeypatch.setattr("services.pdlc.incident_links.auto_link_incident_to_recent_releases", _sql_error)
+        res = try_auto_link_incident(db, ws.id, incident_room_id=uuid4(), text_signals=("billing-api",))
+        assert res == []
+        # Outer transaction must remain usable (not InFailedSqlTransaction)!
+        assert db.execute(text("SELECT 1")).scalar() == 1
+
+
+def test_auto_link_skips_unapplied_releases_and_avoids_url_or_substring_false_positives():
+    """Finding 6: pending/awaiting_approval releases and URL path / partial tokens must NOT auto-link."""
+    with SessionLocal() as db:
+        ws, owner, app, _, rel_released = _seed_ws_with_release(db, released_hours_ago=1.0, with_source_run=False)
+        # Never-applied releases (released_at=None, status=pending / awaiting_approval)
+        rel_pending = PdlcRelease(
+            workspace_id=ws.id, app_id=app.id, commit_sha=COMMIT_2, image_digest=DIGEST_2,
+            provenance_verified=True, status=RELEASE_STATUS_PENDING, released_by=owner.id, released_at=None,
+        )
+        rel_await = PdlcRelease(
+            workspace_id=ws.id, app_id=app.id, commit_sha=COMMIT_2, image_digest=DIGEST_2,
+            provenance_verified=True, status=RELEASE_STATUS_AWAITING_APPROVAL, released_by=owner.id, released_at=None,
+        )
+        db.add_all([rel_pending, rel_await])
+        room_fp1 = Chat(workspace_id=ws.id, user_id=owner.id, kind=CHAT_KIND_ROOM, room_kind="automatos.war-room/incident", title="URL check")
+        room_fp2 = Chat(workspace_id=ws.id, user_id=owner.id, kind=CHAT_KIND_ROOM, room_kind="automatos.war-room/incident", title="Partial token")
+        room_real = Chat(workspace_id=ws.id, user_id=owner.id, kind=CHAT_KIND_ROOM, room_kind="automatos.war-room/incident", title="Real billing-api outage")
+        db.add_all([room_fp1, room_fp2, room_real])
+        db.flush()
+
+        # URL path segment must NOT false-positive match repo_short "billing-service"
+        assert auto_link_incident_to_recent_releases(
+            db, ws.id, incident_room_id=room_fp1.id,
+            text_signals=("See https://docs.example.com/billing-service/runbook for info",),
+        ) == []
+        # Hyphenated superset token must NOT false-positive match "billing-api"
+        assert auto_link_incident_to_recent_releases(
+            db, ws.id, incident_room_id=room_fp2.id,
+            text_signals=("Outage in internal-billing-api-v2 proxy",),
+        ) == []
+        # Real match links ONLY the released release, NEVER pending or awaiting_approval!
+        matched = auto_link_incident_to_recent_releases(
+            db, ws.id, incident_room_id=room_real.id, text_signals=("Real billing-api outage",),
+        )
+        assert [ln.release_id for ln in matched] == [rel_released.id]
+        db.commit()
+
+
 # ── 3. Explicit link/unlink routes, cross-workspace isolation, one-click context, Change Proof ──
 
 
@@ -379,6 +441,12 @@ def test_manual_link_unlink_routes_context_and_change_proof_surface():
     assert client.post(f"/api/v1/pdlc/releases/{rel_id}/incidents", json={"incident_task_id": task2_id}).status_code == 404
     assert client.get("/api/v1/pdlc/incidents/context", params={"room_id": str(room2_id)}).status_code == 404
     assert client.get("/api/v1/pdlc/incidents/context", params={"task_id": task2_id}).status_code == 404
+
+    # Dual-target (both room and task in one call) rejected with 400 (Finding 7)
+    assert client.post(
+        f"/api/v1/pdlc/releases/{rel_id}/incidents",
+        json={"incident_room_id": str(room_id), "incident_task_id": task_id},
+    ).status_code == 400
 
     # Link room manually
     r1 = client.post(
@@ -458,3 +526,67 @@ def test_manual_link_unlink_routes_context_and_change_proof_surface():
         }
         assert "pdlc_release:incident_linked" in actions
         assert "pdlc_release:incident_unlinked" in actions
+
+
+def test_private_room_idor_and_product_room_rejected_with_404():
+    """Finding 3: non-member editors get 404 (never 403) for private rooms; product rooms always 404."""
+    with SessionLocal() as db:
+        ws, owner, _, _, release = _seed_ws_with_release(db, released_hours_ago=1.0, with_source_run=False)
+        uid_ed = int(uuid4().int % 600_000) + 300_000
+        outsider = User(
+            id=uid_ed, clerk_user_id=f"ued_{uid_ed}", email=f"ed.{uid_ed}@example.com",
+            username=f"ed_inc_{uid_ed}", name="Bob Editor", is_active=True,
+        )
+        db.add(outsider)
+        db.flush()
+        db.add(WorkspaceMember(workspace_id=ws.id, user_id=outsider.id, role="editor", is_active=True))
+
+        private_room = Chat(
+            workspace_id=ws.id, user_id=owner.id, kind=CHAT_KIND_ROOM,
+            room_kind="automatos.war-room/incident", title="Secret Security Incident",
+        )
+        product_room = Chat(
+            workspace_id=ws.id, user_id=owner.id, kind=CHAT_KIND_ROOM,
+            room_kind=ROOM_KIND_PRODUCT, title="Customer Product Room",
+        )
+        db.add_all([private_room, product_room])
+        db.flush()
+        db.add(ChatMember(
+            chat_id=private_room.id, workspace_id=ws.id, user_id=owner.id, role=MEMBER_ROLE_MEMBER,
+        ))
+        db.commit()
+        ws_id, rel_id = ws.id, release.id
+        priv_id, prod_id = private_room.id, product_room.id
+        owner_info = SimpleNamespace(
+            id=owner.id, clerk_user_id=owner.clerk_user_id, email=owner.email, name=owner.name, system_role="user",
+        )
+        outsider_info = SimpleNamespace(
+            id=outsider.id, clerk_user_id=outsider.clerk_user_id, email=outsider.email, name=outsider.name, system_role="user",
+        )
+
+    owner_client = _make_client(ws_id, owner_info, role="owner")
+    outsider_client = _make_client(ws_id, outsider_info, role="editor")
+
+    # Product room is 404 even for workspace owner!
+    assert owner_client.post(f"/api/v1/pdlc/releases/{rel_id}/incidents", json={"incident_room_id": str(prod_id)}).status_code == 404
+    assert owner_client.get("/api/v1/pdlc/incidents/context", params={"room_id": str(prod_id)}).status_code == 404
+
+    # Non-member editor gets 404 (not 403) when trying to link or read context of private room!
+    assert outsider_client.post(f"/api/v1/pdlc/releases/{rel_id}/incidents", json={"incident_room_id": str(priv_id)}).status_code == 404
+    assert outsider_client.get("/api/v1/pdlc/incidents/context", params={"room_id": str(priv_id)}).status_code == 404
+
+    # Owner links private room, then non-member editor STILL gets 404 on context & DELETE!
+    linked = owner_client.post(f"/api/v1/pdlc/releases/{rel_id}/incidents", json={"incident_room_id": str(priv_id)})
+    assert linked.status_code == 201
+    link_id = linked.json()["link"]["link_id"]
+    assert outsider_client.get("/api/v1/pdlc/incidents/context", params={"room_id": str(priv_id)}).status_code == 404
+    assert outsider_client.delete(f"/api/v1/pdlc/releases/{rel_id}/incidents/{link_id}").status_code == 404
+
+    # Once editor joins the room as an active member, context + unlink succeed!
+    with SessionLocal() as db:
+        db.add(ChatMember(
+            chat_id=priv_id, workspace_id=ws_id, user_id=outsider_info.id, role=MEMBER_ROLE_MEMBER,
+        ))
+        db.commit()
+    assert outsider_client.get("/api/v1/pdlc/incidents/context", params={"room_id": str(priv_id)}).status_code == 200
+    assert outsider_client.delete(f"/api/v1/pdlc/releases/{rel_id}/incidents/{link_id}").status_code == 200

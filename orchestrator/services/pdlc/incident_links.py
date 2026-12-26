@@ -26,10 +26,14 @@ from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_releases import (
     INCIDENT_LINK_KIND_AUTO,
     INCIDENT_LINK_KIND_MANUAL,
+    RELEASE_STATUS_RELEASED,
+    RELEASE_STATUS_RELEASING,
+    RELEASE_STATUS_ROLLED_BACK,
+    RELEASE_STATUS_WATCHING,
     PdlcIncidentLink,
     PdlcRelease,
 )
-from core.models.rooms import CHAT_KIND_ROOM
+from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_PRODUCT
 from core.models.workflow_definitions import WorkflowRun
 from core.workspaces.audit import AuditService
 from services.pdlc.release_build import signed_by_names, sync_release_status
@@ -39,8 +43,13 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_AUTO_LINK_WINDOW_HOURS = 24
 MAX_RECENT_RELEASES = 200
-_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*[a-z0-9]|[a-z0-9]+")
 _HEX_RE = re.compile(r"(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])")
+_AUTO_LINKABLE_RELEASE_STATUSES = (
+    RELEASE_STATUS_RELEASING,
+    RELEASE_STATUS_WATCHING,
+    RELEASE_STATUS_RELEASED,
+    RELEASE_STATUS_ROLLED_BACK,
+)
 _CHECK_STEP_IDS = (
     "check", "final-check", "check-v3", "check-rv3",
     "check-v2", "check-rv2", "check-v1", "check-r2", "check-r1",
@@ -55,31 +64,32 @@ class IncidentLinkNotFoundError(IncidentLinkError):
     """Raised when a referenced release, room, ticket, or link does not exist in the workspace."""
 
 
-def _extract_tokens(text_signals: Sequence[str], labels: Sequence[str]) -> Tuple[str, Set[str], Set[str]]:
-    combined = "\n".join(str(s) for s in text_signals if s)
-    lower = combined.lower()
-    tokens: Set[str] = set()
-    for lbl in labels:
-        clean = str(lbl or "").strip().lower()
-        if clean:
-            tokens.add(clean)
-            tokens.update(_TOKEN_RE.findall(clean))
-    for tok in _TOKEN_RE.findall(lower):
-        tokens.add(tok)
-        if "/" in tok:
-            tokens.update(part for part in tok.split("/") if part)
-    hex_candidates = set(_HEX_RE.findall(lower))
-    return lower, tokens, hex_candidates
+def _extract_signals(text_signals: Sequence[str], labels: Sequence[str]) -> Tuple[str, Set[str], Set[str]]:
+    lower_text = "\n".join(str(s) for s in text_signals if s).lower()
+    label_set = {str(lbl or "").strip().lower() for lbl in labels if str(lbl or "").strip()}
+    hex_candidates = set(_HEX_RE.findall(lower_text))
+    return lower_text, label_set, hex_candidates
 
 
-def _phrase_matches(candidate: str, lower_text: str, tokens: Set[str]) -> bool:
-    if not candidate:
+def _matches_candidate(candidate: str, lower_text: str, label_set: Set[str]) -> bool:
+    cand = candidate.strip().lower()
+    if not cand:
         return False
-    if candidate in tokens:
+    if cand in label_set:
         return True
-    if len(candidate) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(candidate)}(?![a-z0-9])", lower_text):
-        return True
-    return False
+    if len(cand) < 3:
+        return False
+    return re.search(rf"(?<![a-z0-9_/-]){re.escape(cand)}(?![a-z0-9_/-])", lower_text) is not None
+
+
+def _match_release_artifact(release: PdlcRelease, lower_text: str, hex_candidates: Set[str]) -> Optional[str]:
+    digest = (release.image_digest or "").strip().lower()
+    if digest and digest in lower_text:
+        return f"image_digest:{digest[:19]}"
+    commit = (release.commit_sha or "").strip().lower()
+    if commit and any(commit.startswith(cand) for cand in hex_candidates):
+        return f"commit:{commit[:12]}"
+    return None
 
 
 def _match_release(
@@ -87,25 +97,22 @@ def _match_release(
     app: PdlcApp,
     *,
     lower_text: str,
-    tokens: Set[str],
+    label_set: Set[str],
     hex_candidates: Set[str],
 ) -> Optional[str]:
-    digest = (release.image_digest or "").strip().lower()
-    if digest and digest in lower_text:
-        return f"image_digest:{digest[:19]}"
-    commit = (release.commit_sha or "").strip().lower()
-    if commit and any(commit.startswith(cand) for cand in hex_candidates):
-        return f"commit:{commit[:12]}"
+    artifact = _match_release_artifact(release, lower_text, hex_candidates)
+    if artifact is not None:
+        return artifact
     for raw_label in app.service_labels or ():
-        lbl = str(raw_label or "").strip().lower()
-        if lbl and _phrase_matches(lbl, lower_text, tokens):
-            return f"service_label:{raw_label}"
-    repo = (app.repository or "").strip().lower()
+        lbl = str(raw_label or "").strip()
+        if lbl and _matches_candidate(lbl, lower_text, label_set):
+            return f"service_label:{lbl}"
+    repo = (app.repository or "").strip()
     repo_short = repo.split("/", 1)[1] if "/" in repo else repo
-    if repo and (repo in tokens or (len(repo_short) >= 3 and repo_short in tokens)):
+    if repo and (_matches_candidate(repo, lower_text, label_set) or (len(repo_short) >= 3 and _matches_candidate(repo_short, lower_text, label_set))):
         return f"repository:{app.repository}"
-    app_name = (app.name or "").strip().lower()
-    if len(app_name) >= 3 and _phrase_matches(app_name, lower_text, tokens):
+    app_name = (app.name or "").strip()
+    if app_name and _matches_candidate(app_name, lower_text, label_set):
         return f"app_name:{app.name}"
     return None
 
@@ -140,6 +147,28 @@ def _insert_link_idempotent(
         return None
 
 
+def _recent_linkable_releases(
+    db: Session, workspace_id: UUID, cutoff: datetime,
+) -> List[Tuple[PdlcRelease, PdlcApp]]:
+    effective_ts = func.coalesce(PdlcRelease.released_at, PdlcRelease.created_at)
+    return (
+        db.query(PdlcRelease, PdlcApp)
+        .join(PdlcApp, PdlcApp.id == PdlcRelease.app_id)
+        .filter(
+            PdlcRelease.workspace_id == workspace_id,
+            PdlcApp.workspace_id == workspace_id,
+            effective_ts >= cutoff,
+            or_(
+                PdlcRelease.status.in_(_AUTO_LINKABLE_RELEASE_STATUSES),
+                PdlcRelease.released_at.isnot(None),
+            ),
+        )
+        .order_by(effective_ts.desc(), PdlcRelease.id.desc())
+        .limit(MAX_RECENT_RELEASES)
+        .all()
+    )
+
+
 def auto_link_incident_to_recent_releases(
     db: Session,
     workspace_id: UUID,
@@ -154,27 +183,14 @@ def auto_link_incident_to_recent_releases(
     """Match an incident room or ticket against recent workspace releases and insert auto links idempotently."""
     if incident_room_id is None and incident_task_id is None:
         return []
-    lower_text, tokens, hex_candidates = _extract_tokens(text_signals, labels)
-    if not lower_text and not tokens:
+    lower_text, label_set, hex_candidates = _extract_signals(text_signals, labels)
+    if not lower_text and not label_set:
         return []
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=max(1, int(window_hours)))
-    effective_ts = func.coalesce(PdlcRelease.released_at, PdlcRelease.created_at)
-    rows = (
-        db.query(PdlcRelease, PdlcApp)
-        .join(PdlcApp, PdlcApp.id == PdlcRelease.app_id)
-        .filter(
-            PdlcRelease.workspace_id == workspace_id,
-            PdlcApp.workspace_id == workspace_id,
-            effective_ts >= cutoff,
-        )
-        .order_by(effective_ts.desc(), PdlcRelease.id.desc())
-        .limit(MAX_RECENT_RELEASES)
-        .all()
-    )
     created: List[PdlcIncidentLink] = []
-    for release, app in rows:
+    for release, app in _recent_linkable_releases(db, workspace_id, cutoff):
         reason = _match_release(
-            release, app, lower_text=lower_text, tokens=tokens, hex_candidates=hex_candidates,
+            release, app, lower_text=lower_text, label_set=label_set, hex_candidates=hex_candidates,
         )
         if reason is None:
             continue
@@ -203,8 +219,19 @@ def try_auto_link_incident(
     labels: Sequence[str] = (),
     window_hours: int = DEFAULT_AUTO_LINK_WINDOW_HOURS,
 ) -> List[PdlcIncidentLink]:
-    """Best-effort fail-safe wrapper so auto-linking never disrupts room creation or alert handoff."""
+    """Best-effort savepoint-isolated wrapper so auto-linking never poisons outer transactions."""
     try:
+        if db is not None and hasattr(db, "begin_nested"):
+            with db.begin_nested():
+                return auto_link_incident_to_recent_releases(
+                    db,
+                    workspace_id,
+                    incident_room_id=incident_room_id,
+                    incident_task_id=incident_task_id,
+                    text_signals=text_signals,
+                    labels=labels,
+                    window_hours=window_hours,
+                )
         return auto_link_incident_to_recent_releases(
             db,
             workspace_id,
@@ -258,6 +285,8 @@ def _validate_link_targets(
 ) -> PdlcRelease:
     if incident_room_id is None and incident_task_id is None:
         raise IncidentLinkError("Provide at least one of incident_room_id or incident_task_id.")
+    if incident_room_id is not None and incident_task_id is not None:
+        raise IncidentLinkError("Provide either incident_room_id or incident_task_id, not both.")
     release = (
         db.query(PdlcRelease)
         .filter(PdlcRelease.id == release_id, PdlcRelease.workspace_id == workspace_id)
@@ -398,6 +427,24 @@ def _serialize_one_incident_link(
     }
 
 
+def _load_link_targets(
+    db: Session, workspace_id: UUID, links: Sequence[PdlcIncidentLink],
+) -> Tuple[Dict[UUID, Chat], Dict[int, BoardTask]]:
+    room_ids = {ln.incident_room_id for ln in links if ln.incident_room_id is not None}
+    task_ids = {ln.incident_task_id for ln in links if ln.incident_task_id is not None}
+    rooms = (
+        {r.id: r for r in db.query(Chat).filter(Chat.workspace_id == workspace_id, Chat.id.in_(room_ids)).all()}
+        if room_ids
+        else {}
+    )
+    tasks = (
+        {t.id: t for t in db.query(BoardTask).filter(BoardTask.workspace_id == workspace_id, BoardTask.id.in_(task_ids)).all()}
+        if task_ids
+        else {}
+    )
+    return rooms, tasks
+
+
 def serialize_incident_links_for_releases(
     db: Session, workspace_id: UUID, release_ids: Sequence[UUID],
 ) -> Tuple[Dict[UUID, List[Dict[str, Any]]], List[Dict[str, Any]]]:
@@ -410,10 +457,7 @@ def serialize_incident_links_for_releases(
         .order_by(PdlcIncidentLink.created_at.desc(), PdlcIncidentLink.id.desc())
         .all()
     )
-    room_ids = {ln.incident_room_id for ln in links if ln.incident_room_id is not None}
-    task_ids = {ln.incident_task_id for ln in links if ln.incident_task_id is not None}
-    rooms = {r.id: r for r in db.query(Chat).filter(Chat.workspace_id == workspace_id, Chat.id.in_(room_ids)).all()} if room_ids else {}
-    tasks = {t.id: t for t in db.query(BoardTask).filter(BoardTask.workspace_id == workspace_id, BoardTask.id.in_(task_ids)).all()} if task_ids else {}
+    rooms, tasks = _load_link_targets(db, workspace_id, links)
     by_release: Dict[UUID, List[Dict[str, Any]]] = {}
     deduped: List[Dict[str, Any]] = []
     seen_targets: Set[Tuple[Optional[str], Optional[int]]] = set()
@@ -494,7 +538,12 @@ def _validate_context_targets(
     if room_id is not None:
         found = (
             db.query(Chat.id)
-            .filter(Chat.id == room_id, Chat.workspace_id == workspace_id, Chat.kind == CHAT_KIND_ROOM)
+            .filter(
+                Chat.id == room_id,
+                Chat.workspace_id == workspace_id,
+                Chat.kind == CHAT_KIND_ROOM,
+                Chat.room_kind != ROOM_KIND_PRODUCT,
+            )
             .first()
         )
         if found is None:
