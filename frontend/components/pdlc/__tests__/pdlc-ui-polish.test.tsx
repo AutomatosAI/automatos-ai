@@ -207,9 +207,18 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('PDLC proof helper formatting', () => {
-  it('formats microsecond ISO-8601 timestamps in UTC and strips duplicate digests from image refs', () => {
+  it('formats microsecond, naive, and offset ISO-8601 timestamps in UTC, rejects non-ISO strings, and strips duplicate digests', () => {
     expect(formatUtcTimestamp(ISO_MICRO)).toBe('Dec 26, 2026, 02:12 UTC')
+    expect(formatUtcTimestamp('2026-12-26T02:12:15')).toBe('Dec 26, 2026, 02:12 UTC')
+    expect(formatUtcTimestamp('2026-12-26 02:12:15.703544')).toBe('Dec 26, 2026, 02:12 UTC')
+    expect(formatUtcTimestamp('2026-12-26T04:12:00+02:00')).toBe('Dec 26, 2026, 02:12 UTC')
+    expect(formatUtcTimestamp('2026-12-25T21:12:00-05:00')).toBe('Dec 26, 2026, 02:12 UTC')
+    expect(formatUtcTimestamp('0')).toBe('0')
     expect(formatUtcTimestamp('not-a-date')).toBe('not-a-date')
+    expect(formatUtcTimestamp(null)).toBe('')
+    expect(formatUtcTimestamp(undefined)).toBe('')
+    expect(formatUtcTimestamp('')).toBe('')
+    expect(formatUtcTimestamp('   ')).toBe('')
     expect(formatImageRefWithoutDigest(`ghcr.io/acme/app@${DIGEST_A}`, DIGEST_A)).toBe('ghcr.io/acme/app')
     expect(formatImageRefWithoutDigest('ghcr.io/acme/app:v1', DIGEST_A)).toBe('ghcr.io/acme/app:v1')
     expect(
@@ -286,6 +295,92 @@ describe('PdlcChangeProofView polish regressions', () => {
     expect(riskSection.textContent).not.toContain('Risk evaluation has not completed yet.')
     expect(riskSection.textContent).toContain('tests/test_server.py')
   })
+
+  it('enforces fail-closed verdicts for release_build alert rules, refused provenance, failed check/build without outcome, and omits dead anchors', async () => {
+    api.get.mockResolvedValueOnce(
+      makeProof({
+        workflow_kind: 'release_build',
+        state: 'failed',
+        risk: { state: 'off', tier: null, is_sensitive: false, reasons: [], changed_tests: [], error: null },
+        alert_rules: {
+          state: 'failed',
+          outcome: 'passed',
+          passed: false,
+          skipped: false,
+          rules_checked: 2,
+          tests_run: 1,
+          runbook_found: true,
+          log: '',
+          why: '',
+          error: 'Rule syntax error',
+        },
+        provenance: {
+          state: 'failed',
+          verified: true,
+          mode: 'github_attestations',
+          digest: DIGEST_A,
+          error: 'Signature mismatch',
+        },
+        releases: [],
+        incidents: [],
+      }),
+    )
+
+    render(<PdlcChangeProofView runId="run-polish-1" />)
+    const strip = await screen.findByTestId('pdlc-verdict-strip')
+    expect(strip.textContent).toContain('Alert rules')
+    expect(strip.textContent).toContain('Failed')
+    expect(strip.textContent).toContain('Provenance refused')
+    expect(strip.querySelector('a[href="#pdlc-releases"]')).toBeNull()
+    expect(strip.querySelector('a[href="#pdlc-incidents"]')).toBeNull()
+
+    cleanup()
+    api.get.mockResolvedValueOnce(
+      makeProof({
+        workflow_kind: 'ticket_to_merge',
+        state: 'running',
+        check: {
+          state: 'failed',
+          outcome: null,
+          passed: false,
+          counted: null,
+          commit: COMMIT_A,
+          tests_run: null,
+          failed_count: null,
+          failed_tests: [],
+          main_failed_tests: [],
+          new_failed_tests: [],
+          log: '',
+          why: null,
+          error: 'Sandbox crashed',
+        },
+        provenance: undefined,
+        container_build: {
+          state: 'failed',
+          outcome: null,
+          passed: false,
+          skipped: false,
+          digest: '',
+          oci_tar_sha256: '',
+          dockerfile: 'Dockerfile',
+          context: '.',
+          log: '',
+          error: 'Build daemon error',
+        },
+        releases: [],
+        incidents: [],
+      }),
+    )
+
+    render(<PdlcChangeProofView runId="run-polish-1" />)
+    const strip2 = await screen.findByTestId('pdlc-verdict-strip')
+    expect(strip2.textContent).toContain('Tests')
+    expect(strip2.textContent).toContain('Failed')
+    expect(strip2.textContent).toContain('Build failed')
+    expect(strip2.textContent).not.toContain('Not built')
+    expect(strip2.querySelector('a[href="#pdlc-releases"]')).toBeNull()
+    expect(strip2.querySelector('a[href="#pdlc-incidents"]')).toBeNull()
+  })
 })
 
 describe('PdlcIncidentContextBanner primary CTA and collapse toggle', () => {
@@ -324,11 +419,15 @@ describe('PdlcIncidentContextBanner primary CTA and collapse toggle', () => {
 
     const toggle = screen.getByRole('button', { name: 'Hide details' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const controlsId = toggle.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
+    expect(document.getElementById(controlsId!)).toBeTruthy()
     expect(screen.getByText('5/5 passed')).toBeTruthy()
 
     fireEvent.click(toggle)
     const collapsedToggle = screen.getByRole('button', { name: 'Show details' })
     expect(collapsedToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(collapsedToggle.getAttribute('aria-controls')).toBeNull()
     expect(screen.getByTestId('pdlc-incident-context-banner').textContent).toContain(
       'Recent release linked to this incident (1) · pdlc-sandbox-demo',
     )
@@ -338,6 +437,53 @@ describe('PdlcIncidentContextBanner primary CTA and collapse toggle', () => {
     fireEvent.click(collapsedToggle)
     expect(screen.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('5/5 passed')).toBeTruthy()
+  })
+
+  it('resets collapse state when roomId switches and blocks unsafe change_proof_url when collapsed', async () => {
+    const baseItem: PdlcIncidentContextItem = {
+      link_id: 'link-1',
+      link_kind: 'auto',
+      match_reason: 'service_label:demo',
+      linked_at: ISO_MICRO,
+      release_id: 'rel-1',
+      run_id: 'run-proof-1',
+      source_run_id: 'run-proof-1',
+      release_run_id: 'run-rel-1',
+      change_proof_url: '/pdlc/changes/run-proof-1',
+      app_id: 'app-1',
+      app_name: 'pdlc-sandbox-demo',
+      repository: 'acme/pdlc-sandbox-demo',
+      commit_sha: COMMIT_A,
+      image_digest: DIGEST_A,
+      image_ref: null,
+      release_status: 'released',
+      released_at: ISO_MICRO,
+      rolled_back_at: null,
+      approved_by: ['Alice'],
+      signed_by: ['Bob'],
+      tests_summary: { outcome: 'passed', passed: true, tests_run: 5, failed_count: 0 },
+      pr_url: null,
+    }
+    const roomA = '11111111-2222-3333-4444-555555555555'
+    const roomB = '99999999-2222-3333-4444-555555555555'
+    api.get
+      .mockResolvedValueOnce({ room_id: roomA, task_id: null, items: [baseItem] })
+      .mockResolvedValueOnce({
+        room_id: roomB,
+        task_id: null,
+        items: [{ ...baseItem, link_id: 'link-2', change_proof_url: 'javascript:alert(1)' }],
+      })
+
+    const { rerender } = render(<PdlcIncidentContextBanner roomId={roomA} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide details' }))
+    expect(screen.getByRole('button', { name: 'Show details' })).toHaveAttribute('aria-expanded', 'false')
+
+    rerender(<PdlcIncidentContextBanner roomId={roomB} />)
+    const resetToggle = await screen.findByRole('button', { name: 'Hide details' })
+    expect(resetToggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(resetToggle)
+    expect(screen.getByRole('button', { name: 'Show details' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('link', { name: 'What changed?' })).toBeNull()
   })
 })
 
@@ -406,7 +552,7 @@ describe('PdlcAppsView responsive controls and RoomHeader pluralization', () => 
     const select = screen.getByLabelText('App')
     expect(select.className).toContain('min-w-0')
     const shaInput = screen.getByLabelText('Baseline commit SHA for pdlc-sandbox-demo')
-    expect(shaInput).toHaveAttribute('placeholder', 'Optional commit SHA (defaults to branch head)')
+    expect(shaInput).toHaveAttribute('placeholder', '40-char commit SHA on main')
   })
 
   it('pluralizes people and agents cleanly in RoomHeader', async () => {

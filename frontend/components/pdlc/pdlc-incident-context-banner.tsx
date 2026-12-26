@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import Link from 'next/link'
 
 import { StatusBadge, type StatusVariant } from '@/components/shared'
@@ -135,11 +135,13 @@ export function PdlcIncidentContextBanner({
   enabled = true,
   className,
 }: PdlcIncidentContextBannerProps) {
+  const listId = useId()
   const numericTaskId = parseTaskId(taskId)
   const cleanRoomId = roomId?.trim() || undefined
   const canQuery = enabled && (Boolean(cleanRoomId) || numericTaskId !== null)
   const targetKey = canQuery ? `${cleanRoomId ?? ''}:${numericTaskId ?? ''}` : null
-  const [expanded, setExpanded] = useState(true)
+  const [collapsedForKey, setCollapsedForKey] = useState<string | null>(null)
+  const expanded = collapsedForKey !== targetKey
   const [fetched, setFetched] = useState<{
     readonly targetKey: string | null
     readonly items: readonly PdlcIncidentContextItem[]
@@ -204,7 +206,8 @@ export function PdlcIncidentContextBanner({
           <button
             type="button"
             aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
+            aria-controls={expanded ? listId : undefined}
+            onClick={() => setCollapsedForKey((prev) => (prev === targetKey ? null : targetKey))}
             className="inline-flex shrink-0 items-center rounded-md border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {expanded ? 'Hide details' : 'Show details'}
@@ -212,7 +215,7 @@ export function PdlcIncidentContextBanner({
         </div>
       </div>
       {expanded && (
-        <ul className="space-y-2">
+        <ul id={listId} className="space-y-2">
           {items.map((item) => (
             <ContextItemRow key={item.link_id} item={item} />
           ))}

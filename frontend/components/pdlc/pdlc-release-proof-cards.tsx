@@ -7,7 +7,6 @@ import { StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useWorkspaceOptional } from '@/components/workspace-provider'
 import {
   linkPdlcReleaseIncident,
   startPdlcRelease,
@@ -18,7 +17,7 @@ import {
   type PdlcProvenanceInfo,
   type PdlcReleaseRecord,
 } from '@/lib/api/pdlc'
-import { formatImageRefWithoutDigest, formatUtcTimestamp } from './pdlc-change-proof-helpers'
+import { formatImageRefWithoutDigest, formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
 
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/i
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -87,14 +86,6 @@ function releaseStatusBadge(rel: PdlcReleaseRecord): { label: string; status: St
     return { label: 'Awaiting signatures', status: 'info' }
   }
   return { label: 'Pending', status: 'neutral' }
-}
-
-const ACT_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'editor'])
-
-function useCanActPdlc(): boolean {
-  const wsCtx = useWorkspaceOptional()
-  if (!wsCtx?.workspace) return true
-  return ACT_ROLES.has(wsCtx.workspace.role)
 }
 
 /** US-304: Alert rules & runbook verification proof card. */
@@ -661,7 +652,7 @@ function LinkIncidentForm({
             disabled={busy}
           />
         </div>
-        <Button type="submit" size="sm" disabled={busy}>
+        <Button type="submit" size="sm" className="self-end" disabled={busy}>
           {busy ? 'Linking...' : 'Link incident'}
         </Button>
       </div>

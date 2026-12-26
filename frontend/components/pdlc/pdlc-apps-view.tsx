@@ -346,7 +346,7 @@ function AppCard({
           <Input
             aria-label={`Baseline commit SHA for ${app.name}`}
             className="h-8 min-w-0 flex-1 font-mono text-xs sm:min-w-[280px]"
-            placeholder="Optional commit SHA (defaults to branch head)"
+            placeholder={`40-char commit SHA on ${app.default_branch}`}
             value={commitSha}
             onChange={(e) => setCommitSha(e.target.value)}
             disabled={running}

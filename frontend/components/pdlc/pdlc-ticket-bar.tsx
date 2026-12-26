@@ -84,7 +84,7 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
           Agree on acceptance criteria, code in an isolated sandbox, run blind verification, and prove the PR.
         </p>
       </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(180px,1fr)_130px_auto] sm:items-end">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_120px_auto] sm:items-end">
         <div className="min-w-0 space-y-1">
           <Label htmlFor="pdlc-ticket-app">App</Label>
           <select

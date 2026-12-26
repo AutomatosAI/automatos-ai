@@ -1,10 +1,14 @@
 'use client'
 
 import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import type { PdlcChangeProof, PdlcCheckOutcome, PdlcRiskTier } from '@/lib/api/pdlc'
 
 const UTC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 const DUPLICATE_CHANGED_TESTS_RE = /^changed or removed test file\(s\):/i
+const ISO_NAIVE_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i
+const ACT_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'editor'])
 
 const VERDICT_RISK: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
   sensitive: { label: 'Sensitive', status: 'error' },
@@ -20,9 +24,23 @@ const VERDICT_CHECK: Record<PdlcCheckOutcome, { label: string; status: StatusVar
   'could not check': { label: 'Not checked', status: 'warning' },
 }
 
+/** Whether the current workspace member may perform mutating PDLC release/incident actions. */
+export function useCanActPdlc(): boolean {
+  const wsCtx = useWorkspaceOptional()
+  if (!wsCtx?.workspace) return true
+  return ACT_ROLES.has(wsCtx.workspace.role)
+}
+
 /** Format an ISO-8601 timestamp deterministically in UTC (e.g. "Dec 26, 2026, 02:12 UTC"). */
-export function formatUtcTimestamp(iso: string): string {
-  const date = new Date(iso)
+export function formatUtcTimestamp(iso: string | null | undefined): string {
+  if (typeof iso !== 'string') return ''
+  const trimmed = iso.trim()
+  if (!trimmed) return ''
+  if (!ISO_DATETIME_RE.test(trimmed)) return iso
+  const normalized = ISO_NAIVE_DATETIME_RE.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed.replace(' ', 'T')
+  const date = new Date(normalized)
   if (Number.isNaN(date.getTime())) return iso
   const month = UTC_MONTHS[date.getUTCMonth()]
   const day = date.getUTCDate()
@@ -53,18 +71,37 @@ export function filterDuplicateChangedTestReasons(
   return reasons.filter((reason) => !DUPLICATE_CHANGED_TESTS_RE.test(reason.trim()))
 }
 
-function testsVerdict(proof: PdlcChangeProof): { label: string; status: StatusVariant } {
-  const outcome = proof.check.outcome
-  if (outcome === 'passed' && proof.check.counted !== false && proof.check.tests_run !== null) {
-    const failed = proof.check.failed_count ?? 0
-    const passed = Math.max(0, proof.check.tests_run - failed)
-    return { label: `${passed}/${proof.check.tests_run} passed`, status: 'success' }
+function alertRulesVerdict(info: PdlcChangeProof['alert_rules']): { label: string; status: StatusVariant } {
+  if (!info) return { label: 'Pending', status: 'neutral' }
+  if (info.outcome === 'could not check') return { label: 'Could not check', status: 'warning' }
+  if (info.passed === false || info.outcome === 'failed' || info.state === 'failed' || Boolean(info.error)) {
+    return { label: 'Failed', status: 'error' }
   }
-  if (outcome === 'failed' && proof.check.failed_count !== null) {
-    return { label: `${proof.check.failed_count} failed`, status: 'error' }
+  if (info.skipped || info.outcome === 'skipped') return { label: 'Skipped', status: 'neutral' }
+  if (info.passed === true || info.outcome === 'passed') return { label: 'Passed', status: 'success' }
+  return { label: info.state || 'Pending', status: 'neutral' }
+}
+
+function testsVerdict(proof: PdlcChangeProof): { label: string; status: StatusVariant } {
+  const check = proof.check
+  const outcome = check.outcome
+  if (outcome === 'could not check') return VERDICT_CHECK['could not check']
+  if (outcome === 'no tests found') return VERDICT_CHECK['no tests found']
+  const hardFailed = outcome === 'failed' || check.state === 'failed' || Boolean(check.error)
+  if (hardFailed || (check.passed === false && outcome !== 'passed (uncounted)')) {
+    if (check.failed_count !== null && check.failed_count > 0) {
+      return { label: `${check.failed_count} failed`, status: 'error' }
+    }
+    return { label: 'Failed', status: 'error' }
+  }
+  if (outcome === 'passed (uncounted)' || check.counted === false) return VERDICT_CHECK['passed (uncounted)']
+  if (outcome === 'passed' && check.tests_run !== null) {
+    const failed = check.failed_count ?? 0
+    const passed = Math.max(0, check.tests_run - failed)
+    return { label: `${passed}/${check.tests_run} passed`, status: 'success' }
   }
   if (outcome) return VERDICT_CHECK[outcome]
-  return { label: proof.check.state || 'Pending', status: 'neutral' }
+  return { label: check.state || 'Pending', status: 'neutral' }
 }
 
 function buildOrProvenanceVerdict(proof: PdlcChangeProof): { label: string; status: StatusVariant } {
@@ -78,23 +115,65 @@ function buildOrProvenanceVerdict(proof: PdlcChangeProof): { label: string; stat
   }
   const build = proof.container_build
   if (build) {
-    if (build.outcome === 'built') return { label: 'Built (unsigned)', status: 'info' }
-    if (build.outcome === 'failed') return { label: 'Build failed', status: 'error' }
     if (build.outcome === 'could not build') return { label: 'Could not build', status: 'warning' }
-    if (build.outcome === 'skipped') return { label: 'Build skipped', status: 'neutral' }
+    if (build.passed === false || build.outcome === 'failed' || build.state === 'failed' || Boolean(build.error)) {
+      return { label: 'Build failed', status: 'error' }
+    }
+    if (build.skipped || build.outcome === 'skipped') return { label: 'Build skipped', status: 'neutral' }
+    if (build.outcome === 'built') return { label: 'Built (unsigned)', status: 'info' }
+    if (build.state) return { label: build.state, status: 'neutral' }
   }
   return { label: 'Not built', status: 'neutral' }
 }
 
-/** Compact above-the-fold summary strip leading with risk, tests, provenance/build, releases, and incidents. */
+function VerdictCountCell({
+  title,
+  href,
+  status,
+  label,
+}: {
+  title: string
+  href?: string
+  status: StatusVariant
+  label: string
+}) {
+  if (href) {
+    return (
+      <a
+        href={href}
+        className="group space-y-1 rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-accent/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground group-hover:text-foreground">
+          {title}
+        </p>
+        <StatusBadge status={status}>{label}</StatusBadge>
+      </a>
+    )
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
+      <StatusBadge status={status}>{label}</StatusBadge>
+    </div>
+  )
+}
+
+/** Compact above-the-fold summary strip leading with risk, tests/alerts, provenance/build, releases, and incidents. */
 export function ChangeProofVerdictStrip({ proof }: { proof: PdlcChangeProof }) {
+  const canAct = useCanActPdlc()
+  const isReleaseBuild = proof.workflow_kind === 'release_build'
   const risk = proof.risk.tier
     ? VERDICT_RISK[proof.risk.tier]
-    : { label: proof.workflow_kind === 'release_build' ? 'Release build' : 'Pending', status: 'neutral' as const }
-  const tests = testsVerdict(proof)
+    : { label: isReleaseBuild ? 'Release build' : 'Pending', status: 'neutral' as const }
+  const secondSlot = isReleaseBuild
+    ? { title: 'Alert rules', verdict: alertRulesVerdict(proof.alert_rules) }
+    : { title: 'Tests', verdict: testsVerdict(proof) }
   const buildProv = buildOrProvenanceVerdict(proof)
   const releaseCount = proof.releases?.length ?? 0
   const incidentCount = proof.incidents?.length ?? 0
+  const canTriggerRelease = canAct && !isReleaseBuild && proof.state === 'finished' && Boolean(proof.app)
+  const hasReleasesCard = releaseCount > 0 || canTriggerRelease
+  const hasIncidentsCard = incidentCount > 0 || releaseCount > 0
 
   return (
     <section
@@ -107,35 +186,25 @@ export function ChangeProofVerdictStrip({ proof }: { proof: PdlcChangeProof }) {
         <StatusBadge status={risk.status}>{risk.label}</StatusBadge>
       </div>
       <div className="space-y-1">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Tests</p>
-        <StatusBadge status={tests.status}>{tests.label}</StatusBadge>
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{secondSlot.title}</p>
+        <StatusBadge status={secondSlot.verdict.status}>{secondSlot.verdict.label}</StatusBadge>
       </div>
       <div className="space-y-1">
         <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Build &amp; Provenance</p>
         <StatusBadge status={buildProv.status}>{buildProv.label}</StatusBadge>
       </div>
-      <a
-        href="#pdlc-releases"
-        className="group space-y-1 rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-accent/50 transition-colors"
-      >
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground group-hover:text-foreground">
-          Releases
-        </p>
-        <StatusBadge status={releaseCount > 0 ? 'info' : 'neutral'}>
-          {releaseCount === 1 ? '1 release' : `${releaseCount} releases`}
-        </StatusBadge>
-      </a>
-      <a
-        href="#pdlc-incidents"
-        className="group space-y-1 rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-accent/50 transition-colors"
-      >
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground group-hover:text-foreground">
-          Incidents
-        </p>
-        <StatusBadge status={incidentCount > 0 ? 'warning' : 'neutral'}>
-          {incidentCount === 1 ? '1 incident' : `${incidentCount} incidents`}
-        </StatusBadge>
-      </a>
+      <VerdictCountCell
+        title="Releases"
+        href={hasReleasesCard ? '#pdlc-releases' : undefined}
+        status={releaseCount > 0 ? 'info' : 'neutral'}
+        label={releaseCount === 1 ? '1 release' : `${releaseCount} releases`}
+      />
+      <VerdictCountCell
+        title="Incidents"
+        href={hasIncidentsCard ? '#pdlc-incidents' : undefined}
+        status={incidentCount > 0 ? 'warning' : 'neutral'}
+        label={incidentCount === 1 ? '1 incident' : `${incidentCount} incidents`}
+      />
     </section>
   )
 }
