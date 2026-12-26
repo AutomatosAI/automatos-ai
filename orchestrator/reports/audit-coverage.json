@@ -234,6 +234,9 @@
     "DELETE /api/v1/pdlc/github-link": [
       "pdlc_github_link:deleted"
     ],
+    "DELETE /api/v1/pdlc/releases/{release_id}/incidents/{link_id}": [
+      "pdlc_release:incident_unlinked"
+    ],
     "DELETE /api/v1/scheduled-tasks/{task_id}": [
       "scheduled_task:updated"
     ],
@@ -1237,6 +1240,9 @@
     "POST /api/v1/pdlc/apps/{app_id}/baseline": [
       "pdlc_app:baseline_recorded"
     ],
+    "POST /api/v1/pdlc/apps/{app_id}/verify-releasable": [
+      "pdlc_app:releasable_verified"
+    ],
     "POST /api/v1/pdlc/apps/{app_id}/verify-traceable": [
       "pdlc_app:traceable_verified"
     ],
@@ -1245,6 +1251,15 @@
     ],
     "POST /api/v1/pdlc/changes/prove": [
       "pdlc_change:prove_started"
+    ],
+    "POST /api/v1/pdlc/changes/{run_id}/release": [
+      "pdlc_release:started"
+    ],
+    "POST /api/v1/pdlc/releases/{release_id}/incidents": [
+      "pdlc_release:incident_linked"
+    ],
+    "POST /api/v1/pdlc/releases/{release_id}/rollback": [
+      "pdlc_release:rollback_linked"
     ],
     "POST /api/v1/reports": [
       "report:created"

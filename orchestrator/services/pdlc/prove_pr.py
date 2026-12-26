@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 PROVE_PR_WORKFLOW_NAME = "prove-pull-request"
 PROVE_PR_WORKFLOW_TITLE = "Prove a pull request"
 TICKET_TO_MERGE_WORKFLOW_NAME = "take-ticket-to-merge"
+RELEASE_BUILD_WORKFLOW_NAME = "release-a-build"
 PDLC_MODULE_ID = "automatos.pdlc"
 PROVE_PR_SOURCE = "pdlc_prove_pr"
 LIST_PR_COMMITS_ACTION = "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST"
@@ -241,6 +242,7 @@ def pdlc_module_status(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         "webhook_triggers_allowed": bool(caps.allows_autonomous_webhook_triggers),
         "workflow": _workflow_summary(db, workspace_id, PROVE_PR_WORKFLOW_NAME),
         "ticket_workflow": _workflow_summary(db, workspace_id, TICKET_TO_MERGE_WORKFLOW_NAME),
+        "release_workflow": _workflow_summary(db, workspace_id, RELEASE_BUILD_WORKFLOW_NAME),
     }
 
 

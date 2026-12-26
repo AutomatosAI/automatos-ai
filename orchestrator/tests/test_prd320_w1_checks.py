@@ -239,6 +239,7 @@ def test_only_a_merge_and_a_signed_change_change_something_outside():
         "github.open-draft-pr",
         "github.mark-pr-ready",
         "change.signed",
+        "pdlc.release-change",
     }
     assert github.MERGE.already is github.merged
 

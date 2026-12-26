@@ -51,6 +51,7 @@ from services.pdlc.app_yaml import (
 from services.pdlc.build_provenance import ProvenanceVerificationError, normalize_cosign_public_key_pem
 from services.pdlc.detect import DetectionError, detect_app_from_github
 from services.pdlc.github_checks import check_branch_protection
+from services.pdlc.release_state import ReleaseNotFoundError, verify_releasable_readiness
 from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate_commit_sha, validate_package_mirror_url
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.checks.github_pr import _fetch_branch_head_raw
@@ -789,4 +790,27 @@ async def verify_pdlc_app_traceable(
         "promoted": promoted,
         "app": _serialize_app(locked_row),
         "check": result,
+    }
+
+
+@router.post("/{app_id}/verify-releasable", dependencies=[ADMIN])
+def verify_pdlc_app_releasable(
+    app_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Verify signed-build + PRD-316 Executor readiness and promote ``checkable``/``traceable`` -> ``releasable``."""
+    try:
+        res = verify_releasable_readiness(db, ctx.workspace_id, app_id=app_id, actor_id=the_person(db, ctx))
+    except ReleaseNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    db.commit()
+    row = res["app_row"]
+    db.refresh(row)
+    return {
+        "verified": res["verified"],
+        "promoted": res["promoted"],
+        "reasons": res["reasons"],
+        "checks": res["checks"],
+        "app": _serialize_app(row),
     }

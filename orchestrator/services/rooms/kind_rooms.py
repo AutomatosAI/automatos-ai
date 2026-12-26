@@ -80,7 +80,30 @@ def make_room(
     added = [manage.NewMember(kind=MENTION_AGENT, id=agent.id, role=MEMBER_ROLE_MEMBER) for agent in joining]
     room = manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
                               room_kind=kind.kind, members=[*members, *added])
+    _auto_link_incident_room(db, workspace_id, room, title)
     return MadeRoom(room=room, left_out=found.left_out + full)
+
+
+def _is_incident_room_kind(room_kind: Optional[str]) -> bool:
+    low = str(room_kind or "").strip().lower()
+    return low.endswith("/incident") or low.endswith(":incident")
+
+
+def _auto_link_incident_room(db: Any, workspace_id: Any, room: Chat, title: str) -> None:
+    """Best-effort auto-link new incident rooms to recent PDLC releases (PRD-321 US-303)."""
+    if not _is_incident_room_kind(getattr(room, "room_kind", None)):
+        return
+    try:
+        from services.pdlc.incident_links import try_auto_link_incident
+
+        created = try_auto_link_incident(db, workspace_id, incident_room_id=room.id, text_signals=(title,))
+        if created:
+            db.commit()
+    except Exception:  # noqa: BLE001 — fail-safe hook must never break room creation
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _within_limits(agents: Sequence[KindAgent], members: Sequence[manage.NewMember],
