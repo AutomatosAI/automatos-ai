@@ -253,6 +253,34 @@ def _task_result(feed_row: Optional[DashboardFeedValue], rule: ThresholdRule, ta
     )
 
 
+def _auto_link_alert_incident(
+    db: Session,
+    workspace_id: Any,
+    rule: ThresholdRule,
+    handoff: Mapping[str, Any],
+    *,
+    incident_room_id: Optional[UUID] = None,
+    incident_task_id: Optional[int] = None,
+    extra_signals: Tuple[str, ...] = (),
+) -> None:
+    """Best-effort link alert incident rooms/tickets to recent PDLC releases (PRD-321 US-303)."""
+    from services.pdlc.incident_links import try_auto_link_incident
+
+    signals = tuple(
+        s for s in (*extra_signals, rule.feed_key, rule.summary, rule.query, str(handoff.get("feed_key") or ""))
+        if s
+    )
+    labels = tuple(lbl for lbl in (rule.feed_key,) if lbl)
+    try_auto_link_incident(
+        db,
+        workspace_id,
+        incident_room_id=incident_room_id,
+        incident_task_id=incident_task_id,
+        text_signals=signals,
+        labels=labels,
+    )
+
+
 def open_or_reuse_alert_task(
     db: Session,
     *,
@@ -264,6 +292,7 @@ def open_or_reuse_alert_task(
     """Atomically create or reuse an open ``BoardTask`` protected by ``uq_board_tasks_open_alert_fingerprint``."""
     existing = _find_open_alert_task(db, workspace_id, rule.fingerprint)
     if existing is not None:
+        _auto_link_alert_incident(db, workspace_id, rule, handoff, incident_task_id=existing.id)
         return _task_result(feed_row, rule, existing.id, reused=True)
 
     task = BoardTask(
@@ -288,7 +317,9 @@ def open_or_reuse_alert_task(
         winner = _find_open_alert_task(db, workspace_id, rule.fingerprint)
         if winner is None:
             raise
+        _auto_link_alert_incident(db, workspace_id, rule, handoff, incident_task_id=winner.id)
         return _task_result(feed_row, rule, winner.id, reused=True)
+    _auto_link_alert_incident(db, workspace_id, rule, handoff, incident_task_id=task.id)
     return _task_result(feed_row, rule, task.id, reused=False)
 
 
@@ -401,6 +432,9 @@ def _create_war_room_and_post(
         author_user_id=creator_id, source=_incident_source(rule, handoff),
     )
     notify_room_event(db, workspace_id=made.room.workspace_id, chat_id=made.room.id, message_id=saved.id)
+    _auto_link_alert_incident(
+        db, workspace_id, rule, handoff, incident_room_id=made.room.id, extra_signals=(title,),
+    )
     db.commit()
     return HandoffResult(
         kind="war_room", fingerprint=rule.fingerprint, reused=False,

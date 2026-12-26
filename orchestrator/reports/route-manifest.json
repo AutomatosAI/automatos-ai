@@ -1,5 +1,5 @@
 {
-  "route_count": 1279,
+  "route_count": 1287,
   "routes": [
     {
       "method": "GET",
@@ -3955,6 +3955,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/verify-releasable"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/pdlc/apps/{app_id}/verify-traceable"
     },
     {
@@ -3978,6 +3982,10 @@
       "path": "/api/v1/pdlc/changes/{run_id}"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/pdlc/changes/{run_id}/release"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/pdlc/github-link"
     },
@@ -3988,6 +3996,30 @@
     {
       "method": "PUT",
       "path": "/api/v1/pdlc/github-link"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/incidents/context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/releases"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/releases/{release_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/releases/{release_id}/incidents"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/pdlc/releases/{release_id}/incidents/{link_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/releases/{release_id}/rollback"
     },
     {
       "method": "POST",

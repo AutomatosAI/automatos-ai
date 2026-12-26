@@ -14,7 +14,10 @@ from core.workspaces.audit import AuditLog
 from services.pdlc.app_check import find_pdlc_app
 from services.pdlc.approvals import policy_rules
 from services.pdlc.github_checks import commit_check_name
+from services.pdlc.incident_links import serialize_incident_links_for_releases
 from services.pdlc.prove_pr import PROVE_PR_WORKFLOW_NAME
+from services.pdlc.release_build import RELEASE_BUILD_NAME, RELEASE_BUILD_SOURCE
+from services.pdlc.release_state import load_run_releases, read_release_live_state, serialize_release
 from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_NAME, TICKET_TO_MERGE_SOURCE
 from services.ticket_pull_request import GITHUB_HOST
 from services.workflow_engine import answers, cards, people, words
@@ -25,7 +28,7 @@ APPROVAL_STEP_IDS = (
     "approve-standard-separate",
     "approve-flexible",
 )
-PDLC_WORKFLOW_NAMES = (PROVE_PR_WORKFLOW_NAME, TICKET_TO_MERGE_NAME)
+PDLC_WORKFLOW_NAMES = (PROVE_PR_WORKFLOW_NAME, TICKET_TO_MERGE_NAME, RELEASE_BUILD_NAME)
 _COMMIT_STEP_PRIORITY = (
     "final-head",
     "head-v3",
@@ -78,11 +81,17 @@ def _step_answer(entry: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _workflow_kind(run: WorkflowRun) -> str:
     because = run.because if isinstance(run.because, Mapping) else {}
+    if because.get("source") == RELEASE_BUILD_SOURCE:
+        return "release_build"
     if because.get("source") == TICKET_TO_MERGE_SOURCE:
         return "ticket_to_merge"
     facts = run.facts if isinstance(run.facts, Mapping) else {}
+    if "digest" in facts and "source-run" in facts:
+        return "release_build"
     if "ticket" in facts and "base" in facts:
         return "ticket_to_merge"
+    if _step_entry(run, "verify-build"):
+        return "release_build"
     if _step_entry(run, "agree") or _step_entry(run, "read-ticket"):
         return "ticket_to_merge"
     return "prove_pr"
@@ -629,6 +638,65 @@ def _run_header_fields(
     }
 
 
+def _extract_provenance(run: WorkflowRun, releases: Sequence[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    entry = _step_entry(run, "verify-build")
+    if entry:
+        ans = _step_answer(entry)
+        return {
+            "state": entry.get("state"),
+            "verified": ans.get("verified"),
+            "mode": ans.get("mode"),
+            "repository": ans.get("repository"),
+            "commit": ans.get("commit"),
+            "digest": ans.get("digest"),
+            "image_ref": ans.get("image_ref"),
+            "workflow_ref": ans.get("workflow_ref"),
+            "issuer": ans.get("issuer"),
+            "why": str(ans.get("why") or entry.get("why") or ""),
+            "error": entry.get("error"),
+        }
+    for rel in releases:
+        summary = rel.get("provenance_summary")
+        if isinstance(summary, Mapping) and summary:
+            return {"state": "done", **dict(summary)}
+    return None
+
+
+def _extract_releases_and_incidents(
+    db: Session, workspace_id: UUID, run_id: UUID, names: Mapping[int, str],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    rows = load_run_releases(db, workspace_id, run_id)
+    if not rows:
+        return [], []
+    app_ids = {r.app_id for r in rows}
+    apps = {
+        a.id: a
+        for a in db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id.in_(app_ids)).all()
+    }
+    rel_names = dict(names)
+    missing_uids = {int(r.released_by) for r in rows if r.released_by is not None and int(r.released_by) not in rel_names}
+    if missing_uids:
+        rel_names.update(people.names(db, missing_uids))
+    by_release, deduped_incidents = serialize_incident_links_for_releases(db, workspace_id, [r.id for r in rows])
+    items: List[Dict[str, Any]] = []
+    for rel in rows:
+        proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at = read_release_live_state(db, rel)
+        items.append(
+            serialize_release(
+                rel,
+                app=apps.get(rel.app_id),
+                proposal=proposal,
+                rollback=rollback,
+                incidents=by_release.get(rel.id, ()),
+                names=rel_names,
+                status_override=eff_status,
+                released_at_override=eff_released_at,
+                rolled_back_at_override=eff_rolled_back_at,
+            )
+        )
+    return items, deduped_incidents
+
+
 def build_change_proof(
     db: Session,
     workspace_id: UUID,
@@ -646,6 +714,7 @@ def build_change_proof(
     audit_rows = _load_audit_rows(db, workspace_id, run.id)
     names = people.names(db, _collect_person_ids(run, run_cards, audit_rows))
     members = people.members_of(db, workspace_id)
+    releases, incidents = _extract_releases_and_incidents(db, workspace_id, run.id, names)
 
     return {
         **_run_header_fields(run, facts, names, current_pr_head, kind),
@@ -656,6 +725,9 @@ def build_change_proof(
         "container_build": _extract_container_build(run, kind),
         "alert_rules": _extract_alert_rules(run, kind),
         "merge": _extract_merge(run, kind),
+        "provenance": _extract_provenance(run, releases),
+        "releases": releases,
+        "incidents": incidents,
         "risk": _extract_risk(run),
         "check": _extract_check(run),
         "policy": _extract_policy(run),

@@ -1,0 +1,31 @@
+name: release-a-build
+title: Release a build
+about: "Release ${repo} @ ${commit} (${digest})"
+facts:
+  app: text
+  repo: text
+  commit: text
+  digest: text
+  source-run: text
+starts: {by: hand}
+steps:
+  - id: verify-build
+    title: Verify cryptographic build provenance
+    check: app.verified-build
+    with:
+      app: "${app}"
+      commit: "${commit}"
+      digest: "${digest}"
+  - id: release
+    title: Release verified artifact via signed change
+    after: [verify-build]
+    when:
+      fact: verify-build.verified
+      in: [true]
+    check: pdlc.release-change
+    with:
+      app: "${app}"
+      commit: "${commit}"
+      digest: "${verify-build.digest}"
+      image_ref: "${verify-build.image_ref}"
+      source_run: "${source-run}"

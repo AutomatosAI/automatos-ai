@@ -1,4 +1,4 @@
-"""PRD-321 workflow checks: `app.check`, `app.container-build`, `app.verified-build`, `app.alert-rules-check`, `app.risk`, `pdlc.approval-policy`, `pdlc.merge-policy`, `github.commit-check`."""
+"""PRD-321 workflow checks: `app.check`, `app.container-build`, `app.verified-build`, `app.alert-rules-check`, `app.risk`, `pdlc.approval-policy`, `pdlc.merge-policy`, `pdlc.release-change`, `github.commit-check`."""
 
 from __future__ import annotations
 
@@ -30,6 +30,12 @@ from services.pdlc.github_checks import (
     withdraw_commit_check,
 )
 from services.pdlc.merge_policy import evaluate_merge_policy
+from services.pdlc.release_build import (
+    RELEASE_PERMISSION,
+    already_release_change,
+    do_release_change,
+    take_back_release_change,
+)
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import cards, people
@@ -558,5 +564,33 @@ GITHUB_COMMIT_CHECK = Check(
     already=already_commit_check,
     take_back=take_back_commit_check,
     permission=COMMIT_CHECK_PERMISSION,
+    timeout_seconds=60,
+)
+
+PDLC_RELEASE_CHANGE = Check(
+    spec=CheckSpec(
+        takes={
+            "app": "text",
+            "commit": "text",
+            "digest": "text",
+            "image_ref": "text",
+            "source_run": "text",
+        },
+        gives={
+            "release_id": "text",
+            "change": "text",
+            "digest": "text",
+            "signed_by": "text",
+            "status": "text",
+        },
+        changes=True,
+        signed=True,
+    ),
+    title="Release a verified build via signed Executor change",
+    says="Release verified build {digest} of {app} at commit {commit} once signed",
+    do=do_release_change,
+    already=already_release_change,
+    take_back=take_back_release_change,
+    permission=RELEASE_PERMISSION,
     timeout_seconds=60,
 )
