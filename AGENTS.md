@@ -17,6 +17,7 @@ If you are an agent: read this whole file before your first edit, and follow it 
 - **`frontend/`** is the web app: Next.js 15, React and Tailwind 3.3, in TypeScript.
   - `lib/api-client.ts` is the only HTTP client.
   - `components/` holds the UI and `hooks/` the data hooks.
+- **`clients/automatos-cli/`** is the Python CLI (`automatos-cli`, published to PyPI and Homebrew): wraps the MCP server (server-key auth) and human-authenticated REST routes (`HumanApiClient`) for terminal and coding-agent use.
 - **`services/`** holds separate containers, such as the workspace worker. Each has its own config module.
 - **`docs/`** holds the product and operations docs; `docs/PRDS/` holds the requirements.
 - **One codebase, two editions.** The local edition (`AUTH_EDITION=local`, `docker compose up`, no accounts) and the hosted edition (`saas`) run the same code behind one flag. Every change keeps both working.
@@ -49,9 +50,14 @@ These rules fail CI or fail review.
 - **Migrations.**
   - There is exactly one Alembic head.
   - A new revision chains onto the current head.
-  - Move the two head pins: `orchestrator/tests/test_prd209_alembic_single_head.py` and `orchestrator/tests/test_prd236_w1_routes.py`.
+  - Update **every** head pin in `orchestrator/tests/` (grep for the previous head revision; `test_prd209_alembic_single_head.py`, `test_prd236_w1_routes.py`, and subsequent PRD migration tests all pin it).
   - Every step must survive a database that `create_all` already built: keep an existing table and add only its missing indexes, use `IF NOT EXISTS` / `IF EXISTS`, and seed with insert-if-absent.
 - **Routes.** Every backend route the frontend calls must be in the committed `orchestrator/reports/route-manifest.json`. Regenerate it with `cd orchestrator && python -m scripts.dump_routes`. The frontend route-contract check reads it.
+- **Safe HTTP methods are read-only.** Cookie-reachable `GET`, `HEAD` and `OPTIONS` routes must not call `db.commit()`, `db.flush()`, or write through SQLAlchemy (`orchestrator/tests/test_prd277_safe_methods_change_nothing.py`). Compute derived state read-only on `GET` and persist on write paths.
+- **Workspace move / export coverage.** Classify every new workspace-scoped table or child table (and mark secret columns) in `orchestrator/services/workspace_move/table_map.py` (guarded by `orchestrator/tests/test_prd273_w1_table_map.py`), and strip or reset trust and verification fields on import in `orchestrator/services/workspace_move/import_kept.py`.
+- **Navigation comes from the served menu.** Sidebars and navigation rails read `GET /api/menu` (`orchestrator/services/core_menu/`, `frontend/lib/menu/`), not hardcoded frontend link lists.
+- **Dark-mode classes use semantic tokens.** Do not add fixed palette `dark:` colour classes (such as `dark:text-gray-200`, `dark:bg-blue-950/20`, `dark:border-[#333]`), faded token text below 90% (`dark:text-<token>/80`), or bare `dark:bg-…` alongside `hover:bg-…` without `dark:hover:bg-…` (`frontend/lib/__tests__/dark-variant-tokens.test.ts`). Use semantic tokens or `StatusBadge`.
+- **CLI and MCP parity.** When adding a new user-facing API group, check whether it should also be exposed in `clients/automatos-cli/` (MCP actions for server-key routes; `HumanApiClient` for human-auth routes). Keep `automatos agent-guide` at or under 250 estimated tokens (`clients/automatos-cli/tests/test_wave4_guide_and_runbook.py`), keep commands and flags in `docs/runbooks/automatos-cli.md` in sync, re-run `clients/automatos-cli/scripts/benchmark_cli_vs_mcp.py` to refresh §7 of that runbook whenever `AGENT_GUIDE_TEXT` changes (`orchestrator/tests/test_prd302_w4_benchmark.py`), and keep versions aligned between `clients/automatos-cli/pyproject.toml` and `clients/automatos-cli/src/automatos_cli/__init__.py` (tagging `cli-vX.Y.Z` on `main` triggers `.github/workflows/release-cli.yml` to publish to PyPI and update the Homebrew tap).
 - **Config names.** A new setting's name goes in `orchestrator/reports/config-surface.json`.
 - **Editions.** Anything hosted-only is gated by `AUTH_EDITION` / `isSaaS`, never by role.
 - **No blocking work on the event loop.** A route that touches the database without awaiting anything is a plain `def`, which FastAPI runs in its threadpool. It is never `async def` over a synchronous session.
@@ -153,5 +159,18 @@ Open an issue before changing:
 ## Running things
 
 - **The development environment** is `make dev` (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up`): the backend's and the frontend's development stages, with your source mounted and reloading on every edit (see [CONTRIBUTING.md](CONTRIBUTING.md#development-environment)). Plain `docker compose up` and `make up` run the published images, not your checkout.
-- **Backend tests:** `cd orchestrator && pytest tests/<file>`. **Frontend tests:** `cd frontend && npm run test`.
+- **Backend tests:** `cd orchestrator && pytest tests/<file>`. **Frontend tests:** `cd frontend && npm run test`. **CLI tests:** `pytest clients/automatos-cli/tests`.
+- **Fast pre-push checks** (catch CI failures locally before opening or updating a PR):
+  - **Backend:**
+    - `python3 scripts/ci/check_changed_code_shape.py --base origin/main`
+    - `cd orchestrator && ruff check <changed_files> && lint-imports`
+    - `cd orchestrator && pytest tests/test_prd277_safe_methods_change_nothing.py tests/test_p2w2_authz_boundary_sweep.py tests/test_prd273_w1_table_map.py`
+    - `cd orchestrator && python -m scripts.dump_routes` (whenever routes change)
+  - **Frontend:**
+    - `cd frontend && node scripts/check-changed-lines-eslint.js origin/main`
+    - `cd frontend && npx vitest run lib/__tests__/dark-variant-tokens.test.ts`
+    - `cd frontend && node scripts/check-route-contract.js && npx tsc --noEmit`
+  - **CLI:**
+    - `pytest clients/automatos-cli/tests`
+    - `cd orchestrator && pytest tests/test_prd302_w4_benchmark.py`
 - **CI is the source of truth.** Every pull request runs the lanes listed in CONTRIBUTING.md. Red is red, even on a lane marked non-required.
