@@ -6,6 +6,7 @@ import { TaskDeliverablesPanel } from './task-deliverables-panel'
 import { TicketQuestions } from './ticket-questions'
 import { TicketApprovals } from './ticket-approvals'
 import { TicketChanges } from '@/components/changes/ticket-changes'
+import { PdlcIncidentContextBanner } from '@/components/pdlc/pdlc-incident-context-banner'
 import { TicketPullRequestSection } from './ticket-pull-request'
 import { useLiveTask } from './use-live-task'
 import { CancelledBanner, TicketActionsBar } from './ticket-actions-bar'
@@ -294,6 +295,7 @@ export function BoardTaskViewer({ task: propTask, open, onOpenChange, focusQuest
 
         {/* Scrollable content area */}
         <div className="flex-1 overflow-y-auto px-6 py-5" data-testid="ticket-body">
+          <PdlcIncidentContextBanner taskId={task.id} className="mb-4" />
           <TicketQuestions taskId={task.id} focusQuestionId={focusQuestionId} />
           <TicketApprovals taskId={task.id} blockedReason={task.status === 'blocked' ? task.blocked_reason : null} focusGrantId={focusQuestionId} />
           <TicketChanges taskId={task.id} focusGrantId={focusQuestionId} />

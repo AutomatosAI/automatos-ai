@@ -16,6 +16,12 @@ import {
   type PdlcPendingCard,
   type PdlcRiskTier,
 } from '@/lib/api/pdlc'
+import {
+  AlertRulesProofCard,
+  LinkedIncidentsCard,
+  ReleaseAndRollbackCard,
+  SignedBuildProvenanceCard,
+} from './pdlc-release-proof-cards'
 import { BuildAndMergeCards, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
 
 const RISK_STYLE: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
@@ -392,16 +398,39 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
         </div>
       )}
 
-      <RiskBannerCard proof={proof} />
-      {proof.workflow_kind === 'ticket_to_merge' && (
+      {proof.workflow_kind === 'release_build' ? (
         <>
-          <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
-          <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
-          <BuildAndMergeCards proof={proof} />
+          <SignedBuildProvenanceCard proof={proof} />
+          <ReleaseAndRollbackCard
+            proof={proof}
+            onRefresh={() => void load()}
+            onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
+          />
+          <LinkedIncidentsCard proof={proof} onRefresh={() => void load()} />
+          <AlertRulesProofCard proof={proof} />
+        </>
+      ) : (
+        <>
+          <RiskBannerCard proof={proof} />
+          {proof.workflow_kind === 'ticket_to_merge' && (
+            <>
+              <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
+              <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
+              <BuildAndMergeCards proof={proof} />
+            </>
+          )}
+          <AlertRulesProofCard proof={proof} />
+          <TestProofCard proof={proof} />
+          <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
+          <SignedBuildProvenanceCard proof={proof} />
+          <ReleaseAndRollbackCard
+            proof={proof}
+            onRefresh={() => void load()}
+            onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
+          />
+          <LinkedIncidentsCard proof={proof} onRefresh={() => void load()} />
         </>
       )}
-      <TestProofCard proof={proof} />
-      <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
       <AuditTrailCard proof={proof} />
     </div>
   )
