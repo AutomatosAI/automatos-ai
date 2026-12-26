@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from typing import Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 from urllib.parse import quote
 
 import click
@@ -26,12 +26,13 @@ from automatos_cli.config import (
     validate_profile_name,
 )
 from automatos_cli.context import AppContext
-from automatos_cli.errors import CliError, ConfigError
+from automatos_cli.errors import AuthError, CliError, ConfigError
 from automatos_cli.output import OutputMode, emit_data
 from automatos_cli.pkce_login import run_brokered_pkce_login
 from automatos_cli.rest_client import HumanApiClient
 from automatos_cli.session import (
     HumanSession,
+    ResolvedHumanConnection,
     default_session_path,
     load_sessions,
     normalize_api_base_url,
@@ -180,10 +181,51 @@ def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: 
     emit_data(payload, ctx.output_mode)
 
 
-@auth_group.command("status", help="Show active profile, endpoint reachability, and callable tool count.")
+def _fetch_human_whoami(ctx: AppContext) -> Tuple[ResolvedHumanConnection, Dict[str, Any]]:
+    environ = ctx.env if ctx.env is not None else os.environ
+    conn = resolve_human_connection(
+        url_flag=ctx.url,
+        profile_flag=ctx.profile,
+        timeout_flag=ctx.timeout,
+        allow_insecure_http_flag=ctx.allow_insecure_http,
+        config_path=ctx.config_path,
+        env=environ,
+    )
+    if conn.session_token:
+        ctx.active_secret = conn.session_token
+    with HumanApiClient(
+        conn.base_url,
+        conn.session_token,
+        workspace_id=conn.workspace_id,
+        timeout=conn.timeout,
+        allow_insecure_http=conn.allow_insecure_http,
+        verbose=ctx.verbose,
+        transport=ctx.transport,
+    ) as client:
+        who = client.request_json("GET", "/api/v1/auth/cli/whoami")
+    if not isinstance(who, dict):
+        raise AuthError("Server returned an invalid identity response from whoami.")
+    return conn, who
+
+
+@auth_group.command("status", help="Show active profile, endpoint reachability, and callable tool count (or --user human status).")
 @common_options
+@click.option("--user", "as_user", is_flag=True, help="Check the authenticated human user session instead of the server key.")
 @click.pass_obj
-def auth_status(ctx: AppContext) -> None:
+def auth_status(ctx: AppContext, as_user: bool) -> None:
+    if as_user:
+        conn, who = _fetch_human_whoami(ctx)
+        payload = {
+            "profile": conn.profile_name or "(env)",
+            "url": conn.base_url,
+            "mode": conn.mode,
+            "workspace_id": who.get("workspace_id") or conn.workspace_id,
+            "email": who.get("email"),
+            "authenticated": True,
+        }
+        rows = [(k, v) for k, v in payload.items()]
+        emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
+        return
     conn = ctx.resolve()
     with McpClient(
         conn.url, conn.api_key, timeout=conn.timeout, allow_insecure_http=conn.allow_insecure_http,
@@ -207,27 +249,7 @@ def auth_status(ctx: AppContext) -> None:
 @common_options
 @click.pass_obj
 def auth_whoami(ctx: AppContext) -> None:
-    environ = ctx.env if ctx.env is not None else os.environ
-    conn = resolve_human_connection(
-        url_flag=ctx.url,
-        profile_flag=ctx.profile,
-        timeout_flag=ctx.timeout,
-        allow_insecure_http_flag=ctx.allow_insecure_http,
-        config_path=ctx.config_path,
-        env=environ,
-    )
-    if conn.session_token:
-        ctx.active_secret = conn.session_token
-    with HumanApiClient(
-        conn.base_url,
-        conn.session_token,
-        workspace_id=conn.workspace_id,
-        timeout=conn.timeout,
-        allow_insecure_http=conn.allow_insecure_http,
-        verbose=ctx.verbose,
-        transport=ctx.transport,
-    ) as client:
-        who = client.request_json("GET", "/api/v1/auth/cli/whoami")
+    conn, who = _fetch_human_whoami(ctx)
     payload = {"profile": conn.profile_name or "(env)", "url": conn.base_url, "mode": conn.mode, **who}
     rows = [(k, v) for k, v in payload.items()]
     emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)

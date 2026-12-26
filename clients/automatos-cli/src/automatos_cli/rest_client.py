@@ -50,35 +50,78 @@ def _format_pydantic_detail(items: List[Any]) -> str:
     return "; ".join(parts) or "invalid request payload"
 
 
-def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str]:
+def _strip_control_chars(text: str) -> str:
+    return "".join(ch for ch in text if not (ord(ch) < 0x20 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F))
+
+
+def _sanitize_scalar(raw: Any, secret: Optional[str], max_len: int = 128) -> str:
+    cleaned = _strip_control_chars(str(raw))
+    redacted = redact_secret(cleaned, secret)
+    return redacted.strip()[:max_len]
+
+
+def _confirmation_extra(detail: Mapping[str, Any], *, secret: Optional[str] = None) -> Dict[str, Any]:
+    if detail.get("needs_confirmation") is not True:
+        return {}
+    extra: Dict[str, Any] = {"needs_confirmation": True}
+    if detail.get("definition_id") is not None:
+        extra["definition_id"] = _sanitize_scalar(detail["definition_id"], secret)
+    raw_ver = detail.get("version")
+    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool):
+        extra["version"] = raw_ver
+    return extra
+
+
+def _error_detail(resp: httpx.Response, *, secret: Optional[str] = None) -> tuple[Optional[str], str, Dict[str, Any]]:
     try:
         body = resp.json()
     except ValueError:
-        return None, (resp.text or "").strip()[:300]
-    if isinstance(body, dict):
-        detail = body.get("detail")
-        if isinstance(detail, dict):
-            return (
-                str(detail["code"]) if detail.get("code") else None,
-                str(detail.get("message") or detail.get("code") or "request failed"),
-            )
-        if isinstance(detail, list):
-            return "validation_error", _format_pydantic_detail(detail)
-        code = body.get("code")
-        msg = detail if isinstance(detail, str) else body.get("message")
-        return (str(code) if code else None), str(msg or "request failed")
-    return None, "request failed"
+        return None, (resp.text or "").strip()[:300], {}
+    if not isinstance(body, dict):
+        return None, "request failed", {}
+    detail = body.get("detail")
+    if isinstance(detail, dict):
+        extra = _confirmation_extra(detail, secret=secret)
+        raw_code = detail.get("code")
+        code = (
+            "workflow_confirmation_required"
+            if extra
+            else (redact_secret(_strip_control_chars(str(raw_code)), secret) if raw_code else None)
+        )
+        msg = str(detail.get("message") or detail.get("code") or "request failed")
+        return code, msg, extra
+    if isinstance(detail, list):
+        return "validation_error", _format_pydantic_detail(detail), {}
+    raw_code = body.get("code")
+    code = redact_secret(_strip_control_chars(str(raw_code)), secret) if raw_code else None
+    msg = detail if isinstance(detail, str) else body.get("message")
+    return code, str(msg or "request failed"), {}
+
+
+def _raise_conflict_error(detail: str, extra: Dict[str, Any]) -> None:
+    if extra.get("needs_confirmation"):
+        def_id = extra.get("definition_id") or "?"
+        ver = extra.get("version") if extra.get("version") is not None else "?"
+        msg_detail = (detail or "confirmation required").rstrip(".")
+        raise ActionError(
+            f"Workflow confirmation required (409): {msg_detail} "
+            f"(definition_id={def_id}, version={ver}). "
+            "Have a second workspace member confirm the workflow in Studio, then retry.",
+            code="workflow_confirmation_required",
+            extra=extra,
+        )
+    raise ActionError(f"Conflict (409): {detail}")
 
 
 def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] = None) -> None:
     code = resp.status_code
     if 200 <= code < 300:
         return
-    err_code, raw_detail = _error_detail(resp)
-    detail = redact_secret(raw_detail, secret)
+    err_code, raw_detail, extra = _error_detail(resp, secret=secret)
+    detail = redact_secret(_strip_control_chars(raw_detail), secret)
     if code == 401:
         raise AuthError(
-            f"Human authentication failed (401): {detail or 'session missing or expired'}. "
+            f"Human authentication failed (401): {(detail or 'session missing or expired').rstrip('.')}. "
             "Run 'automatos auth login --user' to sign in again."
         )
     if code == 403 and err_code == "step_up_required":
@@ -86,11 +129,11 @@ def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] 
             "Fresh sign-in required (step_up_required). Re-authenticate with 'automatos auth login --user' and retry."
         )
     if code == 403:
-        raise PermissionDeniedError(f"Access denied (403): {detail or 'workspace:manage required'}.")
+        raise PermissionDeniedError(f"Access denied (403): {(detail or 'workspace:manage required').rstrip('.')}.")
     if code in (404, 405):
-        raise RouteUnavailableError(f"Endpoint unavailable ({code}) at {url}: {detail or 'not enabled'}.")
+        raise RouteUnavailableError(f"Endpoint unavailable ({code}) at {url}: {(detail or 'not enabled').rstrip('.')}.")
     if code == 409:
-        raise ActionError(f"Conflict (409): {detail}")
+        _raise_conflict_error(detail, extra)
     if code == 422:
         raise ActionError(f"Validation failed (422): {detail}")
     if code == 429 or code >= 500:
