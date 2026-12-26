@@ -159,18 +159,18 @@ Open an issue before changing:
 ## Running things
 
 - **The development environment** is `make dev` (`docker compose -f docker-compose.yml -f docker-compose.dev.yml up`): the backend's and the frontend's development stages, with your source mounted and reloading on every edit (see [CONTRIBUTING.md](CONTRIBUTING.md#development-environment)). Plain `docker compose up` and `make up` run the published images, not your checkout.
-- **Backend tests:** `cd orchestrator && pytest tests/<file>`. **Frontend tests:** `cd frontend && npm run test`. **CLI tests:** `pytest clients/automatos-cli/tests`.
-- **Fast pre-push checks** (catch CI failures locally before opening or updating a PR):
+- **Backend tests:** `(cd orchestrator && pytest tests/<file>)`. **Frontend tests:** `(cd frontend && npm run test)`. **CLI tests:** `pip install -e "./clients/automatos-cli[dev]" && pytest clients/automatos-cli/tests`.
+- **Fast pre-push checks** (run from the repository root; subshells keep each command independent):
   - **Backend:**
     - `python3 scripts/ci/check_changed_code_shape.py --base origin/main`
-    - `cd orchestrator && ruff check <changed_files> && lint-imports`
-    - `cd orchestrator && pytest tests/test_prd277_safe_methods_change_nothing.py tests/test_p2w2_authz_boundary_sweep.py tests/test_prd273_w1_table_map.py`
-    - `cd orchestrator && python -m scripts.dump_routes` (whenever routes change)
+    - `(cd orchestrator && ruff check <changed_files> && lint-imports)`
+    - `(cd orchestrator && pytest tests/test_prd277_safe_methods_change_nothing.py tests/test_p2w2_authz_boundary_sweep.py tests/test_prd273_w1_table_map.py)`
+    - `(cd orchestrator && python -m scripts.dump_routes)` (whenever routes change)
   - **Frontend:**
-    - `cd frontend && node scripts/check-changed-lines-eslint.js origin/main`
-    - `cd frontend && npx vitest run lib/__tests__/dark-variant-tokens.test.ts`
-    - `cd frontend && node scripts/check-route-contract.js && npx tsc --noEmit`
+    - `(cd frontend && node scripts/check-changed-lines-eslint.js origin/main)`
+    - `(cd frontend && npx vitest run lib/__tests__/dark-variant-tokens.test.ts)`
+    - `(cd frontend && node scripts/check-route-contract.js && node scripts/tsc-baseline-check.js)`
   - **CLI:**
-    - `pytest clients/automatos-cli/tests`
-    - `cd orchestrator && pytest tests/test_prd302_w4_benchmark.py`
+    - `pip install -e "./clients/automatos-cli[dev]" && pytest clients/automatos-cli/tests`
+    - `(cd orchestrator && pytest tests/test_prd302_w4_benchmark.py)`
 - **CI is the source of truth.** Every pull request runs the lanes listed in CONTRIBUTING.md. Red is red, even on a lane marked non-required.
