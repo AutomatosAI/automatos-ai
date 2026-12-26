@@ -36,7 +36,7 @@ from core.models.pdlc_releases import (
 from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_PRODUCT
 from core.models.workflow_definitions import WorkflowRun
 from core.workspaces.audit import AuditService
-from services.pdlc.release_build import signed_by_names, sync_release_status
+from services.pdlc.release_state import read_release_live_state, signed_by_names
 from services.workflow_engine import cards, people
 
 logger = logging.getLogger(__name__)
@@ -566,7 +566,7 @@ def _build_context_item(
     app: PdlcApp,
     runs: Mapping[UUID, WorkflowRun],
 ) -> Dict[str, Any]:
-    proposal, _ = sync_release_status(db, release)
+    proposal, _, eff_status, eff_released_at, eff_rolled_back_at = read_release_live_state(db, release)
     proof_run_id = release.source_run_id or release.release_run_id
     parent_run = runs.get(proof_run_id) if proof_run_id else None
     return {
@@ -585,9 +585,9 @@ def _build_context_item(
         "commit_sha": release.commit_sha,
         "image_digest": release.image_digest,
         "image_ref": release.image_ref,
-        "release_status": release.status,
-        "released_at": release.released_at.isoformat() if release.released_at else None,
-        "rolled_back_at": release.rolled_back_at.isoformat() if release.rolled_back_at else None,
+        "release_status": eff_status,
+        "released_at": eff_released_at.isoformat() if eff_released_at else None,
+        "rolled_back_at": eff_rolled_back_at.isoformat() if eff_rolled_back_at else None,
         "approved_by": _run_approvers(db, workspace_id, release.source_run_id),
         "signed_by": signed_by_names(proposal),
         "tests_summary": _run_tests_summary(parent_run),

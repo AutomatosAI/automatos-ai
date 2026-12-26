@@ -17,7 +17,7 @@ from services.pdlc.github_checks import commit_check_name
 from services.pdlc.incident_links import serialize_incident_links_for_releases
 from services.pdlc.prove_pr import PROVE_PR_WORKFLOW_NAME
 from services.pdlc.release_build import RELEASE_BUILD_NAME, RELEASE_BUILD_SOURCE
-from services.pdlc.release_state import load_run_releases, serialize_release, sync_release_status
+from services.pdlc.release_state import load_run_releases, read_release_live_state, serialize_release
 from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_NAME, TICKET_TO_MERGE_SOURCE
 from services.ticket_pull_request import GITHUB_HOST
 from services.workflow_engine import answers, cards, people, words
@@ -680,7 +680,7 @@ def _extract_releases_and_incidents(
     by_release, deduped_incidents = serialize_incident_links_for_releases(db, workspace_id, [r.id for r in rows])
     items: List[Dict[str, Any]] = []
     for rel in rows:
-        proposal, rollback = sync_release_status(db, rel)
+        proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at = read_release_live_state(db, rel)
         items.append(
             serialize_release(
                 rel,
@@ -689,6 +689,9 @@ def _extract_releases_and_incidents(
                 rollback=rollback,
                 incidents=by_release.get(rel.id, ()),
                 names=rel_names,
+                status_override=eff_status,
+                released_at_override=eff_released_at,
+                rolled_back_at_override=eff_rolled_back_at,
             )
         )
     return items, deduped_incidents

@@ -9,15 +9,26 @@ import pytest
 
 from core.database.database import SessionLocal
 from core.models.change_proposals import ChangeExecutor, ChangeProposal
-from core.models.pdlc_apps import PDLC_LEVEL_CHECKABLE, PdlcApp
-from core.models.pdlc_releases import PdlcRelease
+from core.models.core import BoardTask
+from core.models.pdlc_apps import PDLC_LEVEL_CHECKABLE, PDLC_LEVEL_RELEASABLE, PdlcApp
+from core.models.pdlc_releases import (
+    RELEASE_STATUS_PENDING,
+    RELEASE_STATUS_RELEASED,
+    PdlcRelease,
+)
 from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
+from services.changes import states
+from services.changes.approvals import approval_id
+from services.changes.executor_calls import Caller, Report, take_report
 from services.pdlc.release_build import do_release_change, start_release_build_run
 from services.workflow_engine.checks.base import Call, CheckFailed
 from tests.test_prd321_w3b_signed_release import (
     COMMIT_A,
     DIGEST_A,
+    EXECUTOR_NAME,
     IMAGE_REF_A,
+    RESOURCE_NAME,
+    TEMPLATE_NAME,
     _attach_verified_step,
     _make_client,
     _seed_workspace,
@@ -178,3 +189,67 @@ def test_executor_liveness_paused_and_template_contract_validation():
     r_pat = client.post(f"/api/v1/pdlc/apps/{app_id}/verify-releasable")
     assert r_pat.json()["verified"] is False
     assert any("pattern" in msg for msg in r_pat.json()["reasons"])
+
+
+def test_get_release_routes_are_read_only_and_executor_report_syncs_on_write():
+    """PRD-277: GET routes compute live state read-only without DB writes; take_report persists on write."""
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        ws, users, app, executor = _seed_workspace(db, app_level=PDLC_LEVEL_CHECKABLE, with_executor=True)
+        task = BoardTask(workspace_id=ws.id, title="Release write-sync ticket", status="inbox")
+        db.add(task)
+        db.flush()
+        prop = ChangeProposal(
+            workspace_id=ws.id,
+            task_id=task.id,
+            executor_id=EXECUTOR_NAME,
+            state=states.VERIFIED,
+            asked={"template": TEMPLATE_NAME, "resource": RESOURCE_NAME},
+            history=[{"state": states.SIGNED, "at": now.isoformat(), "by": "user:1"}],
+            signatures=[{"name": "Owner"}],
+        )
+        db.add(prop)
+        db.flush()
+        # Simulate stale DB status ('pending') while proposal is already 'verified'
+        rel = PdlcRelease(
+            workspace_id=ws.id,
+            app_id=app.id,
+            change_proposal_id=prop.id,
+            commit_sha=COMMIT_A,
+            image_digest=DIGEST_A,
+            image_ref=IMAGE_REF_A,
+            provenance_verified=True,
+            status=RELEASE_STATUS_PENDING,
+            released_by=users["owner"].id,
+        )
+        db.add(rel)
+        db.commit()
+        ws_id, app_id, rel_id, prop_id, api_key_id = ws.id, app.id, rel.id, prop.id, executor.api_key_id
+        owner_info = _user_info(users["owner"])
+
+    client = _make_client(ws_id, owner_info, role="owner")
+    # GET shows live computed status ('released') WITHOUT mutating Postgres
+    fetched = client.get(f"/api/v1/pdlc/releases/{rel_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == RELEASE_STATUS_RELEASED
+    with SessionLocal() as db:
+        db_rel = db.query(PdlcRelease).filter(PdlcRelease.id == rel_id).one()
+        assert db_rel.status == RELEASE_STATUS_PENDING
+
+    # Executor report write-path persists status -> 'released' and promotes app -> 'releasable'
+    with SessionLocal() as db:
+        prop = db.query(ChangeProposal).filter(ChangeProposal.id == prop_id).one()
+        prop.state = states.APPLIED
+        db.commit()
+        caller = Caller(workspace_id=ws_id, executor_id=EXECUTOR_NAME, api_key_id=api_key_id)
+        take_report(
+            db, caller, prop_id,
+            Report(grant_id=approval_id(prop_id), status=states.VERIFIED, code=None, detail=None, at=now.isoformat()),
+            now=now,
+        )
+        db.commit()
+        db_rel = db.query(PdlcRelease).filter(PdlcRelease.id == rel_id).one()
+        db_app = db.query(PdlcApp).filter(PdlcApp.id == app_id).one()
+        assert db_rel.status == RELEASE_STATUS_RELEASED
+        assert db_rel.released_at is not None
+        assert db_app.level == PDLC_LEVEL_RELEASABLE

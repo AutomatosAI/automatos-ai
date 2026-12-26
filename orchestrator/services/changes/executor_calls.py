@@ -123,9 +123,16 @@ def _change_of(db: Session, caller: Caller, change_id: Any, now: datetime) -> Ch
     return change
 
 
+def _sync_pdlc_releases(db: Session, change: ChangeProposal, now: datetime) -> None:
+    from services.pdlc.release_state import try_sync_releases_for_proposal
+
+    try_sync_releases_for_proposal(db, change.workspace_id, change.id, now=now)
+
+
 def _refuse(db: Session, change: ChangeProposal, code: str, detail: str, now: datetime) -> ChangeProposal:
     move(change, states.REFUSED, by=_by(change), now=now, code=code, detail=detail)
     audit(db, change, "change:not_drafted", actor_type=MODULE_ACTOR, code=code, detail=detail)
+    _sync_pdlc_releases(db, change, now)
     return change
 
 
@@ -173,6 +180,7 @@ def _keep(db: Session, change: ChangeProposal, document: Document, now: datetime
     change.approval_grant_id = grant.id
     move(change, states.DRAFTED, by=_by(change), now=now)
     audit(db, change, "change:drafted", actor_type=MODULE_ACTOR, risk=document.risk, approval=grant.id)
+    _sync_pdlc_releases(db, change, now)
 
 
 def take_report(db: Session, caller: Caller, change_id: Any, report: Report, *, now: datetime) -> ChangeProposal:
@@ -187,4 +195,5 @@ def take_report(db: Session, caller: Caller, change_id: Any, report: Report, *, 
     if states.moves_on(change.state, report.status):
         move(change, report.status, by=_by(change), now=now, code=report.code, detail=report.detail)
         audit(db, change, states.REPORT_ROWS[report.status], actor_type=MODULE_ACTOR, code=report.code, detail=report.detail, at=report.at)
+        _sync_pdlc_releases(db, change, now)
     return change

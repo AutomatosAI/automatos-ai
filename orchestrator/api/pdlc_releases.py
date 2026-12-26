@@ -39,8 +39,8 @@ from services.pdlc.release_state import (
     ReleaseBuildError,
     ReleaseNotFoundError,
     link_rollback_proposal,
+    read_release_live_state,
     serialize_release,
-    sync_release_status,
 )
 from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_NAME
 from services.rooms.access import MANAGE_ROOMS, room_open_to
@@ -113,7 +113,7 @@ def _serialize_releases_batch(
     by_release, _ = serialize_incident_links_for_releases(db, workspace_id, [r.id for r in rows])
     items: List[Dict[str, Any]] = []
     for rel in rows:
-        proposal, rollback = sync_release_status(db, rel)
+        proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at = read_release_live_state(db, rel)
         items.append(
             serialize_release(
                 rel,
@@ -122,6 +122,9 @@ def _serialize_releases_batch(
                 rollback=rollback,
                 incidents=by_release.get(rel.id, ()),
                 names=names,
+                status_override=eff_status,
+                released_at_override=eff_released_at,
+                rolled_back_at_override=eff_rolled_back_at,
             )
         )
     return items
@@ -220,7 +223,6 @@ def list_pdlc_releases(
     total = q.count()
     rows = q.order_by(PdlcRelease.created_at.desc(), PdlcRelease.id.desc()).offset(offset).limit(limit).all()
     items = _serialize_releases_batch(db, ctx.workspace_id, rows)
-    db.commit()
     return {"items": items, "total": total}
 
 
@@ -230,7 +232,7 @@ def get_pdlc_release(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Read one PDLC release with live synced PRD-316 proposal/rollback state and linked incidents."""
+    """Read one PDLC release with live PRD-316 proposal/rollback state and linked incidents."""
     rel = (
         db.query(PdlcRelease)
         .filter(PdlcRelease.workspace_id == ctx.workspace_id, PdlcRelease.id == release_id)
@@ -238,9 +240,7 @@ def get_pdlc_release(
     )
     if rel is None:
         raise HTTPException(status_code=404, detail="PDLC release not found in this workspace.")
-    item = _serialize_releases_batch(db, ctx.workspace_id, [rel])[0]
-    db.commit()
-    return item
+    return _serialize_releases_batch(db, ctx.workspace_id, [rel])[0]
 
 
 @router.post("/releases/{release_id}/rollback", dependencies=[HUMAN, ADMIN])
@@ -352,7 +352,6 @@ def get_pdlc_incident_context(
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except IncidentLinkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    db.commit()
     return {
         "room_id": str(room_id) if room_id is not None else None,
         "task_id": task_id,

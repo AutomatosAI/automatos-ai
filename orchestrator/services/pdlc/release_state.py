@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -10,6 +11,8 @@ from uuid import UUID
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 from core.models.change_proposals import ChangeExecutor, ChangeProposal
 from core.models.pdlc_apps import (
@@ -272,6 +275,79 @@ def _load_settled_proposal(
         return None
 
 
+def read_release_live_state(
+    db: Session, release: PdlcRelease, *, now: Optional[datetime] = None,
+) -> Tuple[Optional[ChangeProposal], Optional[ChangeProposal], str, Optional[datetime], Optional[datetime]]:
+    """Read-only live view of a release's linked proposals without mutating ORM rows or writing to Postgres."""
+    proposal = (
+        db.query(ChangeProposal)
+        .filter(ChangeProposal.id == release.change_proposal_id, ChangeProposal.workspace_id == release.workspace_id)
+        .first()
+        if release.change_proposal_id is not None
+        else None
+    )
+    rollback = (
+        db.query(ChangeProposal)
+        .filter(ChangeProposal.id == release.rollback_proposal_id, ChangeProposal.workspace_id == release.workspace_id)
+        .first()
+        if release.rollback_proposal_id is not None
+        else None
+    )
+    eff_status = release.status
+    eff_released_at = release.released_at
+    eff_rolled_back_at = release.rolled_back_at
+    if rollback is not None and rollback.state == states.VERIFIED:
+        eff_status = RELEASE_STATUS_ROLLED_BACK
+        eff_rolled_back_at = eff_rolled_back_at or rollback.updated_at or now
+        return proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at
+    if proposal is None:
+        return None, rollback, eff_status, eff_released_at, eff_rolled_back_at
+    eff_status = map_proposal_state_to_release_status(proposal.state)
+    if proposal.state == states.VERIFIED and eff_released_at is None:
+        eff_released_at = proposal.updated_at or now
+    elif proposal.state == states.ROLLED_BACK and eff_rolled_back_at is None:
+        eff_rolled_back_at = proposal.updated_at or now
+    return proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at
+
+
+def sync_releases_for_proposal(
+    db: Session, workspace_id: UUID, proposal_id: UUID, *, now: Optional[datetime] = None,
+) -> int:
+    """Persist ``PdlcRelease`` status updates for any release linked to ``proposal_id`` (write-path hook)."""
+    rows = (
+        db.query(PdlcRelease)
+        .filter(
+            PdlcRelease.workspace_id == workspace_id,
+            or_(
+                PdlcRelease.change_proposal_id == proposal_id,
+                PdlcRelease.rollback_proposal_id == proposal_id,
+            ),
+        )
+        .all()
+    )
+    if not rows:
+        return 0
+    ts = now or utc_now()
+    for rel in rows:
+        sync_release_status(db, rel, now=ts, promote_app=True)
+    return len(rows)
+
+
+def try_sync_releases_for_proposal(
+    db: Session, workspace_id: UUID, proposal_id: UUID, *, now: Optional[datetime] = None,
+) -> int:
+    """Savepoint-isolated best-effort sync so PRD-316 write paths stay resilient."""
+    try:
+        with db.begin_nested():
+            return sync_releases_for_proposal(db, workspace_id, proposal_id, now=now)
+    except Exception:  # noqa: BLE001 — fail-safe sync on PRD-316 write path
+        logger.warning(
+            "Best-effort PDLC release sync failed for workspace=%s proposal=%s",
+            workspace_id, proposal_id, exc_info=True,
+        )
+        return 0
+
+
 def sync_release_status(
     db: Session, release: PdlcRelease, *, now: Optional[datetime] = None, promote_app: bool = False,
 ) -> Tuple[Optional[ChangeProposal], Optional[ChangeProposal]]:
@@ -477,8 +553,14 @@ def serialize_release(
     rollback: Optional[ChangeProposal] = None,
     incidents: Sequence[Mapping[str, Any]] = (),
     names: Mapping[int, str] = {},
+    status_override: Optional[str] = None,
+    released_at_override: Optional[datetime] = None,
+    rolled_back_at_override: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Serialize a ``PdlcRelease`` row alongside live PRD-316 proposal/rollback state and linked incidents."""
+    eff_status = status_override if status_override is not None else release.status
+    eff_released_at = released_at_override if released_at_override is not None else release.released_at
+    eff_rolled_back_at = rolled_back_at_override if rolled_back_at_override is not None else release.rolled_back_at
     return {
         "id": str(release.id),
         "workspace_id": str(release.workspace_id),
@@ -494,12 +576,12 @@ def serialize_release(
         "image_ref": release.image_ref,
         "provenance_verified": bool(release.provenance_verified),
         "provenance_summary": dict(release.provenance_summary or {}),
-        "status": release.status,
+        "status": eff_status,
         "signed_by": signed_by_names(proposal),
         "released_by": release.released_by,
         "released_by_name": names.get(release.released_by) if release.released_by is not None else None,
-        "released_at": _opt_iso(release.released_at),
-        "rolled_back_at": _opt_iso(release.rolled_back_at),
+        "released_at": _opt_iso(eff_released_at),
+        "rolled_back_at": _opt_iso(eff_rolled_back_at),
         "created_at": _opt_iso(release.created_at),
         "updated_at": _opt_iso(release.updated_at),
         "proposal": _serialize_proposal_summary(proposal),

@@ -131,6 +131,12 @@ def _approve_card(db: Session, change: ChangeProposal, by: str, now: datetime) -
         raise ChangeProblem(CONFLICT, JUST_DECIDED)
 
 
+def _sync_pdlc_releases(db: Session, change: ChangeProposal, now: datetime) -> None:
+    from services.pdlc.release_state import try_sync_releases_for_proposal
+
+    try_sync_releases_for_proposal(db, change.workspace_id, change.id, now=now)
+
+
 def sign(db: Session, workspace_id: Any, change_id: Any, signer: Signer, *, keyid: str, payload: str,
          parts: Mapping[str, Any], now: datetime) -> ChangeProposal:
     """Keep this person's signature, and approve the change once enough people have signed. The caller commits."""
@@ -153,6 +159,7 @@ def sign(db: Session, workspace_id: Any, change_id: Any, signer: Signer, *, keyi
     if enough:
         _approve_card(db, change, subject_of(signer.user_pk), now)
         move(change, states.SIGNED, by=subject_of(signer.user_pk), now=now)
+        _sync_pdlc_releases(db, change, now)
     audit(db, change, "change:signed", user_id=signer.user_pk, keyid=keyid, signature=len(signed), complete=enough)
     return change
 
@@ -166,6 +173,7 @@ def decline(db: Session, workspace_id: Any, change_id: Any, *, by: str, user_pk:
         raise ChangeProblem(CONFLICT, NOT_WAITING.format(state=change.state.replace("_", " ")))
     _say_no(db, change, by=by, now=now, detail=no_words(change))
     audit(db, change, "change:declined", user_id=user_pk, collected=change.collected_at is not None)
+    _sync_pdlc_releases(db, change, now)
     return change
 
 
