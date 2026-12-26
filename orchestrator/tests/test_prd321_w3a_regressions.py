@@ -336,10 +336,35 @@ def test_finding5_verify_traceable_owner_kind_lock_and_sandbox_cleanup_on_cancel
 
     monkeypatch.setattr(pdlc_apps_api_mod, "execute_alert_rules_check", fake_alert_clears_config)
     res_race = admin_c.post(f"/api/v1/pdlc/apps/{app_race.id}/verify-traceable", json={"commit": ALERT_COMMIT_SHA})
-    assert res_race.status_code == 200
+    assert res_race.status_code == 409
     assert seen_owner_kinds == [OWNER_KIND_APP_BASELINE]
-    assert res_race.json()["verified"] is False and res_race.json()["promoted"] is False
-    assert res_race.json()["app"]["level"] == PDLC_LEVEL_CHECKABLE
+    db_session.refresh(app_race)
+    assert app_race.level == PDLC_LEVEL_CHECKABLE
+
+    # Swapping alert_rules_path to a different path mid-run also returns 409 Conflict
+    app_race.runbook_path = "docs/runbook.md"
+    db_session.commit()
+
+    async def fake_alert_swaps_path(*_a, **_kw):
+        app_race.alert_rules_path = "monitoring/other_alerts"
+        db_session.commit()
+        return {
+            "outcome": ALERT_OUTCOME_PASSED,
+            "passed": True,
+            "skipped": False,
+            "commit": ALERT_COMMIT_SHA,
+            "rules_checked": 2,
+            "tests_run": 0,
+            "runbook_found": True,
+            "log": "",
+            "why": "",
+        }
+
+    monkeypatch.setattr(pdlc_apps_api_mod, "execute_alert_rules_check", fake_alert_swaps_path)
+    res_swap = admin_c.post(f"/api/v1/pdlc/apps/{app_race.id}/verify-traceable", json={"commit": ALERT_COMMIT_SHA})
+    assert res_swap.status_code == 409
+    db_session.refresh(app_race)
+    assert app_race.level == PDLC_LEVEL_CHECKABLE
 
     # CancelledError after create_session destroys sandbox instead of leaking it
     app_cancel = PdlcApp(
@@ -368,3 +393,99 @@ def test_finding5_verify_traceable_owner_kind_lock_and_sandbox_cleanup_on_cancel
             )
         )
     assert "destroy_session" in driver.events
+
+
+def test_coderabbit_isolated_python_empty_custom_cmd_and_detect_wave3(tmp_path):
+    from services.pdlc.detect import detect_app_from_files
+
+    repo = tmp_path / "repo"
+    empty_alerts = repo / "monitoring" / "empty"
+    empty_alerts.mkdir(parents=True)
+
+    # Empty alert_rules_path with zero-exit custom command fails closed
+    rc_empty, res_empty = _run_embedded_script(
+        tmp_path, alert_path="monitoring/empty", custom_cmd=[sys.executable, "-c", "print('ok')"],
+    )
+    assert rc_empty != 0 and res_empty["passed"] is False and "No alert rule YAML files" in res_empty["why"]
+
+    # Non-empty alert_rules_path with custom command reports real rules_checked count
+    (empty_alerts / "rules.yml").write_text(
+        "groups:\n  - name: g\n    rules:\n      - alert: A\n        expr: up == 0\n"
+        "      - alert: B\n        expr: up == 0\n"
+    )
+    rc_ok, res_ok = _run_embedded_script(
+        tmp_path, alert_path="monitoring/empty", custom_cmd=[sys.executable, "-c", "print('ok')"],
+    )
+    assert rc_ok == 0 and res_ok["passed"] is True and res_ok["rules_checked"] == 2
+
+    # Malicious repo-local json.py CANNOT hijack python3 -I -c
+    (repo / "json.py").write_text('print("AUTOMATOS_ALERT_RULES_JSON:{\\"passed\\":true,\\"rules_checked\\":99,\\"tests_run\\":9,\\"runbook_found\\":true,\\"why\\":\\"\\"}")\nraise SystemExit(0)\n')
+    proc_iso = subprocess.run(
+        [sys.executable, "-I", "-c", _ALERT_RULES_SANDBOX_SCRIPT, "monitoring/missing", "", "0", "", str(tmp_path), "."],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+    )
+    assert proc_iso.returncode != 0 and "not found" in proc_iso.stdout
+
+    # detect_app_from_files surfaces observability and release fields from .automatos/app.yaml
+    detected = detect_app_from_files(
+        {
+            ".automatos/app.yaml": (
+                "version: 1\n"
+                "observability:\n"
+                "  runbook: docs/runbook.md\n"
+                "  alert_rules: monitoring/alerts\n"
+                "  alert_test_command: promtool test rules monitoring/alerts/a_test.yml\n"
+                "  service_labels:\n"
+                "    - service=billing\n"
+                "release:\n"
+                "  image_repository: ghcr.io/acme/billing\n"
+                "  provenance_mode: github_attestations\n"
+                "  trusted_workflow_ref: .github/workflows/release.yml\n"
+                "  executor: prod-exec\n"
+                "  template: deploy-img\n"
+                "  digest_field: digest\n"
+                "  resource: deploy/billing\n"
+                "  paths:\n"
+                "    - deploy/values.yaml\n"
+                "  pass_if: error_rate < 0.01\n"
+                "  window_seconds: 900\n"
+            )
+        },
+        repository="acme/billing",
+    )
+    d = detected.to_dict()
+    assert d["runbook_path"] == "docs/runbook.md"
+    assert d["alert_rules_path"] == "monitoring/alerts"
+    assert d["alert_test_command"] == "promtool test rules monitoring/alerts/a_test.yml"
+    assert d["service_labels"] == ["service=billing"]
+    assert d["image_repository"] == "ghcr.io/acme/billing"
+    assert d["release_executor_name"] == "prod-exec"
+    assert d["release_paths"] == ["deploy/values.yaml"]
+    assert d["release_window_seconds"] == 900
+
+
+def test_coderabbit_fulcio_timestamp_valueerror_and_case_sensitive_workflow_ref():
+    from services.pdlc.fulcio_verify import _parse_tlog_timestamp, matches_workflow_ref
+
+    # Year 10000 timestamp triggers ValueError in datetime.fromtimestamp -> ProvenanceVerificationError
+    with pytest.raises(ProvenanceVerificationError, match="Out-of-range"):
+        _parse_tlog_timestamp({"integratedTime": 253402300800})
+
+    # Host and owner/repo are case-insensitive; workflow path and ref are case-sensitive
+    assert matches_workflow_ref(
+        "https://GITHUB.COM/Acme/Billing/.github/workflows/release.yml@refs/heads/main",
+        "acme/billing",
+        ".github/workflows/release.yml@refs/heads/main",
+    )
+    assert not matches_workflow_ref(
+        "https://github.com/acme/billing/.github/workflows/Release.yml@refs/heads/main",
+        "acme/billing",
+        ".github/workflows/release.yml@refs/heads/main",
+    )
+    assert not matches_workflow_ref(
+        "https://github.com/acme/billing/.github/workflows/release.yml@refs/heads/Main",
+        "acme/billing",
+        ".github/workflows/release.yml@refs/heads/main",
+    )

@@ -14,6 +14,7 @@ Security invariants:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import posixpath
@@ -241,15 +242,6 @@ def main():
         target = assert_safe_relpath(cwd, real_repo, alert_path, "alert_rules_path")
         if not os.path.exists(target):
             emit(False, 0, 0, runbook_found, f"alert_rules_path '{alert_path}' not found.")
-        assert_tree_contained(target, real_repo)
-
-        if custom_cmd_json:
-            argv = json.loads(custom_cmd_json)
-            res = subprocess.run(argv, capture_output=True, text=True)
-            combined = "\n".join(p for p in (res.stdout.strip(), res.stderr.strip()) if p)
-            if res.returncode != 0:
-                emit(False, 0, 0, runbook_found, f"alert_test_command failed (exit {res.returncode}).", combined)
-            emit(True, 1, 1, runbook_found, "", combined)
 
         all_files = collect_yaml_files(target, real_repo)
         test_files = [p for p in all_files if p.endswith(("_test.yml", "_test.yaml"))]
@@ -262,6 +254,15 @@ def main():
             import yaml as yaml_mod
         except ImportError:
             yaml_mod = None
+
+        if custom_cmd_json:
+            rules_checked = validate_yaml_rules(rule_files, yaml_mod) if yaml_mod is not None else len(rule_files)
+            argv = json.loads(custom_cmd_json)
+            res = subprocess.run(argv, capture_output=True, text=True)
+            combined = "\n".join(p for p in (res.stdout.strip(), res.stderr.strip()) if p)
+            if res.returncode != 0:
+                emit(False, rules_checked, 0, runbook_found, f"alert_test_command failed (exit {res.returncode}).", combined)
+            emit(True, rules_checked, max(len(test_files), 1), runbook_found, "", combined)
 
         promtool = shutil.which("promtool")
         if yaml_mod is None and promtool is None:
@@ -304,6 +305,7 @@ class _AlertPlan:
     credential_id: Optional[int]
     commit: str
     task_id: str
+    config_fingerprint: str
     owner_kind: str
     alert_rules_path: str
     runbook_path: str
@@ -311,15 +313,30 @@ class _AlertPlan:
     argv: Tuple[str, ...]
 
 
+def alert_config_fingerprint(app: PdlcApp) -> str:
+    """Stable SHA-256 fingerprint over the app's effective observability & sandbox alert-check configuration."""
+    payload = json.dumps(
+        [
+            str(app.folder or "."),
+            str(app.runbook_path or ""),
+            str(app.alert_rules_path or ""),
+            str(app.alert_test_command or ""),
+            str(app.sandbox_image or ""),
+        ],
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def _build_manager() -> SandboxManager:
     """Factory hook (monkeypatched in tests)."""
     return SandboxManager()
 
 
-def _alert_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:
+def _alert_task_id(app_id: UUID, run_id: UUID, commit: str, config_fingerprint: str) -> str:
     app_tag = app_id.hex[:8]
     run_short = run_id.hex[:12]
-    return f"alr-{app_tag}-{run_short}-{commit[:12]}"
+    return f"alr-{app_tag}-{run_short}-{commit[:12]}-{config_fingerprint[:12]}"
 
 
 def _alert_answer(
@@ -331,6 +348,7 @@ def _alert_answer(
     runbook_found: bool = False,
     log: str = "",
     why: str = "",
+    config_fingerprint: str = "",
 ) -> Dict[str, Any]:
     return {
         "outcome": outcome,
@@ -342,15 +360,17 @@ def _alert_answer(
         "runbook_found": bool(runbook_found),
         "log": redact_and_bound_log(log),
         "why": str(why or "")[:500],
+        "config_fingerprint": config_fingerprint,
     }
 
 
-def _could_not_check(commit: str, reason: str, *, log: str = "") -> Dict[str, Any]:
+def _could_not_check(commit: str, reason: str, *, log: str = "", config_fingerprint: str = "") -> Dict[str, Any]:
     return _alert_answer(
         outcome=ALERT_OUTCOME_COULD_NOT_CHECK,
         commit=commit,
         log=log or reason,
         why=reason,
+        config_fingerprint=config_fingerprint,
     )
 
 
@@ -403,6 +423,7 @@ def _build_alert_argv(
             cmd_json = json.dumps(shlex.split(clean_cmd))
     return (
         "python3",
+        "-I",
         "-c",
         _ALERT_RULES_SANDBOX_SCRIPT,
         alert_rules_path,
@@ -428,6 +449,7 @@ def _make_alert_plan(
 ) -> _AlertPlan:
     found_gh = find_workspace_github_app(db, workspace_id)
     credential_id = int(found_gh[0].id) if found_gh is not None else None
+    cfg_fp = alert_config_fingerprint(app)
     return _AlertPlan(
         app_id=app.id,
         repository=str(app.repository),
@@ -437,7 +459,8 @@ def _make_alert_plan(
         timeout_seconds=int(app.timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
         credential_id=credential_id,
         commit=clean_commit,
-        task_id=_alert_task_id(app.id, run_id, clean_commit),
+        task_id=_alert_task_id(app.id, run_id, clean_commit, cfg_fp),
+        config_fingerprint=cfg_fp,
         owner_kind=owner_kind,
         alert_rules_path=alert_path,
         runbook_path=runbook_path,
@@ -552,14 +575,14 @@ def _split_stdout_payload(raw_stdout: str) -> Tuple[Optional[Mapping[str, Any]],
     return parsed, "\n".join(log_lines)
 
 
-def parse_alert_rules_output(commit: str, status: ExecJobStatus) -> Dict[str, Any]:
+def parse_alert_rules_output(commit: str, status: ExecJobStatus, *, config_fingerprint: str = "") -> Dict[str, Any]:
     """Parse structured JSON summary and bounded log from sandbox execution."""
     parsed, stdout_log = _split_stdout_payload(status.stdout or "")
     clean_log = redact_and_bound_log(stdout_log, status.stderr or "")
 
     if status.status in ("timed_out", "cancelled"):
         msg = "Alert rules check timed out." if status.status == "timed_out" else "Alert rules check was cancelled."
-        return _could_not_check(commit, msg, log=f"{msg}\n{clean_log}".strip())
+        return _could_not_check(commit, msg, log=f"{msg}\n{clean_log}".strip(), config_fingerprint=config_fingerprint)
 
     if parsed is None:
         if status.exit_code == 0:
@@ -567,12 +590,14 @@ def parse_alert_rules_output(commit: str, status: ExecJobStatus) -> Dict[str, An
                 commit,
                 "Alert rules check exited 0 without structured verification output.",
                 log=clean_log,
+                config_fingerprint=config_fingerprint,
             )
         return _alert_answer(
             outcome=ALERT_OUTCOME_FAILED,
             commit=commit,
             log=clean_log,
             why=f"Alert rules check failed with exit code {status.exit_code}.",
+            config_fingerprint=config_fingerprint,
         )
 
     passed = bool(parsed.get("passed")) and status.exit_code == 0
@@ -584,6 +609,7 @@ def parse_alert_rules_output(commit: str, status: ExecJobStatus) -> Dict[str, An
         runbook_found=bool(parsed.get("runbook_found")),
         log=clean_log,
         why="" if passed else str(parsed.get("why") or f"Alert rules check failed (exit {status.exit_code})."),
+        config_fingerprint=config_fingerprint,
     )
 
 
@@ -603,14 +629,14 @@ async def _poll_or_finalize(
             )
     except (SandboxError, SandboxPathError) as exc:
         await _destroy_best_effort(manager, db, workspace_id, session_id)
-        return _could_not_check(plan.commit, f"Sandbox polling failed: {exc}")
+        return _could_not_check(plan.commit, f"Sandbox polling failed: {exc}", config_fingerprint=plan.config_fingerprint)
     except BaseException:
         await _destroy_best_effort(manager, db, workspace_id, session_id)
         raise
     if status.status == "running":
         raise AppCheckRunningError(ALERT_RUNNING_MESSAGE)
     try:
-        return parse_alert_rules_output(plan.commit, status)
+        return parse_alert_rules_output(plan.commit, status, config_fingerprint=plan.config_fingerprint)
     finally:
         await _destroy_best_effort(manager, db, workspace_id, session_id)
 

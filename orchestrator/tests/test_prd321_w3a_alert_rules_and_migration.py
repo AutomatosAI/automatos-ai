@@ -532,6 +532,7 @@ class _FakeAlertDriver:
     poll_sequence: List[ExecJobStatus] = field(default_factory=list)
     events: List[str] = field(default_factory=list)
     specs: List[SandboxSpec] = field(default_factory=list)
+    started_argvs: List[Tuple[str, ...]] = field(default_factory=list)
     _idx: int = 0
 
     async def create_session(self, spec: SandboxSpec) -> SandboxHandle:
@@ -549,6 +550,7 @@ class _FakeAlertDriver:
         return ExecResult(exit_code=0, stdout="", stderr="", duration_ms=1)
 
     async def start_exec(self, handle: SandboxHandle, argv: Sequence[str], **kwargs: Any) -> ExecJobStart:
+        self.started_argvs.append(tuple(argv))
         self.events.append("start_exec")
         return ExecJobStart(job_id="alrjob-1", status="running")
 
@@ -632,13 +634,16 @@ def test_execute_alert_rules_check_skip_fork_and_async_sandbox_lifecycle(db_sess
 
     run_id = uuid4()
     chk = CATALOGUE["app.alert-rules-check"]
-    assert chk.spec.changes is False and chk.looks is True
+    assert chk.spec.changes is False and chk.looks is False
     call = Call(ws.id, run_id, "alert-rules-check", {"app": str(app_rules.id), "commit": COMMIT_SHA, "is_fork": False}, None)
     with pytest.raises(NotYet):
         asyncio.run(chk.do(call))
     ans = asyncio.run(chk.do(call))
     assert ans["passed"] is True and ans["rules_checked"] == 3 and ans["tests_run"] == 1
-    assert driver.specs[0].task_id.startswith("alr-")
+    assert "config_fingerprint" not in ans
+    expected_fp = alert_rules_mod.alert_config_fingerprint(app_rules)[:12]
+    assert driver.specs[0].task_id.startswith("alr-") and driver.specs[0].task_id.endswith(expected_fp)
+    assert driver.started_argvs[0][:3] == ("python3", "-I", "-c")
     assert driver.specs[0].egress_mode == "proxy_only"
     assert driver.specs[0].package_mirror_url is None and driver.specs[0].allow_public_registries is False
     assert driver.events.index("revoke_git_remote") < driver.events.index("start_exec")

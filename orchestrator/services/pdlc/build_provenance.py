@@ -461,33 +461,40 @@ async def _fetch_github_attestations(
     return bundles
 
 
+def _bundle_from_attestation_entry(entry: Any) -> Any:
+    if isinstance(entry, Mapping) and "bundle" in entry:
+        return entry["bundle"]
+    return entry
+
+
+def _collect_bundle_item(
+    item: Any, sigstore_list: List[Mapping[str, Any]], dsse_list: List[Mapping[str, Any]],
+) -> None:
+    if not isinstance(item, Mapping):
+        return
+    if isinstance(item.get("attestations"), list):
+        if len(item["attestations"]) > MAX_ATTESTATION_BUNDLES:
+            raise ProvenanceVerificationError(
+                f"Attestations bundle count exceeds maximum allowed ({MAX_ATTESTATION_BUNDLES})."
+            )
+        for entry in item["attestations"]:
+            _collect_bundle_item(_bundle_from_attestation_entry(entry), sigstore_list, dsse_list)
+        return
+    for wrapper_key in ("sigstore_bundle", "cosign_envelope"):
+        if isinstance(item.get(wrapper_key), Mapping):
+            _collect_bundle_item(item[wrapper_key], sigstore_list, dsse_list)
+    if isinstance(item.get("verificationMaterial"), Mapping) and isinstance(item.get("dsseEnvelope"), Mapping):
+        sigstore_list.append(item)
+        dsse_list.append(item["dsseEnvelope"])
+    elif "payloadType" in item and "payload" in item and "signatures" in item:
+        dsse_list.append(item)
+
+
 def _extract_candidate_bundles(raw_bundle: Mapping[str, Any]) -> Tuple[List[Mapping[str, Any]], List[Mapping[str, Any]]]:
     """Return bounded ``(sigstore_bundles, dsse_envelopes)`` from a bundle, envelope, or attestations list."""
     sigstore_list: List[Mapping[str, Any]] = []
     dsse_list: List[Mapping[str, Any]] = []
-
-    def _collect(item: Any) -> None:
-        if not isinstance(item, Mapping):
-            return
-        if isinstance(item.get("attestations"), list):
-            if len(item["attestations"]) > MAX_ATTESTATION_BUNDLES:
-                raise ProvenanceVerificationError(
-                    f"Attestations bundle count exceeds maximum allowed ({MAX_ATTESTATION_BUNDLES})."
-                )
-            for entry in item["attestations"]:
-                _collect(entry.get("bundle") if isinstance(entry, Mapping) and "bundle" in entry else entry)
-            return
-        if isinstance(item.get("sigstore_bundle"), Mapping):
-            _collect(item["sigstore_bundle"])
-        if isinstance(item.get("cosign_envelope"), Mapping):
-            _collect(item["cosign_envelope"])
-        if isinstance(item.get("verificationMaterial"), Mapping) and isinstance(item.get("dsseEnvelope"), Mapping):
-            sigstore_list.append(item)
-            dsse_list.append(item["dsseEnvelope"])
-        elif "payloadType" in item and "payload" in item and "signatures" in item:
-            dsse_list.append(item)
-
-    _collect(raw_bundle)
+    _collect_bundle_item(raw_bundle, sigstore_list, dsse_list)
     if len(sigstore_list) > MAX_ATTESTATION_BUNDLES or len(dsse_list) > MAX_ATTESTATION_BUNDLES:
         raise ProvenanceVerificationError(f"Attestations bundle count exceeds maximum allowed ({MAX_ATTESTATION_BUNDLES}).")
     return sigstore_list, dsse_list

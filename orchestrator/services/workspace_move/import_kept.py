@@ -56,28 +56,32 @@ _PDLC_IMPORT_RESET_NONE = (
 )
 
 
+def _sanitize_imported_pdlc_obs_paths(prepared: Dict[str, Any]) -> None:
+    for path_col in ("runbook_path", "alert_rules_path"):
+        if prepared.get(path_col) is None:
+            continue
+        try:
+            prepared[path_col] = validate_relative_repo_path(
+                prepared[path_col], field=path_col, allow_dot=False,
+            )
+        except AppYamlError:
+            prepared[path_col] = None
+
+
 def _sanitize_imported_pdlc_release_and_obs(meta: TableMeta, prepared: Dict[str, Any]) -> None:
     """Clear Wave 3 admin-only trust/release/exec fields so imports cannot smuggle release trust."""
     for col in _PDLC_IMPORT_RESET_NONE:
         if col in meta.columns:
             prepared[col] = None
-    if "release_paths" in meta.columns:
-        prepared["release_paths"] = []
-    if "service_labels" in meta.columns:
-        prepared["service_labels"] = []
+    for list_col in ("release_paths", "service_labels"):
+        if list_col in meta.columns:
+            prepared[list_col] = []
     if "provenance_mode" in meta.columns:
         prepared["provenance_mode"] = "github_attestations"
     if "level" in meta.columns and prepared.get("level") in ("traceable", "releasable"):
         has_check = bool(str(prepared.get("check_command") or "").strip())
         prepared["level"] = "checkable" if has_check else "connected"
-    for path_col in ("runbook_path", "alert_rules_path"):
-        if prepared.get(path_col) is not None:
-            try:
-                prepared[path_col] = validate_relative_repo_path(
-                    prepared[path_col], field=path_col, allow_dot=False,
-                )
-            except AppYamlError:
-                prepared[path_col] = None
+    _sanitize_imported_pdlc_obs_paths(prepared)
 
 
 def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> None:

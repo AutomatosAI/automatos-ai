@@ -30,7 +30,7 @@ from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
-from services.pdlc.alert_rules import execute_alert_rules_check
+from services.pdlc.alert_rules import alert_config_fingerprint, execute_alert_rules_check
 from services.pdlc.app_check import AppCheckRunningError, execute_app_check, record_main_baseline
 from services.pdlc.app_yaml import (
     AppYamlError,
@@ -257,7 +257,7 @@ def _validate_build_fields(cleaned: Dict[str, Any]) -> None:
         )
 
 
-def _validate_release_and_obs_fields(cleaned: Dict[str, Any]) -> None:
+def _validate_release_fields(cleaned: Dict[str, Any]) -> None:
     if "image_repository" in cleaned:
         cleaned["image_repository"] = validate_image_ref(cleaned["image_repository"], field="image_repository")
     if cleaned.get("provenance_mode") is not None:
@@ -283,6 +283,9 @@ def _validate_release_and_obs_fields(cleaned: Dict[str, Any]) -> None:
         cleaned["release_window_seconds"] = validate_release_window_seconds(
             cleaned["release_window_seconds"], field="release_window_seconds",
         )
+
+
+def _validate_obs_fields(cleaned: Dict[str, Any]) -> None:
     if cleaned.get("runbook_path") is not None:
         cleaned["runbook_path"] = validate_relative_repo_path(cleaned["runbook_path"], field="runbook_path", allow_dot=False)
     if cleaned.get("alert_rules_path") is not None:
@@ -313,7 +316,8 @@ def _validate_text_fields(cleaned: Dict[str, Any]) -> None:
     if "check_command" in cleaned:
         cleaned["check_command"] = validate_command_string(cleaned["check_command"], field="check_command")
     _validate_build_fields(cleaned)
-    _validate_release_and_obs_fields(cleaned)
+    _validate_release_fields(cleaned)
+    _validate_obs_fields(cleaned)
     if cleaned.get("sensitive_paths") is not None:
         cleaned["sensitive_paths"] = list(validate_sensitive_paths(cleaned["sensitive_paths"]))
 
@@ -675,13 +679,13 @@ async def _resolve_traceable_commit(
     return head_sha
 
 
-def _record_traceable_verification(
+def _lock_and_check_traceable_app(
     db: Session,
     ctx: RequestContext,
     app_id: UUID,
-    commit: str,
+    expected_fingerprint: str,
     result: Dict[str, Any],
-) -> tuple[PdlcApp, bool, bool]:
+) -> PdlcApp:
     row = (
         db.query(PdlcApp)
         .filter(PdlcApp.id == app_id, PdlcApp.workspace_id == ctx.workspace_id)
@@ -690,6 +694,26 @@ def _record_traceable_verification(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="PDLC app not found.")
+    current_fp = alert_config_fingerprint(row)
+    result_fp = str(result.get("config_fingerprint") or "")
+    if current_fp != expected_fingerprint or (result_fp and result_fp != current_fp):
+        db.commit()
+        raise HTTPException(
+            status_code=409,
+            detail="App observability configuration changed during verification; re-run verify-traceable.",
+        )
+    return row
+
+
+def _record_traceable_verification(
+    db: Session,
+    ctx: RequestContext,
+    app_id: UUID,
+    commit: str,
+    expected_fingerprint: str,
+    result: Dict[str, Any],
+) -> tuple[PdlcApp, bool, bool]:
+    row = _lock_and_check_traceable_app(db, ctx, app_id, expected_fingerprint, result)
     still_configured = bool((row.runbook_path or "").strip()) and bool((row.alert_rules_path or "").strip())
     verified = (
         still_configured
@@ -738,6 +762,7 @@ async def verify_pdlc_app_traceable(
             detail="Both runbook_path and alert_rules_path must be configured before verifying traceable status.",
         )
     app_ref, repository, default_branch = str(row.id), str(row.repository), str(row.default_branch)
+    expected_fp = alert_config_fingerprint(row)
     # Release the initial read transaction before any GitHub or sandbox I/O.
     db.commit()
     req = body or PdlcAppVerifyTraceableRequest()
@@ -756,7 +781,7 @@ async def verify_pdlc_app_traceable(
         )
     except AppCheckRunningError:
         return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
-    locked_row, verified, promoted = _record_traceable_verification(db, ctx, app_id, commit, result)
+    locked_row, verified, promoted = _record_traceable_verification(db, ctx, app_id, commit, expected_fp, result)
     return {
         "status": "completed",
         "run_id": str(run_id),

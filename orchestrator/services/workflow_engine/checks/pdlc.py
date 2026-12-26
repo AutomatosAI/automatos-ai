@@ -124,7 +124,7 @@ async def do_verified_build(call: Call) -> Answer:
 async def do_alert_rules_check(call: Call) -> Answer:
     """Run or resume polling an alert-rules check inside a read-only sandbox (PRD-321 US-304)."""
     try:
-        return await execute_alert_rules_check(
+        res = await execute_alert_rules_check(
             None,
             workspace_id=call.workspace_id,
             run_id=call.run_id,
@@ -134,6 +134,7 @@ async def do_alert_rules_check(call: Call) -> Answer:
         )
     except AppCheckRunningError as exc:
         raise NotYet(str(exc)) from None
+    return {k: v for k, v in res.items() if k != "config_fingerprint"}
 
 
 async def do_merge_policy(call: Call) -> Answer:
@@ -458,7 +459,7 @@ APP_ALERT_RULES_CHECK = Check(
     says="Validate alert rules for {app} at commit {commit}",
     do=do_alert_rules_check,
     take_back=take_back_app_check,
-    looks=True,
+    looks=False,
     timeout_seconds=120,
 )
 

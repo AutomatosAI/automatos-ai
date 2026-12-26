@@ -100,6 +100,20 @@ class DetectedApp:
     dockerfile_path: Optional[str] = None
     container_build_context: Optional[str] = None
     container_build_command: Optional[str] = None
+    image_repository: Optional[str] = None
+    provenance_mode: Optional[str] = None
+    trusted_workflow_ref: Optional[str] = None
+    release_executor_name: Optional[str] = None
+    release_template_name: Optional[str] = None
+    release_digest_field: Optional[str] = None
+    release_resource: Optional[str] = None
+    release_paths: Tuple[str, ...] = ()
+    release_pass_if: Optional[str] = None
+    release_window_seconds: Optional[int] = None
+    runbook_path: Optional[str] = None
+    alert_rules_path: Optional[str] = None
+    alert_test_command: Optional[str] = None
+    service_labels: Tuple[str, ...] = ()
     owner_hints: Tuple[str, ...] = ()
     needs_packages: bool = False
     detected_stack: str = "unknown"
@@ -120,6 +134,20 @@ class DetectedApp:
             "dockerfile_path": self.dockerfile_path,
             "container_build_context": self.container_build_context,
             "container_build_command": self.container_build_command,
+            "image_repository": self.image_repository,
+            "provenance_mode": self.provenance_mode,
+            "trusted_workflow_ref": self.trusted_workflow_ref,
+            "release_executor_name": self.release_executor_name,
+            "release_template_name": self.release_template_name,
+            "release_digest_field": self.release_digest_field,
+            "release_resource": self.release_resource,
+            "release_paths": list(self.release_paths),
+            "release_pass_if": self.release_pass_if,
+            "release_window_seconds": self.release_window_seconds,
+            "runbook_path": self.runbook_path,
+            "alert_rules_path": self.alert_rules_path,
+            "alert_test_command": self.alert_test_command,
+            "service_labels": list(self.service_labels),
             "owner_hints": list(self.owner_hints),
             "needs_packages": self.needs_packages,
             "detected_stack": self.detected_stack,
@@ -386,6 +414,27 @@ def _default_app_name(repository: str, folder: str) -> str:
     return f"{repo_name}-{leaf}"[:120]
 
 
+def _wave3_override_fields(override: Optional[AppYamlConfig]) -> Dict[str, Any]:
+    if override is None:
+        return {}
+    return {
+        "image_repository": override.image_repository,
+        "provenance_mode": override.provenance_mode,
+        "trusted_workflow_ref": override.trusted_workflow_ref,
+        "release_executor_name": override.release_executor_name,
+        "release_template_name": override.release_template_name,
+        "release_digest_field": override.release_digest_field,
+        "release_resource": override.release_resource,
+        "release_paths": override.release_paths,
+        "release_pass_if": override.release_pass_if,
+        "release_window_seconds": override.release_window_seconds,
+        "runbook_path": override.runbook_path,
+        "alert_rules_path": override.alert_rules_path,
+        "alert_test_command": override.alert_test_command,
+        "service_labels": override.service_labels,
+    }
+
+
 def detect_app_from_files(
     files: Mapping[str, str],
     *,
@@ -437,6 +486,7 @@ def detect_app_from_files(
         dockerfile_path=dockerfile_path,
         container_build_context=build_context,
         container_build_command=build_command,
+        **_wave3_override_fields(override),
         owner_hints=owners,
         needs_packages=bool(proposal["needs_packages"]),
         detected_stack=str(proposal["stack"]),

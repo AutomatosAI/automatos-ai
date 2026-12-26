@@ -98,7 +98,7 @@ def _parse_tlog_timestamp(entry: Any) -> datetime:
         raise ProvenanceVerificationError("tlogEntries.integratedTime must be a positive Unix timestamp.")
     try:
         return datetime.fromtimestamp(ts_int, tz=timezone.utc)
-    except (OverflowError, OSError):
+    except (OverflowError, OSError, ValueError):
         raise ProvenanceVerificationError("Out-of-range tlogEntries.integratedTime timestamp.") from None
 
 
@@ -280,24 +280,43 @@ def _san_uris(cert: x509.Certificate) -> List[str]:
         return []
 
 
+def _split_github_workflow_uri(uri: str) -> Optional[Tuple[str, str, Optional[str]]]:
+    """Parse ``https://github.com/<owner>/<repo>/<path>[@<ref>]`` keeping path and ref case-sensitive."""
+    cleaned = uri.strip()
+    prefix = "https://github.com/"
+    if not cleaned.lower().startswith(prefix):
+        return None
+    rest = cleaned[len(prefix) :]
+    if "@" in rest:
+        path_part, ref_part = rest.split("@", 1)
+    else:
+        path_part, ref_part = rest, None
+    parts = path_part.split("/", 2)
+    if len(parts) < 3 or not parts[0] or not parts[1] or not parts[2]:
+        return None
+    owner_repo_lower = f"{parts[0]}/{parts[1]}".lower()
+    return owner_repo_lower, parts[2], ref_part
+
+
 def matches_workflow_ref(candidate_uri: str, expected_repo: str, expected_workflow_ref: str) -> bool:
-    """Strict workflow ref match supporting full GitHub URI or repo-relative workflow path[@ref]."""
+    """Strict workflow ref match: host+owner/repo case-insensitive, workflow path and Git ref case-sensitive."""
     exp = expected_workflow_ref.strip()
     cand = candidate_uri.strip()
     if not exp or not cand:
         return False
     expected_full = exp if exp.lower().startswith("https://") else f"https://github.com/{expected_repo}/{exp.lstrip('/')}"
-    if "@" in expected_full:
-        return cand.lower() == expected_full.lower()
-    return cand.split("@", 1)[0].lower() == expected_full.lower()
+    parsed_exp = _split_github_workflow_uri(expected_full)
+    parsed_cand = _split_github_workflow_uri(cand)
+    if parsed_exp is None or parsed_cand is None:
+        return False
+    exp_repo, exp_path, exp_ref = parsed_exp
+    cand_repo, cand_path, cand_ref = parsed_cand
+    if cand_repo != exp_repo or cand_path != exp_path:
+        return False
+    return True if exp_ref is None else (cand_ref == exp_ref)
 
 
-def _check_fulcio_identity(
-    leaf: x509.Certificate,
-    *,
-    expected_repo: str,
-    expected_workflow_ref: Optional[str],
-) -> Dict[str, Any]:
+def _check_fulcio_issuer(leaf: x509.Certificate) -> str:
     has_v2_issuer, v2_issuer = _get_oid_extension_text(
         leaf, OID_FULCIO_ISSUER_V2, der_utf8=True, label="OID_FULCIO_ISSUER_V2",
     )
@@ -309,34 +328,58 @@ def _check_fulcio_identity(
         )
     if issuer != GITHUB_OIDC_ISSUER:
         raise ProvenanceVerificationError(f"Untrusted OIDC issuer {issuer!r}; expected {GITHUB_OIDC_ISSUER!r}.")
+    return issuer
 
+
+def _check_fulcio_repo(leaf: x509.Certificate, expected_repo: str, san_uris: Sequence[str]) -> str:
     has_repo_uri, source_repo_uri = _get_oid_extension_text(
         leaf, OID_FULCIO_SOURCE_REPO_URI, der_utf8=True, label="OID_FULCIO_SOURCE_REPO_URI",
     )
-    san_uris = _san_uris(leaf)
     expected_repo_uri = f"https://github.com/{expected_repo}"
     if has_repo_uri:
         if (source_repo_uri or "").lower() != expected_repo_uri.lower():
             raise ProvenanceVerificationError(
                 f"Certificate source repository {source_repo_uri!r} does not match '{expected_repo}'."
             )
-    elif not any(uri.lower().startswith(f"{expected_repo_uri}/".lower()) for uri in san_uris):
+        return source_repo_uri or expected_repo_uri
+    if not any(uri.lower().startswith(f"{expected_repo_uri}/".lower()) for uri in san_uris):
         raise ProvenanceVerificationError(f"Certificate SAN URI does not match repository '{expected_repo}'.")
+    return expected_repo_uri
 
+
+def _check_fulcio_workflow_signer(
+    leaf: x509.Certificate,
+    expected_repo: str,
+    expected_workflow_ref: Optional[str],
+    san_uris: Sequence[str],
+) -> str:
     has_signer_oid, signer_oid_uri = _get_oid_extension_text(
         leaf, OID_FULCIO_BUILD_SIGNER_URI, der_utf8=True, label="OID_FULCIO_BUILD_SIGNER_URI",
     )
     signer_uri = signer_oid_uri if has_signer_oid else (san_uris[0] if san_uris else "")
     if expected_workflow_ref:
-        candidates = [signer_oid_uri or ""] if has_signer_oid else san_uris
+        candidates = [signer_oid_uri or ""] if has_signer_oid else list(san_uris)
         if not any(matches_workflow_ref(c, expected_repo, expected_workflow_ref) for c in candidates if c):
             raise ProvenanceVerificationError(
                 f"Certificate workflow signer {signer_uri!r} does not match trusted workflow '{expected_workflow_ref}'."
             )
+    return signer_uri or ""
+
+
+def _check_fulcio_identity(
+    leaf: x509.Certificate,
+    *,
+    expected_repo: str,
+    expected_workflow_ref: Optional[str],
+) -> Dict[str, Any]:
+    issuer = _check_fulcio_issuer(leaf)
+    san_uris = _san_uris(leaf)
+    source_repo_uri = _check_fulcio_repo(leaf, expected_repo, san_uris)
+    signer_uri = _check_fulcio_workflow_signer(leaf, expected_repo, expected_workflow_ref, san_uris)
     return {
         "issuer": issuer,
-        "source_repo_uri": source_repo_uri or expected_repo_uri,
-        "signer_uri": signer_uri or "",
+        "source_repo_uri": source_repo_uri,
+        "signer_uri": signer_uri,
         "san_uris": san_uris,
     }
 
