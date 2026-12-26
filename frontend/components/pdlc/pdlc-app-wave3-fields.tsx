@@ -168,6 +168,224 @@ export function mergeDetectedWave3(prev: Wave3EditorState, found: PdlcAppDetectR
   }
 }
 
+type Wave3PatchFn = <K extends keyof Wave3EditorState>(key: K, value: Wave3EditorState[K]) => void
+
+function ObservabilityFieldsSection({
+  form,
+  canManage,
+  patch,
+}: {
+  form: Wave3EditorState
+  canManage: boolean
+  patch: Wave3PatchFn
+}) {
+  return (
+    <div className="space-y-3 border-t border-border pt-3">
+      <p className="text-xs font-semibold text-foreground">Observability &amp; traceable checks (US-304)</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-runbook">Runbook path</Label>
+          <Input
+            id="pdlc-app-runbook"
+            disabled={!canManage}
+            placeholder="docs/runbook.md"
+            value={form.runbookPath}
+            onChange={(e) => patch('runbookPath', e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-alert-rules">Alert rules path</Label>
+          <Input
+            id="pdlc-app-alert-rules"
+            disabled={!canManage}
+            placeholder="monitoring/alerts"
+            value={form.alertRulesPath}
+            onChange={(e) => patch('alertRulesPath', e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-alert-cmd">Alert test command (optional)</Label>
+          <Input
+            id="pdlc-app-alert-cmd"
+            disabled={!canManage}
+            placeholder="promtool test rules monitoring/alerts/*_test.yml"
+            value={form.alertTestCommand}
+            onChange={(e) => patch('alertTestCommand', e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="pdlc-app-service-labels">Service labels (comma-separated)</Label>
+          <Input
+            id="pdlc-app-service-labels"
+            disabled={!canManage}
+            placeholder="checkout-api, service=checkout"
+            value={form.serviceLabelsText}
+            onChange={(e) => patch('serviceLabelsText', e.target.value)}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ProvenanceFieldsSection({
+  form,
+  canManage,
+  patch,
+}: {
+  form: Wave3EditorState
+  canManage: boolean
+  patch: Wave3PatchFn
+}) {
+  return (
+    <>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-image-repo">Image repository</Label>
+        <Input
+          id="pdlc-app-image-repo"
+          disabled={!canManage}
+          placeholder="ghcr.io/acme/checkout"
+          value={form.imageRepository}
+          onChange={(e) => patch('imageRepository', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-provenance-mode">Provenance verification mode</Label>
+        <select
+          id="pdlc-app-provenance-mode"
+          disabled={!canManage}
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground disabled:opacity-50"
+          value={form.provenanceMode}
+          onChange={(e) => patch('provenanceMode', e.target.value as PdlcProvenanceMode)}
+        >
+          <option value="github_attestations">GitHub Attestations (Sigstore / Fulcio)</option>
+          <option value="cosign_key">Cosign Public Key (DSSE)</option>
+          <option value="both">Both GitHub Attestations and Cosign Key</option>
+        </select>
+      </div>
+      <div className="space-y-1 sm:col-span-2">
+        <Label htmlFor="pdlc-app-cosign-pem">Cosign public key PEM (optional)</Label>
+        <Textarea
+          id="pdlc-app-cosign-pem"
+          rows={3}
+          disabled={!canManage}
+          className="font-mono text-xs"
+          placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"
+          value={form.cosignPublicKeyPem}
+          onChange={(e) => patch('cosignPublicKeyPem', e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          Public key PEM only — never paste a private key. Required for Cosign key or Both provenance modes.
+        </p>
+        {hasPrivateKeyPem(form.cosignPublicKeyPem) && (
+          <p role="alert" className="text-xs text-destructive">
+            Private keys are forbidden here. Remove the private key and supply a PEM-encoded public key only.
+          </p>
+        )}
+      </div>
+      <div className="space-y-1 sm:col-span-2">
+        <Label htmlFor="pdlc-app-trusted-wf">Trusted GitHub workflow ref (optional)</Label>
+        <Input
+          id="pdlc-app-trusted-wf"
+          disabled={!canManage}
+          placeholder=".github/workflows/release.yml@refs/heads/main"
+          value={form.trustedWorkflowRef}
+          onChange={(e) => patch('trustedWorkflowRef', e.target.value)}
+        />
+      </div>
+    </>
+  )
+}
+
+function ReleaseFieldsSection({
+  form,
+  canManage,
+  patch,
+}: {
+  form: Wave3EditorState
+  canManage: boolean
+  patch: Wave3PatchFn
+}) {
+  return (
+    <>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-executor">Release Executor name</Label>
+        <Input
+          id="pdlc-app-rel-executor"
+          disabled={!canManage}
+          placeholder="prod-k8s-executor"
+          value={form.releaseExecutorName}
+          onChange={(e) => patch('releaseExecutorName', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-template">Release template name</Label>
+        <Input
+          id="pdlc-app-rel-template"
+          disabled={!canManage}
+          placeholder="rollout-image"
+          value={form.releaseTemplateName}
+          onChange={(e) => patch('releaseTemplateName', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-digest-field">Release digest field</Label>
+        <Input
+          id="pdlc-app-rel-digest-field"
+          disabled={!canManage}
+          placeholder="image"
+          value={form.releaseDigestField}
+          onChange={(e) => patch('releaseDigestField', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-resource">Release resource</Label>
+        <Input
+          id="pdlc-app-rel-resource"
+          disabled={!canManage}
+          placeholder="deployment/checkout-api"
+          value={form.releaseResource}
+          onChange={(e) => patch('releaseResource', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-pass-if">Release pass condition (pass_if)</Label>
+        <Input
+          id="pdlc-app-rel-pass-if"
+          disabled={!canManage}
+          placeholder="lt 0.01"
+          value={form.releasePassIf}
+          onChange={(e) => patch('releasePassIf', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-app-rel-window">Release watch window (seconds)</Label>
+        <Input
+          id="pdlc-app-rel-window"
+          type="number"
+          min={1}
+          max={86400}
+          disabled={!canManage}
+          placeholder="300"
+          value={form.releaseWindowSeconds}
+          onChange={(e) => patch('releaseWindowSeconds', e.target.value)}
+        />
+      </div>
+      <div className="space-y-1 sm:col-span-2">
+        <Label htmlFor="pdlc-app-rel-paths">Release paths (one per line or comma-separated)</Label>
+        <Textarea
+          id="pdlc-app-rel-paths"
+          rows={2}
+          disabled={!canManage}
+          placeholder="deploy/prod/checkout.yaml"
+          value={form.releasePathsText}
+          onChange={(e) => patch('releasePathsText', e.target.value)}
+        />
+      </div>
+    </>
+  )
+}
+
 /** Admin-only Wave 3 configuration sections: Observability & Traceable (US-304) and Signed Build & Release (US-301/US-302). */
 export function Wave3EditorFields({
   form,
@@ -178,188 +396,17 @@ export function Wave3EditorFields({
   canManage: boolean
   onPatch: (updates: Partial<Wave3EditorState>) => void
 }) {
-  const patch = <K extends keyof Wave3EditorState>(key: K, value: Wave3EditorState[K]) => {
-    onPatch({ [key]: value } as Pick<Wave3EditorState, K>)
+  const patch: Wave3PatchFn = (key, value) => {
+    onPatch({ [key]: value } as Pick<Wave3EditorState, typeof key>)
   }
   return (
     <>
-      <div className="space-y-3 border-t border-border pt-3">
-        <p className="text-xs font-semibold text-foreground">Observability &amp; traceable checks (US-304)</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-runbook">Runbook path</Label>
-            <Input
-              id="pdlc-app-runbook"
-              disabled={!canManage}
-              placeholder="docs/runbook.md"
-              value={form.runbookPath}
-              onChange={(e) => patch('runbookPath', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-alert-rules">Alert rules path</Label>
-            <Input
-              id="pdlc-app-alert-rules"
-              disabled={!canManage}
-              placeholder="monitoring/alerts"
-              value={form.alertRulesPath}
-              onChange={(e) => patch('alertRulesPath', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-alert-cmd">Alert test command (optional)</Label>
-            <Input
-              id="pdlc-app-alert-cmd"
-              disabled={!canManage}
-              placeholder="promtool test rules monitoring/alerts/*_test.yml"
-              value={form.alertTestCommand}
-              onChange={(e) => patch('alertTestCommand', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-service-labels">Service labels (comma-separated)</Label>
-            <Input
-              id="pdlc-app-service-labels"
-              disabled={!canManage}
-              placeholder="checkout-api, service=checkout"
-              value={form.serviceLabelsText}
-              onChange={(e) => patch('serviceLabelsText', e.target.value)}
-            />
-          </div>
-        </div>
-      </div>
-
+      <ObservabilityFieldsSection form={form} canManage={canManage} patch={patch} />
       <div className="space-y-3 border-t border-border pt-3">
         <p className="text-xs font-semibold text-foreground">Signed build provenance &amp; release (US-301 / US-302)</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-image-repo">Image repository</Label>
-            <Input
-              id="pdlc-app-image-repo"
-              disabled={!canManage}
-              placeholder="ghcr.io/acme/checkout"
-              value={form.imageRepository}
-              onChange={(e) => patch('imageRepository', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-provenance-mode">Provenance verification mode</Label>
-            <select
-              id="pdlc-app-provenance-mode"
-              disabled={!canManage}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground disabled:opacity-50"
-              value={form.provenanceMode}
-              onChange={(e) => patch('provenanceMode', e.target.value as PdlcProvenanceMode)}
-            >
-              <option value="github_attestations">GitHub Attestations (Sigstore / Fulcio)</option>
-              <option value="cosign_key">Cosign Public Key (DSSE)</option>
-              <option value="both">Both GitHub Attestations and Cosign Key</option>
-            </select>
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <Label htmlFor="pdlc-app-cosign-pem">Cosign public key PEM (optional)</Label>
-            <Textarea
-              id="pdlc-app-cosign-pem"
-              rows={3}
-              disabled={!canManage}
-              className="font-mono text-xs"
-              placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"
-              value={form.cosignPublicKeyPem}
-              onChange={(e) => patch('cosignPublicKeyPem', e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              Public key PEM only — never paste a private key. Required for Cosign key or Both provenance modes.
-            </p>
-            {hasPrivateKeyPem(form.cosignPublicKeyPem) && (
-              <p role="alert" className="text-xs text-destructive">
-                Private keys are forbidden here. Remove the private key and supply a PEM-encoded public key only.
-              </p>
-            )}
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <Label htmlFor="pdlc-app-trusted-wf">Trusted GitHub workflow ref (optional)</Label>
-            <Input
-              id="pdlc-app-trusted-wf"
-              disabled={!canManage}
-              placeholder=".github/workflows/release.yml@refs/heads/main"
-              value={form.trustedWorkflowRef}
-              onChange={(e) => patch('trustedWorkflowRef', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-executor">Release Executor name</Label>
-            <Input
-              id="pdlc-app-rel-executor"
-              disabled={!canManage}
-              placeholder="prod-k8s-executor"
-              value={form.releaseExecutorName}
-              onChange={(e) => patch('releaseExecutorName', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-template">Release template name</Label>
-            <Input
-              id="pdlc-app-rel-template"
-              disabled={!canManage}
-              placeholder="rollout-image"
-              value={form.releaseTemplateName}
-              onChange={(e) => patch('releaseTemplateName', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-digest-field">Release digest field</Label>
-            <Input
-              id="pdlc-app-rel-digest-field"
-              disabled={!canManage}
-              placeholder="image"
-              value={form.releaseDigestField}
-              onChange={(e) => patch('releaseDigestField', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-resource">Release resource</Label>
-            <Input
-              id="pdlc-app-rel-resource"
-              disabled={!canManage}
-              placeholder="deployment/checkout-api"
-              value={form.releaseResource}
-              onChange={(e) => patch('releaseResource', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-pass-if">Release pass condition (pass_if)</Label>
-            <Input
-              id="pdlc-app-rel-pass-if"
-              disabled={!canManage}
-              placeholder="lt 0.01"
-              value={form.releasePassIf}
-              onChange={(e) => patch('releasePassIf', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pdlc-app-rel-window">Release watch window (seconds)</Label>
-            <Input
-              id="pdlc-app-rel-window"
-              type="number"
-              min={1}
-              max={86400}
-              disabled={!canManage}
-              placeholder="300"
-              value={form.releaseWindowSeconds}
-              onChange={(e) => patch('releaseWindowSeconds', e.target.value)}
-            />
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <Label htmlFor="pdlc-app-rel-paths">Release paths (one per line or comma-separated)</Label>
-            <Textarea
-              id="pdlc-app-rel-paths"
-              rows={2}
-              disabled={!canManage}
-              placeholder="deploy/prod/checkout.yaml"
-              value={form.releasePathsText}
-              onChange={(e) => patch('releasePathsText', e.target.value)}
-            />
-          </div>
+          <ProvenanceFieldsSection form={form} canManage={canManage} patch={patch} />
+          <ReleaseFieldsSection form={form} canManage={canManage} patch={patch} />
         </div>
       </div>
     </>

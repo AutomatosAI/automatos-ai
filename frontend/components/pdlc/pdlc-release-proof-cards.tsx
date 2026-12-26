@@ -499,6 +499,149 @@ function IncidentRow({
   )
 }
 
+type LinkIncidentBody = { incident_room_id?: string; incident_task_id?: number; match_reason?: string }
+
+function buildLinkIncidentBody(
+  targetType: 'ticket' | 'room',
+  targetValue: string,
+  matchReason: string,
+): { body?: LinkIncidentBody; error?: string } {
+  const raw = targetValue.trim()
+  let body: LinkIncidentBody
+  if (targetType === 'ticket') {
+    const cleanNum = raw.replace(/^#/, '')
+    const parsedId = Number(cleanNum)
+    if (!/^\d+$/.test(cleanNum) || !Number.isSafeInteger(parsedId) || parsedId < 1) {
+      return { error: 'Enter a valid positive ticket ID (e.g. 42 or #42).' }
+    }
+    body = { incident_task_id: parsedId }
+  } else {
+    if (!UUID_PATTERN.test(raw)) {
+      return { error: 'Enter a valid incident room UUID.' }
+    }
+    body = { incident_room_id: raw }
+  }
+  if (matchReason.trim()) body.match_reason = matchReason.trim()
+  return { body }
+}
+
+function LinkIncidentForm({
+  runId,
+  releases,
+  onError,
+  onLinked,
+}: {
+  runId: string
+  releases: readonly PdlcReleaseRecord[]
+  onError: (msg: string | null) => void
+  onLinked?: () => void
+}) {
+  const [targetType, setTargetType] = useState<'ticket' | 'room'>('ticket')
+  const [targetValue, setTargetValue] = useState('')
+  const [matchReason, setMatchReason] = useState('')
+  const [selectedReleaseId, setSelectedReleaseId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const effectiveReleaseId = selectedReleaseId || releases[0]?.id || ''
+
+  const handleLink = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!effectiveReleaseId) {
+      onError('Select a release to link this incident to.')
+      return
+    }
+    const { body, error } = buildLinkIncidentBody(targetType, targetValue, matchReason)
+    if (error || !body) {
+      onError(error ?? 'Invalid incident target.')
+      return
+    }
+    setBusy(true)
+    onError(null)
+    try {
+      await linkPdlcReleaseIncident(effectiveReleaseId, body)
+      setTargetValue('')
+      setMatchReason('')
+      onLinked?.()
+    } catch (err) {
+      onError(extractReleaseError(err, 'Could not link incident.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void handleLink(e)}
+      aria-label="Link incident"
+      className="rounded-lg border border-border bg-background p-3.5 space-y-2.5"
+    >
+      <p className="text-xs font-semibold text-foreground">Link incident</p>
+      <div className="grid gap-2 sm:grid-cols-4 sm:items-end">
+        {releases.length > 1 && (
+          <div className="space-y-1 sm:col-span-4">
+            <Label htmlFor={`pdlc-inc-rel-${runId}`}>Release</Label>
+            <select
+              id={`pdlc-inc-rel-${runId}`}
+              className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+              value={effectiveReleaseId}
+              onChange={(e) => setSelectedReleaseId(e.target.value)}
+              disabled={busy}
+            >
+              {releases.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.image_digest.slice(0, 19)} ({r.status})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="space-y-1">
+          <Label htmlFor={`pdlc-inc-kind-${runId}`}>Target</Label>
+          <select
+            id={`pdlc-inc-kind-${runId}`}
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            value={targetType}
+            onChange={(e) => {
+              setTargetType(e.target.value as 'ticket' | 'room')
+              setTargetValue('')
+            }}
+            disabled={busy}
+          >
+            <option value="ticket">Incident ticket ID</option>
+            <option value="room">Incident room ID</option>
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`pdlc-inc-target-${runId}`}>
+            {targetType === 'ticket' ? 'Ticket ID' : 'Room UUID'}
+          </Label>
+          <Input
+            id={`pdlc-inc-target-${runId}`}
+            className="h-9 text-xs"
+            placeholder={targetType === 'ticket' ? '42 or #42' : '00000000-0000-...'}
+            value={targetValue}
+            onChange={(e) => setTargetValue(e.target.value)}
+            disabled={busy}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`pdlc-inc-reason-${runId}`}>Reason (optional)</Label>
+          <Input
+            id={`pdlc-inc-reason-${runId}`}
+            className="h-9 text-xs"
+            placeholder="Error spike after rollout"
+            value={matchReason}
+            onChange={(e) => setMatchReason(e.target.value)}
+            disabled={busy}
+          />
+        </div>
+        <Button type="submit" size="sm" disabled={busy}>
+          {busy ? 'Linking...' : 'Link incident'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 /** US-303: Linked incidents (auto & manual) with link/unlink controls. */
 export function LinkedIncidentsCard({
   proof,
@@ -510,56 +653,10 @@ export function LinkedIncidentsCard({
   const canAct = useCanActPdlc()
   const releases = proof.releases ?? []
   const incidents = proof.incidents ?? []
-  const [targetType, setTargetType] = useState<'ticket' | 'room'>('ticket')
-  const [targetValue, setTargetValue] = useState('')
-  const [matchReason, setMatchReason] = useState('')
-  const [selectedReleaseId, setSelectedReleaseId] = useState('')
-  const [busy, setBusy] = useState(false)
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   if (incidents.length === 0 && releases.length === 0) return null
-
-  const effectiveReleaseId = selectedReleaseId || releases[0]?.id || ''
-
-  const handleLink = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!effectiveReleaseId) {
-      setError('Select a release to link this incident to.')
-      return
-    }
-    const raw = targetValue.trim()
-    let body: { incident_room_id?: string; incident_task_id?: number; match_reason?: string }
-    if (targetType === 'ticket') {
-      const cleanNum = raw.replace(/^#/, '')
-      const parsedId = Number(cleanNum)
-      if (!/^\d+$/.test(cleanNum) || !Number.isSafeInteger(parsedId) || parsedId < 1) {
-        setError('Enter a valid positive ticket ID (e.g. 42 or #42).')
-        return
-      }
-      body = { incident_task_id: parsedId }
-    } else {
-      if (!UUID_PATTERN.test(raw)) {
-        setError('Enter a valid incident room UUID.')
-        return
-      }
-      body = { incident_room_id: raw }
-    }
-    if (matchReason.trim()) body.match_reason = matchReason.trim()
-
-    setBusy(true)
-    setError(null)
-    try {
-      await linkPdlcReleaseIncident(effectiveReleaseId, body)
-      setTargetValue('')
-      setMatchReason('')
-      onRefresh?.()
-    } catch (err) {
-      setError(extractReleaseError(err, 'Could not link incident.'))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const handleUnlink = async (item: PdlcIncidentLinkRecord) => {
     setUnlinkingId(item.link_id)
@@ -606,76 +703,12 @@ export function LinkedIncidentsCard({
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
       {canAct && releases.length > 0 && (
-        <form
-          onSubmit={(e) => void handleLink(e)}
-          aria-label="Link incident"
-          className="rounded-lg border border-border bg-background p-3.5 space-y-2.5"
-        >
-          <p className="text-xs font-semibold text-foreground">Link incident</p>
-          <div className="grid gap-2 sm:grid-cols-4 sm:items-end">
-            {releases.length > 1 && (
-              <div className="space-y-1 sm:col-span-4">
-                <Label htmlFor={`pdlc-inc-rel-${proof.run_id}`}>Release</Label>
-                <select
-                  id={`pdlc-inc-rel-${proof.run_id}`}
-                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
-                  value={effectiveReleaseId}
-                  onChange={(e) => setSelectedReleaseId(e.target.value)}
-                  disabled={busy}
-                >
-                  {releases.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.image_digest.slice(0, 19)} ({r.status})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="space-y-1">
-              <Label htmlFor={`pdlc-inc-kind-${proof.run_id}`}>Target</Label>
-              <select
-                id={`pdlc-inc-kind-${proof.run_id}`}
-                className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
-                value={targetType}
-                onChange={(e) => {
-                  setTargetType(e.target.value as 'ticket' | 'room')
-                  setTargetValue('')
-                }}
-                disabled={busy}
-              >
-                <option value="ticket">Incident ticket ID</option>
-                <option value="room">Incident room ID</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`pdlc-inc-target-${proof.run_id}`}>
-                {targetType === 'ticket' ? 'Ticket ID' : 'Room UUID'}
-              </Label>
-              <Input
-                id={`pdlc-inc-target-${proof.run_id}`}
-                className="h-9 text-xs"
-                placeholder={targetType === 'ticket' ? '42 or #42' : '00000000-0000-...'}
-                value={targetValue}
-                onChange={(e) => setTargetValue(e.target.value)}
-                disabled={busy}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`pdlc-inc-reason-${proof.run_id}`}>Reason (optional)</Label>
-              <Input
-                id={`pdlc-inc-reason-${proof.run_id}`}
-                className="h-9 text-xs"
-                placeholder="Error spike after rollout"
-                value={matchReason}
-                onChange={(e) => setMatchReason(e.target.value)}
-                disabled={busy}
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? 'Linking...' : 'Link incident'}
-            </Button>
-          </div>
-        </form>
+        <LinkIncidentForm
+          runId={proof.run_id}
+          releases={releases}
+          onError={setError}
+          onLinked={onRefresh}
+        />
       )}
     </section>
   )
