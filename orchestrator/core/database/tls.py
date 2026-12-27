@@ -217,6 +217,14 @@ def without_sslmode_aliases(url: Union[str, URL]) -> Union[str, URL]:
     return parsed.difference_update_query(SSLMODE_ALIASES)
 
 
+def normalize_sync_database_url(url: Union[str, URL]) -> Union[str, URL]:
+    """Normalize async PostgreSQL driver URLs (e.g. ``postgresql+asyncpg://``) for sync SQLAlchemy engines."""
+    parsed = make_url(url)
+    if parsed.drivername in {"postgresql+asyncpg", "postgres+asyncpg", "postgresql+psycopg_async", "postgres"}:
+        return parsed.set(drivername="postgresql")
+    return url
+
+
 def create_app_engine(url: Union[str, URL], *, connect_args: Optional[Mapping[str, Any]] = None,
                       **kwargs: Any) -> Engine:
     """A SQLAlchemy engine on the application's own database, secured by ``database_tls()``.
@@ -225,5 +233,6 @@ def create_app_engine(url: Union[str, URL], *, connect_args: Optional[Mapping[st
     mode set, the address's ``SSLMODE_ALIASES`` are dropped first; unset, it is used as given.
     """
     tls = database_tls()
-    address = without_sslmode_aliases(url) if tls.configured else url
+    sync_url = normalize_sync_database_url(url)
+    address = without_sslmode_aliases(sync_url) if tls.configured else sync_url
     return create_engine(address, connect_args=tls.with_libpq_params(connect_args or {}), **kwargs)

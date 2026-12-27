@@ -123,6 +123,16 @@ def _agents(db: Session, workspace_id: UUID, body: Body) -> Dict[str, int]:
     here: Dict[str, List[Agent]] = {}
     for agent in db.query(Agent).filter(Agent.workspace_id == workspace_id, Agent.status == ACTIVE):
         here.setdefault(agent.name.strip().lower(), []).append(agent)
+    seen_missing: Dict[str, str] = {}
+    for name in named.values():
+        key = name.strip().lower()
+        if not here.get(key) and key not in seen_missing:
+            seen_missing[key] = name
+    missing = list(seen_missing.values())
+    if len(missing) == 1:
+        raise CannotStart(f"There is no active agent called {missing[0]} here.")
+    if len(missing) > 1:
+        raise CannotStart(f"There are no active agents called {', '.join(missing)} here.")
     return {step: _the_one(name, here.get(name.strip().lower(), [])) for step, name in named.items()}
 
 

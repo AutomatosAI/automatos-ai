@@ -99,7 +99,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_cost_per_execution", "platform_get_peak_hours", "platform_get_bottlenecks",
     "platform_get_predictive_alerts", "platform_get_agent_ranking", "platform_get_sla_compliance",
     "platform_harness_status", "platform_harness_history",
-    # the platform's own operations (super-admin only, judged on the asker)
+    # the platform's own operations (super-admin only, judged on the asker; platform_get_alerts is workspace admin_only)
     "platform_get_logs", "platform_list_services", "platform_query_loki_logs", "platform_query_prometheus",
     "platform_get_alerts", "platform_get_system_health",
     # the catalog of tools, models, data sources, apps, skills and plugins; a skill loaded into this turn

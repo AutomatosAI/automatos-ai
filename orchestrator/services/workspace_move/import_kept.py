@@ -17,7 +17,12 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Session
 
 from core import editions
-from services.pdlc.app_yaml import AppYamlError, validate_build_command, validate_relative_repo_path
+from services.pdlc.app_yaml import (
+    AppYamlError,
+    validate_build_command,
+    validate_command_string,
+    validate_relative_repo_path,
+)
 from services.workspace_move.import_schema import TableMeta
 
 DOCUMENTS = "documents"
@@ -84,6 +89,16 @@ def _sanitize_imported_pdlc_release_and_obs(meta: TableMeta, prepared: Dict[str,
     _sanitize_imported_pdlc_obs_paths(prepared)
 
 
+def _sanitize_imported_pdlc_commands(prepared: Dict[str, Any]) -> None:
+    """Validate optional setup/check commands on imported ``pdlc_apps`` rows."""
+    for cmd_field in ("setup_command", "check_command"):
+        if prepared.get(cmd_field) is not None:
+            try:
+                prepared[cmd_field] = validate_command_string(prepared[cmd_field], field=cmd_field)
+            except AppYamlError:
+                prepared[cmd_field] = None
+
+
 def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> None:
     """Enforce edition merge/registry gates and sanitize container build/release config on imported ``pdlc_apps``."""
     caps = editions.current()
@@ -118,6 +133,7 @@ def _sanitize_imported_pdlc_app(meta: TableMeta, prepared: Dict[str, Any]) -> No
             invalid_build = True
     if invalid_build and "container_build_enabled" in meta.columns:
         prepared["container_build_enabled"] = False
+    _sanitize_imported_pdlc_commands(prepared)
     _sanitize_imported_pdlc_release_and_obs(meta, prepared)
 
 
