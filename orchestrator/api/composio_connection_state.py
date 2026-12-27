@@ -167,11 +167,17 @@ def settle_after_sign_in(
     alias: Optional[str] = None,
 ) -> Optional[str]:
     """The sign-in window came back: the row's status once settled (PRD-286 R1)."""
-    status = row_status(entity_manager, entity, app_name, alias=alias)
+    row = _row(entity_manager, entity, app_name, alias=alias)
+    status = (row.get("status") or "").lower() if row else None
     if status is None or status == CONNECTED:
         return status
+    resolved_alias = alias
+    if resolved_alias is None and row is not None:
+        row_alias = (row.get("alias") or "default").strip().lower()
+        if row_alias != "default":
+            resolved_alias = row_alias
     try:
-        return settle_connection(entity_manager, client, entity, app_name, workspace_id, alias=alias).status
+        return settle_connection(entity_manager, client, entity, app_name, workspace_id, alias=resolved_alias).status
     except Exception:
         logger.exception("[CALLBACK] Could not settle %s from Composio", app_name)
         return PENDING
@@ -193,13 +199,21 @@ def _live_account_for_default(
         return None if account is None or getattr(account, "id", None) in sibling_ids else account
     if not auth_config_id:
         return None
+    attempts = app_attempts(client, entity["composio_entity_id"], app, auth_config_id)
+    pinned_id = (default_row or {}).get("connection_id")
+    if pinned_id and pinned_id not in sibling_ids:
+        pinned = next(
+            (a for a in attempts if getattr(a, "id", None) == pinned_id and str(getattr(a, "status", "") or "").upper() == COMPOSIO_CONNECTED),
+            None,
+        )
+        if pinned is not None:
+            return pinned
     sibling_cfgs = {
         stored_auth_config_id(entity_manager, entity["id"], app, alias=c.get("alias"))
         for c in sibling_rows
     }
     if auth_config_id in sibling_cfgs:
         return None
-    attempts = app_attempts(client, entity["composio_entity_id"], app, auth_config_id)
     return next(
         (
             a for a in attempts

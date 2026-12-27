@@ -111,11 +111,28 @@ def needs_no_sign_in(auth_schemes: Any) -> bool:
     return schemes == [NO_SIGN_IN_SCHEME]
 
 
-def activate_no_sign_in(entity_manager: Any, entity_id: Any, app_name: str, *, commit: bool = True) -> None:
+def activate_no_sign_in(
+    entity_manager: Any,
+    entity_id: Any,
+    app_name: str,
+    *,
+    commit: bool = True,
+    alias: Optional[str] = None,
+    scope_tier: Optional[str] = None,
+    inheritable: Optional[bool] = None,
+    is_default: Optional[bool] = None,
+) -> None:
     """The no-sign-in activation: an app that needs no sign-in (only ``NO_AUTH``) is ``active`` at
     once. Connect and an install both make it through here. ``commit=False`` only flushes, for a
     caller inside a transaction of its own (an install), which commits it with the rest."""
-    entity_manager.add_connection(entity_id=entity_id, app_name=app_name, status=CONNECTED, commit=commit)
+    extra = {
+        k: v for k, v in (
+            ("alias", alias), ("scope_tier", scope_tier),
+            ("inheritable", inheritable), ("is_default", is_default),
+        )
+        if v is not None
+    }
+    entity_manager.add_connection(entity_id=entity_id, app_name=app_name, status=CONNECTED, commit=commit, **extra)
 
 
 def _claimed_sibling_ids(

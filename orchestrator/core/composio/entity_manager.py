@@ -279,6 +279,7 @@ class EntityManager:
         granted_scopes: Optional[List[str]],
         default_status: str,
         never_auto_default_write: bool = False,
+        forbid_tier_downgrade: bool = False,
     ) -> ComposioConnection:
         tier = normalize_scope_tier(scope_tier) if scope_tier is not None else SCOPE_TIER_STANDARD
         clean_alias = normalize_alias(alias, scope_tier=tier if alias is None and scope_tier is not None else None)
@@ -297,7 +298,10 @@ class EntityManager:
             if row_default:
                 self._clear_other_defaults(entity_pk, app, clean_alias)
             return row
-        effective_tier = tier if scope_tier is not None else (row.scope_tier or SCOPE_TIER_STANDARD)
+        current_tier = row.scope_tier or SCOPE_TIER_STANDARD
+        effective_tier = tier if scope_tier is not None else current_tier
+        if forbid_tier_downgrade and current_tier == SCOPE_TIER_WRITE_APPROVED and effective_tier != SCOPE_TIER_WRITE_APPROVED:
+            raise ValueError("Cannot downgrade an existing write_approved alias in-place; disconnect it first or use a new alias.")
         validate_default_for_tier(effective_tier, is_default)
         row.scope_tier = effective_tier
         if effective_tier == SCOPE_TIER_WRITE_APPROVED or inheritable is not None:
@@ -365,7 +369,7 @@ class EntityManager:
             int(entity_id), (app_name or "").upper(),
             alias=alias, scope_tier=scope_tier or SCOPE_TIER_STANDARD, inheritable=inheritable,
             is_default=is_default, granted_scopes=granted_scopes,
-            default_status=PENDING, never_auto_default_write=True,
+            default_status=PENDING, never_auto_default_write=True, forbid_tier_downgrade=True,
         )
         row.status = PENDING
         row.connection_id = None
@@ -509,9 +513,12 @@ class EntityManager:
             q = q.filter(ComposioConnection.connection_id == connection_id)
         elif alias is None:
             # Never bulk-expire unrelated sibling aliases when neither alias nor connection_id was specified.
-            default_exists = self._find_row(entity_pk, app, alias=DEFAULT_ALIAS) is not None
-            if default_exists:
-                q = q.filter(ComposioConnection.alias == DEFAULT_ALIAS)
+            active_rows = q.all()
+            if len(active_rows) > 1:
+                default_row = next((r for r in active_rows if (r.alias or DEFAULT_ALIAS).lower() == DEFAULT_ALIAS), None)
+                if default_row is None:
+                    return False
+                q = q.filter(ComposioConnection.id == default_row.id)
         changed = q.update(
             {ComposioConnection.status: EXPIRED, ComposioConnection.last_synced_at: datetime.utcnow()},
             synchronize_session=False,

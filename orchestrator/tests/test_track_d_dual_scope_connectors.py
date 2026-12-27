@@ -33,7 +33,7 @@ from core.composio.scope_tiers import (
     scoped_auth_config_name,
 )
 from core.composio.tool_executor import ComposioToolExecutor
-from core.database.database import SessionLocal, get_db
+from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant, GrantStatus, KIND_APPROVAL, KIND_QUESTION, SUBJECT_WORKFLOW_STEP
 from core.models.core import User
 from core.models.workspaces import Workspace
@@ -42,12 +42,19 @@ from core.workspaces.models import WorkspaceMember
 
 @pytest.fixture()
 def db_session():
-    db = SessionLocal()
+    from core.database.database import engine
+    from sqlalchemy.orm import sessionmaker
+
+    conn = engine.connect()
+    outer = conn.begin()
+    Session = sessionmaker(bind=conn, expire_on_commit=False, join_transaction_mode="create_savepoint")
+    db = Session()
     try:
         yield db
     finally:
-        db.rollback()
         db.close()
+        outer.rollback()
+        conn.close()
 
 
 def _seed_ws(db, *, settings=None):
@@ -156,6 +163,7 @@ class _FakeComposioSdkClient:
 
 def test_five_dual_scope_presets_action_classifier_and_v3_auth_config_provisioning():
     assert set(DUAL_SCOPE_PRESETS.keys()) == {"GMAIL", "JIRA", "GITHUB", "SLACK", "SHOPIFY"}
+    assert "repo:status" not in DUAL_SCOPE_PRESETS["GITHUB"][SCOPE_TIER_READ_ONLY].scopes
     for _app, tiers in DUAL_SCOPE_PRESETS.items():
         assert tiers[SCOPE_TIER_READ_ONLY].inheritable is True
         assert tiers[SCOPE_TIER_WRITE_APPROVED].inheritable is False
@@ -257,6 +265,11 @@ def test_multi_account_connect_policy_patch_and_single_alias_disconnect(db_sessi
     assert client.patch("/api/composio/connections/GMAIL/write_approved", json={"is_default": True}).status_code == 422
     r_patch = client.patch("/api/composio/connections/GMAIL/write_approved", json={"is_default": False, "inheritable": False})
     assert r_patch.status_code == 200 and r_patch.json()["alias"] == "write_approved"
+
+    # 3b. Blank alias query param is rejected (422) rather than disconnecting all accounts,
+    # and reconnecting write_approved as standard is rejected (422)
+    assert client.delete("/api/composio/connections/GMAIL?alias=%20").status_code == 422
+    assert client.post("/api/composio/connect/GMAIL", json={"alias": "write_approved", "inheritable": True}).status_code == 422
 
     # 4. Single-alias DELETE removes ONLY ca_gmail_wa_02 and preserves ca_gmail_ro_01!
     r_del = client.delete("/api/composio/connections/GMAIL?alias=write_approved")

@@ -698,6 +698,12 @@ class ComposioToolExecutor:
         if action_upper == "LINKEDIN_CREATE_LINKED_IN_POST":
             from core.composio.linkedin_image_workaround import has_image_params, execute_linkedin_image_post
             if has_image_params(params):
+                if connection_alias and connection_alias.strip().lower() != "default":
+                    remove_temp_files(temp_files)
+                    return self._policy_error_result(
+                        f"LinkedIn image posts do not yet support non-default connection alias '{connection_alias}'.",
+                        "linkedin_image_alias_unsupported", action_upper, start_time,
+                    )
                 logger.info("[LinkedIn] Intercepting %s with images", action_upper)
                 try:
                     result = await execute_linkedin_image_post(

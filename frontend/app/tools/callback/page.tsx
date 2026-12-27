@@ -27,10 +27,11 @@ interface CallbackAnswer {
  * connection from Composio's own record (PRD-286 R1); what the provider put in
  * the redirect's query string is never trusted, so none of it is sent.
  */
-async function settleApp(appName: string): Promise<Outcome> {
+async function settleApp(appName: string, alias?: string): Promise<Outcome> {
     try {
+        const qs = alias ? `?alias=${encodeURIComponent(alias)}` : ''
         const answer = await apiClient.post<CallbackAnswer>(
-            `/api/composio/connect/${encodeURIComponent(appName)}/callback`
+            `/api/composio/connect/${encodeURIComponent(appName)}/callback${qs}`
         )
         if (answer?.outcome === 'connected' || answer?.outcome === 'ended') return answer.outcome
         return 'unsettled'
@@ -61,12 +62,13 @@ export default function ComposioCallbackPage() {
 
     useEffect(() => {
         const appName = searchParams?.get('connected')?.toUpperCase() || undefined
+        const alias = searchParams?.get('alias')?.trim() || undefined
 
         // Settle with the backend FIRST (it must complete before the window
         // closes), then report the backend's answer to the window that opened
         // this one: connected, or ended. Not settled yet: no message, just close.
         const report = async () => {
-            const outcome = appName ? await settleApp(appName) : await settleEveryPending()
+            const outcome = appName ? await settleApp(appName, alias) : await settleEveryPending()
             if (window.opener) {
                 if (outcome !== 'unsettled') {
                     window.opener.postMessage(

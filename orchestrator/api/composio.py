@@ -363,9 +363,11 @@ def connection_callback(
     app = app_name.upper()
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    alias_raw = alias if isinstance(alias, str) and alias.strip() else None
+    alias_raw = alias if isinstance(alias, str) else None
     alias_str: Optional[str] = None
     if alias_raw is not None:
+        if not alias_raw.strip():
+            raise HTTPException(status_code=422, detail="Connection alias must not be blank.")
         try:
             alias_str = normalize_alias(alias_raw)
         except ValueError as exc:
@@ -431,7 +433,12 @@ def disconnect_app(
     db: Session = Depends(get_db)
 ):
     """Disconnect an app (all accounts if ``alias`` omitted, or only ``alias`` when given)."""
-    alias_str = alias if isinstance(alias, str) and alias.strip() else None
+    if isinstance(alias, str):
+        if not alias.strip():
+            raise HTTPException(status_code=422, detail="Connection alias must not be blank.")
+        alias_str: Optional[str] = alias.strip()
+    else:
+        alias_str = None
     done = (
         disconnect_workspace_app(db, ctx.workspace_id, app_name, get_composio_client(), alias=alias_str)
         if alias_str

@@ -149,9 +149,9 @@ DUAL_SCOPE_PRESETS: Mapping[str, Mapping[str, ScopeTierPreset]] = {
             scope_tier=SCOPE_TIER_READ_ONLY,
             default_alias="read_only",
             inheritable=True,
-            scopes=("read:user", "repo:status"),
+            scopes=("read:user",),
             label="GitHub (Read-Only)",
-            description="Read repositories, pull requests, and checks without push or merge scopes.",
+            description="Read public repositories, pull requests, and user metadata without write scopes (GitHub offers no read-only private-repo OAuth scope).",
         ),
         SCOPE_TIER_WRITE_APPROVED: ScopeTierPreset(
             app_name="GITHUB",
@@ -380,6 +380,7 @@ def _grant_matches_call(
     action_name: str,
     agent_id: Optional[int],
     workflow_run_id: Optional[str],
+    workflow_step_id: Optional[str] = None,
 ) -> bool:
     from core.models.approval_grants import (
         KIND_APPROVAL,
@@ -396,11 +397,17 @@ def _grant_matches_call(
         if not action_name or row.tool_name.upper() != action_name.upper():
             return False
     if row.subject_type == SUBJECT_WORKFLOW_STEP:
-        return bool(workflow_run_id) and str(row.subject_id or "") == str(workflow_run_id)
+        if not workflow_run_id:
+            return False
+        subj = str(row.subject_id or "")
+        if workflow_step_id:
+            return subj == f"{workflow_run_id}:{workflow_step_id}"
+        return subj == str(workflow_run_id) or subj.startswith(f"{workflow_run_id}:")
     if not row.tool_name:
         return False
     if row.subject_type == SUBJECT_TOOL_CALL and row.subject_id and ":" in str(row.subject_id):
-        return str(row.subject_id).upper() == f"{app_name.upper()}:{alias.upper()}"
+        subj_up = str(row.subject_id).upper()
+        return subj_up == f"{app_name.upper()}:{alias.upper()}" or subj_up.startswith(f"{action_name.upper()}:")
     return True
 
 
@@ -437,6 +444,7 @@ def _has_verified_approval(
     if not isinstance(approval_context, Mapping) or db is None or workspace_id is None:
         return False
     wf_run_id = str(approval_context.get("workflow_run_id") or "").strip() or None
+    wf_step_id = str(approval_context.get("workflow_step_id") or "").strip() or None
     grant_id = approval_context.get("approved_via_grant_id")
     if grant_id is not None:
         try:
@@ -448,20 +456,24 @@ def _has_verified_approval(
             return False
         return _grant_matches_call(
             row, app_name=app_name, alias=alias, action_name=action_name,
-            agent_id=agent_id, workflow_run_id=wf_run_id,
+            agent_id=agent_id, workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
         )
     if approval_context.get("approved_workflow_step") is True and wf_run_id:
+        from sqlalchemy import or_
+
+        expected = (
+            ApprovalGrant.subject_id == f"{wf_run_id}:{wf_step_id}"
+            if wf_step_id
+            else or_(ApprovalGrant.subject_id == wf_run_id, ApprovalGrant.subject_id.like(f"{wf_run_id}:%"))
+        )
         row = (
             _query_active_grants(db, workspace_id)
-            .filter(
-                ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP,
-                ApprovalGrant.subject_id == wf_run_id,
-            )
+            .filter(ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP, expected)
             .first()
         )
         return row is not None and _grant_matches_call(
             row, app_name=app_name, alias=alias, action_name=action_name,
-            agent_id=agent_id, workflow_run_id=wf_run_id,
+            agent_id=agent_id, workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
         )
     return False
 

@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
@@ -42,6 +42,13 @@ class ComposioConnection(Base):
     __tablename__ = "composio_connections"
     __table_args__ = (
         UniqueConstraint("entity_id", "app_name", "alias", name="uq_composio_entity_app_alias"),
+        Index(
+            "ix_composio_entity_app_single_default",
+            "entity_id",
+            "app_name",
+            unique=True,
+            postgresql_where=text("is_default IS TRUE"),
+        ),
         {"extend_existing": True},
     )
 

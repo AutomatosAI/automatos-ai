@@ -84,10 +84,24 @@ def _parse_choice(choice: Optional[Any]) -> Tuple[str, str, Optional[bool], Opti
 
 
 def _activate_no_auth_app(
-    entity_manager: EntityManager, entity: Dict[str, Any], app: str, workspace_id: Any, *, alias: str, scope_tier: str,
+    entity_manager: EntityManager,
+    entity: Dict[str, Any],
+    app: str,
+    workspace_id: Any,
+    *,
+    alias: str,
+    scope_tier: str,
+    inheritable: Optional[bool] = None,
+    is_default: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    activate_no_sign_in(entity_manager, entity["id"], app)
-    logger.info("[CONNECT] %s is NO_AUTH: activated immediately", app)
+    if alias != DEFAULT_ALIAS or scope_tier != SCOPE_TIER_STANDARD or inheritable is not None or is_default is not None:
+        activate_no_sign_in(
+            entity_manager, entity["id"], app,
+            alias=alias, scope_tier=scope_tier, inheritable=inheritable, is_default=is_default,
+        )
+    else:
+        activate_no_sign_in(entity_manager, entity["id"], app)
+    logger.info("[CONNECT] %s (%s) is NO_AUTH: activated immediately", app, alias)
     record_first_integration_if_first(entity_manager, workspace_id)
     return _answer(app, alias=alias, scope_tier=scope_tier)
 
@@ -118,6 +132,12 @@ def _sticky_auth_choice(
         except ScopedAuthConfigError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         return None, scoped_id, scopes
+    existing = entity_manager.get_connection_by_alias(entity_id, app, alias=alias) if hasattr(entity_manager, "get_connection_by_alias") else None
+    if existing and existing.get("scope_tier") == "write_approved" and scope_tier != "write_approved":
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot downgrade existing write_approved alias '{alias}' in-place; disconnect it first or choose a new alias.",
+        )
     prior_meta = (
         entity_manager.get_connection_metadata(entity_id=entity_id, app_name=app, alias=alias)
         if alias != DEFAULT_ALIAS
@@ -190,7 +210,10 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
     entity_manager = EntityManager(db)
     entity = entity_manager.get_or_create_entity(workspace_id)
     if client.is_no_auth_app(app_name):
-        return _activate_no_auth_app(entity_manager, entity, app, workspace_id, alias=alias, scope_tier=scope_tier)
+        return _activate_no_auth_app(
+            entity_manager, entity, app, workspace_id,
+            alias=alias, scope_tier=scope_tier, inheritable=inheritable, is_default=is_default,
+        )
     # Only reuse an already-live default account when doing a default standard connect without force_reauth.
     force_reauth = bool(getattr(choice, "force_reauth", False))
     if not force_reauth and alias == DEFAULT_ALIAS and scope_tier == SCOPE_TIER_STANDARD and not custom_scopes:
@@ -200,6 +223,10 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
             logger.exception("[CONNECT] Could not read %s's account at Composio", app)
             raise _could_not_start(app) from exc
         if connected:
+            if (inheritable is not None or is_default is not None) and hasattr(entity_manager, "update_connection_policy"):
+                entity_manager.update_connection_policy(
+                    entity["id"], app, DEFAULT_ALIAS, inheritable=inheritable, is_default=is_default,
+                )
             logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
             return _answer(app, alias=alias, scope_tier=scope_tier)
     if alias == DEFAULT_ALIAS and scope_tier == SCOPE_TIER_STANDARD and inheritable is None and is_default is None and not custom_scopes:

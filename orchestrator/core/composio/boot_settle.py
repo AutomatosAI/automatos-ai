@@ -67,18 +67,18 @@ def _settle_row(db: Any, client: Any, row: Any, entity: Dict[str, Any]) -> str:
     alias = (getattr(row, "alias", None) or "default").strip().lower()
     alias_kw = {"alias": alias} if alias != "default" else {}
     auth_config_id = (row.connection_metadata or {}).get("auth_config_id") or None
+    if alias == "default":
+        has_siblings = any(
+            (c.get("alias") or "default").strip().lower() != "default"
+            for c in manager.list_app_connections(entity["id"], app)
+        )
+        if not has_siblings:
+            claimed = _claimed_sibling_ids(manager, entity, app, "default")
+            account = live_account(client, entity["composio_entity_id"], app, auth_config_id)
+            if account is not None and getattr(account, "id", None) not in claimed:
+                return connect_row(manager, entity, app, account.id).status
     settled = settle_pending(manager, client, entity, app, auth_config_id, **alias_kw)
     if settled.status == PENDING:
-        if alias == "default":
-            has_siblings = any(
-                (c.get("alias") or "default").strip().lower() != "default"
-                for c in manager.list_app_connections(entity["id"], app)
-            )
-            if not has_siblings:
-                claimed = _claimed_sibling_ids(manager, entity, app, "default")
-                account = live_account(client, entity["composio_entity_id"], app, auth_config_id)
-                if account is not None and getattr(account, "id", None) not in claimed:
-                    return connect_row(manager, entity, app, account.id).status
         manager.update_connection_status(
             entity_id=entity["id"], app_name=app, status=PENDING, connection_id=None, **alias_kw,
         )

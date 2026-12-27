@@ -29,6 +29,10 @@ def _unique_constraints(conn, table: str) -> set[str]:
     return {uc["name"] for uc in sa.inspect(conn).get_unique_constraints(table) if uc.get("name")}
 
 
+def _indexes(conn, table: str) -> set[str]:
+    return {idx["name"] for idx in sa.inspect(conn).get_indexes(table) if idx.get("name")}
+
+
 def upgrade() -> None:
     conn = op.get_bind()
     if not _table_exists(conn, "composio_connections"):
@@ -73,6 +77,15 @@ def upgrade() -> None:
             "composio_connections",
             ["entity_id", "app_name", "alias"],
         )
+    idxs = _indexes(conn, "composio_connections")
+    if "ix_composio_entity_app_single_default" not in idxs:
+        op.create_index(
+            "ix_composio_entity_app_single_default",
+            "composio_connections",
+            ["entity_id", "app_name"],
+            unique=True,
+            postgresql_where=sa.text("is_default IS TRUE"),
+        )
 
 
 def downgrade() -> None:
@@ -81,11 +94,24 @@ def downgrade() -> None:
         return
     cols = _columns(conn, "composio_connections")
     ucs = _unique_constraints(conn, "composio_connections")
+    idxs = _indexes(conn, "composio_connections")
+    if "ix_composio_entity_app_single_default" in idxs:
+        op.drop_index("ix_composio_entity_app_single_default", table_name="composio_connections")
     if "uq_composio_entity_app_alias" in ucs:
         op.drop_constraint("uq_composio_entity_app_alias", "composio_connections", type_="unique")
     if "alias" in cols:
-        # Remove non-default alias rows before restoring (entity_id, app_name) uniqueness
-        conn.execute(sa.text("DELETE FROM composio_connections WHERE alias <> 'default'"))
+        # Preserve one binding per (entity_id, app_name) (preferring 'default', then is_default, then oldest)
+        # so lone read_only/named bindings survive rollback without cascading cloud_sync data loss.
+        conn.execute(
+            sa.text(
+                "DELETE FROM composio_connections c "
+                "WHERE c.id NOT IN ("
+                "  SELECT DISTINCT ON (entity_id, app_name) id "
+                "  FROM composio_connections "
+                "  ORDER BY entity_id, app_name, (alias = 'default') DESC, is_default DESC, id ASC"
+                ")"
+            )
+        )
     if "uq_composio_entity_app" not in ucs:
         op.create_unique_constraint(
             "uq_composio_entity_app",

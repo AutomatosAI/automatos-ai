@@ -59,6 +59,7 @@ SIGN_IN_SAID = "{app} needs a sign-in: open the link to connect it. The link wor
 SIGN_IN_NOTE = ("Give the person connect_url. {app} is connected only once they finish signing in: check with "
                 "platform_list_connected_apps before saying it is connected.")
 DISCONNECTED_SAID = "{app} is disconnected. {agents}"
+DISCONNECTED_ALIAS_SAID = "{app} ({alias}) is disconnected. Other {app} bindings remain active for this workspace."
 AGENTS_KEEP_IT = "These agents keep it assigned and cannot use it until it is connected again: {names}."
 NO_AGENT_HAS_IT = "No agent has it assigned."
 
@@ -208,9 +209,12 @@ def _disconnect_checked(db: Session, workspace_id: UUID, params: Dict[str, Any]
         return app, None, NO_APP_NAMED
     if not _integrations_on():
         return app, None, NOT_SET_UP.format(app=app)
-    raw_alias = str(params.get("alias") or "").strip() or None
+    raw_alias_param = params.get("alias")
     clean_alias: Optional[str] = None
-    if raw_alias is not None:
+    if raw_alias_param is not None:
+        raw_alias = str(raw_alias_param).strip()
+        if not raw_alias:
+            return app, None, "Connection alias must not be blank."
         try:
             clean_alias = normalize_alias(raw_alias)
         except ValueError as exc:
@@ -258,16 +262,22 @@ async def disconnect_app(db: Session, workspace_id: UUID, params: Dict[str, Any]
     if refusal:
         return _refusal(refusal)
     shown = _shown(app, cached)
-    alias = str(params.get("alias") or "").strip() or None
+    raw_alias_param = params.get("alias")
+    alias = str(raw_alias_param).strip().lower() if raw_alias_param is not None else None
     try:
         await run_in_threadpool(_disconnect, db, workspace_id, app, alias)
     except HTTPException as refused:
         return _refusal(NOT_CONNECTED.format(app=shown) if refused.status_code == NO_ENTITY else str(refused.detail))
-    agents = await run_in_threadpool(_agents_keeping, db, workspace_id, app)
-    said = AGENTS_KEEP_IT.format(names=", ".join(agents)) if agents else NO_AGENT_HAS_IT
+    still_held = bool(alias) and await run_in_threadpool(_held, db, workspace_id, app)
+    agents = [] if still_held else await run_in_threadpool(_agents_keeping, db, workspace_id, app)
+    if still_held:
+        msg = DISCONNECTED_ALIAS_SAID.format(app=shown, alias=alias)
+    else:
+        said = AGENTS_KEEP_IT.format(names=", ".join(agents)) if agents else NO_AGENT_HAS_IT
+        msg = DISCONNECTED_SAID.format(app=shown, agents=said)
     out: Dict[str, Any] = {
         "success": True, "status": STATUS_DISCONNECTED, "app_name": app, "display_name": shown,
-        "agents": agents, "message": DISCONNECTED_SAID.format(app=shown, agents=said),
+        "agents": agents, "message": msg,
     }
     if alias:
         out["alias"] = alias
