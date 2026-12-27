@@ -36,10 +36,25 @@ export function agentsOffered(answer: KeyFollowUpFields | null | undefined): Age
   return (answer?.agents_to_move?.agents ?? []).filter((agent) => !agent.is_auto)
 }
 
+export interface SuggestedAutoSwitch {
+  provider: string
+  model_id: string
+}
+
+/** Validated 1-click Auto switch offer carried on `auto_can_run` (PRD-322 D6), or null. */
+export function suggestedAutoSwitch(move: AutoMove | null | undefined): SuggestedAutoSwitch | null {
+  if (!move || move.moved || move.code !== 'auto_can_run') return null
+  const provider = move.suggested_provider?.trim()
+  const modelId = move.suggested_model_id?.trim()
+  if (!provider || !modelId) return null
+  return { provider, model_id: modelId }
+}
+
 /** True when the answer has something to show: the person reads it before the form closes. */
 export function hasFollowUp(answer: KeyFollowUpFields | null | undefined): boolean {
   if (!answer) return false
   if (autoLine(answer.auto_move, (slug) => slug) !== null) return true
+  if (suggestedAutoSwitch(answer.auto_move) !== null) return true
   return agentsOffered(answer).length > 0 || Boolean(answer.agents_to_move?.error)
 }
 

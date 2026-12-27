@@ -86,7 +86,7 @@ export interface MoveAnswer {
   not_moved: NotMovedAgent[]
 }
 
-/** What a passing key did to Auto (US-402). */
+/** What a passing key did to Auto (US-402, PRD-322 D6). */
 export interface AutoMove {
   moved: boolean
   /** moved | auto_can_run | no_suggested_model | refused | no_auto | failed (an open set). */
@@ -95,6 +95,9 @@ export interface AutoMove {
   model_id?: string | null
   /** "Auto still needs a model: …" */
   reason?: string | null
+  /** Validated 1-click switch offer when Auto can already run on another provider/model (PRD-322 D6). */
+  suggested_provider?: string | null
+  suggested_model_id?: string | null
 }
 
 /** The agents whose model still cannot be called after the key (US-403), for "Move them too". */

@@ -52,13 +52,16 @@ FAILED = "Auto could not be moved just now. Your key is saved. Choose Auto's mod
 @dataclass(frozen=True)
 class AutoMove:
     """What a passing key did to Auto: moved or not, why (a code), the model, and a sentence when it did
-    not move although it cannot run."""
+    not move although it cannot run. On ``CODE_CAN_RUN``, ``suggested_provider`` and ``suggested_model_id``
+    carry a validated 1-click switch offer when the new key unlocks a different default model (PRD-322 D6)."""
 
     moved: bool
     code: str
     provider: Optional[str] = None
     model_id: Optional[str] = None
     reason: Optional[str] = None
+    suggested_provider: Optional[str] = None
+    suggested_model_id: Optional[str] = None
 
 
 def auto_move_refusal(db: Session, workspace_id: Any, model: Any) -> Optional[str]:
@@ -93,6 +96,22 @@ def auto_route(auto: Any) -> tuple:
     return view[CONFIG_PROVIDER], view[CONFIG_MODEL_ID]
 
 
+def _suggested_switch_offer(
+    db: Session, workspace_id: Any, provider: str, now_provider: str, now_model: str
+) -> tuple[Optional[str], Optional[str]]:
+    """Return a validated ``(provider, model_id)`` switch offer when ``provider`` unlocks a different model."""
+    slug = slug_of(provider)
+    target = suggested_row(db, slug, active_only=True)
+    if target is None or target.workspace_id is not None:
+        return None, None
+    if slug_of(target.serving_provider) == slug_of(now_provider) and target.model_id == now_model:
+        return None, None
+    if auto_move_refusal(db, workspace_id, target) is not None:
+        db.rollback()
+        return None, None
+    return target.serving_provider, target.model_id
+
+
 def _move(db: Session, workspace_id: Any, provider: str) -> AutoMove:
     """R13 and R14 for a key of ``provider`` that passed: the move, committed, or why not."""
     auto = auto_row(db, workspace_id)
@@ -101,7 +120,15 @@ def _move(db: Session, workspace_id: Any, provider: str) -> AutoMove:
     now_provider, now_model = auto_route(auto)
     access = provider_access.workspace_provider_access(db, workspace_id)
     if call_state(now_provider, now_model, access).served:
-        return AutoMove(moved=False, code=CODE_CAN_RUN, provider=now_provider, model_id=now_model)
+        sug_provider, sug_model = _suggested_switch_offer(db, workspace_id, provider, now_provider, now_model)
+        return AutoMove(
+            moved=False,
+            code=CODE_CAN_RUN,
+            provider=now_provider,
+            model_id=now_model,
+            suggested_provider=sug_provider,
+            suggested_model_id=sug_model,
+        )
     slug = slug_of(provider)
     target = suggested_row(db, slug, active_only=True)
     if target is None or target.workspace_id is not None:

@@ -28,6 +28,8 @@ class AutoMoveOut(BaseModel):
     provider: Optional[str] = None  # where Auto is now (moved, auto_can_run) or the model it was refused
     model_id: Optional[str] = None
     reason: Optional[str] = None
+    suggested_provider: Optional[str] = None
+    suggested_model_id: Optional[str] = None
 
 
 class AgentModelOut(BaseModel):
@@ -103,8 +105,15 @@ def by_fallback_out(state: AgentRunState) -> AgentByFallbackOut:
 
 
 def auto_move_out(move: AutoMove) -> AutoMoveOut:
-    return AutoMoveOut(moved=move.moved, code=move.code, provider=move.provider, model_id=move.model_id,
-                       reason=move.reason)
+    return AutoMoveOut(
+        moved=move.moved,
+        code=move.code,
+        provider=move.provider,
+        model_id=move.model_id,
+        reason=move.reason,
+        suggested_provider=move.suggested_provider,
+        suggested_model_id=move.suggested_model_id,
+    )
 
 
 def agents_to_move_out(offer: AgentsToMove) -> AgentsToMoveOut:
