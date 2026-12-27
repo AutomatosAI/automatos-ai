@@ -302,6 +302,12 @@ _PLATFORM_KEYWORDS = {
         "setup card", "set up docker", "connect docker", "docker sandbox",
         "connect cloudflare", "cloudflare sandbox", "set up github app", "connect jira token",
     ],
+    "platform_check_site_setup": [  # PRD-322 US-304
+        "site setup", "publish a website", "zero to site", "draft site setup",
+    ],
+    "platform_bootstrap_site_pdlc": [  # PRD-322 US-304
+        "bootstrap site", "create site repo", "link site repo", "setup site pdlc",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

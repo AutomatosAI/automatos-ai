@@ -21,6 +21,9 @@ OWN_WORDS: Dict[str, str] = {
     # IDEA-068: POST /api/credentials/guided-setup needs workspace:manage + step-up.
     "platform_show_setup_card": ("Only a workspace owner or admin can connect workspace credentials, so no setup card was shown. "
                                  "Ask an owner or admin to connect it in Settings → Credentials."),
+    # PRD-322 US-304: Zero-to-Site bootstrap creates/registers a PDLC app linked to a hosting credential.
+    "platform_bootstrap_site_pdlc": ("Only a workspace owner or admin can bootstrap a Zero-to-Site repository and PDLC app, "
+                                     "so nothing was changed. Ask an owner or admin to run this setup."),
 }
 
 
