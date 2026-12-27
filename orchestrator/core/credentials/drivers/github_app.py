@@ -136,11 +136,15 @@ def _normalize_repositories(
     if repositories:
         requested.extend(str(r).strip() for r in repositories if str(r).strip())
     if not requested:
-        if allow_installation_wide and dict(validated_perms) == {"metadata": "read"} and not allowed_repositories:
+        if (
+            allow_installation_wide
+            and dict(validated_perms) in ({"metadata": "read"}, {"administration": "write"})
+            and not allowed_repositories
+        ):
             return ()
         raise GitHubAppError(
             "GitHub App tokens must be scoped to a specific repository "
-            "(installation-wide tokens are permitted only for metadata:read discovery)."
+            "(installation-wide tokens are permitted only for metadata:read discovery or administration:write org repo creation)."
         )
     if allowed_repositories:
         allowed_set = {item.strip().lower() for item in allowed_repositories.split(",") if item.strip()}

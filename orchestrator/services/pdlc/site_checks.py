@@ -154,14 +154,28 @@ def _validate_single_draft_file(raw_path: Any, content: Any) -> tuple[str, str, 
     return rel, content, size
 
 
+def _normalize_draft_public_dir(raw: Any) -> str:
+    cleaned = str(raw or "").strip().strip("/")
+    if not cleaned or cleaned == ".":
+        return ""
+    return _validate_draft_relpath(cleaned)
+
+
+def _prefix_public_dir(path: str, public_dir: str) -> str:
+    if not public_dir:
+        return path
+    return path if path == public_dir or path.startswith(f"{public_dir}/") else f"{public_dir}/{path}"
+
+
 def _parse_draft_files(call: Call) -> Dict[str, str]:
+    public_dir = _normalize_draft_public_dir(call.inputs.get("public_dir"))
     raw_json = str(call.inputs.get("files_json") or "").strip()
     if not raw_json:
         title = str(call.inputs.get("site_title") or "Draft Site").strip()
         summary = str(call.inputs.get("site_summary") or "").strip()
         if looks_like_a_key(title) or looks_like_a_key(summary):
             raise CheckFailed("Site title or summary appears to contain a secret token.")
-        return _default_site_files(title, summary)
+        return {_prefix_public_dir(k, public_dir): v for k, v in _default_site_files(title, summary).items()}
     try:
         parsed = json.loads(raw_json)
     except ValueError as exc:
@@ -177,13 +191,13 @@ def _parse_draft_files(call: Call) -> Dict[str, str]:
         total_bytes += size
         if total_bytes > _MAX_DRAFT_TOTAL_BYTES:
             raise CheckFailed("Draft files exceed 2 MiB total size limit.")
-        files[rel] = clean_content
+        files[_prefix_public_dir(rel, public_dir)] = clean_content
     return files
 
 
-async def _get_file_sha_optional(
+async def _get_file_content_optional(
     executor: Any, workspace_id: UUID, *, owner: str, repo: str, path: str, ref: str
-) -> Optional[str]:
+) -> Optional[tuple[str, Optional[str]]]:
     res = await executor.execute(
         action=_GET_CONTENT_ACTION,
         params={"owner": owner, "repo": repo, "path": path, "ref": ref},
@@ -198,7 +212,24 @@ async def _get_file_sha_optional(
             return None
         raise NoAnswer(f"GitHub did not answer content check ({str(res.get('error') or '')[:200]}).")
     payload = _payload_of(res) or {}
-    return str(payload.get("sha") or "").strip() or None
+    sha = str(payload.get("sha") or "").strip()
+    if not sha:
+        return None
+    raw_content = payload.get("content")
+    decoded: Optional[str] = None
+    if isinstance(raw_content, str):
+        try:
+            decoded = base64.b64decode(raw_content.encode("ascii"), validate=False).decode("utf-8")
+        except Exception:  # noqa: BLE001 — unreadable content treated as mismatch
+            decoded = None
+    return sha, decoded
+
+
+async def _get_file_sha_optional(
+    executor: Any, workspace_id: UUID, *, owner: str, repo: str, path: str, ref: str
+) -> Optional[str]:
+    info = await _get_file_content_optional(executor, workspace_id, owner=owner, repo=repo, path=path, ref=ref)
+    return info[0] if info is not None else None
 
 
 async def _ensure_branch_exists(
@@ -300,25 +331,27 @@ def _recorded_step_answer_sync(workspace_id: UUID, run_id: UUID, step: str) -> O
         db.close()
 
 
-async def _branch_has_all_expected_files(
-    workspace_id: UUID, *, owner: str, repo: str, base: str, branch: str, expected: List[str]
+async def _commit_has_all_expected_files(
+    workspace_id: UUID, *, owner: str, repo: str, base_sha: str, commit_sha: str, expected: Mapping[str, str]
 ) -> Optional[List[str]]:
     async with gh_checks._executor(workspace_id) as executor:
         base_app_yaml = await _get_file_sha_optional(
-            executor, workspace_id, owner=owner, repo=repo, path=_APP_YAML_PATH, ref=base
+            executor, workspace_id, owner=owner, repo=repo, path=_APP_YAML_PATH, ref=base_sha
         )
-        needed = list(expected)
+        needed: Dict[str, str] = dict(sorted(expected.items()))
         if base_app_yaml is None and _APP_YAML_PATH not in needed:
-            needed.append(_APP_YAML_PATH)
-        for path in needed:
-            sha = await _get_file_sha_optional(executor, workspace_id, owner=owner, repo=repo, path=path, ref=branch)
-            if sha is None:
+            needed[_APP_YAML_PATH] = _MINIMAL_APP_YAML
+        for path, want_text in needed.items():
+            info = await _get_file_content_optional(
+                executor, workspace_id, owner=owner, repo=repo, path=path, ref=commit_sha
+            )
+            if info is None or info[1] != want_text:
                 return None
-    return needed
+    return list(needed.keys())
 
 
 async def already_commit_site_draft(call: Call) -> Optional[Answer]:
-    """Idempotency probe: verify all expected files exist on ``branch`` before marking done (prevents partial commits)."""
+    """Idempotency probe: verify all expected files match content at the exact captured ``branch_sha``."""
     recorded = await asyncio.to_thread(_recorded_step_answer_sync, call.workspace_id, call.run_id, call.step)
     if recorded and recorded.get("commit_sha") and recorded.get("branch"):
         return {
@@ -327,19 +360,18 @@ async def already_commit_site_draft(call: Call) -> Optional[Answer]:
             "files_committed": str(recorded.get("files_committed") or ""),
         }
     try:
-        clean_repo, owner, repo = _split_repo(call.inputs.get("repo"))
+        _, owner, repo = _split_repo(call.inputs.get("repo"))
         base = validate_branch_name(str(call.inputs.get("base") or "main"), field="base")
         branch = _validate_site_branch(str(call.inputs.get("branch") or ""), base=base)
-        expected = sorted(_parse_draft_files(call).keys())
-        await asyncio.to_thread(verify_zero_sandbox_site_app_sync, call.workspace_id, clean_repo, expected_base=base)
+        expected = _parse_draft_files(call)
     except (CheckFailed, AppYamlError):
         return None
     base_exists, base_sha = await _fetch_branch_head_raw(call.workspace_id, owner, repo, base)
     branch_exists, branch_sha = await _fetch_branch_head_raw(call.workspace_id, owner, repo, branch)
     if not (base_exists and branch_exists and branch_sha and branch_sha.lower() != base_sha.lower()):
         return None
-    present = await _branch_has_all_expected_files(
-        call.workspace_id, owner=owner, repo=repo, base=base, branch=branch, expected=expected,
+    present = await _commit_has_all_expected_files(
+        call.workspace_id, owner=owner, repo=repo, base_sha=base_sha, commit_sha=branch_sha, expected=expected,
     )
     if present is None:
         return None
@@ -449,18 +481,15 @@ async def do_merge_site_pr(call: Call) -> Answer:
 
 
 async def already_merge_site_pr(call: Call) -> Optional[Answer]:
-    """Recovery probe for ``pdlc.merge-site-pr`` enforcing edition, site-app, same-repo, and unreadable-response checks."""
-    if not editions.current().core_pr_merge:
-        return None
+    """Read-only recovery probe for ``pdlc.merge-site-pr`` (does not discard a real merge on later policy drift)."""
     try:
         clean_repo, owner, repo = _split_repo(call.inputs.get("repo"))
         pull_num = int(call.inputs.get("number") or 0)
         commit = validate_commit_sha(str(call.inputs.get("commit") or "").strip())
         into = validate_branch_name(str(call.inputs.get("into") or ""), field="into")
-        if pull_num < 1:
-            return None
-        await asyncio.to_thread(verify_zero_sandbox_site_app_sync, call.workspace_id, clean_repo, expected_base=into)
     except (CheckFailed, SandboxError, AppYamlError, TypeError, ValueError):
+        return None
+    if pull_num < 1:
         return None
     async with gh_checks.reading(call.workspace_id) as ask:
         pull = await ask(_GET_PR_ACTION, {"owner": owner, "repo": repo, "pull_number": pull_num})

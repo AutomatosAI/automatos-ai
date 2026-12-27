@@ -498,28 +498,37 @@ def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
                      if answer is not None and _row_id(answer.get("follow_up_id")))
 
 
+def _validate_site_card(raw: Any) -> Optional[Part]:
+    if not isinstance(raw, dict):
+        return None
+    part_type = raw.get("type")
+    if part_type == MODEL_KEY_PART:
+        return key_card_part(raw)
+    if part_type == SETUP_CONNECTION_PART:
+        return setup_card_part(raw)
+    if part_type == CONNECT_APP_PART and raw.get("app_name") == "GITHUB":
+        return {"type": CONNECT_APP_PART, "app_name": "GITHUB", "display_name": "GitHub"}
+    return None
+
+
 def _site_setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
-    """Emit validated inline card returned by ``platform_check_site_setup`` (PRD-322 US-304)."""
-    emitted: list[Part] = []
+    """Emit the latest validated inline card from ``platform_check_site_setup`` unless already resolved in this turn."""
+    latest_card: Optional[Part] = None
+    connected_apps: set[str] = set()
     for action, _params, result in outcomes:
-        if str(action).strip() != "platform_check_site_setup":
-            continue
+        name = str(action).strip()
         answer = action_answer(result)
-        raw = answer.get("next_card") if isinstance(answer, dict) else None
-        if not isinstance(raw, dict):
-            continue
-        part_type = raw.get("type")
-        if part_type == MODEL_KEY_PART:
-            part = key_card_part(raw)
-        elif part_type == SETUP_CONNECTION_PART:
-            part = setup_card_part(raw)
-        elif part_type == CONNECT_APP_PART and raw.get("app_name") == "GITHUB":
-            part = {"type": CONNECT_APP_PART, "app_name": "GITHUB", "display_name": "GitHub"}
-        else:
-            part = None
-        if part is not None:
-            emitted.append(part)
-    return tuple(emitted)
+        if name == CONNECT_APP and isinstance(answer, dict) and answer.get("status") == APP_CONNECTED:
+            app_slug = _named(answer.get("app_name"))
+            if app_slug:
+                connected_apps.add(app_slug.upper())
+        elif name == "platform_check_site_setup" and isinstance(answer, dict):
+            latest_card = _validate_site_card(answer.get("next_card"))
+    if latest_card is None:
+        return ()
+    if latest_card["type"] == CONNECT_APP_PART and latest_card["app_name"] in connected_apps:
+        return ()
+    return (latest_card,)
 
 
 def _dedup_site_cards(

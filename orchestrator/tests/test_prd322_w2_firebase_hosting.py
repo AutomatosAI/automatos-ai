@@ -700,7 +700,11 @@ def test_us204_promote_preview_fail_closed_and_audit_log(isolated_db, monkeypatc
     # 5. Under LOCK_OFF, exact version/commit/grant promotes cleanly and writes PRD-313 audit entry
     monkeypatch.setattr(
         editions, "current",
-        lambda: SimpleNamespace(independent_approval_lock=editions.LOCK_OFF, pdlc_default_approval_policy="flexible"),
+        lambda: SimpleNamespace(
+            independent_approval_lock=editions.LOCK_OFF,
+            pdlc_default_approval_policy="flexible",
+            anonymous_operator=False,
+        ),
     )
     ans = asyncio.run(deploy_checks.do_promote_preview(call))
     assert ans["live_url"] == "https://demo-site-12345.web.app"

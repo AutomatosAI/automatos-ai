@@ -305,6 +305,20 @@ def _preflight_bootstrap_sync(
     except AppYamlError as exc:
         raise ZeroToSiteError(str(exc)) from None
     cred_id, cred_name = int(cred.id), str(cred.name)
+    archived = (
+        db.query(WorkflowDefinition.id)
+        .filter(
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.name == DRAFT_SITE_WORKFLOW_NAME,
+            WorkflowDefinition.archived_at.isnot(None),
+        )
+        .first()
+    )
+    if archived is not None:
+        raise ZeroToSiteError(
+            "The 'draft-site-to-deploy' workflow is archived in this workspace. "
+            "Restore it on the Workflows page before bootstrapping."
+        )
     db.commit()  # Release DB transaction before outbound GitHub I/O.
     return uid, cred_id, cred_name, clean_branch
 
@@ -317,13 +331,14 @@ def _finalize_bootstrap_sync(
         db, workspace_id, actor_id=uid, repository=slug, default_branch=branch,
         app_name=resolved_name, deploy_credential_id=cred_id,
     )
+    effective_branch = str(app.default_branch or branch).strip() or branch
     posture = read_site_approval_posture(db, workspace_id)
     wf_installed, wf_draft_id = _ensure_draft_site_draft(db, workspace_id, actor_id=uid)
     AuditService(db).add(
         workspace_id, uid, "pdlc_site:bootstrapped", resource_type="pdlc_app",
         resource_id=str(app.id), resource_name=app.name,
         details={
-            "repository": slug, "default_branch": branch, "created_repo": created_repo,
+            "repository": slug, "default_branch": effective_branch, "created_repo": created_repo,
             "created_app": created_app, "sandbox_mode": "none",
             "deploy_credential_id": cred_id, "approval_posture": posture,
             "workflow_installed": wf_installed, "workflow_draft_id": wf_draft_id,
@@ -333,7 +348,7 @@ def _finalize_bootstrap_sync(
     db.refresh(app)
     return {
         "app_id": str(app.id), "app_name": str(app.name), "repository": slug, "repo_url": repo_html_url,
-        "default_branch": branch, "sandbox_mode": "none", "deploy_credential_id": cred_id,
+        "default_branch": effective_branch, "sandbox_mode": "none", "deploy_credential_id": cred_id,
         "deploy_credential_name": cred_name, "created_repo": created_repo, "created_app": created_app,
         "approval_posture": posture, "workflow_name": DRAFT_SITE_WORKFLOW_NAME,
         "workflow_installed": wf_installed, "workflow_draft_id": wf_draft_id,

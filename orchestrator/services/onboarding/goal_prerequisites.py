@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+import yaml
 
 from core import editions
 from core.llm import providers as llm_registry
@@ -59,7 +60,7 @@ def _check_llm_key(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any
         return True, {"providers": byok_providers, "byok_configured": True}, None
     if not keys_allowed:
         access = provider_access.workspace_provider_access(db, workspace_id)
-        if any(getattr(state, "callable", False) for state in access.values()):
+        if any(getattr(state, "is_callable", False) for state in access.values()):
             return True, {"providers": sorted(access.keys()), "byok_configured": False, "install_managed": True}, None
     card = key_card_part({
         "provider": "openrouter",
@@ -165,6 +166,16 @@ def _check_pdlc_app(
     return bool(site_apps), {"site_apps": site_apps, "total_pdlc_apps": len(apps)}
 
 
+def _draft_matches_name(source: Optional[str], expected_name: str) -> bool:
+    if not source:
+        return False
+    try:
+        parsed = yaml.safe_load(source)
+    except yaml.YAMLError:
+        return False
+    return isinstance(parsed, Mapping) and str(parsed.get("name") or "").strip() == expected_name
+
+
 def _check_workflow(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any]]:
     row = (
         db.query(WorkflowDefinition.id, WorkflowDefinition.name)
@@ -178,7 +189,7 @@ def _check_workflow(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, An
     if row is not None:
         return True, {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": True, "workflow_id": str(row.id)}
     open_draft = next(
-        (d for d in wf_drafts.drafts(db, workspace_id) if f"name: {WORKFLOW_DRAFT_SITE}" in (d.source or "")),
+        (d for d in wf_drafts.drafts(db, workspace_id) if _draft_matches_name(d.source, WORKFLOW_DRAFT_SITE)),
         None,
     )
     details: Dict[str, Any] = {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": False}

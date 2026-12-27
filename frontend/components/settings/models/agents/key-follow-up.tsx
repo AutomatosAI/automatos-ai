@@ -11,7 +11,6 @@ import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 
 import { routeText } from '@/components/models/model-copy'
 import { Button } from '@/components/ui/button'
-import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { providerLabel, useProviderRegistry } from '@/hooks/use-provider-registry'
 import { apiClient } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
@@ -125,14 +124,11 @@ function AgentsOffer({ agents, more, busy, outcome, error, onPress }: AgentsOffe
 
 export function KeyFollowUp({ answer, onDone }: KeyFollowUpProps) {
   const registry = useProviderRegistry()
-  const ws = useWorkspaceOptional()
   const move = useMoveAgents()
   const [switchBusy, setSwitchBusy] = useState(false)
   const labelOf = (slug: string) => providerLabel(registry, slug)
   const line = autoLine(answer.auto_move, labelOf)
-  const role = ws?.workspace?.role
-  const canManageWorkspace = !role || role === 'owner' || role === 'admin'
-  const switchOffer = canManageWorkspace ? suggestedAutoSwitch(answer.auto_move) : null
+  const switchOffer = suggestedAutoSwitch(answer.auto_move)
   const agents = agentsOffered(answer)
   const offer = answer.agents_to_move
   if (!line && !switchOffer && agents.length === 0 && !offer?.error) return null

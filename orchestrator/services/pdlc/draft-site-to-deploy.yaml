@@ -22,6 +22,7 @@ steps:
       base: "${base}"
       site_title: "${site-title}"
       site_summary: "${site-summary}"
+      public_dir: "${public-dir}"
       files_json: ""
   - id: open-draft-pr
     title: Open draft pull request
@@ -52,7 +53,7 @@ steps:
     check: pdlc.site-approval-mode
     with: {}
   - id: approve-live-solo
-    title: "Approve live deploy: ${deploy-preview.preview_url} (PR #${open-draft-pr.pull})"
+    title: "Approve live deploy: ${deploy-preview.preview_url} | PR #${open-draft-pr.pull} (${commit-site-draft.files_committed})"
     after: [site-approval-mode]
     when: {fact: site-approval-mode.mode, in: [solo]}
     approval:
@@ -60,7 +61,7 @@ steps:
         count: 1
         requester_may_approve: true
   - id: approve-live-independent
-    title: "Approve live deploy (independent review): ${deploy-preview.preview_url} (PR #${open-draft-pr.pull})"
+    title: "Approve live deploy (independent review): ${deploy-preview.preview_url} | PR #${open-draft-pr.pull} (${commit-site-draft.files_committed})"
     after: [site-approval-mode]
     when: {fact: site-approval-mode.mode, in: [independent]}
     approval:

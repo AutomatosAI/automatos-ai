@@ -675,6 +675,7 @@ PDLC_COMMIT_SITE_DRAFT = Check(
             "base": "text",
             "site_title": "text",
             "site_summary": "text",
+            "public_dir": "text",
             "files_json": "text",
         },
         gives={"branch": "text", "commit_sha": "text", "files_committed": "text"},
@@ -704,7 +705,7 @@ PDLC_SITE_APPROVAL_MODE = Check(
     title="Evaluate runtime solo vs independent site approval posture",
     says="Evaluate runtime approval posture for site live deploy",
     do=do_site_approval_mode,
-    looks=False,
+    looks=True,
     timeout_seconds=30,
 )
 
