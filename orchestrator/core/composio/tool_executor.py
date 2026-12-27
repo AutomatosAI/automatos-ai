@@ -554,6 +554,15 @@ class ComposioToolExecutor:
                 "execution_time_ms": int((time.time() - start_time) * 1000)
             }
         
+        connected_account_id: Optional[str] = None
+        if entity.get("id") is not None and app_name:
+            try:
+                from core.composio.entity_manager import EntityManager
+
+                connected_account_id = EntityManager(self.db).get_active_connection_id(entity["id"], app_name)
+            except Exception as conn_err:  # noqa: BLE001 — fallback to entity_id if lookup unavailable in tests
+                logger.debug("Could not resolve connected_account_id for %s: %s", app_name, conn_err)
+
         # Every check has run: the uploads and the app's answer are waited for holding no connection.
         release_if_read_only(self.db)
 
@@ -604,11 +613,16 @@ class ComposioToolExecutor:
             # PRD-161 S4: the Composio SDK call is blocking; off-load it to a
             # worker thread so one slow tool call can't stall the event loop —
             # and therefore can't stall other in-flight board-task claims/runs.
+            exec_kwargs: Dict[str, Any] = {
+                "action": action_upper,
+                "params": params,
+                "entity_id": composio_entity_id,
+            }
+            if connected_account_id:
+                exec_kwargs["connected_account_id"] = connected_account_id
             result = await asyncio.to_thread(
                 self.client.execute_action,
-                action=action_upper,
-                params=params,
-                entity_id=composio_entity_id,
+                **exec_kwargs,
             )
 
             execution_time = int((time.time() - start_time) * 1000)

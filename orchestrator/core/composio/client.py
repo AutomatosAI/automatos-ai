@@ -928,40 +928,30 @@ class ComposioClient:
         self,
         action: str,
         params: Dict[str, Any],
-        entity_id: str
+        entity_id: str,
+        connected_account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
-        Execute a Composio action using the new API.
-        
-        Args:
-            action: Action name (e.g., "GITHUB_LIST_REPOS")
-            params: Action parameters (arguments dict)
-            entity_id: Entity identifier (user_id)
-            
-        Returns:
-            Action execution result
-        """
-        # PRD-251 S0.6 (D16): the platform deny list, before any network call and
-        # whatever the policy plane mode. Every SDK execute through this client
-        # passes here.
+        """Execute a Composio action, pinning ``connected_account_id`` when provided (Issue #2201)."""
+        # PRD-251 S0.6 (D16): platform deny list before any network call.
         denial = composio_action_denial(action)
         if denial:
             return denied_result(denial)
 
         if not self.composio:
             raise ValueError("Composio client not initialized.")
-        
+
         try:
-            # composio>=0.12 rejects manual tools.execute() with version="latest"
-            # ("'latest' is not supported in manual execution"). We track the
-            # latest schema at discovery, so skip the version check here — same
-            # pattern the SDK uses internally for agentic tool execution.
-            result = self.composio.tools.execute(
-                slug=action,
-                user_id=entity_id,
-                arguments=params,
-                dangerously_skip_version_check=True,
-            )
+            # composio>=0.12 rejects manual tools.execute() with version="latest"; skip version check.
+            execute_kwargs: Dict[str, Any] = {
+                "slug": action,
+                "user_id": entity_id,
+                "arguments": params,
+                "dangerously_skip_version_check": True,
+            }
+            pinned_account = (connected_account_id or "").strip()
+            if pinned_account:
+                execute_kwargs["connected_account_id"] = pinned_account
+            result = self.composio.tools.execute(**execute_kwargs)
 
             # Composio API may return errors in the response data without
             # raising an exception.  Detect {"successful": false} responses
