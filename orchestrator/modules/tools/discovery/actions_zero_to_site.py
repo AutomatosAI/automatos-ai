@@ -1,20 +1,10 @@
-"""PRD-322 Wave 3 (US-304): Auto tools for Zero-to-Site setup & PDLC bootstrap.
-
-- ``platform_check_site_setup`` (read-only): evaluates persisted workspace prerequisites for
-  Zero-to-Site publishing (AI key, GitHub, Firebase Hosting, PdlcApp, workflow) and returns
-  the exact next missing server-pinned A2UI card (zero secrets).
-- ``platform_bootstrap_site_pdlc`` (write, ``admin_only=True``, ``OWNER_ONLY_ACTIONS``):
-  halts on a human confirmation card showing target repo, hosting credential, and approval
-  posture; on Approve click, picks/creates a private repo and registers a zero-sandbox
-  ``PdlcApp`` without mutating approval policy or silently starting workflows (PRD-320 Rule 1).
-"""
+"""PRD-322 Wave 3 (US-304): Auto tools for Zero-to-Site setup & PDLC bootstrap."""
 from __future__ import annotations
 
 from .action_registry import ActionDefinition, ActionRegistry
 
 
-def register_zero_to_site_actions(registry: ActionRegistry) -> None:
-    """Register ``platform_check_site_setup`` and ``platform_bootstrap_site_pdlc``."""
+def _register_check_site_setup(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_check_site_setup",
         description=(
@@ -45,6 +35,9 @@ def register_zero_to_site_actions(registry: ActionRegistry) -> None:
             "check zero to site prerequisites",
         ],
     ))
+
+
+def _register_bootstrap_site_pdlc(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_bootstrap_site_pdlc",
         description=(
@@ -59,34 +52,13 @@ def register_zero_to_site_actions(registry: ActionRegistry) -> None:
         parameters={
             "type": "object",
             "properties": {
-                "deploy_credential_id": {
-                    "type": "integer",
-                    "description": "ID of an active google_firebase_hosting credential in this workspace.",
-                },
-                "repository": {
-                    "type": "string",
-                    "description": "Existing GitHub repository slug ('owner/name'). Mutually exclusive with create_repo_name.",
-                },
-                "create_repo_name": {
-                    "type": "string",
-                    "description": "Name of a new private GitHub repository to create. Mutually exclusive with repository.",
-                },
-                "org": {
-                    "type": "string",
-                    "description": "Optional GitHub organization name (required when creating a repo with a native GitHub App).",
-                },
-                "app_name": {
-                    "type": "string",
-                    "description": "Optional display name for the registered PDLC site app.",
-                },
-                "default_branch": {
-                    "type": "string",
-                    "description": "Default branch name (defaults to 'main').",
-                },
-                "description": {
-                    "type": "string",
-                    "description": "Optional short repository description when creating a new private repository.",
-                },
+                "deploy_credential_id": {"type": "integer", "description": "Active google_firebase_hosting credential ID."},
+                "repository": {"type": "string", "description": "Existing GitHub repo ('owner/name'); mutually exclusive with create_repo_name."},
+                "create_repo_name": {"type": "string", "description": "New private GitHub repo name; mutually exclusive with repository."},
+                "org": {"type": "string", "description": "Optional GitHub org (required when creating a repo with a native GitHub App)."},
+                "app_name": {"type": "string", "description": "Optional display name for the registered PDLC site app."},
+                "default_branch": {"type": "string", "description": "Default branch name (defaults to 'main')."},
+                "description": {"type": "string", "description": "Optional short description for a newly created private repository."},
             },
             "required": ["deploy_credential_id"],
         },
@@ -100,3 +72,9 @@ def register_zero_to_site_actions(registry: ActionRegistry) -> None:
             "link my GitHub repository to Firebase Hosting for draft site deploys",
         ],
     ))
+
+
+def register_zero_to_site_actions(registry: ActionRegistry) -> None:
+    """Register ``platform_check_site_setup`` and ``platform_bootstrap_site_pdlc``."""
+    _register_check_site_setup(registry)
+    _register_bootstrap_site_pdlc(registry)
