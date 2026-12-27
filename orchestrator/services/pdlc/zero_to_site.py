@@ -4,17 +4,21 @@ Invariants:
 - Requires a real person (``actor_id``) holding ``workspace:manage``.
 - New repositories created via Automatos are hard-pinned ``private=True`` server-side.
 - ``deploy_credential_id`` is strictly validated against ``(workspace_id, is_active=True, google_firebase_hosting)``.
-- Refuses to overwrite or downgrade an existing ``PdlcApp`` (e.g., container-sandboxed app -> ``sandbox_mode='none'``).
+- Case-insensitive, monorepo-safe lookup refuses to overwrite or downgrade any existing ``PdlcApp`` on the repo.
 - NEVER mutates workspace-wide ``PdlcApprovalSetting`` (PRD-322 D5).
-- NEVER silently saves, confirms, or starts any workflow from a bootstrap tool (PRD-320 Rule 1).
+- NEVER silently saves, confirms, or starts any workflow (PRD-320 Rule 1): creates a reviewable ``WorkflowDraft``
+  when ``draft-site-to-deploy`` is not yet saved so the admin clicks Save explicitly.
+- All synchronous SQLAlchemy DB work is offloaded off the asyncio event loop via ``asyncio.to_thread``.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -28,8 +32,7 @@ from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.native_github import NativeGitHubExecutor
 from services.pdlc.app_yaml import AppYamlError, validate_app_name, validate_branch_name
 from services.pdlc.approvals import get_approval_policy
-from services.workflow_engine import confirm, people, store
-from services.workflow_engine.checks import checks_to_read
+from services.workflow_engine import drafts, people
 from services.workflow_engine.checks import github as gh_checks
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 
@@ -83,9 +86,7 @@ def validate_firebase_deploy_credential(db: Session, workspace_id: UUID, credent
         .first()
     )
     if row is None or row[1] != "google_firebase_hosting":
-        raise ZeroToSiteError(
-            "Active google_firebase_hosting credential not found in this workspace."
-        )
+        raise ZeroToSiteError("Active google_firebase_hosting credential not found in this workspace.")
     cred = row[0]
     if str(getattr(cred, "test_status", "") or "").lower() == "expired":
         raise ZeroToSiteError("Selected Firebase Hosting credential is expired; reconnect it first.")
@@ -198,8 +199,13 @@ async def _verify_existing_repository(workspace_id: UUID, repository: str, defau
             repo_data = await ask(_GET_REPO, {"owner": owner, "repo": repo})
     except (CheckFailed, NoAnswer) as exc:
         raise ZeroToSiteError(f"Could not access repository '{slug}' on GitHub: {exc}") from None
+    canonical = str(repo_data.get("full_name") or slug).strip() or slug
+    try:
+        canonical_slug = validate_repo_slug(canonical)
+    except GitGrantError:
+        canonical_slug = slug
     live_default = str(repo_data.get("default_branch") or clean_branch).strip() or clean_branch
-    return slug, validate_branch_name(live_default, field="default_branch")
+    return canonical_slug, validate_branch_name(live_default, field="default_branch")
 
 
 def _build_zero_to_site_app_row(
@@ -221,19 +227,32 @@ def _register_or_verify_site_app(
     db: Session, workspace_id: UUID, *, actor_id: int, repository: str,
     default_branch: str, app_name: str, deploy_credential_id: int,
 ) -> Tuple[PdlcApp, bool]:
-    existing = (
+    rows = (
         db.query(PdlcApp)
-        .filter(PdlcApp.workspace_id == workspace_id, PdlcApp.repository == repository, PdlcApp.folder == ".")
-        .first()
-    )
-    if existing is not None:
-        cfg = existing.detected_config if isinstance(existing.detected_config, Mapping) else {}
-        if cfg.get("sandbox_mode") == "none" and cfg.get("deploy_credential_id") == deploy_credential_id:
-            return existing, False
-        raise ZeroToSiteError(
-            f"PDLC app '{existing.name}' already exists for '{repository}'; "
-            "refusing to overwrite or downgrade an existing PDLC app."
+        .filter(
+            PdlcApp.workspace_id == workspace_id,
+            func.lower(PdlcApp.repository) == repository.lower(),
         )
+        .order_by(PdlcApp.folder.asc(), PdlcApp.id.asc())
+        .all()
+    )
+    if rows:
+        for existing in rows:
+            cfg = existing.detected_config if isinstance(existing.detected_config, Mapping) else {}
+            if cfg.get("sandbox_mode") != "none":
+                raise ZeroToSiteError(
+                    f"PDLC app '{existing.name}' already exists for '{repository}'; "
+                    "refusing to overwrite or downgrade an existing PDLC app."
+                )
+        root = next((r for r in rows if r.folder == "."), None)
+        if root is not None:
+            cfg = root.detected_config if isinstance(root.detected_config, Mapping) else {}
+            if cfg.get("deploy_credential_id") == deploy_credential_id:
+                return root, False
+            raise ZeroToSiteError(
+                f"PDLC app '{root.name}' already exists for '{repository}'; "
+                "refusing to overwrite or downgrade an existing PDLC app."
+            )
     row = _build_zero_to_site_app_row(
         workspace_id, actor_id=actor_id, repository=repository,
         default_branch=default_branch, app_name=app_name, deploy_credential_id=deploy_credential_id,
@@ -247,12 +266,10 @@ def _register_or_verify_site_app(
     return row, True
 
 
-def ensure_draft_site_workflow(
-    db: Session, workspace_id: UUID, *, saved_by: int, _retrying: bool = False
-) -> Tuple[WorkflowDefinition, bool]:
-    """Ensure ``draft-site-to-deploy`` exists; auto-confirm ONLY on fresh seed when ``confirm.is_alone`` holds."""
-    found = (
-        db.query(WorkflowDefinition)
+def _ensure_draft_site_draft(db: Session, workspace_id: UUID, *, actor_id: int) -> Tuple[bool, Optional[str]]:
+    """Return ``(workflow_installed, draft_id)``; creates a reviewable ``WorkflowDraft`` (never saves) if absent."""
+    saved = (
+        db.query(WorkflowDefinition.id)
         .filter(
             WorkflowDefinition.workspace_id == workspace_id,
             WorkflowDefinition.name == DRAFT_SITE_WORKFLOW_NAME,
@@ -260,41 +277,67 @@ def ensure_draft_site_workflow(
         )
         .first()
     )
-    just_created = False
-    if found is None:
-        try:
-            saved = store.create(
-                db,
-                workspace_id,
-                draft_site_workflow_yaml(),
-                saved_by=saved_by,
-                note="Built-in Zero-to-Site PDLC workflow (PRD-322)",
-            )
-        except store.NameTaken:
-            raise ZeroToSiteError(
-                "The 'draft-site-to-deploy' workflow is archived in this workspace. "
-                "Restore it on the Workflows page first."
-            ) from None
-        except IntegrityError:
-            db.rollback()
-            if not _retrying:
-                return ensure_draft_site_workflow(db, workspace_id, saved_by=saved_by, _retrying=True)
-            raise
-        found = store.definition(db, workspace_id, saved.definition_id)
-        just_created = True
-    else:
-        saved = store.version(db, found)
+    if saved is not None:
+        return True, None
+    made = drafts.make(
+        db,
+        workspace_id,
+        draft_site_workflow_yaml(),
+        made_for=actor_id,
+        by_auto=True,
+        note="Built-in Zero-to-Site PDLC workflow (PRD-322): review and click Save to enable.",
+    )
+    return False, str(made.id)
 
-    checks = checks_to_read(db, workspace_id)
-    if store.may_run(db, found, checks) is not None:
-        return found, False
-    if confirm.waits(saved, store.body_of(saved), checks):
-        members = people.members_of(db, workspace_id)
-        if just_created and confirm.is_alone(members, saved_by):
-            store.let_run(db, workspace_id, found.id, saved.version, saved_by)
-            return found, False
-        return found, True
-    return found, False
+
+def _preflight_bootstrap_sync(
+    db: Session, workspace_id: UUID, *, actor_id: int, deploy_credential_id: int,
+    repository: Optional[str], create_repo_name: Optional[str], app_name: Optional[str], default_branch: str,
+) -> Tuple[int, int, str, str]:
+    uid = _require_admin_person(db, workspace_id, actor_id)
+    cred = validate_firebase_deploy_credential(db, workspace_id, deploy_credential_id)
+    if bool(repository) == bool(create_repo_name):
+        raise ZeroToSiteError("Provide either an existing 'repository' (owner/name) OR 'create_repo_name', not both.")
+    try:
+        clean_branch = validate_branch_name(default_branch or "main", field="default_branch")
+        if app_name is not None and str(app_name).strip():
+            validate_app_name(app_name, field="app_name")
+    except AppYamlError as exc:
+        raise ZeroToSiteError(str(exc)) from None
+    cred_id, cred_name = int(cred.id), str(cred.name)
+    db.commit()  # Release DB transaction before outbound GitHub I/O.
+    return uid, cred_id, cred_name, clean_branch
+
+
+def _finalize_bootstrap_sync(
+    db: Session, workspace_id: UUID, *, uid: int, slug: str, branch: str, repo_html_url: str,
+    resolved_name: str, cred_id: int, cred_name: str, created_repo: bool,
+) -> Dict[str, Any]:
+    app, created_app = _register_or_verify_site_app(
+        db, workspace_id, actor_id=uid, repository=slug, default_branch=branch,
+        app_name=resolved_name, deploy_credential_id=cred_id,
+    )
+    posture = read_site_approval_posture(db, workspace_id)
+    wf_installed, wf_draft_id = _ensure_draft_site_draft(db, workspace_id, actor_id=uid)
+    AuditService(db).add(
+        workspace_id, uid, "pdlc_site:bootstrapped", resource_type="pdlc_app",
+        resource_id=str(app.id), resource_name=app.name,
+        details={
+            "repository": slug, "default_branch": branch, "created_repo": created_repo,
+            "created_app": created_app, "sandbox_mode": "none",
+            "deploy_credential_id": cred_id, "approval_posture": posture,
+            "workflow_installed": wf_installed, "workflow_draft_id": wf_draft_id,
+        },
+    )
+    db.commit()
+    db.refresh(app)
+    return {
+        "app_id": str(app.id), "app_name": str(app.name), "repository": slug, "repo_url": repo_html_url,
+        "default_branch": branch, "sandbox_mode": "none", "deploy_credential_id": cred_id,
+        "deploy_credential_name": cred_name, "created_repo": created_repo, "created_app": created_app,
+        "approval_posture": posture, "workflow_name": DRAFT_SITE_WORKFLOW_NAME,
+        "workflow_installed": wf_installed, "workflow_draft_id": wf_draft_id,
+    }
 
 
 async def _resolve_target_repo(
@@ -316,44 +359,22 @@ async def bootstrap_zero_to_site_pdlc(
     org: Optional[str] = None, app_name: Optional[str] = None,
     default_branch: str = "main", description: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Admin-gated Zero-to-Site bootstrap: pick/create private repo + register zero-YAML PdlcApp.
-
-    Never mutates ``PdlcApprovalSetting`` and never saves, confirms, or starts any workflow
-    (PRD-320 Rule 1 & PRD-322 D5).
-    """
-    uid = _require_admin_person(db, workspace_id, actor_id)
-    cred = validate_firebase_deploy_credential(db, workspace_id, deploy_credential_id)
-    cred_id, cred_name = int(cred.id), str(cred.name)
-    if bool(repository) == bool(create_repo_name):
-        raise ZeroToSiteError("Provide either an existing 'repository' (owner/name) OR 'create_repo_name', not both.")
-    db.commit()  # Release DB transaction before outbound GitHub I/O.
+    """Admin-gated Zero-to-Site bootstrap: pick/create private repo + register zero-YAML PdlcApp + draft workflow."""
+    uid, cred_id, cred_name, clean_branch = await asyncio.to_thread(
+        _preflight_bootstrap_sync,
+        db, workspace_id, actor_id=actor_id, deploy_credential_id=deploy_credential_id,
+        repository=repository, create_repo_name=create_repo_name, app_name=app_name, default_branch=default_branch,
+    )
     slug, branch, repo_html_url, created_repo = await _resolve_target_repo(
         workspace_id, repository=repository, create_repo_name=create_repo_name,
-        org=org, default_branch=default_branch, description=description,
+        org=org, default_branch=clean_branch, description=description,
     )
     resolved_name = (app_name or "").strip() or slug.split("/")[-1][:120]
-    app, created_app = _register_or_verify_site_app(
-        db, workspace_id, actor_id=uid, repository=slug, default_branch=branch,
-        app_name=resolved_name, deploy_credential_id=cred_id,
+    return await asyncio.to_thread(
+        _finalize_bootstrap_sync,
+        db, workspace_id, uid=uid, slug=slug, branch=branch, repo_html_url=repo_html_url,
+        resolved_name=resolved_name, cred_id=cred_id, cred_name=cred_name, created_repo=created_repo,
     )
-    posture = read_site_approval_posture(db, workspace_id)
-    AuditService(db).add(
-        workspace_id, uid, "pdlc_site:bootstrapped", resource_type="pdlc_app",
-        resource_id=str(app.id), resource_name=app.name,
-        details={
-            "repository": slug, "default_branch": branch, "created_repo": created_repo,
-            "created_app": created_app, "sandbox_mode": "none",
-            "deploy_credential_id": cred_id, "approval_posture": posture,
-        },
-    )
-    db.commit()
-    db.refresh(app)
-    return {
-        "app_id": str(app.id), "app_name": str(app.name), "repository": slug, "repo_url": repo_html_url,
-        "default_branch": branch, "sandbox_mode": "none", "deploy_credential_id": cred_id,
-        "deploy_credential_name": cred_name, "created_repo": created_repo, "created_app": created_app,
-        "approval_posture": posture, "workflow_name": DRAFT_SITE_WORKFLOW_NAME,
-    }
 
 
 __all__ = [
@@ -363,7 +384,6 @@ __all__ = [
     "bootstrap_zero_to_site_pdlc",
     "create_private_site_repository",
     "draft_site_workflow_yaml",
-    "ensure_draft_site_workflow",
     "read_site_approval_posture",
     "validate_firebase_deploy_credential",
     "validate_new_repo_name",

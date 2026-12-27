@@ -16,10 +16,11 @@ from core.models.core import User, UserApiKey
 from core.models.credentials import Credential, CredentialType
 from core.models.pdlc_approvals import PdlcApprovalSetting
 from core.models.pdlc_apps import PdlcApp
-from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowDraft, WorkflowRun
 from core.models.workspaces import Workspace
 from core.workspaces.models import WorkspaceMember
 from consumers.chatbot.turn_parts import turn_parts
+from modules.tools.discovery.card_question import platform_question
 from modules.tools.discovery.handlers_zero_to_site import bootstrap_site_pdlc, check_site_setup
 from modules.tools.discovery.owner_only import OWNER_ONLY_ACTIONS, is_owner_only
 from services import ticket_pr_merge
@@ -322,9 +323,9 @@ def test_us302_bootstrap_private_repo_no_policy_mutation_no_downgrade_and_sandbo
         with pytest.raises(SandboxPolicyError, match="sandbox_mode='none'"):
             workflow_sandbox._load_app_config(ws.id, boot["app_id"])
 
-        # Refuses to overwrite/downgrade an existing container PdlcApp
+        # Case-insensitive & monorepo-safe: refuses to overwrite/downgrade an existing container PdlcApp
         db.add(PdlcApp(
-            workspace_id=ws.id, name="prod-api", repository="daarthur/prod-api", folder=".", default_branch="main",
+            workspace_id=ws.id, name="prod-api", repository="DaArthur/Prod-API", folder="api", default_branch="main",
             check_command="pytest", detected_config={"sandbox_mode": "container"}, created_by=owner.id, updated_by=owner.id,
         ))
         db.commit()
@@ -333,12 +334,19 @@ def test_us302_bootstrap_private_repo_no_policy_mutation_no_downgrade_and_sandbo
                 db, ws.id, actor_id=owner.id, deploy_credential_id=cred.id, repository="daarthur/prod-api",
             ))
 
+        # Verify a reviewable WorkflowDraft was created (never silently saved/confirmed/started!)
+        assert db.query(WorkflowDraft).filter(WorkflowDraft.workspace_id == ws.id).count() == 1
+        assert db.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == ws.id).count() == 0
+        assert db.query(WorkflowRun).filter(WorkflowRun.workspace_id == ws.id).count() == 0
+
 
 # --- US-303: site checks & full end-to-end draft-site-to-deploy workflow run ---
 
 def test_us303_commit_site_draft_and_merge_site_pr_security_guards(world, monkeypatch):
     fake_gh = _FakeSiteGitHub(has_base_app_yaml=True)
     _patch_github(monkeypatch, fake_gh)
+    monkeypatch.setattr(site_checks, "SessionLocal", world.sessions)
+    monkeypatch.setattr(deploy_checks, "SessionLocal", world.sessions)
 
     # Rejects non-site branch prefix & secret token in draft
     with pytest.raises(CheckFailed, match="automatos/task-draft-site-"):
@@ -354,6 +362,39 @@ def test_us303_commit_site_draft_and_merge_site_pr_security_guards(world, monkey
             None,
         )))
 
+    # Unregistered repo rejected BEFORE any outbound GitHub commit or Firebase preview deploy
+    with pytest.raises(CheckFailed, match="not registered"):
+        asyncio.run(site_checks.do_commit_site_draft(Call(
+            world.id, uuid.uuid4(), "commit",
+            {"repo": "daarthur/site", "branch": "automatos/task-draft-site-s1", "base": "main", "site_title": "Hello", "site_summary": "World", "files_json": ""},
+            None,
+        )))
+    with pytest.raises(CheckFailed, match="not registered"):
+        asyncio.run(deploy_checks.do_deploy_preview(Call(
+            world.id, uuid.uuid4(), "preview",
+            {"repo": "daarthur/site", "commit": DRAFT_SHA, "credential_id": 999, "channel_id": "pr-1", "public_dir": "", "expire_ttl": "7d"},
+            None,
+        )))
+
+    # Register site app pinned to cred_a, verify mismatched credential_id fails closed
+    with world.sessions() as db:
+        cred_a = _seed_firebase_cred(db, world.id, name="Staging FB")
+        cred_b = _seed_firebase_cred(db, world.id, name="Prod FB")
+        db.add(PdlcApp(
+            workspace_id=world.id, name="site", repository="daarthur/site", folder=".", default_branch="main",
+            detected_config={"sandbox_mode": "none", "deploy_credential_id": cred_a.id},
+            created_by=world.people["owner"], updated_by=world.people["owner"],
+        ))
+        db.commit()
+        cred_b_id = cred_b.id
+
+    with pytest.raises(CheckFailed, match="pinned deploy credential"):
+        asyncio.run(deploy_checks.do_deploy_preview(Call(
+            world.id, uuid.uuid4(), "preview",
+            {"repo": "daarthur/site", "commit": DRAFT_SHA, "credential_id": cred_b_id, "channel_id": "pr-1", "public_dir": "", "expire_ttl": "7d"},
+            None,
+        )))
+
     # When base already has .automatos/app.yaml, commit-site-draft does NOT overwrite it
     ans = asyncio.run(site_checks.do_commit_site_draft(Call(
         world.id, uuid.uuid4(), "commit",
@@ -363,8 +404,15 @@ def test_us303_commit_site_draft_and_merge_site_pr_security_guards(world, monkey
     assert ans["commit_sha"] == DRAFT_SHA
     assert ".automatos/app.yaml" not in ans["files_committed"]
 
+    # already_commit_site_draft returns None on partial commit (missing styles.css)
+    partial_ans = asyncio.run(site_checks.already_commit_site_draft(Call(
+        world.id, uuid.uuid4(), "commit",
+        {"repo": "daarthur/site", "branch": "automatos/task-draft-site-s1", "base": "main", "site_title": "Hello", "site_summary": "World", "files_json": ""},
+        None,
+    )))
+    assert partial_ans is None
+
     # merge-site-pr refuses unregistered repo & refuses when core_pr_merge=False
-    monkeypatch.setattr(site_checks, "SessionLocal", world.sessions)
     with pytest.raises(CheckFailed, match="not registered"):
         asyncio.run(site_checks.do_merge_site_pr(Call(
             world.id, uuid.uuid4(), "merge", {"repo": "daarthur/unregistered", "number": 1, "commit": DRAFT_SHA, "into": "main"}, None,
@@ -512,17 +560,28 @@ def test_us304_auto_tools_owner_only_secret_guards_and_turn_parts(world, monkeyp
         parts = turn_parts(SimpleNamespace(), tracker)
         assert any(p["type"] == "model_key@1" and p["provider"] == "openrouter" for p in parts)
 
-        # bootstrap_site_pdlc returns workflow_start_offer without starting any workflow
+        # Confirmation card shows target repo, Firebase credential name, and approval posture
+        cred = _seed_firebase_cred(db, ws.id, name="DDEF Spark Free")
+        db.commit()
+        q = platform_question(
+            db, ws.id, "platform_bootstrap_site_pdlc",
+            {"create_repo_name": "chat-site", "deploy_credential_id": cred.id},
+            "set up a GitHub site repository",
+        )
+        assert "chat-site" in q and "DDEF Spark Free" in q and "live approval posture" in q
+
+        # bootstrap_site_pdlc creates a reviewable workflow draft (workflow_card@1) without silently saving/starting
         fake_gh = _FakeSiteGitHub()
         _patch_github(monkeypatch, fake_gh)
-        cred = _seed_firebase_cred(db, ws.id)
-        db.commit()
         boot_res = asyncio.run(bootstrap_site_pdlc(db, ws.id, {
             "_driving_user_id": owner.id,
             "deploy_credential_id": cred.id,
             "create_repo_name": "chat-site",
         }))
         assert boot_res["success"] is True
-        assert boot_res["next_action"] == "platform_offer_workflow_start"
+        assert boot_res["workflow_installed"] is False and boot_res["workflow_draft_id"]
         assert boot_res["workflow_start_offer"]["workflow_name"] == "draft-site-to-deploy"
+        wf_parts = turn_parts(SimpleNamespace(), SimpleNamespace(outcomes=[("platform_bootstrap_site_pdlc", {}, boot_res)]))
+        assert any(p["type"] == "workflow_card@1" and p["kind"] == "draft" for p in wf_parts)
+        assert db.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == ws.id).count() == 0
         assert db.query(WorkflowRun).filter(WorkflowRun.workspace_id == ws.id).count() == 0

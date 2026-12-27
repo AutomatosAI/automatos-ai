@@ -87,7 +87,7 @@ steps:
       commit: "${deploy-preview.commit_sha}"
   - id: merge-site-pr
     title: Merge site pull request
-    after: [mark-pr-ready]
+    after: [mark-pr-ready, github-check]
     check: pdlc.merge-site-pr
     with:
       repo: "${repo}"

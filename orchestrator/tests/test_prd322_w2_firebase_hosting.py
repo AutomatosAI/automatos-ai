@@ -592,6 +592,7 @@ def test_us204_deploy_preview_check_and_tree_guards(monkeypatch):
 
     monkeypatch.setattr(deploy_checks.gh_checks, "reading", _fake_reading)
     monkeypatch.setattr(deploy_checks, "_resolve_executor", _fake_resolve)
+    monkeypatch.setattr("services.pdlc.site_checks.verify_zero_sandbox_site_app_sync", lambda *a, **kw: None)
     ans = asyncio.run(
         deploy_checks.do_deploy_preview(
             Call(

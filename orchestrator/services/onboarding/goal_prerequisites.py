@@ -22,6 +22,7 @@ from core.models.workflow_definitions import WorkflowDefinition
 from modules.tools.execution.key_card import key_card_part
 from modules.tools.execution.setup_card import setup_card_part
 from services import provider_access
+from services.workflow_engine import drafts as wf_drafts
 
 GOAL_PUBLISH_SITE = "publish_site"
 WORKFLOW_DRAFT_SITE = "draft-site-to-deploy"
@@ -174,9 +175,16 @@ def _check_workflow(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, An
         )
         .first()
     )
-    if row is None:
-        return False, {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": False}
-    return True, {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": True, "workflow_id": str(row.id)}
+    if row is not None:
+        return True, {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": True, "workflow_id": str(row.id)}
+    open_draft = next(
+        (d for d in wf_drafts.drafts(db, workspace_id) if f"name: {WORKFLOW_DRAFT_SITE}" in (d.source or "")),
+        None,
+    )
+    details: Dict[str, Any] = {"workflow_name": WORKFLOW_DRAFT_SITE, "installed": False}
+    if open_draft is not None:
+        details["open_draft_id"] = str(open_draft.id)
+    return False, details
 
 
 def _step_entry(step_id: str, label: str, ok: bool, details: Dict[str, Any]) -> Dict[str, Any]:
@@ -244,7 +252,7 @@ def _pick_next_action(
     if not app_ok:
         return "pdlc_app", None, "platform_bootstrap_site_pdlc"
     if not wf_ok:
-        return "workflow", None, "platform_bootstrap_site_pdlc"
+        return "workflow", None, "platform_draft_workflow"
     return None, None, "platform_offer_workflow_start"
 
 

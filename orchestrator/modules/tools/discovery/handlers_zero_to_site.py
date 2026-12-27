@@ -13,6 +13,7 @@ from modules.tools.discovery.admin_refusals import admin_refusal
 from modules.tools.discovery.handlers_model_keys import _for_a_person_who_may_not
 from modules.tools.discovery.owner_only import CLICKED_BY
 from modules.tools.execution.key_card import key_shaped_parameter
+from modules.tools.execution.workflow_card import CARD_KEY, DRAFT
 from services.onboarding.goal_prerequisites import GOAL_PUBLISH_SITE, check_goal_prerequisites
 from services.pdlc.site_checks import SITE_BRANCH_PREFIX
 from services.pdlc.zero_to_site import (
@@ -116,18 +117,27 @@ def _build_bootstrap_response(result: Dict[str, Any]) -> Dict[str, Any]:
         "site-summary": f"Draft website for {result['app_name']}",
         "public-dir": ".",
     }
-    return {
+    draft_id = result.get("workflow_draft_id")
+    installed = bool(result.get("workflow_installed"))
+    response: Dict[str, Any] = {
         "success": True,
         **result,
-        "next_action": "platform_offer_workflow_start",
+        "next_action": "platform_offer_workflow_start" if installed else "save_workflow_draft",
         "workflow_start_offer": {"workflow_name": DRAFT_SITE_WORKFLOW_NAME, "facts": suggested_facts},
         "message": (
             f"Bootstrapped Zero-to-Site PDLC app '{result['app_name']}' for {result['repository']} "
             f"(approval posture: {result['approval_posture']['mode']}). "
-            f"No workflow was started automatically — offer platform_offer_workflow_start for "
-            f"'{DRAFT_SITE_WORKFLOW_NAME}' so the user can launch their draft site run."
+            + (
+                f"Offer platform_offer_workflow_start for '{DRAFT_SITE_WORKFLOW_NAME}' so the user can launch their draft site run."
+                if installed
+                else f"A draft for '{DRAFT_SITE_WORKFLOW_NAME}' is attached below — nothing was saved or started automatically. "
+                     "Once the user clicks Save, offer platform_offer_workflow_start with these facts."
+            )
         ),
     }
+    if draft_id and not installed:
+        response["frontend_data"] = {CARD_KEY: {"kind": DRAFT, "id": draft_id}}
+    return response
 
 
 async def bootstrap_site_pdlc(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:

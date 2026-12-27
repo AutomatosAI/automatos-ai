@@ -13,11 +13,12 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 DRAFT_WORKFLOW, OFFER_START = "platform_draft_workflow", "platform_offer_workflow_start"
+BOOTSTRAP_SITE_PDLC = "platform_bootstrap_site_pdlc"
 WORKFLOW_CARD_PART = "workflow_card@1"
 CARD_KEY = "workflow_card"  # the tool's answer: frontend_data.workflow_card
 DRAFT, START = "draft", "start"
 MAX_BYTES = 16 * 1024
-_KINDS = {DRAFT_WORKFLOW: DRAFT, OFFER_START: START}
+_KINDS = {DRAFT_WORKFLOW: DRAFT, BOOTSTRAP_SITE_PDLC: DRAFT, OFFER_START: START}
 
 Part = Dict[str, Any]
 

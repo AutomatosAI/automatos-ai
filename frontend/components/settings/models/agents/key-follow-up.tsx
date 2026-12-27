@@ -47,14 +47,19 @@ function AutoLineView({ line }: { line: AutoLine }) {
 interface SwitchAutoOfferProps {
   offer: SuggestedAutoSwitch
   providerText: string
+  onBusyChange?: (busy: boolean) => void
 }
 
-function SwitchAutoOffer({ offer, providerText }: SwitchAutoOfferProps) {
+function SwitchAutoOffer({ offer, providerText, onBusyChange }: SwitchAutoOfferProps) {
   const queryClient = useQueryClient()
   const [dismissed, setDismissed] = useState(false)
   const switcher = useMutation<unknown, Error, SuggestedAutoSwitch>({
     mutationFn: (target) => apiClient.put(ORCHESTRATOR_PATH, { llm: { provider: target.provider, model_id: target.model_id } }),
-    onSettled: () => refreshAgentReads(queryClient),
+    onMutate: () => onBusyChange?.(true),
+    onSettled: () => {
+      onBusyChange?.(false)
+      refreshAgentReads(queryClient)
+    },
   })
   if (dismissed) return null
   if (switcher.isSuccess) {
@@ -122,6 +127,7 @@ export function KeyFollowUp({ answer, onDone }: KeyFollowUpProps) {
   const registry = useProviderRegistry()
   const ws = useWorkspaceOptional()
   const move = useMoveAgents()
+  const [switchBusy, setSwitchBusy] = useState(false)
   const labelOf = (slug: string) => providerLabel(registry, slug)
   const line = autoLine(answer.auto_move, labelOf)
   const role = ws?.workspace?.role
@@ -129,11 +135,14 @@ export function KeyFollowUp({ answer, onDone }: KeyFollowUpProps) {
   const switchOffer = canManageWorkspace ? suggestedAutoSwitch(answer.auto_move) : null
   const agents = agentsOffered(answer)
   const offer = answer.agents_to_move
+  if (!line && !switchOffer && agents.length === 0 && !offer?.error) return null
   const press = () => move.mutate({ agentIds: agents.map((agent) => agent.agent_id), to: 'default' })
   return (
     <section className="space-y-3" data-testid="key-follow-up" aria-label={KEY_RESULT_LABEL}>
       {line && <AutoLineView line={line} />}
-      {switchOffer && <SwitchAutoOffer offer={switchOffer} providerText={labelOf(switchOffer.provider)} />}
+      {switchOffer && (
+        <SwitchAutoOffer offer={switchOffer} providerText={labelOf(switchOffer.provider)} onBusyChange={setSwitchBusy} />
+      )}
       {offer?.error && <p className="text-sm text-warning" data-testid="agents-to-move-error">{offer.error}</p>}
       {agents.length > 0 && (
         <AgentsOffer agents={agents} more={offer?.more ?? 0} busy={move.isLoading} outcome={move.data}
@@ -141,7 +150,7 @@ export function KeyFollowUp({ answer, onDone }: KeyFollowUpProps) {
       )}
       {onDone && (
         <div className="flex justify-end">
-          <Button type="button" onClick={onDone} disabled={move.isLoading}>{DONE}</Button>
+          <Button type="button" onClick={onDone} disabled={move.isLoading || switchBusy}>{DONE}</Button>
         </div>
       )}
     </section>

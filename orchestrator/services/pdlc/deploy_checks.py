@@ -254,8 +254,10 @@ async def _resolve_executor(
 
 async def do_deploy_preview(call: Call) -> Answer:
     """Read pinned commit files from GitHub and deploy to a Firebase Hosting preview channel."""
+    from services.pdlc.site_checks import verify_zero_sandbox_site_app_sync
+
     repo_raw = str(call.inputs.get("repo") or "").strip()
-    _, owner, repo = _split_repo(repo_raw)
+    clean_repo, owner, repo = _split_repo(repo_raw)
     try:
         commit_sha = validate_commit_sha(str(call.inputs.get("commit") or "").strip())
         channel_id = validate_channel_id(str(call.inputs.get("channel_id") or "").strip())
@@ -266,6 +268,12 @@ async def do_deploy_preview(call: Call) -> Answer:
     if credential_id < 1:
         raise CheckFailed("credential_id must be a positive integer.")
 
+    await asyncio.to_thread(
+        verify_zero_sandbox_site_app_sync,
+        call.workspace_id,
+        clean_repo,
+        expected_credential_id=credential_id,
+    )
     public_dir = _normalize_public_dir(str(call.inputs.get("public_dir") or ""))
     expire_ttl = str(call.inputs.get("expire_ttl") or "7d").strip()
     files = await _fetch_commit_files(

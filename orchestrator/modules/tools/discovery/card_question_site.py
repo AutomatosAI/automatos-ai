@@ -1,0 +1,55 @@
+"""PRD-322 US-304: Confirmation card details for ``platform_bootstrap_site_pdlc``."""
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+from core.models.credentials import Credential, CredentialType
+from modules.tools.discovery.card_question_text import said_line
+from services.pdlc.zero_to_site import read_site_approval_posture
+
+
+def _credential_label(db: Any, workspace_id: Any, raw_id: Any) -> str:
+    try:
+        cred_id = int(raw_id)
+    except (TypeError, ValueError):
+        return str(raw_id or "unspecified")
+    if db is None or workspace_id is None:
+        return f"#{cred_id}"
+    row = (
+        db.query(Credential.name, CredentialType.name)
+        .join(CredentialType, CredentialType.id == Credential.credential_type_id)
+        .filter(
+            Credential.id == cred_id,
+            Credential.workspace_id == workspace_id,
+            Credential.is_active.is_(True),
+        )
+        .first()
+    )
+    if row is None or row[1] != "google_firebase_hosting":
+        return f"#{cred_id} (not an active Firebase Hosting credential)"
+    return f"{row[0]} (#{cred_id})"
+
+
+def bootstrap_site_lines(db: Any, workspace_id: Any, _action: str, params: Dict[str, Any]) -> List[str]:
+    """Detail lines shown on the admin confirmation card before bootstrapping a Zero-to-Site PDLC app."""
+    lines: List[str] = []
+    if params.get("create_repo_name"):
+        org = str(params.get("org") or "").strip()
+        repo_target = f"{org}/{params['create_repo_name']}" if org else str(params["create_repo_name"])
+        lines.append(said_line("new private repository", repo_target))
+    elif params.get("repository"):
+        lines.append(said_line("repository", params.get("repository")))
+    if params.get("app_name"):
+        lines.append(said_line("app name", params.get("app_name")))
+    lines.append(said_line("Firebase Hosting target", _credential_label(db, workspace_id, params.get("deploy_credential_id"))))
+    lines.append(said_line("sandbox mode", "none (static site only; container workflows blocked)"))
+    if db is not None and workspace_id is not None:
+        posture = read_site_approval_posture(db, workspace_id)
+        lines.append(said_line(
+            "live approval posture",
+            f"{posture['mode']} (policy: {posture['policy']}, members: {posture['active_members']}, org lock: {posture['org_lock']})",
+        ))
+    return lines
+
+
+__all__ = ["bootstrap_site_lines"]
