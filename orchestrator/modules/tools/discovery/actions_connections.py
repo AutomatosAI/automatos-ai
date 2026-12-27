@@ -63,7 +63,6 @@ def register_connection_actions(registry: ActionRegistry) -> None:
         tags=["integrations", "apps", "composio", "connect", "connections"],
         examples=[
             "connect gmail",
-            "connect gmail read-only and write-approved accounts",
             "connect my slack account",
             "hook up github for the workspace",
             "give me the link to connect google calendar",

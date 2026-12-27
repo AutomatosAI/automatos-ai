@@ -429,10 +429,10 @@ def _has_verified_approval(
     action_name: str = "",
     agent_id: Optional[int] = None,
 ) -> bool:
-    from core.composio.post_gate import PLATFORM_PUBLISHER
+    from core.composio.post_gate import is_platform_publisher
     from core.models.approval_grants import ApprovalGrant, SUBJECT_WORKFLOW_STEP
 
-    if way_through is PLATFORM_PUBLISHER:
+    if is_platform_publisher(way_through):
         return True
     if not isinstance(approval_context, Mapping) or db is None or workspace_id is None:
         return False

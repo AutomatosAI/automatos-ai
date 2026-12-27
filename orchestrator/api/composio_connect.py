@@ -144,11 +144,11 @@ def _start_sign_in(
     app: str,
     choice: Optional[Any],
     *,
-    alias: str,
-    scope_tier: str,
-    inheritable: Optional[bool],
-    is_default: Optional[bool],
-    custom_scopes: Optional[List[str]],
+    alias: str = DEFAULT_ALIAS,
+    scope_tier: str = SCOPE_TIER_STANDARD,
+    inheritable: Optional[bool] = None,
+    is_default: Optional[bool] = None,
+    custom_scopes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     callback_url = _callback_url_for(choice, app, alias)
     explicit_scheme, explicit_id, scopes = _sticky_auth_choice(
@@ -202,6 +202,8 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
         if connected:
             logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
             return _answer(app, alias=alias, scope_tier=scope_tier)
+    if alias == DEFAULT_ALIAS and scope_tier == SCOPE_TIER_STANDARD and inheritable is None and is_default is None and not custom_scopes:
+        return _start_sign_in(client, entity_manager, entity, app, choice)
     return _start_sign_in(
         client, entity_manager, entity, app, choice,
         alias=alias, scope_tier=scope_tier, inheritable=inheritable, is_default=is_default, custom_scopes=custom_scopes,
