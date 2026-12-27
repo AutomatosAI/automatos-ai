@@ -34,6 +34,7 @@ _SCAN_SKIP_FILES = frozenset({
     "types.py",
     "tester.py",
     "type_uses.py",
+    "connection_specs.py",
     "credential_type_overrides.py",
     "seed.py",
     "usage.py",
@@ -76,14 +77,25 @@ def test_type_uses_parity_with_backend_feature_sets():
     from core.composio import linkedin_image_workaround
     from core.credentials.integration_bridges import _BRIDGES
     from core.llm.manager import _CREDENTIAL_TYPE_BY_PROVIDER
+    from modules.tools.execution.setup_card import SETUP_MANIFESTS
     from modules.tools.partner.store import SUPPORTED_V2_CREDENTIAL_TYPES
     from services.dashboards.telemetry.credential_binding import TELEMETRY_TYPES as TELEMETRY_READ
+    from services.sandbox.byo_credentials import BYO_DRIVER_CREDENTIAL_TYPES
 
     seed_names = {t["name"] for t in _load_seed()}
 
     # 1. Connectors (oauth2_app_connection intentionally excluded until a screen signs it in, PRD-318 §7).
     assert type_uses.CONNECTOR_TYPES == (SUPPORTED_V2_CREDENTIAL_TYPES - {"oauth2_app_connection"})
     assert "oauth2_app_connection" in type_uses.UNOFFERED_EXPLICIT
+
+    # 1b. Guided setup manifests and BYO sandbox drivers (PRD-322 US-102 — no seed_names blind spot).
+    guided_and_byo = set(SETUP_MANIFESTS) | set(BYO_DRIVER_CREDENTIAL_TYPES.values())
+    assert guided_and_byo <= set(type_uses.EXPLICIT_TYPE_TO_GROUP), (
+        f"Guided/BYO types missing from type_uses: {sorted(guided_and_byo - set(type_uses.EXPLICIT_TYPE_TO_GROUP))}"
+    )
+    assert guided_and_byo <= seed_names, (
+        f"Guided/BYO types missing from credential_types_seed.json: {sorted(guided_and_byo - seed_names)}"
+    )
 
     # 2. Telemetry datasources.
     assert type_uses.TELEMETRY_TYPES == TELEMETRY_READ

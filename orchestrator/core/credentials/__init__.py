@@ -5,53 +5,39 @@ Credentials - Secure Credential Management
 Core infrastructure for managing API keys, database credentials,
 and other secrets securely.
 
-Components:
-- service.py    - CredentialStore for CRUD operations
-- resolver.py   - CredentialResolver for runtime resolution
-- tester.py     - CredentialTester for validation
-- encryption.py - Encryption/decryption services
-
-Usage:
-    from core.credentials import CredentialStore, get_credential_resolver
-    
-    store = CredentialStore(db)
-    resolver = get_credential_resolver()
+Uses PEP 562 lazy exports (PRD-322 Wave 1, US-101) so importing stdlib-only
+submodules like ``core.credentials.connection_specs`` does not eagerly import
+SQLAlchemy, asyncpg, aiohttp, or paramiko.
 """
+from __future__ import annotations
 
-from core.credentials.service import (
-    CredentialStore,
-    CredentialCreate,
-    CredentialUpdate,
-)
-from core.credentials.resolver import (
-    CredentialResolver,
-    get_credential_resolver,
-)
-from core.credentials.tester import (
-    CredentialTester,
-)
-from core.credentials.encryption import (
-    EncryptionService,
-    get_encryption_service,
-    EncryptionKeyError,
-)
+import importlib
+from typing import Any, Dict, Tuple
 
-__all__ = [
-    # Service
-    'CredentialStore',
-    'CredentialCreate',
-    'CredentialUpdate',
-    
-    # Resolver
-    'CredentialResolver',
-    'get_credential_resolver',
-    
-    # Tester
-    'CredentialTester',
-    
-    # Encryption
-    'EncryptionService',
-    'get_encryption_service',
-    'EncryptionKeyError',
-]
+_LAZY_EXPORTS: Dict[str, Tuple[str, str]] = {
+    "CredentialStore": ("core.credentials.service", "CredentialStore"),
+    "CredentialCreate": ("core.credentials.service", "CredentialCreate"),
+    "CredentialUpdate": ("core.credentials.service", "CredentialUpdate"),
+    "CredentialResolver": ("core.credentials.resolver", "CredentialResolver"),
+    "get_credential_resolver": ("core.credentials.resolver", "get_credential_resolver"),
+    "CredentialTester": ("core.credentials.tester", "CredentialTester"),
+    "EncryptionService": ("core.credentials.encryption", "EncryptionService"),
+    "get_encryption_service": ("core.credentials.encryption", "get_encryption_service"),
+    "EncryptionKeyError": ("core.credentials.encryption", "EncryptionKeyError"),
+}
 
+__all__ = list(_LAZY_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    value = getattr(importlib.import_module(module_name), attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

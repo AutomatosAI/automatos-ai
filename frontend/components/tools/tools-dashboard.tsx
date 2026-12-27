@@ -28,6 +28,7 @@ import type { AppView } from './app-view'
 import { ALL_APPS_ID, CatalogueSection } from './catalogue-section'
 import { ConnectCallbackNotice } from './connect-callback-notice'
 import { SEARCH_APPS } from './copy'
+import { DeployTargetsSection } from './deploy-targets-section'
 import { DeveloperBlocks } from './developer-blocks'
 import { DisconnectDialog } from './disconnect-dialog'
 import { FollowHash } from './follow-hash'
@@ -217,6 +218,7 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
         />
       )}
       <DeveloperBlocks developer={developer} canManage={canManage} />
+      <DeployTargetsSection canManage={canManage} />
       <FollowHash ready={developer.settled && (!appsShown || (!lists.workspaceLoading && !lists.catalogueLoading))} />
     </div>
   )

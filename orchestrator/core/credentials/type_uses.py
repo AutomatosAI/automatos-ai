@@ -26,70 +26,30 @@ import json
 import uuid
 from typing import Any, Dict, FrozenSet, Optional, Set, Tuple
 
+from core.credentials.connection_specs import (
+    USE_GROUP_LABELS as USE_GROUP_LABELS,
+    USE_GROUPS as USE_GROUPS,
+    explicit_type_to_group,
+    types_in_group,
+    unoffered_explicit_types,
+)
 from core.llm.install_credentials import install_workspace_id
 
-USE_GROUPS: Tuple[Tuple[str, str], ...] = (
-    ("connectors", "Custom connectors"),
-    ("databases", "Databases"),
-    ("telemetry", "Telemetry datasources"),
-    ("ssh", "SSH"),
-    ("shops_and_social", "Shops and social"),
-    ("models", "AI models (install keys)"),
-    ("mcp", "For an MCP server"),
-)
-USE_GROUP_LABELS: Dict[str, str] = dict(USE_GROUPS)
-
-CONNECTOR_TYPES: FrozenSet[str] = frozenset({
-    "generic_api",
-    "http_basic_auth",
-    "github_app",
-})
-DATABASE_TYPES: FrozenSet[str] = frozenset({
-    "postgres_credentials",
-    "postgres",
-    "mysql_credentials",
-    "mySql",
-})
-TELEMETRY_TYPES: FrozenSet[str] = frozenset({
-    "telemetry_bearer_token",
-    "telemetry_basic_auth",
-    "telemetry_custom_header",
-})
-SSH_TYPES: FrozenSet[str] = frozenset({
-    "ssh_credentials",
-    "sshPassword",
-    "sftp",
-})
-SHOPS_AND_SOCIAL_TYPES: FrozenSet[str] = frozenset({
-    "shopifyAccessTokenApi",
-    "shopifyOAuth2Api",
-    "linkedInCommunityManagementOAuth2Api",
-})
-MODEL_TYPES: FrozenSet[str] = frozenset({
-    "openai_api",
-    "anthropic_api",
-    "huggingface_api",
-    "aws_bedrock_api",
-    "xai_api",
-})
+CONNECTOR_TYPES: FrozenSet[str] = types_in_group("connectors")
+SANDBOX_TYPES: FrozenSet[str] = types_in_group("sandboxes")
+DEPLOY_TARGET_TYPES: FrozenSet[str] = types_in_group("deploy_targets")
+ISSUE_TRACKING_TYPES: FrozenSet[str] = types_in_group("issue_tracking")
+DATABASE_TYPES: FrozenSet[str] = types_in_group("databases")
+TELEMETRY_TYPES: FrozenSet[str] = types_in_group("telemetry")
+SSH_TYPES: FrozenSet[str] = types_in_group("ssh")
+SHOPS_AND_SOCIAL_TYPES: FrozenSet[str] = types_in_group("shops_and_social")
+MODEL_TYPES: FrozenSet[str] = types_in_group("models")
 
 # Types with backend/driver code but no end-to-end UI or consumer yet (PRD-318 §7, US-303.4),
 # plus app types that belong in Tools & Integrations / Channels rather than the MCP fallback.
-UNOFFERED_EXPLICIT: FrozenSet[str] = frozenset({
-    "oauth2_app_connection",
-    "mtls_client_cert",
-    "aws_iam_workload_identity",
-    "slack_api",
-})
+UNOFFERED_EXPLICIT: FrozenSet[str] = unoffered_explicit_types()
 
-EXPLICIT_TYPE_TO_GROUP: Dict[str, str] = {
-    **{name: "connectors" for name in CONNECTOR_TYPES},
-    **{name: "databases" for name in DATABASE_TYPES},
-    **{name: "telemetry" for name in TELEMETRY_TYPES},
-    **{name: "ssh" for name in SSH_TYPES},
-    **{name: "shops_and_social" for name in SHOPS_AND_SOCIAL_TYPES},
-    **{name: "models" for name in MODEL_TYPES},
-}
+EXPLICIT_TYPE_TO_GROUP: Dict[str, str] = explicit_type_to_group()
 
 # Fields that the SSH tool (``exec_shell._resolve_stored_ssh_credential``) reads.
 SSH_REQUIRED_HOST_FIELDS: FrozenSet[str] = frozenset({"host", "username"})
