@@ -11,7 +11,17 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: mocks.request } }))
-vi.mock('@/lib/edition-name', () => ({ get isEnterprise() { return mocks.isEnterprise } }))
+vi.mock('@/lib/edition-name', () => ({
+  get isEnterprise() { return mocks.isEnterprise },
+  resolveEdition: () => (mocks.isEnterprise ? 'enterprise' : 'local'),
+}))
+vi.mock('@/lib/theme-host/api', () => ({
+  useStepUp: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+  StepUpFailedError: class StepUpFailedError extends Error {},
+  isStepUpCancelled: () => false,
+  isStepUpUnavailable: () => false,
+  themeErrorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)),
+}))
 vi.mock('@/hooks/use-composio-api', () => ({
   useConnectedApps: () => ({ data: mocks.connectedApps, refetch: vi.fn(async () => ({ data: mocks.connectedApps })), isError: false }),
 }))

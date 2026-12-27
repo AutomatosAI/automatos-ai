@@ -211,7 +211,11 @@ def _build_guided_payload(
             effective_kind, raw_ext, cred_type.schema_definition, workspace_id=workspace_id,
         )
     except ExternalSourceValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        logger.warning("Guided setup external vault validation failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="External vault configuration is invalid. Check the secret reference and field mapping.",
+        ) from exc
     validated_ext = _validate_external_plain_urls(manifest, validated_ext)
     return CredentialCreate(
         name=slot,
@@ -268,6 +272,19 @@ def _update_existing_guided_credential(
     return existing
 
 
+def _lock_guided_slot(db: Session, workspace_id: UUID, slot: str) -> None:
+    """Serialize concurrent upserts for the same (workspace_id, slot) on Postgres."""
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None or getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        return
+    from sqlalchemy import text as sa_text
+
+    db.execute(
+        sa_text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"guided_setup:{workspace_id}:{slot}"},
+    )
+
+
 def _upsert_guided_credential(
     db: Session,
     store: CredentialStore,
@@ -279,6 +296,7 @@ def _upsert_guided_credential(
     payload: CredentialCreate,
     slot: str,
 ) -> Credential:
+    _lock_guided_slot(db, workspace_id, slot)
     existing = (
         db.query(Credential)
         .filter(
@@ -305,7 +323,7 @@ def _upsert_guided_credential(
     )
 
 
-def _active_by_type(db: Session, workspace_id: UUID) -> Dict[str, Credential]:
+def _active_by_type(db: Session, workspace_id: UUID) -> tuple[Dict[str, Credential], Dict[str, List[str]]]:
     rows = (
         db.query(Credential, CredentialType.name)
         .join(CredentialType, Credential.credential_type_id == CredentialType.id)
@@ -318,9 +336,13 @@ def _active_by_type(db: Session, workspace_id: UUID) -> Dict[str, Credential]:
         .all()
     )
     found: Dict[str, Credential] = {}
+    slots: Dict[str, List[str]] = {}
     for cred, type_name in rows:
         found.setdefault(type_name, cred)
-    return found
+        slot_list = slots.setdefault(type_name, [])
+        if cred.name and cred.name not in slot_list:
+            slot_list.append(cred.name)
+    return found, slots
 
 
 def _caller_can_manage(db: Session, ctx: RequestContext) -> bool:
@@ -351,7 +373,7 @@ def list_guided_setup_manifests(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Return server-pinned guided setup manifests and non-secret connection status for this workspace."""
-    active = _active_by_type(db, ctx.workspace_id)
+    active, active_slots = _active_by_type(db, ctx.workspace_id)
     can_manage = _caller_can_manage(db, ctx)
     items: List[Dict[str, Any]] = []
     for key, manifest in SETUP_MANIFESTS.items():
@@ -359,6 +381,7 @@ def list_guided_setup_manifests(
         items.append({
             **manifest.as_dict(),
             "connected": cred is not None,
+            "connected_slots": active_slots.get(key, []),
             "credential_id": cred.id if (cred is not None and can_manage) else None,
             "credential_name": cred.name if (cred is not None and can_manage) else None,
             "source_kind": getattr(cred, "source_kind", SOURCE_INTERNAL) if (cred is not None and can_manage) else None,
@@ -397,7 +420,11 @@ def submit_guided_setup(
             ip_address=get_client_ip(request), cred_type=cred_type, payload=payload, slot=slot,
         )
     except ExternalSourceValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        logger.warning("Guided setup external vault validation failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="External vault configuration is invalid. Check the secret reference and field mapping.",
+        ) from exc
     except CredentialValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except EncryptionKeyError as exc:

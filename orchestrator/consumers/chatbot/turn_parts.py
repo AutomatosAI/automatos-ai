@@ -371,10 +371,13 @@ def setup_connection_part(action: Any, result: Any) -> Optional[Part]:
 
 
 def _setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
-    """One ``setup_connection@1`` part per credential_type the turn offered, in the order first asked."""
+    """One ``setup_connection@1`` part per (credential_type, slot_name) offered, in the order first asked."""
     cards = [part for part in (setup_connection_part(action, result) for action, _params, result in outcomes) if part]
-    types = dict.fromkeys(part["credential_type"] for part in cards)
-    return tuple(next(part for part in cards if part["credential_type"] == ctype) for ctype in types)
+    seen: Dict[Tuple[str, str], Part] = {}
+    for part in cards:
+        key = (part["credential_type"], part.get("slot_name") or part["credential_type"])
+        seen.setdefault(key, part)
+    return tuple(seen.values())
 
 
 def _deliverable_kind(fmt: Any) -> str:

@@ -7,7 +7,7 @@
  * share one cached request, immediately collapse to "Connected" once saved, and avoid flashing a
  * read-only notice before permissions resolve.
  */
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SetupConnectionCard } from '@/components/onboarding/setup-connection-card'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
@@ -26,6 +26,20 @@ export interface ThreadSetupConnectionsProps {
 interface ManifestStatus {
   credential_type: string
   connected: boolean
+  connected_slots?: string[]
+}
+
+function isSlotConnected(
+  manifests: readonly ManifestStatus[] | undefined,
+  setup: TurnSetupConnection,
+): boolean {
+  const entry = (manifests ?? []).find((m) => m.credential_type === setup.credentialType)
+  if (!entry) return false
+  if (Array.isArray(entry.connected_slots)) {
+    const targetSlot = (setup.slotName ?? '').trim() || setup.credentialType
+    return entry.connected_slots.includes(targetSlot)
+  }
+  return entry.connected
 }
 
 export function ThreadSetupConnections({ setups, className = ALIGNED_CLASS }: ThreadSetupConnectionsProps) {
@@ -43,11 +57,6 @@ export function ThreadSetupConnections({ setups, className = ALIGNED_CLASS }: Th
     staleTime: 30 * 1000,
     retry: false,
   })
-
-  const connectedTypes = useMemo(
-    () => new Set((data ?? []).filter((m) => m.connected).map((m) => m.credential_type)),
-    [data],
-  )
 
   const handleConnected = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -69,10 +78,10 @@ export function ThreadSetupConnections({ setups, className = ALIGNED_CLASS }: Th
     <div className={className} data-testid="thread-setup-connections">
       {setups.map((setup) => (
         <SetupConnectionCard
-          key={setup.credentialType}
+          key={`${setup.credentialType}:${setup.slotName ?? ''}`}
           setup={setup}
           canManage={canManage}
-          alreadyConnected={connectedTypes.has(setup.credentialType)}
+          alreadyConnected={isSlotConnected(data, setup)}
           onConnected={handleConnected}
         />
       ))}

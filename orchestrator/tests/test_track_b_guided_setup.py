@@ -120,6 +120,10 @@ def test_server_pinned_manifests_and_anti_phishing():
     assert not is_allowed_deep_link("http://app.docker.com/settings/personal-access-tokens")
     assert is_allowed_deep_link("https://app.docker.com/settings/personal-access-tokens")
     assert ALLOWED_DEEP_LINK_HOSTS.issuperset({"app.docker.com"})
+    # Descriptive hyphenated slot names stay valid (not misclassified as secrets)
+    assert not looks_like_a_key("Docker-Sandbox-Production-US-East-01")
+    from modules.tools.execution.setup_card import sanitize_slot_name
+    assert sanitize_slot_name("Docker-Sandbox-Production-US-East-01") == "Docker-Sandbox-Production-US-East-01"
 
 
 def test_show_setup_card_tool_refuses_secrets_non_admins_and_unknown_types(db_session, monkeypatch):
@@ -165,9 +169,19 @@ def test_show_setup_card_tool_refuses_secrets_non_admins_and_unknown_types(db_se
     assert part is not None and part["type"] == SETUP_CONNECTION_PART
     assert part["credential_type"] == "docker_sandboxes" and part["slot_name"] == "pdlc-docker"
 
-    tracker = SimpleNamespace(outcomes=[(SHOW_SETUP_CARD, {"credential_type": "docker"}, res_ok)])
+    res_ok2 = asyncio.run(show_setup_card(db_session, ws.id, {
+        "credential_type": "docker",
+        "slot_name": "pdlc-docker-staging",
+        "_driving_user_id": admin.id,
+    }))
+    tracker = SimpleNamespace(outcomes=[
+        (SHOW_SETUP_CARD, {"credential_type": "docker"}, res_ok),
+        (SHOW_SETUP_CARD, {"credential_type": "docker"}, res_ok2),
+        (SHOW_SETUP_CARD, {"credential_type": "docker"}, res_ok),
+    ])
     built = turn_parts(SimpleNamespace(), tracker)
-    assert any(p.get("type") == SETUP_CONNECTION_PART and p["credential_type"] == "docker_sandboxes" for p in built)
+    setup_parts = [p for p in built if p.get("type") == SETUP_CONNECTION_PART]
+    assert [p["slot_name"] for p in setup_parts] == ["pdlc-docker", "pdlc-docker-staging"]
 
 
 # ---------------------------------------------------------------------------

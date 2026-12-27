@@ -12,13 +12,15 @@
  * - Supports Enterprise PRD-309 Vault-Ref mode (`aws_secrets_manager` / `azure_key_vault`) with
  *   required `role_arn` / `vault_url` and non-secret `plain_fields` (zero plaintext secrets sent).
  */
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, ExternalLink, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { stepUpRefusalOf } from '@/components/shared/credentials/use-credential-requests'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiClient } from '@/lib/api-client'
 import { isEnterprise } from '@/lib/edition-name'
+import { useStepUp } from '@/lib/theme-host/api'
 import type { TurnSetupConnection, TurnSetupField } from '@/types'
 
 const ALLOWED_DEEP_LINK_URLS = new Set([
@@ -188,10 +190,12 @@ function FieldInputRow({
 }
 
 function LocalSetupFields({
+  idPrefix,
   setup,
   values,
   onChange,
 }: {
+  readonly idPrefix: string
   readonly setup: TurnSetupConnection
   readonly values: Record<string, string>
   readonly onChange: (name: string, next: string) => void
@@ -201,7 +205,7 @@ function LocalSetupFields({
       {setup.fields.map((field) => (
         <FieldInputRow
           key={field.name}
-          prefix={`setup-${setup.credentialType}`}
+          prefix={`${idPrefix}-setup-${setup.credentialType}`}
           field={field}
           value={values[field.name] ?? ''}
           onChange={(next) => onChange(field.name, next)}
@@ -212,11 +216,13 @@ function LocalSetupFields({
 }
 
 function ExternalVaultFields({
+  idPrefix,
   setup,
   sourceKind,
   vault,
   onChange,
 }: {
+  readonly idPrefix: string
   readonly setup: TurnSetupConnection
   readonly sourceKind: 'aws_secrets_manager' | 'azure_key_vault'
   readonly vault: VaultFormState
@@ -227,12 +233,12 @@ function ExternalVaultFields({
   return (
     <div className="space-y-2">
       <div className="space-y-1">
-        <Label htmlFor={`ext-id-${setup.credentialType}`} className="text-xs">
+        <Label htmlFor={`${idPrefix}-ext-id-${setup.credentialType}`} className="text-xs">
           {isAws ? 'AWS Secret ARN' : 'Azure Secret Name'}
           <span className="ml-0.5 text-destructive">*</span>
         </Label>
         <Input
-          id={`ext-id-${setup.credentialType}`}
+          id={`${idPrefix}-ext-id-${setup.credentialType}`}
           required
           autoComplete="off"
           value={vault.secretId}
@@ -247,12 +253,12 @@ function ExternalVaultFields({
       </div>
       {isAws && (
         <div className="space-y-1">
-          <Label htmlFor={`ext-role-${setup.credentialType}`} className="text-xs">
+          <Label htmlFor={`${idPrefix}-ext-role-${setup.credentialType}`} className="text-xs">
             AWS IAM Role ARN
             <span className="ml-0.5 text-destructive">*</span>
           </Label>
           <Input
-            id={`ext-role-${setup.credentialType}`}
+            id={`${idPrefix}-ext-role-${setup.credentialType}`}
             required
             autoComplete="off"
             value={vault.roleArn}
@@ -263,12 +269,12 @@ function ExternalVaultFields({
         </div>
       )}
       <div className="space-y-1">
-        <Label htmlFor={`ext-loc-${setup.credentialType}`} className="text-xs">
+        <Label htmlFor={`${idPrefix}-ext-loc-${setup.credentialType}`} className="text-xs">
           {isAws ? 'AWS Region (optional)' : 'Key Vault URL'}
           {!isAws && <span className="ml-0.5 text-destructive">*</span>}
         </Label>
         <Input
-          id={`ext-loc-${setup.credentialType}`}
+          id={`${idPrefix}-ext-loc-${setup.credentialType}`}
           required={!isAws}
           autoComplete="off"
           value={vault.regionOrVaultUrl}
@@ -280,7 +286,7 @@ function ExternalVaultFields({
       {plains.map((field) => (
         <FieldInputRow
           key={field.name}
-          prefix={`ext-plain-${setup.credentialType}`}
+          prefix={`${idPrefix}-ext-plain-${setup.credentialType}`}
           field={field}
           value={vault.plainFields[field.name] ?? ''}
           onChange={(next) =>
@@ -327,44 +333,62 @@ function SetupGuideHeader({ setup, safeLink }: { readonly setup: TurnSetupConnec
   )
 }
 
+interface GuidedSetupResponse {
+  connected: boolean
+  credential_id: number
+  credential_type: string
+  display_name: string
+  source_kind: string
+  resume_event?: GuidedSetupCompleteEvent
+}
+
+async function postGuidedSetup(payload: Record<string, unknown>): Promise<GuidedSetupResponse> {
+  return apiClient.request<GuidedSetupResponse>('/api/credentials/guided-setup', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export function SetupConnectionCard({
   setup,
   canManage,
   alreadyConnected = false,
   onConnected,
 }: SetupConnectionCardProps) {
+  const idPrefix = useId()
   const [connected, setConnected] = useState(alreadyConnected)
+  const justSavedRef = useRef(false)
   const [sourceKind, setSourceKind] = useState<SourceKind>('local')
   const [values, setValues] = useState<Record<string, string>>({})
   const [vault, setVault] = useState<VaultFormState>(EMPTY_VAULT)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (alreadyConnected) setConnected(true)
-  }, [alreadyConnected])
+  const submitWithStepUp = useStepUp(postGuidedSetup)
 
   const clearSecrets = useCallback(() => {
     setValues({})
     setVault(EMPTY_VAULT)
   }, [])
 
+  useEffect(() => {
+    if (alreadyConnected) {
+      justSavedRef.current = false
+      clearSecrets()
+      setConnected(true)
+    } else if (!justSavedRef.current) {
+      setConnected(false)
+    }
+  }, [alreadyConnected, clearSecrets])
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     if (!canManage || submitting) return
     setSubmitting(true)
     setError(null)
+    const payload = buildGuidedSetupPayload(setup, sourceKind, values, vault)
     try {
-      const payload = buildGuidedSetupPayload(setup, sourceKind, values, vault)
-      const res = await apiClient.request<{
-        connected: boolean
-        credential_id: number
-        credential_type: string
-        display_name: string
-        source_kind: string
-        resume_event?: GuidedSetupCompleteEvent
-      }>('/api/credentials/guided-setup', { method: 'POST', body: JSON.stringify(payload) })
-      clearSecrets()
+      const res = await submitWithStepUp(payload)
+      justSavedRef.current = true
       setConnected(true)
       onConnected?.(
         res.resume_event ?? {
@@ -376,8 +400,10 @@ export function SetupConnectionCard({
         },
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to save ${setup.displayName} credentials.`)
+      const mapped = stepUpRefusalOf(err)
+      setError(mapped instanceof Error ? mapped.message : `Failed to save ${setup.displayName} credentials.`)
     } finally {
+      clearSecrets()
       setSubmitting(false)
     }
   }
@@ -412,9 +438,9 @@ export function SetupConnectionCard({
           <SetupGuideHeader setup={setup} safeLink={safeLink} />
           {isEnterprise && setup.supportsVaultRef && (
             <div className="space-y-1">
-              <Label htmlFor={`source-${setup.credentialType}`} className="text-xs">Secret storage</Label>
+              <Label htmlFor={`${idPrefix}-source-${setup.credentialType}`} className="text-xs">Secret storage</Label>
               <select
-                id={`source-${setup.credentialType}`}
+                id={`${idPrefix}-source-${setup.credentialType}`}
                 value={sourceKind}
                 onChange={(e) => {
                   clearSecrets()
@@ -431,12 +457,14 @@ export function SetupConnectionCard({
           <form onSubmit={handleSubmit} className="space-y-2.5">
             {sourceKind === 'local' ? (
               <LocalSetupFields
+                idPrefix={idPrefix}
                 setup={setup}
                 values={values}
                 onChange={(name, next) => setValues((prev) => ({ ...prev, [name]: next }))}
               />
             ) : (
               <ExternalVaultFields
+                idPrefix={idPrefix}
                 setup={setup}
                 sourceKind={sourceKind}
                 vault={vault}

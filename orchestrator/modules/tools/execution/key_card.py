@@ -49,9 +49,15 @@ def _mixed(run: str) -> bool:
     return letters >= _MIN_LETTERS and len(run) - letters >= _MIN_DIGITS
 
 
+_WORD_OR_SHORT_NUM_SEG = re.compile(r"^(?:[A-Z][a-z]{1,19}|[A-Z]{2,8}|[a-z]{2,19}|\d{1,4})$")
+
+
 def _is_segmented_secret(token: str) -> bool:
-    """True for high-entropy segmented tokens (mixed upper+lower+digits), never UUIDs or lowercase slugs/model IDs."""
+    """True for high-entropy segmented tokens (mixed upper+lower+digits), never UUIDs, lowercase slugs, or descriptive names."""
     if _UUID_RE.fullmatch(token):
+        return False
+    segments = [seg for seg in re.split(r"[-_]+", token) if seg]
+    if len(segments) >= 3 and all(_WORD_OR_SHORT_NUM_SEG.fullmatch(seg) for seg in segments):
         return False
     stripped = token.replace("-", "").replace("_", "")
     if not _mixed(stripped):

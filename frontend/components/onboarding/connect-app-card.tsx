@@ -72,8 +72,16 @@ function titleCase(name: string): string {
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
+function activeSignature(connections: readonly ComposioConnection[], canonical: string): string | null {
+  const row = connections.find(
+    (c) => (c.app_name || '').toUpperCase() === canonical && c.status === 'active',
+  )
+  if (!row) return null
+  return `${row.connection_id ?? ''}|${row.connected_at ?? ''}`
+}
+
 function isActiveIn(connections: readonly ComposioConnection[], canonical: string): boolean {
-  return connections.some((c) => (c.app_name || '').toUpperCase() === canonical && c.status === 'active')
+  return activeSignature(connections, canonical) !== null
 }
 
 /**
@@ -183,7 +191,10 @@ export function ConnectAppCard({
   const firedRef = useRef(false)
 
   // Is this app already active in the workspace's connection list?
-  const isActiveInList = useMemo(() => isActiveIn(connections, canonical), [connections, canonical])
+  const currentSig = useMemo(() => activeSignature(connections, canonical), [connections, canonical])
+  const isActiveInList = currentSig !== null
+  const baselineSigRef = useRef<string | null>(currentSig)
+  const reconnectStartedRef = useRef(false)
 
   const markConnected = useCallback(() => {
     setState('connected')
@@ -196,15 +207,18 @@ export function ConnectAppCard({
 
   // The connection list is the source of truth for normal connect cards.
   // For scope-mismatch reconnect cards, do NOT auto-collapse on the stale active connection —
-  // require an actual reconnect completion so the user gets updated OAuth scopes.
+  // require an actual reconnect completion (postMessage or a newly changed connection signature).
   useEffect(() => {
     if (isActiveInList && !scopeMismatch) markConnected()
   }, [isActiveInList, scopeMismatch, markConnected])
 
-  const checkConnected = useCallback(
-    async () => (scopeMismatch ? false : isActiveIn((await refetch()).data ?? [], canonical)),
-    [scopeMismatch, refetch, canonical],
-  )
+  const checkConnected = useCallback(async () => {
+    const fresh = (await refetch()).data ?? []
+    if (!scopeMismatch) return isActiveIn(fresh, canonical)
+    if (!reconnectStartedRef.current) return false
+    const nextSig = activeSignature(fresh, canonical)
+    return nextSig !== null && nextSig !== '|' && nextSig !== baselineSigRef.current
+  }, [scopeMismatch, refetch, canonical])
 
   const onSettled = useCallback((_app: string, outcome: ConnectOutcome) => {
     if (outcome.kind === 'connected' || outcome.kind === 'ended') void refetch()
@@ -226,9 +240,11 @@ export function ConnectAppCard({
 
   const handleConnect = useCallback(() => {
     if (state === 'connected' || control.connecting) return
+    baselineSigRef.current = currentSig
+    reconnectStartedRef.current = true
     setError(null)
     control.connect(canonical, label)
-  }, [state, control, canonical, label])
+  }, [state, control, canonical, label, currentSig])
 
   const connected = state === 'connected'
   const connecting = !connected && control.connecting !== null
