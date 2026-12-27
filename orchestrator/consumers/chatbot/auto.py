@@ -298,6 +298,10 @@ _PLATFORM_KEYWORDS = {
         "my models", "what models do i have",
     ],
     "platform_show_key_card": ["key card", "add a key", "add my key", "add a model key"],  # PRD-287 US-501
+    "platform_show_setup_card": [  # IDEA-068
+        "setup card", "set up docker", "connect docker", "docker sandbox",
+        "connect cloudflare", "cloudflare sandbox", "set up github app", "connect jira token",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

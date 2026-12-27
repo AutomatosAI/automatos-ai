@@ -626,6 +626,10 @@
       "credential:created"
     ],
     "POST /api/credentials/cache/clear": "processing",
+    "POST /api/credentials/guided-setup": [
+      "credential:created",
+      "credential:updated"
+    ],
     "POST /api/credentials/{credential_id}/test": "reads",
     "POST /api/dashboards": [
       "dashboard:made"

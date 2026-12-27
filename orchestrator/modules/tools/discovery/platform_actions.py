@@ -30,6 +30,7 @@ from .actions_search import register_search_actions
 from .actions_tools_llms import register_tools_llms_actions
 from .actions_connections import register_connection_actions  # PRD-286 Wave 4: connect and disconnect an app
 from .actions_model_keys import register_model_key_actions  # PRD-287 US-501: the key card
+from .actions_setup_cards import register_setup_card_actions  # IDEA-068: guided setup card
 from .actions_marketplace import register_marketplace_actions
 from .actions_skills import register_skills_actions
 from .actions_assignments import register_assignments_actions
@@ -113,6 +114,7 @@ def _register_tools_and_apps_actions(registry: ActionRegistry) -> None:
     register_tools_llms_actions(registry)
     register_connection_actions(registry)
     register_model_key_actions(registry)
+    register_setup_card_actions(registry)
 
 
 def _register_marketplace_actions(registry: ActionRegistry) -> None:

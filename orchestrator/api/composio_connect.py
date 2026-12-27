@@ -100,14 +100,15 @@ def connect_workspace_app(db: Session, workspace_id: Any, app_name: str, choice:
     entity = entity_manager.get_or_create_entity(workspace_id)
     if client.is_no_auth_app(app_name):
         return _activate_no_auth_app(entity_manager, entity, app, workspace_id)
-    try:
-        connected = connected_at_composio(entity_manager, client, entity, app, workspace_id)
-    except Exception as exc:
-        logger.exception("[CONNECT] Could not read %s's account at Composio", app)
-        raise _could_not_start(app) from exc
-    if connected:
-        logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
-        return _answer(app)
+    if not getattr(choice, "force_reauth", False):
+        try:
+            connected = connected_at_composio(entity_manager, client, entity, app, workspace_id)
+        except Exception as exc:
+            logger.exception("[CONNECT] Could not read %s's account at Composio", app)
+            raise _could_not_start(app) from exc
+        if connected:
+            logger.info("[CONNECT] %s is connected at Composio; no sign-in", app)
+            return _answer(app)
     return _start_sign_in(client, entity_manager, entity, app, choice)
 
 

@@ -57,6 +57,7 @@ import {
   grillMeCardOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
+  setupConnectionsOfMessage,
   turnPartsOf,
   type LiveTurnParts,
   workflowCardOfMessage,
@@ -72,6 +73,7 @@ import type { ThreadWorkflowProps } from '@/components/proactive/thread-workflow
 import type { ThreadDeliverablesProps } from '@/components/proactive/thread-deliverables'
 import type { ThreadGrillMeProps } from '@/components/proactive/thread-grill-me'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
+import type { ThreadSetupConnectionsProps } from '@/components/proactive/thread-setup-connections'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
 
@@ -114,6 +116,12 @@ function threadConnectApps({ message }: MessageProps, saved: LiveTurnParts): Thr
 function threadModelKeys({ message }: MessageProps, saved: LiveTurnParts): ThreadModelKeysProps | undefined {
   const keys = modelKeysOfMessage(message, saved)
   return keys.length > 0 ? { keys } : undefined
+}
+
+/** Track B (IDEA-068): guided setup cards offered under a reply. */
+function threadSetupConnections({ message }: MessageProps, saved: LiveTurnParts): ThreadSetupConnectionsProps | undefined {
+  const setups = setupConnectionsOfMessage(message, saved)
+  return setups.length > 0 ? { setups } : undefined
 }
 
 /** The Deliverables a message's turn produced (live or reloaded from `deliverable_card@1`). */
@@ -166,6 +174,7 @@ export const MessageWithReceipts = memo(function MessageWithReceipts(props: Mess
         calibration={threadCalibration(props, thread)}
         connectApps={threadConnectApps(props, savedTurnParts)}
         modelKeys={threadModelKeys(props, savedTurnParts)}
+        setupConnections={threadSetupConnections(props, savedTurnParts)}
         deliverables={threadDeliverables(props, savedTurnParts)}
         dashboardCard={threadDashboardCard(props, savedTurnParts)}
         workflow={threadWorkflow(props, savedTurnParts)}

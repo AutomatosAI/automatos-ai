@@ -48,6 +48,7 @@ import { usePinnedSuggestionIds } from './mission-suggestion-presence'
 import { SuggestionCard } from './suggestion-card'
 import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadModelKeys, type ThreadModelKeysProps } from './thread-model-keys'
+import { ThreadSetupConnections, type ThreadSetupConnectionsProps } from './thread-setup-connections'
 import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-dashboard-card'
 import { ThreadGrillMe, type ThreadGrillMeProps } from './thread-grill-me'
 import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
@@ -73,6 +74,8 @@ export interface ThreadCardsProps {
   readonly connectApps?: ThreadConnectAppsProps
   /** PRD-287 D12: the providers the reply asked a key for; none when it asked for none. */
   readonly modelKeys?: ThreadModelKeysProps
+  /** Track B (IDEA-068): guided setup cards the reply offered (`setup_connection@1`). */
+  readonly setupConnections?: ThreadSetupConnectionsProps
   /** PRD-304 Wave 1: persistent Deliverable cards created in the turn (`deliverable_card@1`). */
   readonly deliverables?: ThreadDeliverablesProps
   /** PRD-300: the dashboard tile the reply drew, with its chat; none when it drew none. */
@@ -153,6 +156,7 @@ export function ThreadCards(props: ThreadCardsProps) {
     calibration,
     connectApps,
     modelKeys,
+    setupConnections,
     deliverables,
     dashboardCard,
     grillMe,
@@ -164,6 +168,7 @@ export function ThreadCards(props: ThreadCardsProps) {
       {deliverables ? <ThreadDeliverables {...deliverables} /> : null}
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
+      {setupConnections ? <ThreadSetupConnections {...setupConnections} /> : null}
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}
       {workflow ? <ThreadWorkflow {...workflow} /> : null}
       {grillMe ? <ThreadGrillMe {...grillMe} /> : null}

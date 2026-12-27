@@ -1648,8 +1648,12 @@ class StreamingChatService:
             connect_reason: Optional[str] = None
             if needed is not None:
                 app_slug, fallback_label, is_expired = needed
+                raw_res = result.get("raw_result") if isinstance(result.get("raw_result"), dict) else {}
+                is_scope_mismatch = (result.get("error_type") or raw_res.get("error_type")) == "composio_insufficient_scope"
                 connect_display = self._composio_display_name(app_slug) or fallback_label
-                connect_reason = plain_connect_reason(connect_display, expired=is_expired)
+                connect_reason = plain_connect_reason(
+                    connect_display, expired=is_expired, scope_mismatch=is_scope_mismatch,
+                )
 
             # tool-result excerpt frame (legacy parity).
             await sse_queue.put(self.streaming_handler.format_aisdk_data(
@@ -1706,7 +1710,11 @@ class StreamingChatService:
                 needed = composio_connect_needed(result, args, name)
                 if needed is not None:
                     app_slug, display_name, is_expired = needed
-                    final_msg = plain_connect_message(app_slug, display_name, expired=is_expired)
+                    raw_res = result.get("raw_result") if isinstance(result.get("raw_result"), dict) else {}
+                    is_scope_mismatch = (result.get("error_type") or raw_res.get("error_type")) == "composio_insufficient_scope"
+                    final_msg = plain_connect_message(
+                        app_slug, display_name, expired=is_expired, scope_mismatch=is_scope_mismatch,
+                    )
                 return ToolPostResult(
                     force_final=True,
                     final_content=final_msg,
@@ -2109,7 +2117,7 @@ class StreamingChatService:
         # Deterministic errors — stop immediately (unless we have followup instructions)
         deterministic_error_types = {
             "composio_not_assigned",
-            "composio_not_connected", "composio_sign_in_expired",  # PRD-286 W5: reconnect, not retry
+            "composio_not_connected", "composio_sign_in_expired", "composio_insufficient_scope",  # PRD-286/IDEA-068
             "composio_action_not_allowed",
             "composio_missing_workspace",
             "invalid_parameters",

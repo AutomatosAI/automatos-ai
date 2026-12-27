@@ -50,6 +50,9 @@ interface ConnectAppCardProps {
   onConnected?: (appName: string) => void
   /** PRD-286 W5: the app was connected and its sign-in expired: the card says so and offers Reconnect. */
   expired?: boolean
+  /** Track B (IDEA-068): missing OAuth scopes on HTTP 403 insufficient scope — forces reconnect even if active. */
+  missingScopes?: readonly string[]
+  reconnectReason?: string | null
 }
 
 /** What stands where the button goes: the button, the ask line, or the button's space left empty. */
@@ -69,8 +72,16 @@ function titleCase(name: string): string {
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
+function activeSignature(connections: readonly ComposioConnection[], canonical: string): string | null {
+  const row = connections.find(
+    (c) => (c.app_name || '').toUpperCase() === canonical && c.status === 'active',
+  )
+  if (!row) return null
+  return `${row.connection_id ?? ''}|${row.connected_at ?? ''}`
+}
+
 function isActiveIn(connections: readonly ComposioConnection[], canonical: string): boolean {
-  return connections.some((c) => (c.app_name || '').toUpperCase() === canonical && c.status === 'active')
+  return activeSignature(connections, canonical) !== null
 }
 
 /**
@@ -106,10 +117,17 @@ interface LedeProps {
   readonly connecting: boolean
   readonly action: CardAction
   readonly expired: boolean
+  readonly scopeMismatch: boolean
+  readonly reconnectReason?: string | null
 }
 
-function ledeOf({ label, connecting, action, expired }: LedeProps): string {
+function ledeOf({ label, connecting, action, expired, scopeMismatch, reconnectReason }: LedeProps): string {
   if (connecting) return `Finish signing in to ${label} in the popup — I'll pick it up here.`
+  if (scopeMismatch) {
+    const why = reconnectReason || `${label} needs updated permissions before Auto can complete this action.`
+    if (action === 'ask') return why
+    return `${why} Reconnect it below to grant the updated scopes.`
+  }
   const why = expired ? `The sign-in to ${label} has expired.` : `Auto needs ${label} for this.`
   if (action === 'ask') return why
   const verb = expired ? RECONNECT : CONNECT
@@ -152,9 +170,17 @@ function CardButton({ action, label, connecting, onConnect, verb }: CardButtonPr
   )
 }
 
-export function ConnectAppCard({ appName, displayName, onConnected, expired = false }: ConnectAppCardProps) {
+export function ConnectAppCard({
+  appName,
+  displayName,
+  onConnected,
+  expired = false,
+  missingScopes,
+  reconnectReason,
+}: ConnectAppCardProps) {
   const canonical = (appName || '').toUpperCase()
   const label = displayName || titleCase(appName || '')
+  const scopeMismatch = missingScopes !== undefined || Boolean(reconnectReason)
 
   const { data, refetch, isError } = useConnectedApps()
   const connections = data ?? NO_CONNECTIONS
@@ -165,7 +191,10 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
   const firedRef = useRef(false)
 
   // Is this app already active in the workspace's connection list?
-  const isActiveInList = useMemo(() => isActiveIn(connections, canonical), [connections, canonical])
+  const currentSig = useMemo(() => activeSignature(connections, canonical), [connections, canonical])
+  const isActiveInList = currentSig !== null
+  const baselineSigRef = useRef<string | null>(currentSig)
+  const reconnectStartedRef = useRef(false)
 
   const markConnected = useCallback(() => {
     setState('connected')
@@ -176,16 +205,20 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
     }
   }, [canonical, onConnected])
 
-  // The connection list is the source of truth: once this app shows active
-  // (initial mount, a refetch, or a lazy pending→active upgrade), reflect it.
+  // The connection list is the source of truth for normal connect cards.
+  // For scope-mismatch reconnect cards, do NOT auto-collapse on the stale active connection —
+  // require an actual reconnect completion (postMessage or a newly changed connection signature).
   useEffect(() => {
-    if (isActiveInList) markConnected()
-  }, [isActiveInList, markConnected])
+    if (isActiveInList && !scopeMismatch) markConnected()
+  }, [isActiveInList, scopeMismatch, markConnected])
 
-  const checkConnected = useCallback(
-    async () => isActiveIn((await refetch()).data ?? [], canonical),
-    [refetch, canonical],
-  )
+  const checkConnected = useCallback(async () => {
+    const fresh = (await refetch()).data ?? []
+    if (!scopeMismatch) return isActiveIn(fresh, canonical)
+    if (!reconnectStartedRef.current) return false
+    const nextSig = activeSignature(fresh, canonical)
+    return nextSig !== null && nextSig !== '|' && nextSig !== baselineSigRef.current
+  }, [scopeMismatch, refetch, canonical])
 
   const onSettled = useCallback((_app: string, outcome: ConnectOutcome) => {
     if (outcome.kind === 'connected' || outcome.kind === 'ended') void refetch()
@@ -195,21 +228,29 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
     setError(failure)
   }, [refetch, markConnected, label])
 
-  const control = useConnectApp({ windowMode: 'blank-first', whenBlocked: 'say-so', checkConnected, onSettled })
+  const control = useConnectApp({
+    windowMode: 'blank-first',
+    whenBlocked: 'say-so',
+    forceReauth: scopeMismatch,
+    checkConnected,
+    onSettled,
+  })
   const settledElsewhere = useCallback((outcome: ConnectOutcome) => onSettled(canonical, outcome), [onSettled, canonical])
   useConnectedElsewhere(canonical, control.connecting === null && !control.waitingLate && state !== 'connected', settledElsewhere)
 
   const handleConnect = useCallback(() => {
     if (state === 'connected' || control.connecting) return
+    baselineSigRef.current = currentSig
+    reconnectStartedRef.current = true
     setError(null)
     control.connect(canonical, label)
-  }, [state, control, canonical, label])
+  }, [state, control, canonical, label, currentSig])
 
   const connected = state === 'connected'
   const connecting = !connected && control.connecting !== null
   const shownState = connecting ? 'connecting' : state
   const action = actionOf(permission, data === undefined && !isError)
-  const verb = expired ? RECONNECT : CONNECT
+  const verb = expired || scopeMismatch ? RECONNECT : CONNECT
 
   return (
     <div
@@ -231,7 +272,26 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
         </span>
       </div>
 
-      {!connected && <CardLede label={label} connecting={connecting} action={action} expired={expired} />}
+      {!connected && (
+        <CardLede
+          label={label}
+          connecting={connecting}
+          action={action}
+          expired={expired}
+          scopeMismatch={scopeMismatch}
+          reconnectReason={reconnectReason}
+        />
+      )}
+
+      {!connected && missingScopes && missingScopes.length > 0 && (
+        <div data-testid="connect-app-missing-scopes" className="flex flex-wrap gap-1">
+          {missingScopes.map((scope) => (
+            <span key={scope} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+              {scope}
+            </span>
+          ))}
+        </div>
+      )}
 
       {connected && (
         <p data-testid="connect-app-done" className="text-sm text-foreground/80 leading-snug">

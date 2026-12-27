@@ -119,6 +119,8 @@ ADMIN_ONLY = {
     "platform_change_module_page",
     # PRD-287 US-501: the key card, as REST (POST /api/keys is workspace:manage).
     "platform_show_key_card",
+    # IDEA-068: guided credential setup card (POST /api/credentials/guided-setup is workspace:manage + step-up).
+    "platform_show_setup_card",
     # Issue #2199: workspace-scoped alerts (matches GET /api/workspaces/current/alerts; excluded from server keys).
     "platform_get_alerts",
     # PRD-300 US-113's platform_save_dashboard left this tier on 15 Dec 2026 (the owner's decision): a server key

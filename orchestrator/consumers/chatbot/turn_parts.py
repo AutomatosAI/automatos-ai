@@ -65,7 +65,8 @@ from modules.tools.execution.call_effects import (  # stdlib only: the seam stay
 from modules.tools.execution.dashboard_card import CARD_KEY, DASHBOARD_CARD_PART, SHOW_TILE, card_part
 from modules.tools.execution.grill_me_card import ASK_INTERVIEW, GRILL_ME_CARD_PART, card_part as interview_part
 from modules.tools.execution.grill_me_card import CARD_KEY as INTERVIEW_KEY
-from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part
+from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part, looks_like_a_key
+from modules.tools.execution.setup_card import SETUP_CONNECTION_PART, SHOW_SETUP_CARD, setup_card_part
 from modules.tools.execution.params_text import json_container
 from modules.tools.execution.workflow_card import workflow_card
 from modules.tools.execution.reply_chips_turn import (
@@ -93,11 +94,11 @@ STREAMED = "streamed"
 
 __all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
            "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "GRILL_ME_CARD_PART", "LIVE_KEY", "MODEL_KEY_PART",
-           "REPLY_CHIPS_PART",
+           "REPLY_CHIPS_PART", "SETUP_CONNECTION_PART",
            "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "composio_connect_needed", "connect_app_part",
            "dashboard_card_part", "deliverable_card_part", "follow_up_part", "grill_me_card_part", "is_its_round",
            "is_plain_connect_message", "model_key_part", "offers_replies", "plain_connect_message",
-           "plain_connect_reason", "turn_parts", "turn_parts_frames"]
+           "plain_connect_reason", "setup_connection_part", "turn_parts", "turn_parts_frames"]
 
 
 def chips_part(final: Any, outcomes: Sequence[Any]) -> Optional[Part]:
@@ -165,12 +166,30 @@ _EXECUTOR_APP_RE = re.compile(
     r"^\s*'([A-Za-z0-9][A-Za-z0-9_-]{0,63})'\s+(?:is assigned to agent|cannot be used by agent|is not connected)\b",
     re.IGNORECASE,
 )
-_CONNECT_ERROR_TYPES: FrozenSet[str] = frozenset({"composio_not_connected", "composio_sign_in_expired"})
+_CONNECT_ERROR_TYPES: FrozenSet[str] = frozenset({
+    "composio_not_connected", "composio_sign_in_expired", "composio_insufficient_scope",
+})
+_COMPOSIO_ACTION_NAME_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,40}_[A-Z0-9_]{2,80}$")
+_SAFE_SCOPE_RE = re.compile(
+    r"^(?:https://www\.googleapis\.com/auth/[A-Za-z0-9._-]{1,80}|[A-Za-z][A-Za-z0-9._:-]{1,80})$"
+)
 _PLAIN_CONNECT_SUFFIX = "then ask me again."
 
 
 def _format_app_label(canonical: str) -> str:
     return re.sub(r"[_-]+", " ", canonical).strip().title()
+
+
+def _is_composio_tool_origin(action: Any, result: Dict[str, Any], raw: Dict[str, Any]) -> bool:
+    """True when the tool call came from Composio (prevents non-Composio MCP/plugin tools spoofing connect cards)."""
+    if action is None:
+        return True
+    name = str(action).strip()
+    if not name or name == "composio_execute":
+        return True
+    if raw.get("_external_source") == "composio" or result.get("_external_source") == "composio":
+        return True
+    return bool(_COMPOSIO_ACTION_NAME_RE.fullmatch(name))
 
 
 def _app_from_action_name(action: Any, params: Any) -> Optional[str]:
@@ -190,12 +209,15 @@ def composio_connect_needed(
     result: Any, params: Any = None, action: Any = None,
 ) -> Optional[Tuple[str, str, bool]]:
     """PRD-318 US-202.2: extract ``(app_name, display_name, expired)`` from a failed Composio tool
-    call whose ``error_type`` is ``composio_not_connected`` or ``composio_sign_in_expired``."""
+    call whose ``error_type`` is ``composio_not_connected``, ``composio_sign_in_expired``, or
+    ``composio_insufficient_scope``."""
     if not isinstance(result, dict):
         return None
     raw = result.get("raw_result") if isinstance(result.get("raw_result"), dict) else {}
     error_type = result.get("error_type") or raw.get("error_type")
     if error_type not in _CONNECT_ERROR_TYPES:
+        return None
+    if not _is_composio_tool_origin(action, result, raw):
         return None
     app = _named(raw.get("app_name")) or _named(raw.get("app")) or _named(result.get("app_name")) or _named(result.get("app"))
     if app is None:
@@ -210,20 +232,47 @@ def composio_connect_needed(
     if app is None or not _APP_SLUG_RE.fullmatch(app):
         return None
     canonical = app.upper()
-    display = _named(raw.get("display_name")) or _named(result.get("display_name")) or _format_app_label(canonical)
-    return canonical, display, error_type == "composio_sign_in_expired"
+    display = _named(result.get("display_name")) or _named(raw.get("display_name")) or _format_app_label(canonical)
+    return canonical, display, error_type in ("composio_sign_in_expired", "composio_insufficient_scope")
 
 
-def plain_connect_reason(display_name: str, *, expired: bool = False) -> str:
+def _extract_scope_mismatch(result: Any) -> Optional[Tuple[list[str], str]]:
+    """Extract sanitized ``(missing_scopes, reconnect_reason)`` when a Composio call failed due to missing OAuth scopes."""
+    if not isinstance(result, dict):
+        return None
+    raw = result.get("raw_result") if isinstance(result.get("raw_result"), dict) else {}
+    error_type = result.get("error_type") or raw.get("error_type")
+    if error_type != "composio_insufficient_scope":
+        return None
+    raw_scopes = result.get("missing_scopes") or raw.get("missing_scopes") or []
+    scopes = [
+        tok for tok in (str(s).strip() for s in raw_scopes if isinstance(s, str))
+        if tok and _SAFE_SCOPE_RE.fullmatch(tok) and not looks_like_a_key(tok)
+    ][:8]
+    reason = (
+        f"Missing required permissions: {', '.join(scopes)}"
+        if scopes
+        else "Additional OAuth permissions are required for this action."
+    )
+    return scopes, reason
+
+
+def plain_connect_reason(display_name: str, *, expired: bool = False, scope_mismatch: bool = False) -> str:
     """Short owner-facing reason placed on the receipt (never contains raw executor text or agent ID)."""
+    if scope_mismatch:
+        return f"{display_name} needs additional permissions"
     if expired:
         return f"Your {display_name} sign-in has expired"
     return f"{display_name} is not connected in this workspace"
 
 
-def plain_connect_message(app_name: str, display_name: str, *, expired: bool = False) -> str:
+def plain_connect_message(
+    app_name: str, display_name: str, *, expired: bool = False, scope_mismatch: bool = False,
+) -> str:
     """PRD-318 US-202.2: plain user-facing sentence paired with a connect card (no agent ID)."""
     label = display_name or _format_app_label(app_name)
+    if scope_mismatch:
+        return f"{label} needs additional permissions. Reconnect it below, {_PLAIN_CONNECT_SUFFIX}"
     if expired:
         return f"Your {label} sign-in has expired. Reconnect it below, {_PLAIN_CONNECT_SUFFIX}"
     return f"{label} is not connected in this workspace yet. Connect it below, {_PLAIN_CONNECT_SUFFIX}"
@@ -237,6 +286,7 @@ def is_plain_connect_message(answer: Any) -> bool:
     return text.endswith(_PLAIN_CONNECT_SUFFIX) and (
         "is not connected in this workspace yet. Connect it below," in text
         or "sign-in has expired. Reconnect it below," in text
+        or "needs additional permissions. Reconnect it below," in text
     )
 
 
@@ -258,7 +308,12 @@ def connect_app_part(action: Any, result: Any, params: Any = None) -> Optional[P
     if needed is None:
         return None
     app, display, _expired = needed
-    return {"type": CONNECT_APP_PART, "app_name": app, "display_name": display}
+    part: Part = {"type": CONNECT_APP_PART, "app_name": app, "display_name": display}
+    if (scope_info := _extract_scope_mismatch(result)) is not None:
+        scopes, reason = scope_info
+        part["missing_scopes"] = scopes
+        part["reconnect_reason"] = reason
+    return part
 
 
 def _connected_outright(outcomes: Sequence[Any]) -> FrozenSet[str]:
@@ -300,6 +355,29 @@ def _key_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     cards = [part for part in (model_key_part(action, result) for action, _params, result in outcomes) if part]
     providers = dict.fromkeys(part["provider"] for part in cards)
     return tuple(next(part for part in cards if part["provider"] == slug) for slug in providers)
+
+
+def setup_connection_part(action: Any, result: Any) -> Optional[Part]:
+    """The ``setup_connection@1`` part for a succeeded ``platform_show_setup_card`` call (IDEA-068)."""
+    if str(action).strip() != SHOW_SETUP_CARD:
+        return None
+    answer = action_answer(result)
+    if answer is None:
+        return None
+    part = setup_card_part(answer.get("setup_card"))
+    if part is None:
+        logger.warning("[turn-parts] a setup card's answer holds no valid manifest: saved without it")
+    return part
+
+
+def _setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """One ``setup_connection@1`` part per (credential_type, slot_name) offered, in the order first asked."""
+    cards = [part for part in (setup_connection_part(action, result) for action, _params, result in outcomes) if part]
+    seen: Dict[Tuple[str, str], Part] = {}
+    for part in cards:
+        key = (part["credential_type"], part.get("slot_name") or part["credential_type"])
+        seen.setdefault(key, part)
+    return tuple(seen.values())
 
 
 def _deliverable_kind(fmt: Any) -> str:
@@ -437,6 +515,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *follow_ups.values(),
         *_connect_cards(outcomes),
         *_key_cards(outcomes),
+        *_setup_cards(outcomes),
         *_deliverable_cards(outcomes),
         *_dashboard_card(outcomes),
         *_grill_me_card(outcomes),

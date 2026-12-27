@@ -262,6 +262,8 @@
     {"match": "GET /api/context/stats", "reason": "plumbing"},
     {"match": "POST /api/context/summarize", "reason": "plumbing"},
     {"match": "GET /api/context/system/health", "reason": "plumbing"},
+    {"match": "POST /api/credentials/guided-setup", "reason": "keys-and-secrets"},
+    {"match": "GET /api/credentials/guided-setup/manifests", "reason": "keys-and-secrets"},
     {"match": "GET /api/credentials/types", "reason": "plumbing"},
     {"match": "GET /api/credentials/types/by-name/{type_name}", "reason": "plumbing"},
     {"match": "GET /api/credentials/types/categories", "reason": "plumbing"},

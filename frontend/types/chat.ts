@@ -213,6 +213,8 @@ export type ChatMessage = {
   connectApps?: TurnConnectApp[]
   /** PRD-287 D12: the providers Auto asked for a key for, live from the same frame (saved as `model_key@1` parts). */
   modelKeys?: TurnModelKey[]
+  /** Track B (IDEA-068): guided credential setup cards (`setup_connection@1`). */
+  setupConnections?: TurnSetupConnection[]
   /** PRD-304 Wave 1: Deliverables generated in this turn, live from `turn_parts` or reloaded from `deliverable_card@1`. */
   deliverableCards?: TurnDeliverableCard[]
   /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
@@ -323,6 +325,29 @@ export interface TurnDeliverableCard {
   kind: 'document' | 'image' | 'video'
 }
 
+export interface TurnSetupField {
+  readonly name: string
+  readonly label: string
+  readonly kind: 'secret' | 'secret_multiline' | 'text' | 'url'
+  readonly required: boolean
+  readonly placeholder: string
+}
+
+/** Track B (IDEA-068): server-pinned guided setup card (`setup_connection@1`) carrying zero secrets. */
+export interface TurnSetupConnection {
+  readonly credentialType: string
+  readonly displayName: string
+  readonly category: string
+  readonly deepLinkUrl: string
+  readonly deepLinkLabel: string
+  readonly setupSteps: readonly string[]
+  readonly requiredScopes: readonly string[]
+  readonly fields: readonly TurnSetupField[]
+  readonly supportsVaultRef: boolean
+  readonly slotName: string | null
+  readonly reason: string | null
+}
+
 /**
  * PRD-286 W4: an app Auto asked the person to connect in its reply (`platform_connect_app`), as its `connect_app@1`
  * part names it: the app's name (GMAIL) and the name shown for it (Gmail). The reply draws the inline connect card.
@@ -330,6 +355,9 @@ export interface TurnDeliverableCard {
 export interface TurnConnectApp {
   appName: string
   displayName: string
+  /** Track B (IDEA-068): missing OAuth scopes reported on HTTP 403 insufficient scope errors. */
+  missingScopes?: readonly string[]
+  reconnectReason?: string | null
 }
 
 /**

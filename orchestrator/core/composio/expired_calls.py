@@ -28,11 +28,29 @@ logger = logging.getLogger(__name__)
 CHECK_WINDOW_SECONDS = 300  # at most one Composio check per workspace and app in this window
 ERROR_TYPE = "composio_sign_in_expired"
 NOT_CONNECTED_TYPE = "composio_not_connected"
+INSUFFICIENT_SCOPE_TYPE = "composio_insufficient_scope"
 # services/result_substance.py recognises this sentence (``_SIGN_IN_EXPIRED``) and says it plainly.
 EXPIRED_SAID = ("'{app}' cannot be used by agent {agent_id}: its sign-in for this workspace has expired. "
                 "Reconnect it on Tools & Integrations, then retry.")
 NOT_CONNECTED_SAID = ("'{app}' is assigned to agent {agent_id} but is not connected for this workspace. "
                       "Connect it first, then retry.")
+INSUFFICIENT_SCOPE_SAID = (
+    "'{app}' cannot perform this action: its current sign-in is missing required "
+    "permissions ({scopes}). Reconnect {app} with updated permissions, then retry."
+)
+_INSUFFICIENT_SCOPE_RE = re.compile(
+    r"insufficient\s+(?:authentication\s+)?scopes?|access_token_scope_insufficient|"
+    r"missing[_\s]+scopes?|insufficient\s+permissions?\s+for\s+this\s+(?:action|operation)|"
+    r"request\s+had\s+insufficient\s+authentication\s+scopes",
+    re.IGNORECASE,
+)
+_SCOPE_TOKEN_RE = re.compile(
+    r"(?:https://www\.googleapis\.com/auth/[A-Za-z0-9._-]{1,80}"
+    r"|\b(?:read|write):[a-z][a-z0-9_-]{1,30}:[a-z][a-z0-9_.-]{1,40}\b"
+    r"|\b(?:gmail|calendar|drive|slack|channels|chat|users|files|im|groups|reactions|repo|workflow|issues|pull_requests)"
+    r"[:.](?:read|write|send|modify|delete|history|compose|metadata|readonly|full|events|public|private)\b)",
+    re.IGNORECASE,
+)
 # Composio's words for an account it cannot find or use (its ConnectedAccountNotFound, as
 # services/harness_metrics.py's RECONNECT_PATTERNS reads it), beside the auth class read there.
 _NO_USABLE_ACCOUNT = re.compile(
@@ -114,12 +132,36 @@ def check_after_failure(workspace_id: Any, app_name: str, session_factory: Optio
         db.close()
 
 
+def detect_missing_scopes(error: Any) -> Optional[list[str]]:
+    """Detect OAuth scope-mismatch errors (HTTP 403 insufficient authentication scopes) and extract safe scope hints."""
+    from modules.tools.execution.key_card import looks_like_a_key
+
+    said = str(error or "")
+    if not said or not _INSUFFICIENT_SCOPE_RE.search(said):
+        return None
+    found = [
+        tok for tok in dict.fromkeys(m.group(0) for m in _SCOPE_TOKEN_RE.finditer(said))
+        if not looks_like_a_key(tok)
+    ]
+    return found[:8]
+
+
 async def expiry_checked(answer: Dict[str, Any], workspace_id: Any, app_name: Optional[str],
                          agent_id: Any) -> Dict[str, Any]:
-    """The executor's answer for one Composio call: as it is, unless it failed in a way that could
-    mean the account is no longer usable and the app's row is (or has just become) ``expired``;
-    then the error says the sign-in has expired and where to reconnect. Never raises."""
-    if answer.get("success") or not app_name or not is_candidate(answer.get("error")):
+    """The executor's answer for one Composio call: detects OAuth scope mismatches AND expired tokens."""
+    if answer.get("success") or not app_name:
+        return answer
+    missing_scopes = detect_missing_scopes(answer.get("error"))
+    if missing_scopes is not None:
+        scopes_label = ", ".join(missing_scopes) if missing_scopes else "updated OAuth scopes"
+        return {
+            **answer,
+            "app_name": app_name.upper(),
+            "error": INSUFFICIENT_SCOPE_SAID.format(app=app_name.upper(), scopes=scopes_label),
+            "error_type": INSUFFICIENT_SCOPE_TYPE,
+            "missing_scopes": missing_scopes,
+        }
+    if not is_candidate(answer.get("error")):
         return answer
     if not await asyncio.to_thread(check_after_failure, workspace_id, app_name):
         return answer
@@ -151,6 +193,6 @@ def connection_refusal(db: Any, workspace_id: Any, app_name: str, agent_id: Any)
 
 
 __all__ = [
-    "CHECK_WINDOW_SECONDS", "ERROR_TYPE", "EXPIRED_SAID", "check_after_failure", "connection_refusal",
-    "expiry_checked", "is_candidate",
+    "CHECK_WINDOW_SECONDS", "ERROR_TYPE", "EXPIRED_SAID", "INSUFFICIENT_SCOPE_SAID", "INSUFFICIENT_SCOPE_TYPE",
+    "check_after_failure", "connection_refusal", "detect_missing_scopes", "expiry_checked", "is_candidate",
 ]

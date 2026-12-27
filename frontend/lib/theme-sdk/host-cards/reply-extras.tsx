@@ -40,6 +40,7 @@ import { ThreadConnectApps } from '@/components/proactive/thread-connect-apps'
 import { ThreadDashboardCard } from '@/components/proactive/thread-dashboard-card'
 import { ThreadGrillMe } from '@/components/proactive/thread-grill-me'
 import { ThreadModelKeys } from '@/components/proactive/thread-model-keys'
+import { ThreadSetupConnections } from '@/components/proactive/thread-setup-connections'
 import { ThreadWorkflow } from '@/components/proactive/thread-workflow'
 import {
   connectAppsOfMessage,
@@ -48,13 +49,22 @@ import {
   grillMeCardOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
+  setupConnectionsOfMessage,
   workflowCardOfMessage,
 } from '@/lib/chat/turn-parts'
 import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import { threadPartsOf } from '@/lib/proactive/thread-parts'
 import type { Brief, Calibration } from '@/lib/proactive/types'
 import { cn } from '@/lib/utils'
-import type { TurnConnectApp, TurnDashboardCard, TurnFollowUp, TurnGrillMeCard, TurnModelKey, TurnWorkflowCard } from '@/types'
+import type {
+  TurnConnectApp,
+  TurnDashboardCard,
+  TurnFollowUp,
+  TurnGrillMeCard,
+  TurnModelKey,
+  TurnSetupConnection,
+  TurnWorkflowCard,
+} from '@/types'
 
 import type { HostChatMessage } from '../chat'
 import { replySourceOf, type ReplySource } from '../internal/reply-source'
@@ -72,6 +82,7 @@ interface ReplyExtrasPlan {
   readonly suggestionIds: readonly string[]
   readonly connectApps: readonly TurnConnectApp[]
   readonly modelKeys: readonly TurnModelKey[]
+  readonly setupConnections: readonly TurnSetupConnection[]
   readonly dashboardCard: TurnDashboardCard | null
   readonly workflow: TurnWorkflowCard | null
   readonly grillMe: TurnGrillMeCard | null
@@ -90,6 +101,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
     suggestionIds: shows('suggestion') ? thread.suggestionIds : NONE,
     connectApps: shows('connect_app') ? connectAppsOfMessage(message) : NONE,
     modelKeys: modelKeysOfMessage(message),
+    setupConnections: setupConnectionsOfMessage(message),
     dashboardCard: dashboardCardOfMessage(message) ?? null,
     workflow: workflowCardOfMessage(message) ?? null,
     grillMe: grillMeCardOfMessage(message) ?? null,
@@ -100,7 +112,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
 }
 
 function isEmpty(plan: ReplyExtrasPlan): boolean {
-  const lists = [plan.suggestionIds, plan.connectApps, plan.modelKeys, plan.followUps, plan.chips]
+  const lists = [plan.suggestionIds, plan.connectApps, plan.modelKeys, plan.setupConnections, plan.followUps, plan.chips]
   const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.workflow, plan.grillMe]
   return cards.every((card) => card === null) && lists.every((list) => list.length === 0)
 }
@@ -137,6 +149,7 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
       <BriefAndSuggestionCards brief={plan.brief} suggestionIds={plan.suggestionIds} className={cards} />
       {plan.connectApps.length > 0 ? <ThreadConnectApps apps={plan.connectApps} className={cards} /> : null}
       {plan.modelKeys.length > 0 ? <ThreadModelKeys keys={plan.modelKeys} className={cards} /> : null}
+      {plan.setupConnections.length > 0 ? <ThreadSetupConnections setups={plan.setupConnections} className={cards} /> : null}
       {plan.dashboardCard ? (
         <ThreadDashboardCard card={plan.dashboardCard} chatId={source.chatId} repliedAt={repliedAtOf(source.message)} className={cards} />
       ) : null}

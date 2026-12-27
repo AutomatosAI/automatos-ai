@@ -29,8 +29,14 @@ _SLUG = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # A key's usual openings, then the body of a key. Any long run of letters and digits mixing both reads
 # as one too: no word, sentence or model id holds twenty of them without a break.
 _KEY_PREFIXES = re.compile(
-    r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|xai-|nvapi-|hf_|gsk_|ghp_|AKIA|ASIA|r8_)[A-Za-z0-9_\-]{10,}")
+    r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|xai-|nvapi-|hf_|gsk_|gh[posru]_|github_pat_|dckr_pat_|"
+    r"xox[abprs]-|xapp-|ATATT3x|cfut_|AKIA|ASIA|r8_)[A-Za-z0-9_\-]{8,}"
+    r"|-----BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY-----"
+    r"|(?<![A-Za-z0-9])(?i:Bearer)\s+[A-Za-z0-9._\-]{16,}",
+)
 _LONG_RUN = re.compile(r"[A-Za-z0-9]{20,}")
+_SEGMENTED_TOKEN = re.compile(r"(?<![A-Za-z0-9_/-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_/-])")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 _MIN_LETTERS = 2
 _MIN_DIGITS = 2
 KEY_IN_A_PARAMETER = ("I can't take a key in the chat. The key card asks for it and saves it straight to "
@@ -43,6 +49,24 @@ def _mixed(run: str) -> bool:
     return letters >= _MIN_LETTERS and len(run) - letters >= _MIN_DIGITS
 
 
+_WORD_OR_SHORT_NUM_SEG = re.compile(r"^(?:[A-Z][a-z]{1,19}|[A-Z]{2,8}|[a-z]{2,19}|\d{1,4})$")
+
+
+def _is_segmented_secret(token: str) -> bool:
+    """True for high-entropy segmented tokens (mixed upper+lower+digits), never UUIDs, lowercase slugs, or descriptive names."""
+    if _UUID_RE.fullmatch(token):
+        return False
+    segments = [seg for seg in re.split(r"[-_]+", token) if seg]
+    if len(segments) >= 3 and all(_WORD_OR_SHORT_NUM_SEG.fullmatch(seg) for seg in segments):
+        return False
+    stripped = token.replace("-", "").replace("_", "")
+    if not _mixed(stripped):
+        return False
+    has_upper = any(c.isupper() for c in stripped)
+    has_lower = any(c.islower() for c in stripped)
+    return has_upper and has_lower
+
+
 def _as_read(text: str) -> str:
     """``text`` as a person reads it: NFKC-normalised (full-width letters become plain ones) with the
     format characters (category Cf: zero-width spaces and joiners among them) removed."""
@@ -51,22 +75,34 @@ def _as_read(text: str) -> str:
 
 def looks_like_a_key(text: Any) -> bool:
     """Whether ``text`` holds something shaped like a secret key: a known key opening followed by a key's
-    body, or a run of twenty or more letters and digits mixing both."""
+    body, a 20+ char mixed alphanumeric run, or a 32+ char mixed alphanumeric token with dashes/underscores."""
     if not isinstance(text, str) or not text:
         return False
     read = _as_read(text)
     if _KEY_PREFIXES.search(read):
         return True
-    return any(_mixed(run) for run in _LONG_RUN.findall(read))
+    if any(_mixed(run) for run in _LONG_RUN.findall(read)):
+        return True
+    return any(_is_segmented_secret(run) for run in _SEGMENTED_TOKEN.findall(read))
+
+
+def _contains_key(value: Any) -> bool:
+    if isinstance(value, str):
+        return looks_like_a_key(value)
+    if isinstance(value, Mapping):
+        return any(looks_like_a_key(str(k)) or _contains_key(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set)):
+        return any(_contains_key(item) for item in value)
+    return False
 
 
 def key_shaped_parameter(params: Mapping[str, Any]) -> Optional[str]:
-    """The name of the first caller-given parameter whose name or value looks like a key, or None. Only the
+    """The name of the first caller-given parameter whose name or nested value looks like a key, or None. Only the
     parameters the executor sets itself (``SERVER_PARAMS``) are skipped; every other name is the caller's."""
     for name, value in params.items():
         if name in SERVER_PARAMS:
             continue
-        if looks_like_a_key(value) or looks_like_a_key(str(name)):
+        if looks_like_a_key(str(name)) or _contains_key(value):
             return str(name)
     return None
 

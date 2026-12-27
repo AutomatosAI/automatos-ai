@@ -353,6 +353,7 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
                    ("PATCH", "/api/dashboards/datasources/{datasource_id}"),
                    ("DELETE", "/api/dashboards/datasources/{datasource_id}"),
                    ("POST", "/api/credentials/"),
+                   ("POST", "/api/credentials/guided-setup"),
                    ("PUT", "/api/credentials/{credential_id}"),
                    ("DELETE", "/api/credentials/{credential_id}"),
                    ("POST", "/api/credentials/cache/clear"),

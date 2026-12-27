@@ -1,5 +1,5 @@
 {
-  "route_count": 1287,
+  "route_count": 1289,
   "routes": [
     {
       "method": "GET",
@@ -1104,6 +1104,14 @@
     {
       "method": "POST",
       "path": "/api/credentials/cache/clear"
+    },
+    {
+      "method": "POST",
+      "path": "/api/credentials/guided-setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/credentials/guided-setup/manifests"
     },
     {
       "method": "GET",
