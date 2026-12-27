@@ -75,10 +75,17 @@ def start(
         raise CannotStart(NOT_YET.format(version=saved.version))
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
-    initial_policy = get_approval_policy(db, workspace_id)["policy"]
+    policy_info = get_approval_policy(db, workspace_id)
+    initial_policy = policy_info["policy"]
+    policy_snapshot = {
+        "policy": initial_policy,
+        "is_default": bool(policy_info["is_default"]),
+        "org_lock": policy_info["org_lock"],
+    }
     run = WorkflowRun(workspace_id=workspace_id, definition_id=found.id, version=saved.version, title=found.title,
                       about=_about(body, given), facts=given, agents=agents, started_by=by.person,
-                      started_at=datetime.now(timezone.utc), record={"approval_policy": initial_policy},
+                      started_at=datetime.now(timezone.utc),
+                      record={"approval_policy": initial_policy, "approval_policy_snapshot": policy_snapshot},
                       **({"start_id": because.start_id, "start_key": because.key, "because": dict(because.why)} if because else {}))
     db.add(run)
     db.flush()

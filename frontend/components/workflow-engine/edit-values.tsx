@@ -55,6 +55,52 @@ function Who({ id, value, onChange }: FieldProps) {
   )
 }
 
+function BooleanToggle({
+  id,
+  label,
+  value,
+  invert,
+  locked,
+  lockReason,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  invert?: boolean
+  locked?: boolean
+  lockReason?: string | null
+  onChange: (value: string) => void
+}) {
+  const rawBool = value === 'true'
+  const checked = invert ? !rawBool : rawBool
+  const handleToggle = (nextChecked: boolean) => {
+    const nextRaw = invert ? !nextChecked : nextChecked
+    onChange(nextRaw ? 'true' : 'false')
+  }
+  return (
+    <div className="space-y-1 rounded-md border border-border bg-muted/30 p-3">
+      <label
+        htmlFor={id}
+        className={`flex items-start gap-2.5 text-sm text-foreground ${locked ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'}`}
+      >
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          disabled={Boolean(locked)}
+          onChange={(event) => handleToggle(event.target.checked)}
+          className="mt-0.5 h-4 w-4 rounded border-input accent-primary disabled:cursor-not-allowed disabled:opacity-60"
+        />
+        <span>{label}</span>
+      </label>
+      {locked && lockReason && (
+        <p className="pl-6 text-xs text-muted-foreground">{lockReason}</p>
+      )}
+    </div>
+  )
+}
+
 function Field({ kind, ...field }: FieldProps & { kind: Editable['kind'] }) {
   if (kind === 'length') return <Length {...field} />
   if (kind === 'who') return <Who {...field} />
@@ -64,13 +110,16 @@ function Field({ kind, ...field }: FieldProps & { kind: Editable['kind'] }) {
 
 const shown = ({ kind, value }: Editable): string => (kind === 'time' ? localTime(String(value)) : String(value))
 
-function read(kind: Editable['kind'], typed: string): string | number {
+function read(kind: Editable['kind'], typed: string): string | number | boolean {
+  if (kind === 'boolean') return typed === 'true'
   if (kind === 'number') return Number(typed)
   return kind === 'time' ? new Date(typed).toISOString() : typed.trim()
 }
 
 /** A field that was emptied. Its value may still have a sign that the field does not show. */
-const isBlank = (kind: Editable['kind'], typed: string): boolean => ['', PERSON, GROUP].includes(typed.trim()) || (kind === 'length' && !/^\d/.test(typed))
+const isBlank = (kind: Editable['kind'], typed: string): boolean => (
+  kind !== 'boolean' && (['', PERSON, GROUP].includes(typed.trim()) || (kind === 'length' && !/^\d/.test(typed)))
+)
 
 export interface EditValuesProps {
   /** What the values belong to, as its card says it. */
@@ -102,8 +151,22 @@ export function EditValues({ title, edits, from, onMade, onClose }: EditValuesPr
           </DialogHeader>
           {edits.map((one, at) => (
             <div key={one.path.join('.')} className="space-y-1.5">
-              <Label htmlFor={`${form}-${at}`}>{one.label}</Label>
-              <Field id={`${form}-${at}`} kind={one.kind} value={typed[at]} onChange={(value) => setTyped(typed.map((old, spot) => (spot === at ? value : old)))} />
+              {one.kind === 'boolean' ? (
+                <BooleanToggle
+                  id={`${form}-${at}`}
+                  label={one.label}
+                  value={typed[at]}
+                  invert={one.invert}
+                  locked={one.locked}
+                  lockReason={one.lock_reason}
+                  onChange={(value) => setTyped(typed.map((old, spot) => (spot === at ? value : old)))}
+                />
+              ) : (
+                <>
+                  <Label htmlFor={`${form}-${at}`}>{one.label}</Label>
+                  <Field id={`${form}-${at}`} kind={one.kind} value={typed[at]} onChange={(value) => setTyped(typed.map((old, spot) => (spot === at ? value : old)))} />
+                </>
+              )}
             </div>
           ))}
           {make.isError && <p role="alert" className="text-sm text-destructive">{failureOf(make.error)}</p>}

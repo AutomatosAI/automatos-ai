@@ -130,7 +130,7 @@ export interface GivenEdits {
   workflow?: string
   based_on?: number
   draft?: string
-  edits: Array<{ path: Array<string | number>; value: string | number }>
+  edits: Array<{ path: Array<string | number>; value: string | number | boolean }>
 }
 
 /** Change values on the picture. It makes a draft. */

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Play } from 'lucide-react'
+import { AlertTriangle, Play } from 'lucide-react'
 
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { ErrorState, LoadingState } from '@/components/shared'
@@ -115,6 +115,12 @@ export function WorkflowView({ id }: { id: string }) {
     <div className="space-y-5">
       <BackToWorkflows />
       <Head workflow={workflow} onStart={() => setStarting(true)} />
+      {workflow.approval_warnings && workflow.approval_warnings.length > 0 && !workflow.archived && (
+        <section aria-label="Approval independence warnings" className="space-y-1 rounded-lg border border-warning bg-warning/10 p-3 text-sm text-foreground">
+          <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />Check approvals before running</p>
+          <ul className="list-disc space-y-0.5 pl-6">{workflow.approval_warnings.map((one) => <li key={one}>{one}</li>)}</ul>
+        </section>
+      )}
       {workflow.waiting && !workflow.archived && <WaitingForAYes workflow={workflow} waiting={workflow.waiting} />}
       {workflow.by_itself && !workflow.archived && <StartsByItself workflow={workflow} itself={workflow.by_itself} />}
       {workflow.drafts.length > 0 && <DraftRows drafts={workflow.drafts} />}

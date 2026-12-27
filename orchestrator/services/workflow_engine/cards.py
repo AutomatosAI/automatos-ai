@@ -10,12 +10,14 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core import editions
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant, GrantStatus
 from core.models.pdlc_approvals import PDLC_APPROVAL_POLICIES
 from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
 from core.services.approval_grants import create_grant
 from services.pdlc.approvals import get_approval_policy, resolve_github_authors
 from services.workflow_engine import words
+from services.workflow_engine.approval_independence import is_org_locked, stricter_org_lock
 from services.workflow_engine.people import Members, People, addresses_in, find, person_in
 
 APPROVAL, WORK, ASK = "approval", "work", "ask"
@@ -52,8 +54,13 @@ def open_card(
     }
     if unlinked_authors:
         card_details["unlinked_authors"] = unlinked_authors
-    if sort == APPROVAL and "policy_at_time" not in card_details:
-        card_details["policy_at_time"] = _policy_for_run(db, run)
+    if sort == APPROVAL:
+        if "policy_at_time" not in card_details:
+            card_details["policy_at_time"] = _policy_for_run(db, run)
+        if "approval_mode" not in card_details:
+            card_details["approval_mode"] = "hitl" if card_details.get("asker_may") else "independent"
+        if "org_lock_enforced" not in card_details:
+            card_details["org_lock_enforced"] = False
     grant = create_grant(
         db, run.workspace_id, subject_type=SUBJECT_WORKFLOW_STEP, subject_id=subject_id(run.id, step["id"]), now=now,
         reason=f"{run.title} is waiting for {words.some(sources)}.", question_md=f"{step['title']}: {run.about}",
@@ -61,6 +68,30 @@ def open_card(
     grant.expires_at = None
     db.flush()
     return grant
+
+
+def policy_snapshot_for_run(db: Session, run: WorkflowRun) -> Dict[str, Any]:
+    """Return the approval policy snapshot captured for ``run``, always clamping to live Layer 1 org lock."""
+    live_lock = editions.current().independent_approval_lock
+    record = run.record if isinstance(run.record, Mapping) else {}
+    snap = record.get("approval_policy_snapshot")
+    if isinstance(snap, Mapping) and snap.get("policy") in PDLC_APPROVAL_POLICIES:
+        return {
+            **dict(snap),
+            "org_lock": stricter_org_lock(snap.get("org_lock"), live_lock),
+        }
+    policy = _policy_for_run(db, run)
+    info = get_approval_policy(db, run.workspace_id)
+    # For legacy runs lacking approval_policy_snapshot, fail closed when workspace policy drifted.
+    is_default = bool(info.get("is_default")) if info.get("policy") == policy else True
+    snapshot = {
+        "policy": policy,
+        "is_default": is_default,
+        "org_lock": stricter_org_lock(info.get("org_lock"), live_lock),
+    }
+    latest_record = run.record if isinstance(run.record, Mapping) else {}
+    run.record = {**latest_record, "approval_policy": policy, "approval_policy_snapshot": snapshot}
+    return snapshot
 
 
 def _policy_for_run(db: Session, run: WorkflowRun) -> str:
@@ -124,6 +155,14 @@ def people_for(members: Members, card: ApprovalGrant) -> People:
     return People(members, card.details.get("people") or {})
 
 
+def effective_card_asker_may(details: Mapping[str, Any]) -> bool:
+    """Whether the requester may answer this approval card, re-enforcing live Layer 1 org lock."""
+    if not details.get("asker_may"):
+        return False
+    sensitivity = str(details.get("step_sensitivity") or "standard")
+    return not is_org_locked(sensitivity)
+
+
 def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collection[int]) -> Optional[str]:
     """Why ``person`` may not answer ``card``, or None when they may. ``said_yes``: who has already said yes in this step."""
     details: Dict[str, Any] = card.details
@@ -132,7 +171,7 @@ def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collecti
         return f"This is for {words.some(details['from'])}."
     if details["sort"] != APPROVAL:
         return None
-    if person in details["askers"] and not details.get("asker_may"):
+    if person in details["askers"] and not effective_card_asker_may(details):
         return ASKED
     if person in said_yes:
         return "You have already said yes here, or turned on a standing rule that does. It needs another person."

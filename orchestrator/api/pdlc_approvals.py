@@ -15,6 +15,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.pdlc.approvals import (
     ApprovalPolicyError,
+    ApprovalPolicyLockedError,
     GithubLinkConflictError,
     delete_user_github_link,
     get_approval_policy,
@@ -61,6 +62,8 @@ def update_approval_policy(
         updated = set_approval_policy(db, ctx.workspace_id, body.policy, person)
     except ApprovalPolicyError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+    except ApprovalPolicyLockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     db.commit()
     return {**updated, **policy_rules(updated["policy"])}
 

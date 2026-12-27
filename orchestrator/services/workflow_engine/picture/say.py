@@ -235,6 +235,8 @@ class Say:
             yield RULE, "All of these are needed" + (", each from a different person" if len(needed) > 1 else "")
         if needed:
             yield RULE, f"A yes counts for {self._length(step.get('valid_for', VALID_FOR))}"
+        if "sensitivity" in step:
+            yield RULE, f"Sensitivity: {step['sensitivity']}"
 
     def _ticket(self, name: str, given: Mapping[str, Any], rule: Mapping[str, Any]) -> str:
         does = self.catalogue[name].in_words({one: self._fill(value) for one, value in given.items()})

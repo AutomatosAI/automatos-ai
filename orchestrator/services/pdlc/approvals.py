@@ -31,6 +31,10 @@ class ApprovalPolicyError(ValueError):
     """Raised when an approval policy value or GitHub login is invalid."""
 
 
+class ApprovalPolicyLockedError(RuntimeError):
+    """Raised when Layer 1 org policy prevents relaxing the workspace approval policy."""
+
+
 class GithubLinkConflictError(RuntimeError):
     """Raised when a GitHub login is already linked to another member in the same workspace."""
 
@@ -59,19 +63,20 @@ def normalize_github_login(raw: str) -> str:
     return cleaned
 
 
-def policy_rules(policy: str) -> Dict[str, Any]:
-    """Translate a policy name into the workflow-branchable flags of PRD-321 §4.4."""
+def policy_rules(policy: str, *, org_lock: Optional[str] = None) -> Dict[str, Any]:
+    """Translate a policy name into workflow-branchable flags, clamping to Layer 1 org lock."""
     clean = validate_approval_policy(policy)
-    if clean == APPROVAL_POLICY_SEPARATE:
+    lock = org_lock if org_lock is not None else editions.current().independent_approval_lock
+    if clean == APPROVAL_POLICY_SEPARATE or lock == editions.LOCK_ALL:
         return {
-            "policy": clean,
+            "policy": APPROVAL_POLICY_SEPARATE,
             "asker_may_approve_standard": False,
             "asker_may_approve_sensitive": False,
             "sensitive_approvals_needed": 2,
         }
-    if clean == APPROVAL_POLICY_SEPARATE_WHEN_SENSITIVE:
+    if clean == APPROVAL_POLICY_SEPARATE_WHEN_SENSITIVE or lock == editions.LOCK_PRODUCTION_AND_SENSITIVE:
         return {
-            "policy": clean,
+            "policy": APPROVAL_POLICY_SEPARATE_WHEN_SENSITIVE,
             "asker_may_approve_standard": True,
             "asker_may_approve_sensitive": False,
             "sensitive_approvals_needed": 2,
@@ -85,7 +90,8 @@ def policy_rules(policy: str) -> Dict[str, Any]:
 
 
 def get_approval_policy(db: Session, workspace_id: UUID) -> Dict[str, Any]:
-    """Return the workspace's effective PDLC approval policy and metadata."""
+    """Return the workspace's effective approval policy, org lock, and metadata."""
+    org_lock = editions.current().independent_approval_lock
     row = db.query(PdlcApprovalSetting).filter(PdlcApprovalSetting.workspace_id == workspace_id).first()
     if row is None:
         return {
@@ -93,20 +99,36 @@ def get_approval_policy(db: Session, workspace_id: UUID) -> Dict[str, Any]:
             "is_default": True,
             "updated_by": None,
             "updated_at": None,
+            "org_lock": org_lock,
+            "org_lock_enforced": org_lock != editions.LOCK_OFF,
         }
     return {
         "policy": row.policy,
         "is_default": False,
         "updated_by": row.updated_by,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "org_lock": org_lock,
+        "org_lock_enforced": org_lock != editions.LOCK_OFF,
     }
 
 
 def set_approval_policy(
     db: Session, workspace_id: UUID, policy: str, actor_id: Optional[int],
 ) -> Dict[str, Any]:
-    """Persist workspace PDLC approval policy and write an audit row (does not alter open runs)."""
+    """Persist workspace approval policy and write an audit row (does not alter open runs)."""
     clean = validate_approval_policy(policy)
+    org_lock = editions.current().independent_approval_lock
+    if org_lock == editions.LOCK_ALL and clean != APPROVAL_POLICY_SEPARATE:
+        raise ApprovalPolicyLockedError(
+            "Organisation policy (ENTERPRISE_LOCK_INDEPENDENT_APPROVAL=all) requires independent "
+            "approvals for all steps; workspace policy cannot be relaxed below 'separate'."
+        )
+    if org_lock == editions.LOCK_PRODUCTION_AND_SENSITIVE and clean == APPROVAL_POLICY_FLEXIBLE:
+        raise ApprovalPolicyLockedError(
+            "Organisation policy (ENTERPRISE_LOCK_INDEPENDENT_APPROVAL=production_and_sensitive) locks "
+            "production and sensitive steps to independent approvals; use 'separate_when_sensitive' to "
+            "allow HITL self-approval on routine/standard steps."
+        )
     row = db.query(PdlcApprovalSetting).filter(PdlcApprovalSetting.workspace_id == workspace_id).first()
     previous = row.policy if row is not None else default_approval_policy()
     now = datetime.now(timezone.utc)
@@ -124,7 +146,7 @@ def set_approval_policy(
         "pdlc_approval_policy:updated",
         resource_type="pdlc_approval_setting",
         resource_id=str(workspace_id),
-        details={"before": previous, "after": clean},
+        details={"before": previous, "after": clean, "org_lock": org_lock},
     )
     db.flush()
     return {
@@ -132,6 +154,8 @@ def set_approval_policy(
         "is_default": False,
         "updated_by": row.updated_by,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "org_lock": org_lock,
+        "org_lock_enforced": org_lock != editions.LOCK_OFF,
     }
 
 
@@ -270,20 +294,25 @@ def resolve_github_authors(
 
 def _read_policy_sync(workspace_id: UUID, run_id: Optional[UUID] = None) -> Dict[str, Any]:
     from core.models.workflow_definitions import WorkflowRun
+    from services.workflow_engine.approval_independence import stricter_org_lock
 
     db = SessionLocal()
     try:
+        live_lock = editions.current().independent_approval_lock
         if run_id is not None:
             record = (
                 db.query(WorkflowRun.record)
                 .filter(WorkflowRun.workspace_id == workspace_id, WorkflowRun.id == run_id)
                 .scalar()
             )
+            snap = record.get("approval_policy_snapshot") if isinstance(record, Mapping) else None
+            snap_lock = snap.get("org_lock") if isinstance(snap, Mapping) else None
+            effective_lock = stricter_org_lock(snap_lock, live_lock)
             snapshotted = record.get("approval_policy") if isinstance(record, Mapping) else None
             if isinstance(snapshotted, str) and snapshotted in PDLC_APPROVAL_POLICIES:
-                return policy_rules(snapshotted)
+                return policy_rules(snapshotted, org_lock=effective_lock)
         current = get_approval_policy(db, workspace_id)
-        return policy_rules(current["policy"])
+        return policy_rules(current["policy"], org_lock=live_lock)
     finally:
         db.close()
 

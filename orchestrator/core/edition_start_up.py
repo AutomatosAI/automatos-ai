@@ -207,6 +207,11 @@ DEVICE_TOKEN_MAX_AGE_PROBLEM = (
     f"must be a whole number of days from 1 to {DEVICE_TOKEN_MAX_AGE_DAYS_MAX}: how long a phone keeps its token "
     "after its person last paired it or signed in on it"
 )
+INDEPENDENT_APPROVAL_LOCK_SETTING_NAMES: Tuple[str, ...] = (editions.INDEPENDENT_APPROVAL_LOCK_SETTING,)
+INDEPENDENT_APPROVAL_LOCK_PROBLEM = (
+    "must be one of off, production_and_sensitive, or all: controls which approval steps are locked to "
+    "independent 4-eyes review on enterprise"
+)
 CLOUD_SYNC_NEEDS_REVOCATIONS = (
     f"needs {THEME_REVOCATIONS_SETTING}: a theme brought from Automatos Cloud is withdrawn only through "
     "Automatos's theme revocation list, so an install that syncs themes must pull it. Switch both on, or "
@@ -417,6 +422,7 @@ def check_start_up(capabilities: editions.EditionCapabilities, settings: Mapping
     check_hosted_service_settings(capabilities, settings)
     check_device_pairing_setting(capabilities, settings)
     check_device_token_max_age(capabilities, settings)
+    check_independent_approval_lock_setting(capabilities, settings)
     validate_install_model_settings(capabilities, settings)
 
 
@@ -447,6 +453,17 @@ def check_device_token_max_age(capabilities: editions.EditionCapabilities, setti
     days = settings[name]
     if not (_whole_number_at_least_one(days) and days <= DEVICE_TOKEN_MAX_AGE_DAYS_MAX):
         raise EditionNotReady(BAD_SESSION_SETTING.format(name=name, problem=DEVICE_TOKEN_MAX_AGE_PROBLEM))
+
+
+def check_independent_approval_lock_setting(
+    capabilities: editions.EditionCapabilities, settings: Mapping[str, Any],
+) -> None:
+    """Raise ``EditionNotReady`` naming ``ENTERPRISE_LOCK_INDEPENDENT_APPROVAL`` when malformed."""
+    name = editions.INDEPENDENT_APPROVAL_LOCK_SETTING
+    if not capabilities.independent_approval_lock_by_setting or name not in settings:
+        return
+    if not editions.is_independent_approval_lock_form(settings[name]):
+        raise EditionNotReady(BAD_SESSION_SETTING.format(name=name, problem=INDEPENDENT_APPROVAL_LOCK_PROBLEM))
 
 
 def _check_oidc_sign_in(settings: Mapping[str, Optional[str]]) -> None:
@@ -552,6 +569,8 @@ __all__ = [
     "DEVICE_TOKEN_MAX_AGE_SETTING_NAMES",
     "HOSTED_SERVICE_SETTING_NAMES",
     "HOSTED_SWITCH_PROBLEM",
+    "INDEPENDENT_APPROVAL_LOCK_PROBLEM",
+    "INDEPENDENT_APPROVAL_LOCK_SETTING_NAMES",
     "INSTALL_MODEL_SETTING_NAMES",
     "DEFAULT_ROLE_NEEDS_RULE_PROBLEM",
     "DEFAULT_WORKSPACE_PROBLEM",
@@ -576,6 +595,7 @@ __all__ = [
     "check_device_pairing_setting",
     "check_device_token_max_age",
     "check_hosted_service_settings",
+    "check_independent_approval_lock_setting",
     "check_session_settings",
     "check_start_up",
     "is_display_name",

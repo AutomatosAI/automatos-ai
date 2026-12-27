@@ -757,6 +757,9 @@ class Config:
     # PRD-277 US-601: days a device token lives from its phone's last pairing or sign-in; enterprise only, 1 to 3650.
     ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS: int = _whole_number_setting(
         "ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS", DEVICE_TOKEN_MAX_AGE_DAYS_DEFAULT)
+    ENTERPRISE_LOCK_INDEPENDENT_APPROVAL: str = (
+        os.getenv("ENTERPRISE_LOCK_INDEPENDENT_APPROVAL") or "production_and_sensitive"
+    ).strip().lower()
     # PRD-284 US-101: install-wide enterprise model lock (all unset by default = unlocked).
     ENTERPRISE_LLM_PROVIDER: str = (os.getenv("ENTERPRISE_LLM_PROVIDER") or "").strip().lower()
     ENTERPRISE_ALLOWED_MODELS: str = (os.getenv("ENTERPRISE_ALLOWED_MODELS") or "").strip()
@@ -3331,6 +3334,7 @@ class Config:
         # PRD-266 §4.3: imported here, at boot, so config.py never imports the app.
         from core.edition_start_up import (DATABASE_TLS_START_UP_SETTINGS, DEVICE_PAIRING_SETTING_NAMES,
                                            DEVICE_TOKEN_MAX_AGE_SETTING_NAMES, HOSTED_SERVICE_SETTING_NAMES,
+                                           INDEPENDENT_APPROVAL_LOCK_SETTING_NAMES,
                                            OIDC_SIGN_IN_SETTINGS, OIDC_START_UP_SETTINGS, SESSION_SETTINGS,
                                            check_database_tls, check_session_settings, check_start_up)
         from core.editions import SIGN_IN_CLERK, capabilities_for
@@ -3376,7 +3380,8 @@ class Config:
         remote_access.enforce_boot_decision(capabilities.anonymous_operator, self.LOCAL_REMOTE_ACCESS, addresses)
         check_session_settings(capabilities, {name: getattr(self, name) for name in SESSION_SETTINGS})
         start_up = (OIDC_START_UP_SETTINGS + OIDC_SIGN_IN_SETTINGS + HOSTED_SERVICE_SETTING_NAMES
-                    + DEVICE_PAIRING_SETTING_NAMES + DEVICE_TOKEN_MAX_AGE_SETTING_NAMES)
+                    + DEVICE_PAIRING_SETTING_NAMES + DEVICE_TOKEN_MAX_AGE_SETTING_NAMES
+                    + INDEPENDENT_APPROVAL_LOCK_SETTING_NAMES)
         check_start_up(capabilities, {**{name: getattr(self, name) for name in start_up},
                                       **self._install_model_env(),
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})

@@ -13,6 +13,14 @@ from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
 from services.workflow_engine import again, by_ticket, cards, journal, people, standing, words
+from services.workflow_engine.approval_independence import (
+    APPROVAL_MODE_HITL,
+    APPROVAL_MODE_INDEPENDENT,
+    classify_step_sensitivity,
+    is_org_locked,
+    resolve_slot_independence,
+    stricter_sensitivity,
+)
 from services.workflow_engine.format.asks import asks, rules_of, tickets_of
 from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.meaning import references
@@ -34,6 +42,10 @@ class Slot:
     sources: Tuple[str, ...]
     asker_may: bool
     needs: Optional[str] = None
+    approval_mode: str = APPROVAL_MODE_INDEPENDENT
+    org_lock_enforced: bool = False
+    step_sensitivity: str = "standard"
+    policy_at_time: Optional[str] = None
 
 
 def go(moving: Moving, step: Step) -> None:
@@ -66,11 +78,19 @@ def _still_to_come(moving: Moving, approval: str) -> bool:
 
 def _approval_record(card: ApprovalGrant) -> Dict[str, Any]:
     record: Dict[str, Any] = {
-        "card": card.id, "by": cards.answered_by(card), "at": card.granted_at.isoformat(), "from": card.details["from"],
+        "card": card.id,
+        "by": cards.answered_by(card),
+        "at": card.granted_at.isoformat(),
+        "from": card.details["from"],
+        "approval_mode": card.details.get("approval_mode") or (
+            APPROVAL_MODE_HITL if card.details.get("asker_may") else APPROVAL_MODE_INDEPENDENT
+        ),
+        "self_approved": bool(card.details.get("self_approved")),
+        "policy_at_time": card.details.get("policy_at_time"),
+        "org_lock_enforced": bool(card.details.get("org_lock_enforced")),
     }
-    if card.details.get("self_approved"):
-        record["self_approved"] = True
-        record["policy_at_time"] = card.details.get("policy_at_time")
+    if card.details.get("step_sensitivity"):
+        record["step_sensitivity"] = card.details["step_sensitivity"]
     return record
 
 
@@ -111,13 +131,65 @@ def _latest(moving: Moving, step: Step) -> Dict[Tuple[str, int], ApprovalGrant]:
     return {(card.details["part"], card.details["number"]): card for card in moving.cards(step["id"])}
 
 
-def _slots(step: Step, latest: Mapping[Tuple[str, int], ApprovalGrant]) -> Iterator[Slot]:
+def _filled_inputs_for(moving: Moving):
+    def _resolve(target: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw = target.get("with")
+        if not isinstance(raw, Mapping):
+            return {}
+        resolved: Dict[str, Any] = {}
+        for key, val in raw.items():
+            try:
+                resolved[key] = moving.filled(val)
+            except (LookupError, TypeError, ValueError):
+                resolved[key] = val
+        return resolved
+
+    return _resolve
+
+
+def _slots(moving: Moving, step: Step, latest: Mapping[Tuple[str, int], ApprovalGrant]) -> Iterator[Slot]:
+    snap = cards.policy_snapshot_for_run(moving.db, moving.run)
+    resolver = _filled_inputs_for(moving)
     for ask in asks(step["approval"]):
+        decision = resolve_slot_independence(
+            moving.body,
+            step,
+            explicit_asker_may=ask.asker_may if ask.explicit else None,
+            workspace_policy=snap["policy"],
+            has_explicit_policy=not snap["is_default"],
+            checks=moving.checks,
+            org_lock=snap["org_lock"],
+            filled_inputs=resolver,
+        )
         for number in range(ask.count):
-            yield Slot(ask.part, number, ask.who, ask.asker_may)
+            yield Slot(
+                ask.part,
+                number,
+                ask.who,
+                decision.asker_may,
+                approval_mode=decision.approval_mode,
+                org_lock_enforced=decision.org_lock_enforced,
+                step_sensitivity=decision.step_sensitivity,
+                policy_at_time=decision.policy_at_time,
+            )
     for (part, number), card in latest.items():
         if part == cards.PERMISSION:
-            yield Slot(part, number, tuple(card.details["from"]), bool(card.details.get("asker_may")), card.details["needs"])
+            sensitivity = str(card.details.get("step_sensitivity") or classify_step_sensitivity(
+                moving.body, step, moving.checks, filled_inputs=resolver,
+            ))
+            locked = is_org_locked(sensitivity, snap["org_lock"])
+            asker_may = False if locked else bool(card.details.get("asker_may"))
+            yield Slot(
+                part,
+                number,
+                tuple(card.details["from"]),
+                asker_may,
+                card.details["needs"],
+                approval_mode=APPROVAL_MODE_HITL if asker_may else APPROVAL_MODE_INDEPENDENT,
+                org_lock_enforced=bool(card.details.get("org_lock_enforced")) or locked,
+                step_sensitivity=sensitivity,
+                policy_at_time=card.details.get("policy_at_time") or snap["policy"],
+            )
 
 
 def _missing(moving: Moving, step: Step) -> List[ApprovalGrant]:
@@ -125,33 +197,45 @@ def _missing(moving: Moving, step: Step) -> List[ApprovalGrant]:
     latest = _latest(moving, step)
     said_yes = standing.givers(moving, [step["id"]])
     missing = []
-    for slot in _slots(step, latest):
+    for slot in _slots(moving, step, latest):
         card = latest.get((slot.part, slot.number))
         if card is not None and card.status == GrantStatus.DENIED.value:
             who = people.name_of(moving.db, people.person_in(card.revoked_by))
             raise Refused(f"{who} said no: {card.details['reason']}" if card.details.get("reason") else f"{who} said no")
-        by = _counts(moving, card, said_yes)
+        by = _counts(moving, card, said_yes, asker_may=slot.asker_may)
         if by is not None:
             said_yes.add(by)
+        elif cards.is_open(card):
+            if card.details.get("asker_may") and not slot.asker_may:
+                cards.close(card, "Organisation approval policy tightened")
+                missing.append(_open(moving, step, slot))
+            else:
+                missing.append(card)
         else:
-            missing.append(card if cards.is_open(card) else _open(moving, step, slot))
+            missing.append(_open(moving, step, slot))
     return missing
 
 
-def _counts(moving: Moving, card: Optional[ApprovalGrant], said_yes: Set[int]) -> Optional[int]:
+def _counts(
+    moving: Moving, card: Optional[ApprovalGrant], said_yes: Set[int], *, asker_may: Optional[bool] = None,
+) -> Optional[int]:
     """Who said this yes, if it still counts."""
     by = cards.answered_by(card) if card is not None else None
     if by is None or not is_authorising(card, now=moving.now):
+        return None
+    if asker_may is False and by in (card.details.get("askers") or ()):
         return None
     return by if cards.refusal(cards.people_for(moving.members, card), card, by, said_yes) is None else None
 
 
 def _counted(moving: Moving, step: Step) -> List[ApprovalGrant]:
+    latest = _latest(moving, step)
     said_yes = standing.givers(moving, [step["id"]])
     found = []
-    for card in _latest(moving, step).values():
-        by = _counts(moving, card, said_yes)
-        if by is not None:
+    for slot in _slots(moving, step, latest):
+        card = latest.get((slot.part, slot.number))
+        by = _counts(moving, card, said_yes, asker_may=slot.asker_may)
+        if by is not None and card is not None:
             said_yes.add(by)
             found.append(card)
     return found
@@ -165,7 +249,9 @@ def _open(moving: Moving, step: Step, slot: Slot) -> ApprovalGrant:
     return moving.ask(
         step, cards.APPROVAL, list(slot.sources), part=slot.part, number=slot.number, asker_may=slot.asker_may, needs=slot.needs,
         covers=covers(moving, step["id"]), valid_for=seconds(step.get("valid_for", VALID_FOR)),
-        rules=rules_of(step["approval"]))
+        rules=rules_of(step["approval"]), approval_mode=slot.approval_mode, org_lock_enforced=slot.org_lock_enforced,
+        step_sensitivity=slot.step_sensitivity,
+        **({"policy_at_time": slot.policy_at_time} if slot.policy_at_time else {}))
 
 
 # --- what a yes is for ------------------------------------------------------------------------------------------------
@@ -289,9 +375,9 @@ def lapsed(moving: Moving, step: Step) -> Optional[str]:
 
 def _stands(moving: Moving, step: Step) -> bool:
     latest, said_yes = _latest(moving, step), standing.givers(moving, [step["id"]])
-    for slot in _slots(step, latest):
+    for slot in _slots(moving, step, latest):
         card = latest.get((slot.part, slot.number))
-        by = _counts(moving, card, said_yes)
+        by = _counts(moving, card, said_yes, asker_may=slot.asker_may)
         if card is None or by is None:
             return False
         if card.expires_at is not None:
@@ -338,8 +424,33 @@ def _somebody_may(moving: Moving, last: str, step: Step) -> bool:
         return True
     approval, permission = moving.step(last), str(moving.checks[step["check"]].permission)
     role = next(one for one in reversed(ROLES) if workspace_has_permission(one, permission))
-    asker_may = any(one.get("requester_may_approve") for one in approval["approval"])
-    card = _open(moving, approval, Slot(cards.PERMISSION, 0, (f"role:{role}",), asker_may, permission))
+    snap = cards.policy_snapshot_for_run(moving.db, moving.run)
+    resolver = _filled_inputs_for(moving)
+    approval_tier = classify_step_sensitivity(moving.body, approval, moving.checks, filled_inputs=resolver)
+    step_tier = classify_step_sensitivity(None, step, moving.checks, filled_inputs=resolver)
+    combined_tier = stricter_sensitivity(approval_tier, step_tier)
+    decisions = [
+        resolve_slot_independence(
+            moving.body,
+            approval,
+            explicit_asker_may=ask.asker_may if ask.explicit else None,
+            workspace_policy=snap["policy"],
+            has_explicit_policy=not snap["is_default"],
+            checks=moving.checks,
+            org_lock=snap["org_lock"],
+            filled_inputs=resolver,
+        )
+        for ask in asks(approval["approval"])
+    ]
+    locked = is_org_locked(combined_tier, snap["org_lock"]) or any(d.org_lock_enforced for d in decisions)
+    asker_may = (not locked) and bool(decisions) and all(d.asker_may for d in decisions)
+    card = _open(moving, approval, Slot(
+        cards.PERMISSION, 0, (f"role:{role}",), asker_may, permission,
+        approval_mode=APPROVAL_MODE_HITL if asker_may else APPROVAL_MODE_INDEPENDENT,
+        org_lock_enforced=locked,
+        step_sensitivity=combined_tier,
+        policy_at_time=snap["policy"],
+    ))
     _wait_for(moving, approval, [card])
     moving.waits(step["id"], f"Nobody who said yes may do this themselves. Waiting for a yes from {words.some(card.details['from'])}")
     return False

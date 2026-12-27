@@ -70,24 +70,36 @@ def answer(
 def _approval_posture(
     db: Session, run: WorkflowRun, card: ApprovalGrant, person: int, said: str, *, not_an_author: bool,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Enforce unlinked-author confirmation under Separate and mark self-approvals under Flexible (PRD-321 §4.4)."""
+    """Enforce unlinked-author confirmation under Separate and record unified approval audit metadata."""
     if card.details["sort"] != cards.APPROVAL or said != YES:
         return {}, {}
     extra: Dict[str, Any] = {}
     audit_extra: Dict[str, Any] = {}
     unlinked = card.details.get("unlinked_authors") or ()
-    if unlinked and not card.details.get("asker_may"):
+    effective_asker_may = cards.effective_card_asker_may(card.details)
+    if unlinked and not effective_asker_may:
         if not not_an_author:
             names = ", ".join(str(a) for a in unlinked)
             raise CannotAnswer(f"Confirm that you are not any of the unlinked authors ({names}) before approving.")
         extra["confirmed_not_author"] = True
         audit_extra["confirmed_not_author"] = True
-    if person in (card.details.get("askers") or ()):
-        policy = card.details.get("policy_at_time") or get_approval_policy(db, run.workspace_id)["policy"]
+    policy = card.details.get("policy_at_time") or get_approval_policy(db, run.workspace_id)["policy"]
+    org_lock_enforced = bool(card.details.get("org_lock_enforced")) or (
+        bool(card.details.get("asker_may")) and not effective_asker_may
+    )
+    approval_mode = "hitl" if effective_asker_may else "independent"
+    self_approved = person in (card.details.get("askers") or ())
+    extra["approval_mode"] = approval_mode
+    extra["policy_at_time"] = policy
+    extra["org_lock_enforced"] = org_lock_enforced
+    if self_approved:
         extra["self_approved"] = True
-        extra["policy_at_time"] = policy
-        audit_extra["self_approved"] = True
-        audit_extra["policy_at_time"] = policy
+    audit_extra["approval_mode"] = approval_mode
+    audit_extra["policy_at_time"] = policy
+    audit_extra["org_lock_enforced"] = org_lock_enforced
+    audit_extra["self_approved"] = self_approved
+    if card.details.get("step_sensitivity"):
+        audit_extra["step_sensitivity"] = card.details["step_sensitivity"]
     return extra, audit_extra
 
 
@@ -122,7 +134,10 @@ def name_stand_in(
         raise NotYours("Only an owner or admin can name a stand-in.")
     if stand_in == person:
         raise NotYours("You cannot name yourself.")
-    if stand_in in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not card.details.get("asker_may"):
+    effective_asker_may = cards.effective_card_asker_may(card.details)
+    if person in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not effective_asker_may:
+        raise NotYours("You asked for this run, so someone else must name a stand-in for this approval.")
+    if stand_in in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not effective_asker_may:
         raise NotYours("This person started the run, and this approval does not take their yes.")
     if not card.details.get("people") or not cards.is_open(card) or run.state not in OPEN_STATES:
         raise CannotAnswer("Only an open card that is for a named person can have a stand-in.")

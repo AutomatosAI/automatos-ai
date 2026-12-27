@@ -29,7 +29,7 @@ EACH = ("for_each", "at_once")
 # Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
 GOES_WITH = {"agent": ("does", "gives", "sandbox", "without_approval", *EACH, "may_fail"),
              "people": ("does", "gives", "changes", "without_approval"),
-             "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval", *EACH), "approval": ("valid_for",),
+             "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval", *EACH), "approval": ("valid_for", "sensitivity"),
              "wait": (), "tell": ("says",)}
 SANDBOX = ("app", "branch", "write")
 FLAGS = ("changes", "without_approval", "may_fail")

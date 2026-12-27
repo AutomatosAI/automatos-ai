@@ -190,6 +190,11 @@ class EditionCapabilities:
         always False on ``enterprise`` (operator-configured internal mirror only).
     pdlc_default_approval_policy: default PDLC approval policy when a workspace has not configured
         one (PRD-321 D3). ``"separate"`` on ``enterprise``; ``"flexible"`` on ``local`` and ``saas``.
+    independent_approval_lock: Layer 1 non-overridable org lock mode (``LOCK_OFF``,
+        ``LOCK_PRODUCTION_AND_SENSITIVE``, or ``LOCK_ALL``). Always ``"off"`` on ``local`` and
+        ``saas``; defaults to ``"production_and_sensitive"`` on ``enterprise``.
+    independent_approval_lock_by_setting: whether ``INDEPENDENT_APPROVAL_LOCK_SETTING`` decides
+        ``independent_approval_lock`` (True on ``enterprise`` only).
     """
 
     sign_in: str
@@ -235,6 +240,8 @@ class EditionCapabilities:
     workspace_import: bool
     allows_public_package_registries: bool
     pdlc_default_approval_policy: str
+    independent_approval_lock: str
+    independent_approval_lock_by_setting: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -281,6 +288,8 @@ _LOCAL = EditionCapabilities(
     workspace_import=True,
     allows_public_package_registries=True,
     pdlc_default_approval_policy="flexible",
+    independent_approval_lock="off",
+    independent_approval_lock_by_setting=False,
 )
 
 _SAAS = EditionCapabilities(
@@ -327,6 +336,8 @@ _SAAS = EditionCapabilities(
     workspace_import=False,
     allows_public_package_registries=True,
     pdlc_default_approval_policy="flexible",
+    independent_approval_lock="off",
+    independent_approval_lock_by_setting=False,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -377,6 +388,8 @@ _ENTERPRISE = EditionCapabilities(
     workspace_import=True,
     allows_public_package_registries=False,
     pdlc_default_approval_policy="separate",
+    independent_approval_lock="production_and_sensitive",
+    independent_approval_lock_by_setting=True,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({
@@ -402,6 +415,14 @@ SWITCH_OFF: FrozenSet[str] = frozenset({"", "0", "false", "no", "off"})
 DEVICE_PAIRING_SETTING = "ENTERPRISE_DEVICE_PAIRING"
 # PRD-277 US-601: the most days a device token lives, where the row says ``device_tokens_age_out``.
 DEVICE_TOKEN_MAX_AGE_SETTING = "ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS"
+# Track A / IDEA-050 Layer 1: non-overridable org lock for independent approvals on enterprise.
+INDEPENDENT_APPROVAL_LOCK_SETTING = "ENTERPRISE_LOCK_INDEPENDENT_APPROVAL"
+LOCK_OFF = "off"
+LOCK_PRODUCTION_AND_SENSITIVE = "production_and_sensitive"
+LOCK_ALL = "all"
+INDEPENDENT_APPROVAL_LOCK_MODES: FrozenSet[str] = frozenset({
+    LOCK_OFF, LOCK_PRODUCTION_AND_SENSITIVE, LOCK_ALL,
+})
 # What the install started as (``started_as``), where the pairing setting is part of it.
 STARTED_AS_SEPARATOR = ":"
 STARTED_PAIRING_ON = "pairing_on"
@@ -447,6 +468,24 @@ def with_device_pairing_setting(capabilities: EditionCapabilities, value: Any) -
     if not capabilities.device_pairing_by_setting:
         return capabilities
     return replace(capabilities, device_pairing=is_switched_on(value))
+
+
+def is_independent_approval_lock_form(value: Any) -> bool:
+    """True when ``value`` is unset/blank (uses default) or a valid Layer 1 org lock mode."""
+    cleaned = _switch_text(value)
+    return not cleaned or cleaned in INDEPENDENT_APPROVAL_LOCK_MODES
+
+
+def with_independent_approval_lock_setting(capabilities: EditionCapabilities, value: Any) -> EditionCapabilities:
+    """Apply ``ENTERPRISE_LOCK_INDEPENDENT_APPROVAL`` where ``independent_approval_lock_by_setting`` is on.
+
+    Malformed values fail closed to ``LOCK_PRODUCTION_AND_SENSITIVE`` on enterprise; ignored elsewhere.
+    """
+    if not capabilities.independent_approval_lock_by_setting:
+        return capabilities
+    cleaned = _switch_text(value)
+    mode = cleaned if cleaned in INDEPENDENT_APPROVAL_LOCK_MODES else LOCK_PRODUCTION_AND_SENSITIVE
+    return replace(capabilities, independent_approval_lock=mode)
 
 
 def capabilities_for(edition: str) -> EditionCapabilities:
@@ -509,18 +548,21 @@ def current() -> EditionCapabilities:
     sees the matching capabilities (``current_name``).
     """
     row = CAPABILITIES[current_name()]
-    if not (row.hosted_services_by_setting or row.device_pairing_by_setting):
+    if not (row.hosted_services_by_setting or row.device_pairing_by_setting or row.independent_approval_lock_by_setting):
         return row
     from config import config
 
     settings = {name: getattr(config, name, None) for name in HOSTED_SERVICE_SETTINGS.values()}
     hosted = with_hosted_service_settings(row, settings)
     paired = with_device_pairing_setting(hosted, getattr(config, DEVICE_PAIRING_SETTING, None))
+    locked = with_independent_approval_lock_setting(
+        paired, getattr(config, INDEPENDENT_APPROVAL_LOCK_SETTING, None),
+    )
     partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
     core_pr_merge = bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False))
     coding_sandboxes = bool(getattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", False))
     return replace(
-        paired,
+        locked,
         partner_writes=partner_writes,
         core_pr_merge=core_pr_merge,
         allows_coding_sandboxes=coding_sandboxes,
@@ -538,10 +580,15 @@ __all__ = [
     "EXPOSURE_LOCAL",
     "EXPOSURE_PLAN",
     "HOSTED_SERVICE_SETTINGS",
+    "INDEPENDENT_APPROVAL_LOCK_MODES",
+    "INDEPENDENT_APPROVAL_LOCK_SETTING",
     "INSTALL_HOSTED",
     "INSTALL_ORGANISATION",
     "INSTALL_OWN_COMPUTER",
     "KNOWN_EDITIONS",
+    "LOCK_ALL",
+    "LOCK_OFF",
+    "LOCK_PRODUCTION_AND_SENSITIVE",
     "MODULE_ENTITLEMENT_DEFAULT",
     "MODULE_ENTITLEMENT_PLAN",
     "SIGN_IN_CLERK",
@@ -560,6 +607,7 @@ __all__ = [
     "capabilities_for",
     "current",
     "current_name",
+    "is_independent_approval_lock_form",
     "is_switch_form",
     "is_switched_on",
     "started_as",
@@ -567,4 +615,5 @@ __all__ = [
     "started_as_another_edition",
     "with_device_pairing_setting",
     "with_hosted_service_settings",
+    "with_independent_approval_lock_setting",
 ]

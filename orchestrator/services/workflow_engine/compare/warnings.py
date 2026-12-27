@@ -13,6 +13,7 @@ from typing import Any, Callable, Collection, Dict, FrozenSet, Iterable, Iterato
 
 from config import config
 from services.workflow_engine import words
+from services.workflow_engine.approval_independence import classify_step_sensitivity, sensitivity_rank
 from services.workflow_engine.approvals import VALID_FOR
 from services.workflow_engine.compare import strict
 from services.workflow_engine.compare.cases import Case, Paths, Question, every, together
@@ -363,6 +364,16 @@ def _of_step(two: Two, one: str) -> Iterator[str]:
         yield from _with_something_else(two, one)
     if "wait" in now:
         yield from _shorter(title, was["wait"], now["wait"], two)
+    yield from _lower_sensitivity(title, was, now, two)
+
+
+def _lower_sensitivity(title: str, was: Step, now: Step, two: Two) -> Iterator[str]:
+    if "approval" not in now or "approval" not in was:
+        return
+    old_tier = classify_step_sensitivity(two.old.body, was, two.old.catalogue)
+    new_tier = classify_step_sensitivity(two.new.body, now, two.new.catalogue)
+    if sensitivity_rank(new_tier) < sensitivity_rank(old_tier):
+        yield f"{title} lowers its sensitivity from {old_tier} to {new_tier}"
 
 
 def _with_something_else(two: Two, one: str) -> Iterator[str]:

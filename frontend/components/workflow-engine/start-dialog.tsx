@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation'
 
+import { AlertTriangle } from 'lucide-react'
+
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { workflowRunHref } from '@/lib/workflow-links'
 import type { Workflow } from '@/types/workflows'
@@ -18,6 +20,12 @@ export function StartDialog({ workflow, onClose }: { workflow: Workflow; onClose
           <DialogDescription>It runs version {workflow.runs_version} to its end, also if a newer version is saved meanwhile.
             {workflow.runs_version !== workflow.latest_version && ` Version ${workflow.latest_version} is not used yet: it waits for a yes.`}</DialogDescription>
         </DialogHeader>
+        {workflow.approval_warnings && workflow.approval_warnings.length > 0 && (
+          <div role="alert" className="space-y-1 rounded-lg border border-warning bg-warning/10 p-3 text-xs text-foreground">
+            <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="h-3.5 w-3.5 text-warning" aria-hidden="true" />Solo workspace warning</p>
+            <ul className="list-disc space-y-0.5 pl-5">{workflow.approval_warnings.map((one) => <li key={one}>{one}</li>)}</ul>
+          </div>
+        )}
         <StartForm workflow={workflow} onStarted={(run) => router.push(workflowRunHref(run.id) as any)} onCancel={onClose} />
       </DialogContent>
     </Dialog>

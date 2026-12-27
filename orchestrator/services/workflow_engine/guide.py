@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.models.core import Agent
+from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import standing, words
 from services.workflow_engine.agents import cannot_take_a_step
 from services.workflow_engine.checks import checks_here
@@ -23,7 +24,19 @@ def _how() -> str:
 
 
 def guide(db: Session, workspace_id: UUID) -> str:
-    return f"{_how()}\n# What this workspace has\n\n**Checks**\n{_checks(db, workspace_id)}\n\n**Agents:** {_agents(db, workspace_id)}\n\n**Standing rules that are on:** {_rules(db, workspace_id)}\n"
+    policy = get_approval_policy(db, workspace_id)
+    approval_note = (
+        f"Workspace default policy: `{policy['policy']}` "
+        f"({'edition default' if policy['is_default'] else 'explicit workspace setting'}); "
+        f"organisation lock (`ENTERPRISE_LOCK_INDEPENDENT_APPROVAL`): `{policy['org_lock']}`."
+    )
+    return (
+        f"{_how()}\n# What this workspace has\n\n"
+        f"**Approval independence:** {approval_note}\n\n"
+        f"**Checks**\n{_checks(db, workspace_id)}\n\n"
+        f"**Agents:** {_agents(db, workspace_id)}\n\n"
+        f"**Standing rules that are on:** {_rules(db, workspace_id)}\n"
+    )
 
 
 def _checks(db: Session, workspace_id: UUID) -> str:
