@@ -180,6 +180,17 @@ export interface Workflow {
   module_is_off: string | null
   /** What starts it when no person does. Null when only a person can. */
   by_itself: ByItself | null
+  /** Pre-run deadlock warnings for independent approval steps in solo/under-staffed workspaces (displayed version). */
+  approval_warnings?: string[]
+  /** Pre-run deadlock warnings evaluated against the runnable version (``runs_version``) for the Start dialog. */
+  runs_approval_warnings?: string[]
+  /** Workspace approval policy and org lock metadata. */
+  approval_policy?: {
+    policy: string
+    is_default: boolean
+    org_lock: string
+    org_lock_enforced: boolean
+  }
 }
 
 export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook'
@@ -335,8 +346,13 @@ export interface DrawnFile {
 export interface Editable {
   path: Array<string | number>
   label: string
-  kind: 'title' | 'number' | 'length' | 'time' | 'who'
-  value: string | number
+  kind: 'title' | 'number' | 'length' | 'time' | 'who' | 'boolean'
+  value: string | number | boolean
+  /** True when the UI checkbox polarity is inverted relative to the stored YAML boolean (e.g. requester_may_approve). */
+  invert?: boolean
+  /** True when Layer 1 org policy locks this field so it cannot be weakened. */
+  locked?: boolean
+  lock_reason?: string | null
 }
 
 export type Edits = Record<string, Editable[]>
@@ -374,6 +390,7 @@ export interface Draft extends DraftRow {
   picture: Picture
   changes: Change[]
   warnings: string[]
+  approval_warnings?: string[]
 }
 
 /** The way that a made-up case takes: the steps that run, and what the way depends on. */

@@ -156,7 +156,7 @@ def test_a_draft_shows_what_it_changes_and_what_it_asks_less_for(world, db):
 # --- small edits -----------------------------------------------------------------------------------------------------------------------
 
 FILES = {one["name"]: one["source"] for one in examples.offered()}
-OTHER = {"title": "Something: “else”, #1 - yes", "number": 7, "length": "45m", "time": "2031-05-05T09:00:00+00:00", "who": "person:sam@example.com"}
+OTHER = {"title": "Something: “else”, #1 - yes", "number": 7, "length": "45m", "time": "2031-05-05T09:00:00+00:00", "who": "person:sam@example.com", "boolean": False}
 
 
 def every_edit():

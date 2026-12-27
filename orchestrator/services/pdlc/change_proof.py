@@ -176,8 +176,14 @@ def _extract_policy(run: WorkflowRun) -> Dict[str, Any]:
             "asker_may_approve_sensitive": None,
             "sensitive_approvals_needed": None,
         }
-    rules = policy_rules(pol)
-    return {"policy": pol, **rules}
+    from core import editions
+    from services.workflow_engine.approval_independence import stricter_org_lock
+
+    snap = record.get("approval_policy_snapshot") if isinstance(record, Mapping) else None
+    snap_lock = snap.get("org_lock") if isinstance(snap, Mapping) else None
+    effective_lock = stricter_org_lock(snap_lock, editions.current().independent_approval_lock)
+    rules = policy_rules(pol, org_lock=effective_lock)
+    return {"policy": rules["policy"], **rules}
 
 
 def _extract_github_check(run: WorkflowRun) -> Dict[str, Any]:

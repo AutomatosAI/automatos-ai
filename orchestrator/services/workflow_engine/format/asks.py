@@ -13,6 +13,7 @@ class Ask(NamedTuple):
     who: Tuple[str, ...]
     count: int
     asker_may: bool
+    explicit: bool = False
 
 
 class TicketAsk(NamedTuple):
@@ -39,8 +40,9 @@ def asks(approval: Sequence[Mapping[str, Any]]) -> List[Ask]:
     """``one_from_each`` is one yes for each that it lists. All the yeses of an approval are from different people."""
     found: List[Ask] = []
     for number, source in enumerate(approval):
+        explicit = "requester_may_approve" in source
         asker_may = bool(source.get("requester_may_approve"))
         if "from" in source:
-            found.append(Ask(str(number), tuple(source["from"]), source.get("count", 1), asker_may))
-        found += [Ask(f"{number}.{spot}", (who,), 1, asker_may) for spot, who in enumerate(source.get("one_from_each", ()))]
+            found.append(Ask(str(number), tuple(source["from"]), source.get("count", 1), asker_may, explicit))
+        found += [Ask(f"{number}.{spot}", (who,), 1, asker_may, explicit) for spot, who in enumerate(source.get("one_from_each", ()))]
     return found

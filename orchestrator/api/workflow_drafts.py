@@ -17,8 +17,11 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import drafts, store, views
-from services.workflow_engine.format.edit import change
+from services.workflow_engine.checks import checks_here
+from services.workflow_engine.format.edit import CannotEdit, change, editable
+from services.workflow_engine.format.reader import read
 from services.workflow_engine.format.spec import MAX_TEXT
 
 router = APIRouter(prefix="/api/workflow-drafts", tags=["workflows"])
@@ -59,8 +62,33 @@ def change_values(
     """Change some values, and keep the rest of the file to the letter. It makes a draft."""
     with said_plainly():
         text, based_on = _start_from(db, ctx, body)
+        checks = checks_here(db, ctx.workspace_id)
+        policy_info = get_approval_policy(db, ctx.workspace_id)
+        initial_locked = {
+            tuple(one["path"]): one.get("lock_reason") or "Locked by organisation policy."
+            for some in editable(
+                read(text)[0],
+                checks=checks,
+                org_lock=policy_info["org_lock"],
+                workspace_policy=policy_info["policy"],
+                has_explicit_policy=not policy_info["is_default"],
+            ).values()
+            for one in some
+            if one.get("locked")
+        }
         for one in body.edits:
-            text = change(text, tuple(one.path), one.value)
+            target = tuple(one.path)
+            if target in initial_locked and one.value is True:
+                raise CannotEdit(initial_locked[target])
+            text = change(
+                text,
+                target,
+                one.value,
+                checks=checks,
+                org_lock=policy_info["org_lock"],
+                workspace_policy=policy_info["policy"],
+                has_explicit_policy=not policy_info["is_default"],
+            )
         made = drafts.make(db, ctx.workspace_id, text, made_for=person, by_auto=False, definition_id=body.workflow,
                            based_on=based_on, note=body.note, replaces=body.draft)
         db.commit()

@@ -15,8 +15,11 @@ from core.auth.a_person import only_a_person
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
+from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import approvals, by_itself, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
 from services.workflow_engine.answers import said_yes
+from services.workflow_engine.approval_independence import solo_workspace_warnings
+from services.workflow_engine.format.asks import asks as approval_asks
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
 from services.workflow_engine.format.edit import editable
@@ -51,15 +54,64 @@ def workflows(db: Session, workspace_id: UUID, *, archived: bool) -> List[View]:
     } for one in found]
 
 
+def _approval_addresses(db: Session, workspace_id: UUID, body: Body) -> Dict[str, Optional[int]]:
+    sources = [
+        src
+        for step in body.get("steps", ())
+        if "approval" in step
+        for ask in approval_asks(step["approval"])
+        for src in ask.who
+    ]
+    addrs = people.addresses_in(sources)
+    return people.find(db, workspace_id, addrs) if addrs else {}
+
+
+def _approval_warnings_for(
+    db: Session,
+    workspace_id: UUID,
+    body: Body,
+    members: people.Members,
+    checks: Any,
+    policy_info: Dict[str, Any],
+) -> List[str]:
+    return solo_workspace_warnings(
+        body,
+        members,
+        workspace_policy=policy_info["policy"],
+        has_explicit_policy=not policy_info["is_default"],
+        checks=checks,
+        org_lock=policy_info["org_lock"],
+        addresses=_approval_addresses(db, workspace_id, body),
+    )
+
+
 def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None, *, viewer: Optional[int] = None) -> View:
     found = store.definition(db, workspace_id, definition_id)
     shown, every = store.version(db, found, number), store.versions(db, found)
     names = people.names(db, {one for each in every for one in (each.saved_by, *confirm.let_run_by(each)) if one is not None})
     body, checks, runs = store.body_of(shown), checks_to_read(db, workspace_id), store.may_run(db, found)
+    members, policy_info = people.members_of(db, workspace_id), get_approval_policy(db, workspace_id)
+    approval_warnings = _approval_warnings_for(db, workspace_id, body, members, checks, policy_info)
+    if runs is None:
+        runs_approval_warnings: List[str] = []
+    elif runs.version == shown.version:
+        runs_approval_warnings = approval_warnings
+    else:
+        runs_approval_warnings = _approval_warnings_for(db, workspace_id, store.body_of(runs), members, checks, policy_info)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
         "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, checks),
-        "edits": editable(body), "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
+        "edits": editable(
+            body,
+            checks=checks,
+            org_lock=policy_info["org_lock"],
+            workspace_policy=policy_info["policy"],
+            has_explicit_policy=not policy_info["is_default"],
+        ),
+        "approval_warnings": approval_warnings,
+        "runs_approval_warnings": runs_approval_warnings,
+        "approval_policy": policy_info,
+        "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),
                       "digest": one.digest, "waits": confirm.waits(one, store.body_of(one), checks),
                       "let_run_by": words.listed([names.get(who, "someone who has left") for who in confirm.let_run_by(one)]) or None, "let_run_at": one.confirmed_at, "came_from": one.came_from} for one in every],
@@ -103,11 +155,31 @@ def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> View:
     latest = store.definition(db, workspace_id, found.definition_id).latest_version if found.definition_id is not None else None
     old, body = before_and_after(db, found)
     made_for = people.names(db, {found.made_for} if found.made_for is not None else set()).get(found.made_for)
+    checks = checks_to_read(db, workspace_id)
+    policy_info = get_approval_policy(db, workspace_id)
+    compared = compare(old, body, checks)
+    solo_warnings = solo_workspace_warnings(
+        body,
+        people.members_of(db, workspace_id),
+        workspace_policy=policy_info["policy"],
+        has_explicit_policy=not policy_info["is_default"],
+        checks=checks,
+        org_lock=policy_info["org_lock"],
+        addresses=_approval_addresses(db, workspace_id, body),
+    )
     return {
         **draft_row(found), "source": found.source, "made_for": made_for, "closed": drafts.why_closed(found),
         "replaced_by": str(found.replaced_by) if found.replaced_by else None, "saved_version": found.saved_version,
         "out_of_date": latest if found.state == DRAFT_OPEN and found.based_on and latest != found.based_on else None,
-        "edits": editable(body) if found.state == DRAFT_OPEN else {}, **compare(old, body, checks_to_read(db, workspace_id)),
+        "edits": editable(
+            body,
+            checks=checks,
+            org_lock=policy_info["org_lock"],
+            workspace_policy=policy_info["policy"],
+            has_explicit_policy=not policy_info["is_default"],
+        ) if found.state == DRAFT_OPEN else {},
+        "approval_warnings": solo_warnings,
+        **compared,
     }
 
 
@@ -272,6 +344,10 @@ class _Run:
         stands = self.is_open and card is not None and card.status == GrantStatus.GRANTED.value
         return {"card": yes["card"], "by": self._name(yes["by"]), "at": yes["at"], "for": words.some(yes["from"]),
                 "reason": card.details.get("reason") if card is not None else None, "taken_back": self._taken_back(card),
+                "approval_mode": yes.get("approval_mode"),
+                "self_approved": bool(yes.get("self_approved")),
+                "policy_at_time": yes.get("policy_at_time"),
+                "org_lock_enforced": bool(yes.get("org_lock_enforced")),
                 "can_take_back": stands and self.reader is not None and (yes["by"] == self.reader or self._is_admin())}
 
     def _taken_back(self, card: Optional[ApprovalGrant]) -> Optional[View]:

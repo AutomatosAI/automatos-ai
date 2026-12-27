@@ -1,6 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import { AlertTriangle } from 'lucide-react'
 
 import { ErrorState, LoadingState } from '@/components/shared'
 import { lookOfChange } from '@/components/workflow-map/looks'
@@ -36,6 +37,12 @@ export function DraftView({ id }: { id: string }) {
       <BackToWorkflows />
       <Head draft={draft} />
       <Warnings draft={draft} />
+      {draft.approval_warnings && draft.approval_warnings.length > 0 && (
+        <section aria-label="Approval independence warnings" className="space-y-1 rounded-lg border border-warning bg-warning/10 p-3 text-sm text-foreground">
+          <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />Check approvals before saving</p>
+          <ul className="list-disc space-y-0.5 pl-6">{draft.approval_warnings.map((one) => <li key={one}>{one}</li>)}</ul>
+        </section>
+      )}
       <HowItStarts picture={draft.picture} />
       {draft.changes.length > 0 && <section className="rounded-xl border border-border bg-card px-4 py-1"><Changes changes={draft.changes} /></section>}
       <DraftEnd

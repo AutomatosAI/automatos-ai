@@ -146,12 +146,17 @@ def _check(step: Step, where: str, path: Path) -> None:
         raise Fault(f"{where}: undoes is the id of the step it puts back", (*path, "undoes"))
 
 
+_SENSITIVITIES = ("standard", "sensitive", "production", "destructive")
+
+
 def _approval(step: Step, where: str, path: Path) -> None:
     sources = step["approval"]
     if not isinstance(sources, list) or not sources:
         raise Fault(f"{where}: approval is a list of who has to say yes", (*path, "approval"))
     if "valid_for" in step:
         _length(step["valid_for"], f"{where}: valid_for", (*path, "valid_for"))
+    if "sensitivity" in step and step["sensitivity"] not in _SENSITIVITIES:
+        raise Fault(f"{where}: sensitivity is one of {', '.join(_SENSITIVITIES)}", (*path, "sensitivity"))
     for number, source in enumerate(sources):
         here = (*path, "approval", number)
         _source(source, f"{where} approval", here)
