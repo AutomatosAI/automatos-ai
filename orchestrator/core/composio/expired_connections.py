@@ -28,18 +28,25 @@ from typing import Any, Callable, Dict, Iterable, Optional, Set
 
 from sqlalchemy import func
 
+from core.composio.auth_config_lookup import every_toolkit_account
 from core.composio.entity_manager import EntityManager
-from core.composio.pending_connections import CONNECTED, live_account, needs_no_sign_in
+from core.composio.pending_connections import COMPOSIO_CONNECTED, CONNECTED, app_attempts, live_account, needs_no_sign_in
 
 logger = logging.getLogger(__name__)
 
 Notify = Callable[[Any, str], None]
 
 
-def _stored_auth_config_id(manager: EntityManager, entity_id: Any, app: str) -> Optional[str]:
-    """The auth config the connect flow stored for the app: the exact key for the lookup, which
-    falls back to every account of the toolkit when there is none."""
-    return (manager.get_connection_metadata(entity_id, app) or {}).get("auth_config_id") or None
+def _stored_auth_config_id(
+    manager: EntityManager, entity_id: Any, app: str, *, alias: Optional[str] = None,
+) -> Optional[str]:
+    """The auth config the connect flow stored for the app/alias."""
+    meta = (
+        manager.get_connection_metadata(entity_id, app, alias=alias)
+        if alias is not None
+        else manager.get_connection_metadata(entity_id, app)
+    ) or {}
+    return meta.get("auth_config_id") or None
 
 
 def no_sign_in_apps(db: Any, apps: Iterable[str]) -> Set[str]:
@@ -58,22 +65,76 @@ def no_sign_in_apps(db: Any, apps: Iterable[str]) -> Set[str]:
     return {row.app_name.upper() for row in rows if needs_no_sign_in(row.auth_schemes)}
 
 
-def _could_expire(manager: EntityManager, db: Any, entity: Dict[str, Any], app: str) -> bool:
-    """Whether the workspace's row for the app is one whose sign-in could end: ``active``, holding
-    an account id, for an app that needs a sign-in. Read from the database only."""
-    row = next((c for c in manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app), None)
+def _matching_row(
+    manager: EntityManager, entity: Dict[str, Any], app: str,
+    *, alias: Optional[str] = None, connection_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    rows = [c for c in manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app]
+    if connection_id is not None:
+        by_cid = next((c for c in rows if c.get("connection_id") == connection_id), None)
+        if by_cid is not None:
+            return by_cid
+    if alias is not None:
+        target = alias.strip().lower()
+        return next((c for c in rows if (c.get("alias") or "default").strip().lower() == target), None)
+    return rows[0] if rows else None
+
+
+def _could_expire(
+    manager: EntityManager, db: Any, entity: Dict[str, Any], app: str,
+    *, alias: Optional[str] = None, connection_id: Optional[str] = None,
+) -> bool:
+    """Whether the targeted row is ``active``, holds an account id, and needs sign-in."""
+    row = _matching_row(manager, entity, app, alias=alias, connection_id=connection_id)
     if row is None or (row.get("status") or "").lower() != CONNECTED or not row.get("connection_id"):
         return False
     return app not in no_sign_in_apps(db, [app])
 
 
-def _still_live(manager: EntityManager, client: Any, entity: Dict[str, Any], app: str) -> Optional[bool]:
-    """Whether Composio still holds an ACTIVE account for the app; None when it cannot say."""
+def _claimed_sibling_ids(
+    manager: EntityManager, entity: Dict[str, Any], app: str, *, alias: Optional[str], connection_id: Optional[str],
+) -> Set[str]:
+    """Composio account IDs actively bound to OTHER aliases of ``(entity, app)``."""
+    target_alias = (alias or "default").strip().lower()
+    rows = [c for c in manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app]
+    return {
+        str(c["connection_id"])
+        for c in rows
+        if (c.get("status") or "").lower() == CONNECTED
+        and c.get("connection_id")
+        and str(c["connection_id"]) != str(connection_id or "")
+        and (c.get("alias") or "default").strip().lower() != target_alias
+    }
+
+
+def _unclaimed_live_account_exists(
+    client: Any, composio_entity_id: str, app: str, auth_config_id: Optional[str], claimed_siblings: Set[str],
+) -> bool:
+    for acc in app_attempts(client, composio_entity_id, app, auth_config_id):
+        if str(getattr(acc, "status", "") or "").upper() == COMPOSIO_CONNECTED and getattr(acc, "id", None) not in claimed_siblings:
+            return True
+    for acc in every_toolkit_account(client.composio, composio_entity_id, app):
+        if str(getattr(acc, "status", "") or "").upper() == COMPOSIO_CONNECTED and getattr(acc, "id", None) not in claimed_siblings:
+            return True
+    return False
+
+
+def _still_live(
+    manager: EntityManager, client: Any, entity: Dict[str, Any], app: str,
+    *, alias: Optional[str] = None, connection_id: Optional[str] = None,
+) -> Optional[bool]:
+    """Whether Composio still holds an ACTIVE account for this app/alias (excluding accounts
+    claimed by active sibling aliases); None when Composio cannot answer."""
     if client is None or getattr(client, "composio", None) is None:
         logger.info("[EXPIRED] Composio is not configured: %s is left as it is", app)
         return None
     try:
-        auth_config_id = _stored_auth_config_id(manager, entity["id"], app)
+        auth_config_id = _stored_auth_config_id(manager, entity["id"], app, alias=alias)
+        claimed = _claimed_sibling_ids(manager, entity, app, alias=alias, connection_id=connection_id)
+        if claimed or connection_id:
+            return _unclaimed_live_account_exists(
+                client, entity["composio_entity_id"], app, auth_config_id, claimed,
+            )
         return live_account(client, entity["composio_entity_id"], app, auth_config_id) is not None
     except Exception:
         logger.exception("[EXPIRED] Could not ask Composio about %s: the row is left as it is", app)
@@ -86,24 +147,27 @@ def _default_notify(workspace_id: Any, app: str) -> None:
     notify_expired(workspace_id, app)
 
 
-def mark_expired(db: Any, client: Any, entity: Dict[str, Any], app_name: str,
-                 notify: Optional[Notify] = None) -> bool:
-    """Mark the workspace's ``active`` row for the app ``expired`` when Composio holds no live
-    account for it, and say whether THIS call changed the row. ``entity`` is the workspace's
-    Composio entity (``id``, ``composio_entity_id``, ``workspace_id``). In order: a row that is
-    not ``active``, has no account id, or is for an app that needs no sign-in changes nothing (and
-    Composio is not asked); then a live account, or a Composio that cannot answer, changes nothing;
-    then the conditional UPDATE. Only the call that changed the row tells the owner (``notify``,
-    after the commit). Synchronous: callers on the event loop run it in a thread."""
+def mark_expired(
+    db: Any, client: Any, entity: Dict[str, Any], app_name: str,
+    notify: Optional[Notify] = None,
+    *,
+    alias: Optional[str] = None,
+    connection_id: Optional[str] = None,
+) -> bool:
+    """Mark the workspace's ``active`` row for the app/alias ``expired`` when Composio holds no
+    live account for it, and say whether THIS call changed the row."""
     app = (app_name or "").upper().strip()
     manager = EntityManager(db)
-    if not app or not _could_expire(manager, db, entity, app):
+    if not app or not _could_expire(manager, db, entity, app, alias=alias, connection_id=connection_id):
         return False
-    if _still_live(manager, client, entity, app) is not False:
+    if _still_live(manager, client, entity, app, alias=alias, connection_id=connection_id) is not False:
         return False
-    changed = manager.mark_expired(entity["id"], app)
+    if alias is not None or connection_id is not None:
+        changed = manager.mark_expired(entity["id"], app, alias=alias, connection_id=connection_id)
+    else:
+        changed = manager.mark_expired(entity["id"], app)
     if changed:
-        logger.info("[EXPIRED] %s's sign-in ended at the provider: the row is expired", app)
+        logger.info("[EXPIRED] %s (%s) sign-in ended at the provider: the row is expired", app, alias or "default")
         (notify or _default_notify)(entity.get("workspace_id"), app)
     return changed
 

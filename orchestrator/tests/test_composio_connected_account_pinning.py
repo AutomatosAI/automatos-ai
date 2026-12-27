@@ -92,11 +92,18 @@ def test_execute_action_forwards_connected_account_id_when_provided_and_omits_wh
 
 
 def test_entity_manager_get_active_connection_id_handles_found_empty_and_invalid():
+    def _row(cid):
+        return SimpleNamespace(
+            id=1, entity_id=42, app_name="GMAIL", alias="default", scope_tier="standard",
+            inheritable=True, is_default=True, granted_scopes=[], status="active",
+            connected_at=None, connection_id=cid, last_synced_at=None,
+        )
+
     fake_db = MagicMock()
-    fake_db.query.return_value.filter.return_value.first.side_effect = [
-        ("ca_mA05HH0OfZPF",),
-        ("   ",),
-        None,
+    fake_db.query.return_value.filter.return_value.order_by.return_value.all.side_effect = [
+        [_row("ca_mA05HH0OfZPF")],
+        [_row("   ")],
+        [],
     ]
     mgr = EntityManager(fake_db)
     assert mgr.get_active_connection_id(42, "gmail") == "ca_mA05HH0OfZPF"
@@ -113,9 +120,15 @@ async def test_tool_executor_passes_stored_active_connection_id_and_omits_when_n
     executor = ComposioToolExecutor(fake_db, client=fake_client)
     ws_id = uuid4()
 
+    active_row = {
+        "app_name": "GMAIL", "alias": "default", "scope_tier": "standard",
+        "inheritable": True, "is_default": True, "status": "active",
+        "connection_id": "ca_mA05HH0OfZPF",
+    }
+
     with (
         patch.object(executor, "get_entity_for_workspace", return_value={"id": 42, "composio_entity_id": "ws-entity-42"}),
-        patch("core.composio.entity_manager.EntityManager.get_active_connection_id", side_effect=["ca_mA05HH0OfZPF", None]),
+        patch("core.composio.entity_manager.EntityManager.resolve_execution_connection", side_effect=[active_row, None]),
         patch("core.composio.tool_executor.composio_action_denial_async", return_value=None),
         patch("core.composio.tool_executor.post_action_refusal", return_value=None),
         patch("core.composio.tool_executor.release_if_read_only"),

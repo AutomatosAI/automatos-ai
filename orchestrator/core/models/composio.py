@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
@@ -41,7 +41,7 @@ class ComposioEntity(Base):
 class ComposioConnection(Base):
     __tablename__ = "composio_connections"
     __table_args__ = (
-        UniqueConstraint("entity_id", "app_name", name="uq_composio_entity_app"),
+        UniqueConstraint("entity_id", "app_name", "alias", name="uq_composio_entity_app_alias"),
         {"extend_existing": True},
     )
 
@@ -49,6 +49,11 @@ class ComposioConnection(Base):
     entity_id = Column(Integer, ForeignKey("composio_entities.id", ondelete="CASCADE"), nullable=False, index=True)
 
     app_name = Column(String(100), nullable=False, index=True)  # stored uppercase
+    alias = Column(String(64), nullable=False, default="default", server_default="default")
+    scope_tier = Column(String(32), nullable=False, default="standard", server_default="standard")
+    inheritable = Column(Boolean, nullable=False, default=True, server_default="true")
+    is_default = Column(Boolean, nullable=False, default=True, server_default="true")
+    granted_scopes = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     status = Column(String(50), nullable=False, default="pending")  # pending|active|error|disconnected|expired
     connected_at = Column(DateTime)
     expires_at = Column(DateTime)

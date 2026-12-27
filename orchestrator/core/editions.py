@@ -245,6 +245,7 @@ class EditionCapabilities:
     pdlc_default_approval_policy: str
     independent_approval_lock: str
     independent_approval_lock_by_setting: bool
+    enforces_write_account_approval: bool
 
 
 _LOCAL = EditionCapabilities(
@@ -296,6 +297,7 @@ _LOCAL = EditionCapabilities(
     pdlc_default_approval_policy="flexible",
     independent_approval_lock="off",
     independent_approval_lock_by_setting=False,
+    enforces_write_account_approval=False,
 )
 
 _SAAS = EditionCapabilities(
@@ -347,6 +349,7 @@ _SAAS = EditionCapabilities(
     pdlc_default_approval_policy="flexible",
     independent_approval_lock="off",
     independent_approval_lock_by_setting=False,
+    enforces_write_account_approval=False,
 )
 
 # PRD-277 §5.1 and its decisions. Each hosted service is off here, and the operator switches each
@@ -402,6 +405,7 @@ _ENTERPRISE = EditionCapabilities(
     pdlc_default_approval_policy="separate",
     independent_approval_lock="production_and_sensitive",
     independent_approval_lock_by_setting=True,
+    enforces_write_account_approval=True,
 )
 
 CAPABILITIES: Mapping[str, EditionCapabilities] = MappingProxyType({

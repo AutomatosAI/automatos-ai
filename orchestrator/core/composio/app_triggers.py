@@ -95,12 +95,22 @@ def _connections(db: Session, entity_pk: int, status: Optional[str] = None) -> L
 
 
 def live_account_for_trigger(db: Session, entity_pk: int, trigger_name: str) -> Optional[str]:
-    """The Composio account id of the entity's ACTIVE connection for the trigger's app;
-    None when no active row is the trigger's app, or that row holds no account id."""
+    """The Composio account id of the entity's safest ACTIVE connection for the trigger's app:
+    prefers ``read_only`` then inheritable default/standard bindings over ``write_approved``."""
     active = _connections(db, entity_pk, CONNECTED)
     owner = owning_app(trigger_name, cached_triggers_by_app(db, (row.app_name for row in active)))
-    row = next((r for r in active if owner and r.app_name.upper() == owner), None)
-    return (row.connection_id or None) if row else None
+    if not owner:
+        return None
+    matches = [r for r in active if r.app_name.upper() == owner and r.connection_id]
+    if not matches:
+        return None
+    matches.sort(
+        key=lambda r: (
+            0 if getattr(r, "scope_tier", "standard") == "read_only" else (1 if getattr(r, "inheritable", True) else 2),
+            0 if getattr(r, "is_default", True) else 1,
+        )
+    )
+    return matches[0].connection_id or None
 
 
 def create_trigger(

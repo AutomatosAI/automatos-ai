@@ -1,0 +1,97 @@
+"""Track D (IDEA-069): multi-account & scope-separated Composio connector bindings.
+
+Replaces ``uq_composio_entity_app (entity_id, app_name)`` with
+``uq_composio_entity_app_alias (entity_id, app_name, alias)`` and adds
+``alias``, ``scope_tier``, ``inheritable``, ``is_default``, and ``granted_scopes``
+to ``composio_connections``.
+"""
+from __future__ import annotations
+
+import sqlalchemy as sa
+from alembic import op
+from sqlalchemy.dialects import postgresql
+
+revision = "track_d_multi_account_composio_bindings_20261227"
+down_revision = "track_c_cli_host_owner_and_scope_20261227"
+branch_labels = None
+depends_on = None
+
+
+def _table_exists(conn, name: str) -> bool:
+    return bool(sa.inspect(conn).has_table(name))
+
+
+def _columns(conn, table: str) -> set[str]:
+    return {col["name"] for col in sa.inspect(conn).get_columns(table)}
+
+
+def _unique_constraints(conn, table: str) -> set[str]:
+    return {uc["name"] for uc in sa.inspect(conn).get_unique_constraints(table) if uc.get("name")}
+
+
+def upgrade() -> None:
+    conn = op.get_bind()
+    if not _table_exists(conn, "composio_connections"):
+        return
+    cols = _columns(conn, "composio_connections")
+    if "alias" not in cols:
+        op.add_column(
+            "composio_connections",
+            sa.Column("alias", sa.String(length=64), nullable=False, server_default="default"),
+        )
+    if "scope_tier" not in cols:
+        op.add_column(
+            "composio_connections",
+            sa.Column("scope_tier", sa.String(length=32), nullable=False, server_default="standard"),
+        )
+    if "inheritable" not in cols:
+        op.add_column(
+            "composio_connections",
+            sa.Column("inheritable", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        )
+    if "is_default" not in cols:
+        op.add_column(
+            "composio_connections",
+            sa.Column("is_default", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        )
+    if "granted_scopes" not in cols:
+        op.add_column(
+            "composio_connections",
+            sa.Column(
+                "granted_scopes",
+                postgresql.JSONB(astext_type=sa.Text()),
+                nullable=False,
+                server_default=sa.text("'[]'::jsonb"),
+            ),
+        )
+    ucs = _unique_constraints(conn, "composio_connections")
+    if "uq_composio_entity_app" in ucs:
+        op.drop_constraint("uq_composio_entity_app", "composio_connections", type_="unique")
+    if "uq_composio_entity_app_alias" not in ucs:
+        op.create_unique_constraint(
+            "uq_composio_entity_app_alias",
+            "composio_connections",
+            ["entity_id", "app_name", "alias"],
+        )
+
+
+def downgrade() -> None:
+    conn = op.get_bind()
+    if not _table_exists(conn, "composio_connections"):
+        return
+    cols = _columns(conn, "composio_connections")
+    ucs = _unique_constraints(conn, "composio_connections")
+    if "uq_composio_entity_app_alias" in ucs:
+        op.drop_constraint("uq_composio_entity_app_alias", "composio_connections", type_="unique")
+    if "alias" in cols:
+        # Remove non-default alias rows before restoring (entity_id, app_name) uniqueness
+        conn.execute(sa.text("DELETE FROM composio_connections WHERE alias <> 'default'"))
+    if "uq_composio_entity_app" not in ucs:
+        op.create_unique_constraint(
+            "uq_composio_entity_app",
+            "composio_connections",
+            ["entity_id", "app_name"],
+        )
+    for col in ("granted_scopes", "is_default", "inheritable", "scope_tier", "alias"):
+        if col in cols:
+            op.drop_column("composio_connections", col)

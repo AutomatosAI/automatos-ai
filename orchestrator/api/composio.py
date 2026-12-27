@@ -17,7 +17,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Header
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.database.database import get_db, get_db_session
 from core.auth.hybrid import get_request_context_hybrid
@@ -33,6 +33,12 @@ from api.composio_webhook_signature import require_composio_signature
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
 from core.composio.pending_connections import CONNECTED, PENDING
+from core.composio.scope_tiers import (
+    DEFAULT_ALIAS,
+    SCOPE_TIER_STANDARD,
+    list_scope_presets,
+    normalize_alias,
+)
 from core.composio.app_triggers import (
     TRIGGER_TAKEN_MESSAGE, TriggerTaken, subscribe_trigger,
 )
@@ -89,32 +95,49 @@ class ActionResponse(BaseModel):
 
 
 class ConnectionResponse(BaseModel):
-    """App connection status."""
+    """App connection status (Track D: multi-account & scope-separated bindings)."""
     app_name: str
+    alias: str = DEFAULT_ALIAS
+    scope_tier: str = SCOPE_TIER_STANDARD
+    inheritable: bool = True
+    is_default: bool = True
+    granted_scopes: List[str] = Field(default_factory=list)
     status: str
     connected_at: Optional[datetime] = None
     connection_id: Optional[str] = None
 
 
 class InitiateConnectionRequest(BaseModel):
-    """Request to initiate a hosted-auth connection."""
+    """Request to initiate a hosted-auth connection (supports multi-account aliases & dual-scope tiers)."""
     callback_url: Optional[str] = None
-    # Optional per-workspace overrides for hosted-auth scheme selection.
-    # Pass auth_scheme="API_KEY" for Shopify merchants where managed-install
-    # breaks the OAuth bounce; auth_config_id pins a specific Composio config.
     auth_scheme: Optional[str] = None
     auth_config_id: Optional[str] = None
+    alias: Optional[str] = Field(None, max_length=64)
+    scope_tier: Optional[str] = Field(None, pattern="^(standard|read_only|write_approved)$")
+    inheritable: Optional[bool] = None
+    is_default: Optional[bool] = None
+    custom_scopes: Optional[List[str]] = None
     # Track B (IDEA-068): bypass active-connection short-circuit when re-authorizing
     # for expanded OAuth scopes after a scope-mismatch failure.
     force_reauth: bool = False
 
 
 class InitiateConnectionResponse(BaseModel):
-    """Hosted-auth redirect URL + the chosen auth config (persisted on the workspace)."""
+    """Hosted-auth redirect URL + the chosen auth config and alias/scope_tier."""
     redirect_url: str
     app_name: str
+    alias: str = DEFAULT_ALIAS
+    scope_tier: str = SCOPE_TIER_STANDARD
     auth_config_id: Optional[str] = None
     auth_scheme: Optional[str] = None
+
+
+class ConnectionPolicyUpdateRequest(BaseModel):
+    """Update inheritable / is_default on a named connection alias (scope_tier is immutable)."""
+    model_config = ConfigDict(extra="forbid")
+
+    inheritable: Optional[bool] = None
+    is_default: Optional[bool] = None
 
 
 class TriggerSubscriptionRequest(BaseModel):
@@ -218,18 +241,39 @@ def list_app_actions(
 # =============================================================================
 
 def _connection_response(entity_manager: EntityManager, client: ComposioClient, entity: Dict[str, Any], conn: Dict[str, Any], workspace_id: Any) -> ConnectionResponse:
-    """One connection for the listing, a pending one settled from Composio's record first
-    (F258), with what becoming connected runs (PRD-286 R8)."""
+    """One connection for the listing, a pending one settled from Composio's record first (F258)."""
     status, connection_id = conn["status"], conn.get("connection_id")
+    alias = (conn.get("alias") or DEFAULT_ALIAS).strip().lower()
     if status == PENDING:
         try:
-            settled = settle_connection(entity_manager, client, entity, conn["app_name"], workspace_id)
+            settled = (
+                settle_connection(entity_manager, client, entity, conn["app_name"], workspace_id, alias=alias)
+                if alias != DEFAULT_ALIAS
+                else settle_connection(entity_manager, client, entity, conn["app_name"], workspace_id)
+            )
             status, connection_id = settled.status, settled.connection_id or connection_id
         except Exception:
-            logger.exception(f"Failed to sync pending connection {conn['app_name']}")
+            logger.exception(f"Failed to sync pending connection {conn['app_name']} ({alias})")
     return ConnectionResponse(
-        app_name=conn["app_name"], status=status, connected_at=conn.get("connected_at"), connection_id=connection_id,
+        app_name=conn["app_name"],
+        alias=alias,
+        scope_tier=conn.get("scope_tier") or SCOPE_TIER_STANDARD,
+        inheritable=bool(conn.get("inheritable", True)),
+        is_default=bool(conn.get("is_default", True)),
+        granted_scopes=list(conn.get("granted_scopes") or []),
+        status=status,
+        connected_at=conn.get("connected_at"),
+        connection_id=connection_id,
     )
+
+
+@router.get("/scope-presets")
+def get_scope_presets(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> Dict[str, Any]:
+    """Return curated dual-scope OAuth presets (read_only vs write_approved) for Gmail, Jira, GitHub, Slack, Shopify."""
+    _ = ctx
+    return {"presets": list_scope_presets()}
 
 
 @router.get("/connections", response_model=List[ConnectionResponse])
@@ -311,38 +355,92 @@ def initiate_connection(
 @router.post("/connect/{app_name}/callback", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def connection_callback(
     app_name: str,
+    alias: Optional[str] = Query(None, max_length=64),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """
-    The sign-in window came back (PRD-286 R1).
-
-    The row settles from Composio's own record, never from the redirect's query: an
-    ACTIVE account is connected, a sign-in still under way stays ``pending``, an ended
-    one is offered Connect again. ``outcome`` (``connected``, ``pending`` or ``ended``) says
-    which, in words of its own, not the row's. A plain ``def`` (F257): a synchronous SDK call.
-    """
+    """The sign-in window came back (PRD-286 R1 + Track D alias support)."""
     app = app_name.upper()
     entity_manager = EntityManager(db)
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
-    settled = settle_after_sign_in(entity_manager, get_composio_client(), entity, app, ctx.workspace_id)
+    alias_raw = alias if isinstance(alias, str) and alias.strip() else None
+    alias_str: Optional[str] = None
+    if alias_raw is not None:
+        try:
+            alias_str = normalize_alias(alias_raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    settled = (
+        settle_after_sign_in(entity_manager, get_composio_client(), entity, app, ctx.workspace_id, alias=alias_str)
+        if alias_str is not None and alias_str != DEFAULT_ALIAS
+        else settle_after_sign_in(entity_manager, get_composio_client(), entity, app, ctx.workspace_id)
+    )
     if settled is None:
         raise HTTPException(status_code=404, detail=f"{app} has no connection in this workspace. Press Connect to start one.")
-    logger.info(f"[CALLBACK] {app} settled as {settled}")
+    logger.info(f"[CALLBACK] {app} ({alias_str or DEFAULT_ALIAS}) settled as {settled}")
     return callback_answer(app, settled)
+
+
+@router.patch(
+    "/connections/{app_name}/{alias}",
+    response_model=ConnectionResponse,
+    dependencies=[Depends(require_workspace_permission("workspace:manage"))],
+)
+def update_connection_policy(
+    app_name: str,
+    alias: str,
+    body: ConnectionPolicyUpdateRequest,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Update inheritable or is_default on a named connection alias (scope_tier is immutable)."""
+    entity_manager = EntityManager(db)
+    entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
+    if not entity:
+        raise HTTPException(status_code=404, detail=f"{app_name.upper()} has no connections in this workspace.")
+    try:
+        updated = entity_manager.update_connection_policy(
+            entity["id"],
+            app_name.upper(),
+            alias,
+            inheritable=body.inheritable,
+            is_default=body.is_default,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Connection '{app_name.upper()}:{alias}' not found.")
+    return ConnectionResponse(
+        app_name=updated["app_name"],
+        alias=updated["alias"],
+        scope_tier=updated["scope_tier"],
+        inheritable=updated["inheritable"],
+        is_default=updated["is_default"],
+        granted_scopes=updated["granted_scopes"],
+        status=updated["status"],
+        connected_at=updated.get("connected_at"),
+        connection_id=updated.get("connection_id"),
+    )
 
 
 @router.delete("/connections/{app_name}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def disconnect_app(
     app_name: str,
+    alias: Optional[str] = Query(None, max_length=64),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """Disconnect an app (PRD-286 R5); ``api.composio_connect.disconnect_workspace_app`` says how,
-    and Auto's ``platform_disconnect_app`` goes the same way. 503 when Composio cannot remove it,
-    404 when it was not connected. The answer stays ``{"status", "app_name"}``."""
-    done = disconnect_workspace_app(db, ctx.workspace_id, app_name, get_composio_client())
-    return {"status": done["status"], "app_name": done["app_name"]}
+    """Disconnect an app (all accounts if ``alias`` omitted, or only ``alias`` when given)."""
+    alias_str = alias if isinstance(alias, str) and alias.strip() else None
+    done = (
+        disconnect_workspace_app(db, ctx.workspace_id, app_name, get_composio_client(), alias=alias_str)
+        if alias_str
+        else disconnect_workspace_app(db, ctx.workspace_id, app_name, get_composio_client())
+    )
+    out = {"status": done["status"], "app_name": done["app_name"]}
+    if "alias" in done:
+        out["alias"] = done["alias"]
+    return out
 
 
 # =============================================================================

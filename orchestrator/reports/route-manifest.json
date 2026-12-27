@@ -1,5 +1,5 @@
 {
-  "route_count": 1291,
+  "route_count": 1293,
   "routes": [
     {
       "method": "GET",
@@ -1022,8 +1022,16 @@
       "path": "/api/composio/connections/{app_name}"
     },
     {
+      "method": "PATCH",
+      "path": "/api/composio/connections/{app_name}/{alias}"
+    },
+    {
       "method": "GET",
       "path": "/api/composio/linkedin/test-upload-init"
+    },
+    {
+      "method": "GET",
+      "path": "/api/composio/scope-presets"
     },
     {
       "method": "GET",

@@ -88,11 +88,18 @@ def live_account(client: Any, entity_id: str, app_name: str, auth_config_id: Opt
 def connect_row(
     entity_manager: Any, entity: Dict[str, Any], app_name: str, account_id: str,
     on_connected: Optional[Callable[[], None]] = None,
+    *,
+    alias: Optional[str] = None,
 ) -> Settled:
     """Make the row connected to Composio's ACTIVE account. The change is conditional
     (``mark_connected``): ``on_connected`` runs only for the call that made it, never for a
     second one of the same row (PRD-286 R8)."""
-    if entity_manager.mark_connected(entity["id"], app_name, account_id) and on_connected is not None:
+    changed = (
+        entity_manager.mark_connected(entity["id"], app_name, account_id, alias=alias)
+        if alias is not None
+        else entity_manager.mark_connected(entity["id"], app_name, account_id)
+    )
+    if changed and on_connected is not None:
         on_connected()
     return Settled(CONNECTED, account_id)
 
@@ -111,22 +118,53 @@ def activate_no_sign_in(entity_manager: Any, entity_id: Any, app_name: str, *, c
     entity_manager.add_connection(entity_id=entity_id, app_name=app_name, status=CONNECTED, commit=commit)
 
 
+def _claimed_sibling_ids(
+    entity_manager: Any, entity: Dict[str, Any], app_name: str, target_alias: str,
+) -> set[str]:
+    """Composio account IDs already bound to other non-disconnected aliases of ``(entity, app)``."""
+    getter = getattr(entity_manager, "get_entity_connections", None)
+    if not callable(getter) or entity.get("id") is None:
+        return set()
+    app = (app_name or "").upper()
+    rows = getter(str(entity["id"])) or []
+    return {
+        str(c["connection_id"])
+        for c in rows
+        if (c.get("app_name") or "").upper() == app
+        and (c.get("alias") or "default").strip().lower() != target_alias
+        and (c.get("status") or "").lower() == CONNECTED
+        and c.get("connection_id")
+    }
+
+
 def settle_pending(
     entity_manager: Any, client: Any, entity: Dict[str, Any], app_name: str, auth_config_id: Optional[str],
     on_connected: Optional[Callable[[], None]] = None,
+    *,
+    alias: Optional[str] = None,
 ) -> Settled:
     """Settle one pending row from Composio's record, writing any change to the row. The
     change to ``active`` is conditional (``mark_connected``): ``on_connected`` runs only
     for the call that made it, never for a second settle of the same row (PRD-286 R8)."""
-    attempts = app_attempts(client, entity["composio_entity_id"], app_name, auth_config_id)
+    target_alias = (alias or "default").strip().lower()
+    claimed = _claimed_sibling_ids(entity_manager, entity, app_name, target_alias)
+    attempts = [
+        a for a in app_attempts(client, entity["composio_entity_id"], app_name, auth_config_id)
+        if getattr(a, "id", None) not in claimed
+    ]
     account = _first_live(attempts)
     if account is not None:
-        return connect_row(entity_manager, entity, app_name, account.id, on_connected)
+        return connect_row(entity_manager, entity, app_name, account.id, on_connected, alias=alias)
     newest = attempts[0] if attempts else None
     if newest is not None and _status(newest) in COMPOSIO_ENDED:
-        entity_manager.update_connection_status(
-            entity_id=entity["id"], app_name=app_name, status=DISCONNECTED, connection_id=None,
-        )
+        if alias is not None:
+            entity_manager.update_connection_status(
+                entity_id=entity["id"], app_name=app_name, status=DISCONNECTED, alias=alias, connection_id=None,
+            )
+        else:
+            entity_manager.update_connection_status(
+                entity_id=entity["id"], app_name=app_name, status=DISCONNECTED, connection_id=None,
+            )
         logger.info(
             "[F258] %s: Composio's attempt %s ended %s (%s); Connect is offered again",
             app_name, newest.id, _status(newest), getattr(newest, "status_reason", None) or "no reason given",
