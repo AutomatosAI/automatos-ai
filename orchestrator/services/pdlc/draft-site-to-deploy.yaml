@@ -1,0 +1,108 @@
+name: draft-site-to-deploy
+title: Draft site to deploy
+about: "${site-title} -> ${repo} (${branch})"
+facts:
+  repo: text
+  branch: text
+  base: text
+  credential-id: number
+  channel-id: text
+  site-title: text
+  site-summary: text
+  public-dir: text
+starts: {by: hand}
+steps:
+  - id: commit-site-draft
+    title: Commit static site draft to branch
+    without_approval: true
+    check: pdlc.commit-site-draft
+    with:
+      repo: "${repo}"
+      branch: "${branch}"
+      base: "${base}"
+      site_title: "${site-title}"
+      site_summary: "${site-summary}"
+      files_json: ""
+  - id: open-draft-pr
+    title: Open draft pull request
+    after: [commit-site-draft]
+    without_approval: true
+    check: github.open-draft-pr
+    with:
+      repo: "${repo}"
+      head: "${branch}"
+      base: "${base}"
+      title: "Draft site: ${site-title}"
+      body: "Automated Zero-to-Site draft PR for **${site-title}**.\n\nFiles: ${commit-site-draft.files_committed}\nCommit: `${commit-site-draft.commit_sha}`"
+  - id: deploy-preview
+    title: Deploy preview to Firebase Hosting
+    after: [open-draft-pr]
+    without_approval: true
+    check: pdlc.deploy-preview
+    with:
+      repo: "${repo}"
+      commit: "${commit-site-draft.commit_sha}"
+      credential_id: "${credential-id}"
+      channel_id: "${channel-id}"
+      public_dir: "${public-dir}"
+      expire_ttl: "7d"
+  - id: site-approval-mode
+    title: Evaluate runtime approval posture
+    after: [deploy-preview]
+    check: pdlc.site-approval-mode
+    with: {}
+  - id: approve-live-solo
+    title: "Approve live deploy: ${deploy-preview.preview_url} (PR #${open-draft-pr.pull})"
+    after: [site-approval-mode]
+    when: {fact: site-approval-mode.mode, in: [solo]}
+    approval:
+      - from: ["role:admin"]
+        count: 1
+        requester_may_approve: true
+  - id: approve-live-independent
+    title: "Approve live deploy (independent review): ${deploy-preview.preview_url} (PR #${open-draft-pr.pull})"
+    after: [site-approval-mode]
+    when: {fact: site-approval-mode.mode, in: [independent]}
+    approval:
+      - from: ["role:admin"]
+        count: 1
+        requester_may_approve: false
+  - id: github-check
+    title: Post approval check on GitHub
+    after: [approve-live-solo, approve-live-independent]
+    when: {fact: site-approval-mode.has_github_app, in: [true]}
+    check: github.commit-check
+    with:
+      repo: "${repo}"
+      commit: "${deploy-preview.commit_sha}"
+      branch: "${base}"
+      approvers: "Approved via Automatos Zero-to-Site (${site-approval-mode.mode}, ${site-approval-mode.policy})"
+  - id: mark-pr-ready
+    title: Mark pull request ready for review
+    after: [approve-live-solo, approve-live-independent]
+    check: github.mark-pr-ready
+    with:
+      repo: "${repo}"
+      pull: "${open-draft-pr.pull}"
+      commit: "${deploy-preview.commit_sha}"
+  - id: merge-site-pr
+    title: Merge site pull request
+    after: [mark-pr-ready]
+    check: pdlc.merge-site-pr
+    with:
+      repo: "${repo}"
+      number: "${open-draft-pr.pull}"
+      commit: "${deploy-preview.commit_sha}"
+      into: "${base}"
+  - id: promote-preview
+    title: Promote approved preview to live site
+    after: [merge-site-pr]
+    check: pdlc.promote-preview
+    with:
+      version_name: "${deploy-preview.version_name}"
+      site_id: "${deploy-preview.site_id}"
+      credential_id: "${deploy-preview.credential_id}"
+      commit_sha: "${deploy-preview.commit_sha}"
+      preview_step_id: "deploy-preview"
+      merge_step_id: "merge-site-pr"
+      approval_step_id: "${site-approval-mode.approval_step_id}"
