@@ -49,6 +49,7 @@ from services.pdlc.app_yaml import (
     validate_release_paths,
     validate_release_window_seconds,
     validate_safe_field_text,
+    validate_sandbox_mode,
     validate_sensitive_paths,
     validate_service_labels,
     validate_trusted_workflow_ref,
@@ -97,7 +98,10 @@ ADMIN_ONLY_FIELDS = frozenset({
     "alert_rules_path",
     "alert_test_command",
     "service_labels",
+    "sandbox_mode",
+    "deploy_credential_id",
 })
+_PRIVILEGED_DETECTED_CONFIG_KEYS = frozenset({"sandbox_mode", "deploy_credential_id"})
 
 
 class PdlcAppCreate(BaseModel):
@@ -473,6 +477,37 @@ def _build_pdlc_app_row(
     )
 
 
+def _extract_privileged_detected_config(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k in _PRIVILEGED_DETECTED_CONFIG_KEYS and v is not None}
+
+
+def _validate_detected_config(db: Session, workspace_id: UUID, raw: Any) -> Any:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="detected_config must be a JSON object.")
+    cleaned = dict(raw)
+    if "sandbox_mode" in cleaned and cleaned["sandbox_mode"] is not None:
+        try:
+            cleaned["sandbox_mode"] = validate_sandbox_mode(cleaned["sandbox_mode"])
+        except AppYamlError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    if "deploy_credential_id" in cleaned and cleaned["deploy_credential_id"] is not None:
+        from services.pdlc.zero_to_site import ZeroToSiteError, validate_firebase_deploy_credential
+
+        raw_cid = cleaned["deploy_credential_id"]
+        if isinstance(raw_cid, bool) or not isinstance(raw_cid, int):
+            raise HTTPException(status_code=400, detail="deploy_credential_id must be an integer.")
+        try:
+            cred = validate_firebase_deploy_credential(db, workspace_id, raw_cid)
+        except ZeroToSiteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        cleaned["deploy_credential_id"] = int(cred.id)
+    return cleaned
+
+
 @router.post("", status_code=201, dependencies=[EDITOR_CREATE])
 def create_pdlc_app(
     body: PdlcAppCreate,
@@ -482,8 +517,11 @@ def create_pdlc_app(
     """Connect a repository/folder as a PDLC app. Admin permission required for custom commands/image/mirror/lists."""
     provided = body.model_dump(exclude_unset=True)
     privileged = {k: v for k, v in provided.items() if k in ADMIN_ONLY_FIELDS and v is not None}
+    privileged.update(_extract_privileged_detected_config(provided.get("detected_config")))
     is_admin_change = _enforce_policy(db, ctx, privileged)
     cleaned = _validate_app_fields(provided)
+    if "detected_config" in cleaned:
+        cleaned["detected_config"] = _validate_detected_config(db, ctx.workspace_id, cleaned["detected_config"])
     owner_user_id = _validate_owner_member(db, ctx.workspace_id, cleaned.get("owner_user_id"))
     actor_id = the_person(db, ctx)
     row = _build_pdlc_app_row(ctx.workspace_id, cleaned, owner_user_id, actor_id)

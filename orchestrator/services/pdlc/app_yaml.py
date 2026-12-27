@@ -24,11 +24,13 @@ MAX_SERVICE_LABELS = 50
 SUPPORTED_VERSION = 1
 
 PROVENANCE_MODES = frozenset({"github_attestations", "cosign_key", "both"})
+SANDBOX_MODES = frozenset({"container", "none"})
 
 ALLOWED_KEYS = frozenset({
     "version",
     "name",
     "folder",
+    "sandbox_mode",
     "setup",
     "check",
     "image",
@@ -85,6 +87,7 @@ class AppYamlConfig:
     version: int = SUPPORTED_VERSION
     name: Optional[str] = None
     folder: Optional[str] = None
+    sandbox_mode: Optional[str] = None
     setup: Optional[str] = None
     check: Optional[str] = None
     image: Optional[str] = None
@@ -250,6 +253,16 @@ def validate_provenance_mode(raw: Any, *, field: str = "provenance_mode") -> str
     """Validate build provenance verification mode."""
     if not isinstance(raw, str) or raw.strip() not in PROVENANCE_MODES:
         allowed = ", ".join(sorted(PROVENANCE_MODES))
+        raise AppYamlError(f"{field} must be one of: {allowed}.")
+    return raw.strip()
+
+
+def validate_sandbox_mode(raw: Any, *, field: str = "sandbox_mode") -> Optional[str]:
+    """Validate optional PDLC sandbox mode ('container' or 'none'; PRD-322 US-302)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw.strip() not in SANDBOX_MODES:
+        allowed = ", ".join(sorted(SANDBOX_MODES))
         raise AppYamlError(f"{field} must be one of: {allowed}.")
     return raw.strip()
 
@@ -446,6 +459,7 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         version=version,
         name=_parse_optional_name(loaded.get("name")),
         folder=folder,
+        sandbox_mode=validate_sandbox_mode(loaded.get("sandbox_mode")),
         setup=validate_command_string(loaded.get("setup"), field="setup"),
         check=validate_command_string(loaded.get("check"), field="check"),
         image=_parse_optional_image(loaded.get("image")),

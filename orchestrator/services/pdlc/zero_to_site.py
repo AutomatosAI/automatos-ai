@@ -1,0 +1,418 @@
+"""Admin-gated Zero-to-Site repository bootstrap & zero-YAML PdlcApp registration (PRD-322 Wave 3 US-302).
+
+Invariants:
+- Requires a real person (``actor_id``) holding ``workspace:manage``.
+- New repositories created via Automatos are hard-pinned ``private=True`` server-side.
+- ``deploy_credential_id`` is strictly validated against ``(workspace_id, is_active=True, google_firebase_hosting)``.
+- Refuses to overwrite or downgrade an existing ``PdlcApp`` (e.g., container-sandboxed app -> ``sandbox_mode='none'``).
+- NEVER mutates workspace-wide ``PdlcApprovalSetting`` (PRD-322 D5).
+- NEVER silently saves, confirms, or starts any workflow from a bootstrap tool (PRD-320 Rule 1).
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Tuple
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from core import editions
+from core.models.credentials import Credential, CredentialType
+from core.models.pdlc_apps import PdlcApp
+from core.models.workflow_definitions import WorkflowDefinition
+from core.workspaces.audit import AuditService
+from modules.policy.roles import workspace_has_permission
+from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.native_github import NativeGitHubExecutor
+from services.pdlc.app_yaml import AppYamlError, validate_app_name, validate_branch_name
+from services.pdlc.approvals import get_approval_policy
+from services.workflow_engine import confirm, people, store
+from services.workflow_engine.checks import checks_to_read
+from services.workflow_engine.checks import github as gh_checks
+from services.workflow_engine.checks.base import CheckFailed, NoAnswer
+
+DRAFT_SITE_WORKFLOW_NAME = "draft-site-to-deploy"
+DRAFT_SITE_WORKFLOW_TITLE = "Draft site to deploy"
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_ORG_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_CREATE_USER_REPO = "GITHUB_CREATE_A_REPOSITORY_FOR_THE_AUTHENTICATED_USER"
+_CREATE_ORG_REPO = "GITHUB_CREATE_AN_ORGANIZATION_REPOSITORY"
+_GET_REPO = "GITHUB_GET_A_REPOSITORY"
+_PLATFORM_AGENT_ID = 0
+
+
+class ZeroToSiteError(RuntimeError):
+    """Raised when Zero-to-Site bootstrap validation or GitHub provisioning fails."""
+
+
+def draft_site_workflow_yaml() -> str:
+    """Return the built-in ``draft-site-to-deploy.yaml`` source."""
+    return Path(__file__).with_name("draft-site-to-deploy.yaml").read_text(encoding="utf-8")
+
+
+def validate_new_repo_name(raw: str) -> str:
+    cleaned = str(raw or "").strip()
+    if not cleaned or not _REPO_NAME_RE.fullmatch(cleaned) or ".." in cleaned or cleaned.endswith(".git"):
+        raise ZeroToSiteError("Repository name must be 1-100 letters, digits, '.', '_' or '-' without '..'.")
+    return cleaned
+
+
+def validate_org_name(raw: Optional[str]) -> Optional[str]:
+    if raw is None or not str(raw).strip():
+        return None
+    cleaned = str(raw).strip()
+    if not _ORG_NAME_RE.fullmatch(cleaned) or "--" in cleaned:
+        raise ZeroToSiteError("GitHub organization name must be 1-39 letters, digits, or single hyphens.")
+    return cleaned
+
+
+def validate_firebase_deploy_credential(db: Session, workspace_id: UUID, credential_id: int) -> Credential:
+    """Verify ``credential_id`` is an active, non-expired ``google_firebase_hosting`` credential in ``workspace_id``."""
+    if isinstance(credential_id, bool) or not isinstance(credential_id, int) or credential_id < 1:
+        raise ZeroToSiteError("deploy_credential_id must be a positive integer.")
+    row = (
+        db.query(Credential, CredentialType.name)
+        .join(CredentialType, CredentialType.id == Credential.credential_type_id)
+        .filter(
+            Credential.id == credential_id,
+            Credential.workspace_id == workspace_id,
+            Credential.is_active.is_(True),
+        )
+        .first()
+    )
+    if row is None or row[1] != "google_firebase_hosting":
+        raise ZeroToSiteError(
+            "Active google_firebase_hosting credential not found in this workspace."
+        )
+    cred = row[0]
+    if str(getattr(cred, "test_status", "") or "").lower() == "expired":
+        raise ZeroToSiteError("Selected Firebase Hosting credential is expired; reconnect it first.")
+    return cred
+
+
+def _require_admin_person(db: Session, workspace_id: UUID, actor_id: Optional[int]) -> int:
+    if actor_id is None or isinstance(actor_id, bool) or int(actor_id) < 1:
+        raise ZeroToSiteError("A signed-in workspace admin is required to bootstrap Zero-to-Site PDLC.")
+    uid = int(actor_id)
+    members = people.members_of(db, workspace_id, uid)
+    roles = members.roles.get(uid, set())
+    if not any(workspace_has_permission(role, "workspace:manage") for role in roles):
+        raise ZeroToSiteError("Permission denied: workspace:manage is required to bootstrap Zero-to-Site PDLC.")
+    return uid
+
+
+def read_site_approval_posture(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    """Read-only evaluation of current solo vs independent approval posture (never mutates settings)."""
+    info = get_approval_policy(db, workspace_id)
+    policy = str(info["policy"])
+    org_lock = str(info["org_lock"])
+    members = people.members_of(db, workspace_id)
+    active_members = len(members.roles)
+    is_solo = policy == "flexible" and active_members <= 1 and org_lock == editions.LOCK_OFF
+    return {
+        "policy": policy,
+        "active_members": active_members,
+        "org_lock": org_lock,
+        "mode": "solo" if is_solo else "independent",
+    }
+
+
+def _extract_repo_payload(result: Mapping[str, Any]) -> Mapping[str, Any]:
+    data = result.get("data")
+    if isinstance(data, Mapping) and isinstance(data.get("data"), Mapping):
+        data = data["data"]
+    return data if isinstance(data, Mapping) else {}
+
+
+async def create_private_site_repository(
+    workspace_id: UUID,
+    *,
+    repo_name: str,
+    org: Optional[str] = None,
+    description: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a brand-new private GitHub repository (server-pinned ``private=True``, ``auto_init=True``)."""
+    clean_name = validate_new_repo_name(repo_name)
+    clean_org = validate_org_name(org)
+    clean_desc = str(description or "Draft website managed by Automatos PDLC").strip()[:250]
+
+    try:
+        async with gh_checks._executor(workspace_id) as executor:
+            is_native = isinstance(executor, NativeGitHubExecutor)
+            if is_native and not clean_org:
+                raise ZeroToSiteError(
+                    "Creating a repository with a native GitHub App requires a GitHub organization "
+                    "name (with Administration: Write permission), or choose an existing repository."
+                )
+            if clean_org:
+                action = _CREATE_ORG_REPO
+                params: Dict[str, Any] = {
+                    "org": clean_org,
+                    "name": clean_name,
+                    "private": True,
+                    "auto_init": True,
+                    "description": clean_desc,
+                }
+            else:
+                action = _CREATE_USER_REPO
+                params = {
+                    "name": clean_name,
+                    "private": True,
+                    "auto_init": True,
+                    "description": clean_desc,
+                }
+            result = await executor.execute(
+                action=action,
+                params=params,
+                agent_id=_PLATFORM_AGENT_ID,
+                workspace_id=workspace_id,
+                app_name="GITHUB",
+                skip_validation=True,
+            )
+    except (CheckFailed, NoAnswer) as exc:
+        raise ZeroToSiteError(f"GitHub connection unavailable: {exc}") from None
+
+    if not isinstance(result, Mapping) or not result.get("success"):
+        err = str((result or {}).get("error") or "GitHub refused repository creation")[:250]
+        raise ZeroToSiteError(f"Could not create private repository '{clean_name}': {err}")
+    payload = _extract_repo_payload(result)
+    full_name = str(payload.get("full_name") or "").strip()
+    if not full_name:
+        raise ZeroToSiteError("GitHub created the repository without returning full_name.")
+    try:
+        slug = validate_repo_slug(full_name)
+    except GitGrantError as exc:
+        raise ZeroToSiteError(str(exc)) from None
+    default_branch = str(payload.get("default_branch") or "main").strip() or "main"
+    return {
+        "repository": slug,
+        "default_branch": validate_branch_name(default_branch, field="default_branch"),
+        "private": True,
+        "html_url": str(payload.get("html_url") or f"https://github.com/{slug}"),
+    }
+
+
+async def _verify_existing_repository(workspace_id: UUID, repository: str, default_branch: str) -> Tuple[str, str]:
+    try:
+        slug = validate_repo_slug(repository)
+        clean_branch = validate_branch_name(default_branch or "main", field="default_branch")
+    except (GitGrantError, AppYamlError) as exc:
+        raise ZeroToSiteError(str(exc)) from None
+    owner, repo = slug.split("/", 1)
+    try:
+        async with gh_checks.reading(workspace_id) as ask:
+            repo_data = await ask(_GET_REPO, {"owner": owner, "repo": repo})
+    except (CheckFailed, NoAnswer) as exc:
+        raise ZeroToSiteError(f"Could not access repository '{slug}' on GitHub: {exc}") from None
+    live_default = str(repo_data.get("default_branch") or clean_branch).strip() or clean_branch
+    return slug, validate_branch_name(live_default, field="default_branch")
+
+
+def _register_or_verify_site_app(
+    db: Session,
+    workspace_id: UUID,
+    *,
+    actor_id: int,
+    repository: str,
+    default_branch: str,
+    app_name: str,
+    deploy_credential_id: int,
+) -> Tuple[PdlcApp, bool]:
+    existing = (
+        db.query(PdlcApp)
+        .filter(
+            PdlcApp.workspace_id == workspace_id,
+            PdlcApp.repository == repository,
+            PdlcApp.folder == ".",
+        )
+        .first()
+    )
+    if existing is not None:
+        cfg = existing.detected_config if isinstance(existing.detected_config, Mapping) else {}
+        if cfg.get("sandbox_mode") == "none" and cfg.get("deploy_credential_id") == deploy_credential_id:
+            return existing, False
+        raise ZeroToSiteError(
+            f"PDLC app '{existing.name}' already exists for '{repository}'; "
+            "refusing to overwrite or downgrade an existing PDLC app."
+        )
+    row = PdlcApp(
+        workspace_id=workspace_id,
+        name=validate_app_name(app_name, field="name"),
+        repository=repository,
+        folder=".",
+        default_branch=default_branch,
+        setup_command=None,
+        check_command=None,
+        sandbox_image=None,
+        merge_enabled=False,
+        allow_forks=False,
+        detected_config={
+            "sandbox_mode": "none",
+            "deploy_credential_id": deploy_credential_id,
+            "deploy_provider": "google_firebase_hosting",
+            "zero_to_site": True,
+        },
+        created_by=actor_id,
+        updated_by=actor_id,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError:
+        raise ZeroToSiteError(f"A PDLC app for '{repository}' already exists in this workspace.") from None
+    return row, True
+
+
+def ensure_draft_site_workflow(
+    db: Session, workspace_id: UUID, *, saved_by: int, _retrying: bool = False
+) -> Tuple[WorkflowDefinition, bool]:
+    """Ensure ``draft-site-to-deploy`` exists; auto-confirm ONLY on fresh seed when ``confirm.is_alone`` holds."""
+    found = (
+        db.query(WorkflowDefinition)
+        .filter(
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.name == DRAFT_SITE_WORKFLOW_NAME,
+            WorkflowDefinition.archived_at.is_(None),
+        )
+        .first()
+    )
+    just_created = False
+    if found is None:
+        try:
+            saved = store.create(
+                db,
+                workspace_id,
+                draft_site_workflow_yaml(),
+                saved_by=saved_by,
+                note="Built-in Zero-to-Site PDLC workflow (PRD-322)",
+            )
+        except store.NameTaken:
+            raise ZeroToSiteError(
+                "The 'draft-site-to-deploy' workflow is archived in this workspace. "
+                "Restore it on the Workflows page first."
+            ) from None
+        except IntegrityError:
+            db.rollback()
+            if not _retrying:
+                return ensure_draft_site_workflow(db, workspace_id, saved_by=saved_by, _retrying=True)
+            raise
+        found = store.definition(db, workspace_id, saved.definition_id)
+        just_created = True
+    else:
+        saved = store.version(db, found)
+
+    checks = checks_to_read(db, workspace_id)
+    if store.may_run(db, found, checks) is not None:
+        return found, False
+    if confirm.waits(saved, store.body_of(saved), checks):
+        members = people.members_of(db, workspace_id)
+        if just_created and confirm.is_alone(members, saved_by):
+            store.let_run(db, workspace_id, found.id, saved.version, saved_by)
+            return found, False
+        return found, True
+    return found, False
+
+
+async def bootstrap_zero_to_site_pdlc(
+    db: Session,
+    workspace_id: UUID,
+    *,
+    actor_id: int,
+    deploy_credential_id: int,
+    repository: Optional[str] = None,
+    create_repo_name: Optional[str] = None,
+    org: Optional[str] = None,
+    app_name: Optional[str] = None,
+    default_branch: str = "main",
+    description: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Admin-gated Zero-to-Site bootstrap: pick/create private repo + register zero-YAML PdlcApp.
+
+    Never mutates ``PdlcApprovalSetting`` and never saves, confirms, or starts any workflow
+    (PRD-320 Rule 1 & PRD-322 D5).
+    """
+    uid = _require_admin_person(db, workspace_id, actor_id)
+    cred = validate_firebase_deploy_credential(db, workspace_id, deploy_credential_id)
+    cred_id, cred_name = int(cred.id), str(cred.name)
+
+    if bool(repository) == bool(create_repo_name):
+        raise ZeroToSiteError("Provide either an existing 'repository' (owner/name) OR 'create_repo_name', not both.")
+
+    # Release DB transaction before outbound GitHub I/O.
+    db.commit()
+    created_repo = False
+    repo_html_url = ""
+    if create_repo_name:
+        repo_info = await create_private_site_repository(
+            workspace_id, repo_name=create_repo_name, org=org, description=description,
+        )
+        slug = repo_info["repository"]
+        branch = repo_info["default_branch"]
+        repo_html_url = repo_info["html_url"]
+        created_repo = True
+    else:
+        slug, branch = await _verify_existing_repository(workspace_id, str(repository), default_branch)
+        repo_html_url = f"https://github.com/{slug}"
+
+    resolved_name = (app_name or "").strip() or slug.split("/")[-1][:120]
+    app, created_app = _register_or_verify_site_app(
+        db,
+        workspace_id,
+        actor_id=uid,
+        repository=slug,
+        default_branch=branch,
+        app_name=resolved_name,
+        deploy_credential_id=cred_id,
+    )
+    posture = read_site_approval_posture(db, workspace_id)
+    AuditService(db).add(
+        workspace_id,
+        uid,
+        "pdlc_site:bootstrapped",
+        resource_type="pdlc_app",
+        resource_id=str(app.id),
+        resource_name=app.name,
+        details={
+            "repository": slug,
+            "default_branch": branch,
+            "created_repo": created_repo,
+            "created_app": created_app,
+            "sandbox_mode": "none",
+            "deploy_credential_id": cred_id,
+            "approval_posture": posture,
+        },
+    )
+    db.commit()
+    db.refresh(app)
+    return {
+        "app_id": str(app.id),
+        "app_name": str(app.name),
+        "repository": slug,
+        "repo_url": repo_html_url,
+        "default_branch": branch,
+        "sandbox_mode": "none",
+        "deploy_credential_id": cred_id,
+        "deploy_credential_name": cred_name,
+        "created_repo": created_repo,
+        "created_app": created_app,
+        "approval_posture": posture,
+        "workflow_name": DRAFT_SITE_WORKFLOW_NAME,
+    }
+
+
+__all__ = [
+    "DRAFT_SITE_WORKFLOW_NAME",
+    "DRAFT_SITE_WORKFLOW_TITLE",
+    "ZeroToSiteError",
+    "bootstrap_zero_to_site_pdlc",
+    "create_private_site_repository",
+    "draft_site_workflow_yaml",
+    "ensure_draft_site_workflow",
+    "read_site_approval_posture",
+    "validate_firebase_deploy_credential",
+    "validate_new_repo_name",
+    "validate_org_name",
+]
