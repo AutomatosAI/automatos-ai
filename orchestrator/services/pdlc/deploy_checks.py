@@ -50,7 +50,12 @@ _PREVIEW_OUTPUT_KEYS = (
     "commit_sha", "version_name", "site_id", "channel_id",
     "preview_url", "credential_id", "content_manifest_sha256",
 )
-_TRANSIENT_FIREBASE_CODES = frozenset({"FIREBASE_NETWORK_ERROR", "RESOURCE_EXHAUSTED", "TOKEN_EXCHANGE_NETWORK"})
+_TRANSIENT_FIREBASE_CODES = frozenset({
+    "FIREBASE_NETWORK_ERROR",
+    "RESOURCE_EXHAUSTED",
+    "TOKEN_EXCHANGE_NETWORK",
+    "OAUTH_TRANSIENT_ERROR",
+})
 
 
 def _normalize_public_dir(raw: str) -> str:
@@ -267,8 +272,11 @@ async def do_deploy_preview(call: Call) -> Answer:
         call.workspace_id, owner=owner, repo=repo, commit_sha=commit_sha, public_dir=public_dir
     )
     executor, _, _ = await _resolve_executor(call.workspace_id, credential_id)
+    release_tag = f"automatos:{call.run_id}:{commit_sha}"
     try:
-        res = await executor.deploy_preview(files, channel_id=channel_id, expire_ttl=expire_ttl)
+        res = await executor.deploy_preview(
+            files, channel_id=channel_id, expire_ttl=expire_ttl, release_message=release_tag
+        )
     except FirebaseHostingError as exc:
         if exc.code in _TRANSIENT_FIREBASE_CODES or (exc.status_code or 0) >= 500:
             raise NoAnswer(exc.user_message) from exc
@@ -293,7 +301,7 @@ def _actor_numeric_id(raw: Optional[str]) -> Optional[int]:
 
 def _verify_workflow_step_declarations(
     db: Any, run: WorkflowRun, *, preview_step_id: str, merge_step_id: str, approval_step_id: str
-) -> None:
+) -> Mapping[str, Any]:
     """Verify the saved WorkflowVersion binds preview, merge, and approval step IDs to real step kinds."""
     from services.workflow_engine import store
 
@@ -315,10 +323,35 @@ def _verify_workflow_step_declarations(
     appr_decl = by_id.get(approval_step_id)
     if appr_decl is None or "approval" not in appr_decl:
         raise CheckFailed("Cannot promote: workflow version does not declare approval_step_id as an approval step.")
+    return merge_decl
+
+
+def _merge_step_matches_commit(
+    merge_decl: Mapping[str, Any], merge_ans: Mapping[str, Any], *, preview_step_id: str, expected_commit: str
+) -> bool:
+    if not str(merge_ans.get("merged_as") or "").strip():
+        return False
+    merged_commits = {
+        str(merge_ans.get(k) or "").strip().lower()
+        for k in ("commit_sha", "commit", "merged_as")
+        if merge_ans.get(k)
+    }
+    if expected_commit.lower() in merged_commits:
+        return True
+    if merge_decl.get("check") != "github.merge":
+        return False
+    raw_inputs = merge_decl.get("with") or merge_decl.get("inputs") or {}
+    bound_commit = str(raw_inputs.get("commit") or "").strip() if isinstance(raw_inputs, Mapping) else ""
+    return bound_commit in {
+        expected_commit,
+        f"${{{preview_step_id}.commit_sha}}",
+        f"${{{preview_step_id}.commit}}",
+    }
 
 
 def _verify_preview_and_merge_steps(
     run: WorkflowRun,
+    merge_decl: Mapping[str, Any],
     *,
     preview_step_id: str,
     merge_step_id: str,
@@ -346,14 +379,9 @@ def _verify_preview_and_merge_steps(
     if not isinstance(merge_entry, Mapping) or merge_entry.get("state") != "done":
         raise CheckFailed("Cannot promote: the PR merge step has not completed in this run.")
     merge_ans = merge_entry.get("answer") or merge_entry.get("gave") or {}
-    if not str(merge_ans.get("merged_as") or "").strip():
-        raise CheckFailed("Cannot promote: the PR merge step did not record a merge commit.")
-    merged_commits = {
-        str(merge_ans.get(k) or "").strip().lower()
-        for k in ("commit_sha", "commit", "merged_as")
-        if merge_ans.get(k)
-    }
-    if expected_commit.lower() not in merged_commits:
+    if not _merge_step_matches_commit(
+        merge_decl, merge_ans, preview_step_id=preview_step_id, expected_commit=expected_commit
+    ):
         raise CheckFailed("Cannot promote: the merged PR commit does not match the previewed commit.")
     appr_entry = steps.get(approval_step_id)
     if not isinstance(appr_entry, Mapping) or appr_entry.get("state") != "done":
@@ -421,11 +449,12 @@ def _verify_promote_prerequisites_sync(
         )
         if run is None:
             raise CheckFailed("Cannot promote: workflow run not found in this workspace.")
-        _verify_workflow_step_declarations(
+        merge_decl = _verify_workflow_step_declarations(
             db, run, preview_step_id=preview_step_id, merge_step_id=merge_step_id, approval_step_id=approval_step_id
         )
         channel_id, manifest_sha = _verify_preview_and_merge_steps(
             run,
+            merge_decl,
             preview_step_id=preview_step_id,
             merge_step_id=merge_step_id,
             approval_step_id=approval_step_id,
@@ -437,7 +466,7 @@ def _verify_promote_prerequisites_sync(
         grant = _verify_approval_grant_sync(db, workspace_id, run, approval_step_id, promote_step_id)
         return {
             "grant_id": int(grant.id),
-            "granted_by": str(grant.granted_by or ""),
+            "approver_ref": str(grant.granted_by or ""),
             "actor_uid": _actor_numeric_id(grant.granted_by),
             "channel_id": channel_id,
             "manifest_sha": manifest_sha,
@@ -567,7 +596,7 @@ async def do_promote_preview(call: Call) -> Answer:
         _record_promote_audit_sync,
         call.workspace_id,
         actor_uid=prereq["actor_uid"],
-        actor_id=prereq["granted_by"],
+        actor_id=prereq["approver_ref"],
         run_id=call.run_id,
         credential_id=credential_id,
         site_id=live.site_id,
@@ -585,65 +614,98 @@ async def do_promote_preview(call: Call) -> Answer:
     }
 
 
-async def already_deploy_preview(call: Call) -> Optional[Answer]:
-    """Idempotency probe: return recorded preview answer only if all keys match commit/credential/channel."""
-    commit_sha = str(call.inputs.get("commit") or "").strip().lower()
-    channel_id = str(call.inputs.get("channel_id") or "").strip()
+def _lookup_recorded_preview_sync(
+    workspace_id: UUID, run_id: UUID, step: str, commit_sha: str, channel_id: str, credential_id: int
+) -> Optional[Answer]:
+    db = SessionLocal()
     try:
-        credential_id = int(call.inputs.get("credential_id") or 0)
-    except (TypeError, ValueError):
-        return None
-    if not commit_sha or not channel_id or credential_id < 1:
-        return None
-
-    def _lookup() -> Optional[Answer]:
-        db = SessionLocal()
-        try:
-            run = (
-                db.query(WorkflowRun)
-                .filter(WorkflowRun.id == call.run_id, WorkflowRun.workspace_id == call.workspace_id)
-                .first()
-            )
-            steps = (run.record or {}).get("steps", {}) if (run and isinstance(run.record, Mapping)) else {}
-            entry = steps.get(call.step)
-            if not isinstance(entry, Mapping) or entry.get("state") != "done":
-                return None
-            ans = entry.get("answer") or entry.get("gave") or {}
-            if (
-                all(k in ans for k in _PREVIEW_OUTPUT_KEYS)
-                and str(ans.get("commit_sha") or "").lower() == commit_sha
-                and str(ans.get("channel_id") or "") == channel_id
-                and int(ans.get("credential_id") or 0) == credential_id
-            ):
-                return {k: ans[k] for k in _PREVIEW_OUTPUT_KEYS}
+        run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id).first()
+        steps = (run.record or {}).get("steps", {}) if (run and isinstance(run.record, Mapping)) else {}
+        entry = steps.get(step)
+        if not isinstance(entry, Mapping) or entry.get("state") != "done":
             return None
-        finally:
-            db.rollback()
-            db.close()
+        ans = entry.get("answer") or entry.get("gave") or {}
+        if (
+            all(k in ans for k in _PREVIEW_OUTPUT_KEYS)
+            and str(ans.get("commit_sha") or "").lower() == commit_sha
+            and str(ans.get("channel_id") or "") == channel_id
+            and int(ans.get("credential_id") or 0) == credential_id
+        ):
+            return {k: ans[k] for k in _PREVIEW_OUTPUT_KEYS}
+        return None
+    finally:
+        db.rollback()
+        db.close()
 
-    return await asyncio.to_thread(_lookup)
+
+async def already_deploy_preview(call: Call) -> Optional[Answer]:
+    """Idempotency probe: check recorded step first, then verify durable Firebase channel release tag."""
+    try:
+        commit_sha = validate_commit_sha(str(call.inputs.get("commit") or "").strip())
+        channel_id = validate_channel_id(str(call.inputs.get("channel_id") or "").strip())
+        credential_id = int(call.inputs.get("credential_id") or 0)
+    except (SandboxError, FirebaseHostingError, TypeError, ValueError):
+        return None
+    if credential_id < 1:
+        return None
+    recorded = await asyncio.to_thread(
+        _lookup_recorded_preview_sync, call.workspace_id, call.run_id, call.step, commit_sha.lower(), channel_id, credential_id
+    )
+    if recorded is not None:
+        return recorded
+    executor, _, site_id = await _resolve_executor(call.workspace_id, credential_id)
+    try:
+        rel = await executor.get_channel_release_info(channel_id)
+    except FirebaseHostingError as exc:
+        raise NoAnswer(exc.user_message) from exc
+    expected_tag = f"automatos:{call.run_id}:{commit_sha}"
+    if rel is None or rel.get("message") != expected_tag or not rel.get("url"):
+        return None
+    return {
+        "commit_sha": commit_sha,
+        "version_name": rel["version_name"],
+        "site_id": site_id,
+        "channel_id": channel_id,
+        "preview_url": rel["url"],
+        "credential_id": credential_id,
+        "content_manifest_sha256": "",
+    }
+
+
+def _lookup_recovery_grant_sync(workspace_id: UUID, run_id: UUID, approval_step_id: str) -> Optional[Dict[str, Any]]:
+    """Locate the original ApprovalGrant (even if lapsed/revoked) purely for crash-recovery audit parity."""
+    db = SessionLocal()
+    try:
+        subject_id = f"{run_id}:{approval_step_id}"
+        grant = (
+            db.query(ApprovalGrant)
+            .filter(
+                ApprovalGrant.workspace_id == workspace_id,
+                ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP,
+                ApprovalGrant.subject_id == subject_id,
+                ApprovalGrant.granted_at.isnot(None),
+            )
+            .order_by(ApprovalGrant.id.desc())
+            .first()
+        )
+        if grant is None:
+            return None
+        return {
+            "grant_id": int(grant.id),
+            "approver_ref": str(grant.granted_by or ""),
+            "actor_uid": _actor_numeric_id(grant.granted_by),
+        }
+    finally:
+        db.rollback()
+        db.close()
 
 
 async def already_promote_preview(call: Call) -> Optional[Answer]:
-    """Idempotency probe: raise NoAnswer on transient read errors; return answer if live already matches."""
+    """Recovery probe (read-only): read Firebase live channel first, even if grant later lapsed/revoked."""
     try:
         site_id, version_name, commit_sha, credential_id = _parse_promote_inputs(call.inputs)
-        prereq = await asyncio.to_thread(
-            _verify_promote_prerequisites_sync,
-            call.workspace_id,
-            call.run_id,
-            promote_step_id=call.step,
-            preview_step_id=str(call.inputs.get("preview_step_id") or "deploy-preview").strip(),
-            merge_step_id=str(call.inputs.get("merge_step_id") or "merge-pr").strip(),
-            approval_step_id=str(call.inputs.get("approval_step_id") or "approve-live").strip(),
-            version_name=version_name,
-            site_id=site_id,
-            credential_id=credential_id,
-            commit_sha=commit_sha,
-        )
     except CheckFailed:
         return None
-
     executor, _, cred_site_id = await _resolve_executor(call.workspace_id, credential_id)
     if cred_site_id != site_id:
         return None
@@ -654,17 +716,20 @@ async def already_promote_preview(call: Call) -> Optional[Answer]:
     if live is None or live.get("version_name") != version_name:
         return None
 
+    approval_step_id = str(call.inputs.get("approval_step_id") or "approve-live").strip()
+    grant_info = await asyncio.to_thread(_lookup_recovery_grant_sync, call.workspace_id, call.run_id, approval_step_id)
+    grant_id = grant_info["grant_id"] if grant_info else 0
     await asyncio.to_thread(
         _record_promote_audit_sync,
         call.workspace_id,
-        actor_uid=prereq["actor_uid"],
-        actor_id=prereq["granted_by"],
+        actor_uid=grant_info["actor_uid"] if grant_info else None,
+        actor_id=grant_info["approver_ref"] if grant_info else "",
         run_id=call.run_id,
         credential_id=credential_id,
         site_id=site_id,
         version_name=version_name,
         commit_sha=commit_sha,
-        approval_grant_id=prereq["grant_id"],
+        approval_grant_id=grant_id,
         live_url=live["live_url"],
     )
     return {
@@ -672,5 +737,5 @@ async def already_promote_preview(call: Call) -> Optional[Answer]:
         "version_name": version_name,
         "live_url": live["live_url"],
         "release_name": live["release_name"],
-        "approval_grant_id": prereq["grant_id"],
+        "approval_grant_id": grant_id,
     }

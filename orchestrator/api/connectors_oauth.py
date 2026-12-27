@@ -66,10 +66,7 @@ FIREBASE_OAUTH_SCOPE_WARNING = (
 _FIREBASE_TYPE_SCHEMA = [
     {"name": "project_id", "displayName": "Firebase Project ID", "type": "string", "required": True, "encrypted": False},
     {"name": "site_id", "displayName": "Hosting Site ID", "type": "string", "required": False, "encrypted": False},
-    {"name": "auth_mode", "displayName": "Authentication Mode", "type": "string", "required": False, "encrypted": False},
     {"name": "service_account_json", "displayName": "Service Account JSON", "type": "password", "required": False, "encrypted": True},
-    {"name": "access_token", "displayName": "OAuth Access Token", "type": "password", "required": False, "encrypted": True},
-    {"name": "refresh_token", "displayName": "OAuth Refresh Token", "type": "password", "required": False, "encrypted": True},
 ]
 
 

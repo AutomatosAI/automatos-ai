@@ -584,17 +584,48 @@ def _read_credential_state_sync(
             db.rollback()
 
 
+def _acquire_pg_advisory_lock_sync(db: Any, cred_id: int) -> Optional[Any]:
+    """Acquire a session-level Postgres advisory lock without opening/holding a DB transaction."""
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    engine = getattr(bind, "engine", bind)
+    if engine is None or getattr(getattr(engine, "dialect", None), "name", "") != "postgresql":
+        return None
+    if not hasattr(engine, "connect"):
+        return None
+    raw_conn = engine.connect()
+    try:
+        ac_conn = raw_conn.execution_options(isolation_level="AUTOCOMMIT")
+        ac_conn.execute(text("SET statement_timeout = '5s'"))
+        ac_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _advisory_lock_key(cred_id)})
+        return ac_conn
+    except Exception:
+        raw_conn.close()
+        raise
+
+
+def _release_pg_advisory_lock_sync(lock_conn: Optional[Any], cred_id: int) -> None:
+    if lock_conn is None:
+        return
+    try:
+        lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _advisory_lock_key(cred_id)})
+    except Exception:  # noqa: BLE001 — connection closing releases session lock regardless
+        pass
+    finally:
+        lock_conn.close()
+
+
 async def _refresh_locked(
     db: Any,
     *,
     credential: Any,
-    cred_id: int,
     cred_data: Dict[str, Any],
     workspace_id: Any,
     acting_user_id: Optional[str],
+    cred_id: Optional[int] = None,
     server_overrides: Optional[Mapping[str, Any]] = None,
     transport: Optional[httpx.AsyncBaseTransport],
 ) -> str:
+    resolved_cred_id = cred_id if cred_id is not None else int(credential.id)
     effective = _merged_oauth_config(cred_data, server_overrides)
     refresh_token = str(effective.get("refresh_token") or "").strip()
     provider = str(effective.get("provider") or "oauth2")
@@ -624,7 +655,7 @@ async def _refresh_locked(
                 mark_credential_expired, db, credential=credential, workspace_id=workspace_id, app_name=provider, reason=reason
             )
             await asyncio.to_thread(
-                _audit_oauth, db, cred_id, action="oauth2_token_refresh", success=False,
+                _audit_oauth, db, resolved_cred_id, action="oauth2_token_refresh", success=False,
                 user_id=acting_user_id, error_message=reason,
                 metadata={"provider": provider, "error": "invalid_grant"},
             )
@@ -636,6 +667,15 @@ async def _refresh_locked(
     return await asyncio.to_thread(_persist_refreshed_tokens, db, credential, updated, acting_user_id)
 
 
+async def _audit_fresh_token_access(db: Any, cred_id: int, cred_data: Mapping[str, Any], acting_user_id: Optional[str]) -> str:
+    await asyncio.to_thread(
+        _audit_oauth, db, cred_id, action="oauth2_token_access", success=True,
+        user_id=acting_user_id, error_message=None,
+        metadata={"provider": cred_data.get("provider"), "refreshed": False},
+    )
+    return str(cred_data["access_token"])
+
+
 async def get_or_refresh_access_token(
     db: Any,
     *,
@@ -645,7 +685,7 @@ async def get_or_refresh_access_token(
     server_overrides: Optional[Mapping[str, Any]] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> str:
-    """Return a valid OAuth access token without blocking the event loop or holding DB locks across HTTP."""
+    """Return a valid OAuth access token serialized across event loops/workers with zero open TX across HTTP."""
     cred_id, source_kind, encrypted_data = await asyncio.to_thread(
         _read_credential_state_sync, db, credential, refresh=False
     )
@@ -657,27 +697,18 @@ async def get_or_refresh_access_token(
     cred_data = enc.decrypt_dict(encrypted_data)
     assert_token_access_allowed(cred_data, acting_user_id=acting_user_id)
     if _is_token_fresh(cred_data):
-        await asyncio.to_thread(
-            _audit_oauth, db, cred_id, action="oauth2_token_access", success=True,
-            user_id=acting_user_id, error_message=None,
-            metadata={"provider": cred_data.get("provider"), "refreshed": False},
-        )
-        return str(cred_data["access_token"])
+        return await _audit_fresh_token_access(db, cred_id, cred_data, acting_user_id)
 
     async with _get_async_refresh_lock(cred_id):
-        cred_id, _, encrypted_data = await asyncio.to_thread(
-            _read_credential_state_sync, db, credential, refresh=True
-        )
+        lock_conn = await asyncio.to_thread(_acquire_pg_advisory_lock_sync, db, cred_id)
         try:
+            cred_id, _, encrypted_data = await asyncio.to_thread(
+                _read_credential_state_sync, db, credential, refresh=True
+            )
             cred_data = enc.decrypt_dict(encrypted_data)
             assert_token_access_allowed(cred_data, acting_user_id=acting_user_id)
             if _is_token_fresh(cred_data):
-                await asyncio.to_thread(
-                    _audit_oauth, db, cred_id, action="oauth2_token_access", success=True,
-                    user_id=acting_user_id, error_message=None,
-                    metadata={"provider": cred_data.get("provider"), "refreshed": False},
-                )
-                return str(cred_data["access_token"])
+                return await _audit_fresh_token_access(db, cred_id, cred_data, acting_user_id)
             return await _refresh_locked(
                 db, credential=credential, cred_id=cred_id, cred_data=cred_data, workspace_id=workspace_id,
                 acting_user_id=acting_user_id, server_overrides=server_overrides, transport=transport,
@@ -686,3 +717,5 @@ async def get_or_refresh_access_token(
             if hasattr(db, "rollback"):
                 await asyncio.to_thread(db.rollback)
             raise
+        finally:
+            await asyncio.to_thread(_release_pg_advisory_lock_sync, lock_conn, cred_id)

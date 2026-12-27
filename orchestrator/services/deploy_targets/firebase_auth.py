@@ -235,7 +235,12 @@ async def resolve_firebase_access_token(
 
     if auth_mode == "oauth2_pkce":
         if db is not None and credential is not None and workspace_id is not None:
-            from core.credentials.drivers.oauth2_pkce import OAuth2DriverError, get_or_refresh_access_token
+            from core.credentials.drivers.oauth2_pkce import (
+                OAuth2DriverError,
+                OAuthScopeIsolationError,
+                OAuthTokenExpiredError,
+                get_or_refresh_access_token,
+            )
 
             try:
                 token = await get_or_refresh_access_token(
@@ -246,8 +251,12 @@ async def resolve_firebase_access_token(
                     server_overrides=firebase_oauth_server_overrides(),
                     transport=transport,
                 )
+            except OAuthTokenExpiredError as exc:
+                raise FirebaseHostingError("OAUTH_TOKEN_EXPIRED", str(exc), status_code=401) from exc
+            except OAuthScopeIsolationError as exc:
+                raise FirebaseHostingError("PERMISSION_DENIED", str(exc), status_code=403) from exc
             except OAuth2DriverError as exc:
-                raise FirebaseHostingError("OAUTH_TOKEN_ERROR", str(exc)) from exc
+                raise FirebaseHostingError("OAUTH_TRANSIENT_ERROR", str(exc), status_code=503) from exc
             return token, project_id, site_id
         raw_token = str(cred_data.get("access_token") or "").strip()
         if not raw_token:
@@ -258,6 +267,28 @@ async def resolve_firebase_access_token(
         return raw_token, project_id, site_id
 
     raise FirebaseHostingError("INVALID_AUTH_MODE", "auth_mode must be 'service_account' or 'oauth2_pkce'.")
+
+
+def _extract_verified_site_ids(payload: Any, clean_project: str, clean_site: str) -> list[str]:
+    sites = payload.get("sites") if isinstance(payload, dict) else []
+    site_ids = [
+        str(s.get("name") or "").rsplit("/", 1)[-1]
+        for s in (sites or [])
+        if isinstance(s, Mapping) and s.get("name")
+    ]
+    if not site_ids:
+        raise FirebaseHostingError(
+            "FIREBASE_NOT_INITIALIZED",
+            f"No Firebase Hosting sites exist yet in project '{clean_project}'. Open https://console.firebase.google.com/ and initialize Hosting on the $0 Spark plan.",
+            status_code=404,
+        )
+    if clean_site not in site_ids:
+        raise FirebaseHostingError(
+            "SITE_NOT_FOUND",
+            f"Hosting site '{clean_site}' was not found in Firebase project '{clean_project}'.",
+            status_code=404,
+        )
+    return site_ids
 
 
 async def probe_firebase_hosting_sites(
@@ -287,18 +318,7 @@ async def probe_firebase_hosting_sites(
         payload = resp.json() if resp.content else {}
     except ValueError as exc:
         raise FirebaseHostingError("FIREBASE_API_ERROR", "Firebase Hosting returned invalid JSON.") from exc
-    sites = payload.get("sites") if isinstance(payload, dict) else []
-    site_ids = [
-        str(s.get("name") or "").rsplit("/", 1)[-1]
-        for s in (sites or [])
-        if isinstance(s, Mapping) and s.get("name")
-    ]
-    if site_ids and clean_site not in site_ids:
-        raise FirebaseHostingError(
-            "SITE_NOT_FOUND",
-            f"Hosting site '{clean_site}' was not found in Firebase project '{clean_project}'.",
-            status_code=404,
-        )
+    site_ids = _extract_verified_site_ids(payload, clean_project, clean_site)
     return {
         "project_id": clean_project,
         "site_id": clean_site,

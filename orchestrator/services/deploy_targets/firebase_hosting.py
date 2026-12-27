@@ -278,13 +278,19 @@ class FirebaseHostingDeployExecutor:
             raise translate_gcp_error(resp.status_code, resp.text)
 
     async def _release_to_channel(
-        self, channel_id: str, version_name: str, *, ttl_seconds: Optional[int] = None
+        self,
+        channel_id: str,
+        version_name: str,
+        *,
+        ttl_seconds: Optional[int] = None,
+        release_message: Optional[str] = None,
     ) -> Dict[str, Any]:
         rel_url = (
             f"{FIREBASE_HOSTING_API_BASE}/sites/{self.site_id}/channels/{channel_id}/releases"
             f"?versionName={quote(version_name, safe='/')}"
         )
-        resp = await self._api_request("POST", rel_url, json_body={})
+        rel_body: Dict[str, Any] = {"message": release_message[:256]} if release_message else {}
+        resp = await self._api_request("POST", rel_url, json_body=rel_body)
         if 200 <= resp.status_code < 300:
             return resp.json() if resp.content else {}
         missing_channel = channel_id != "live" and (
@@ -298,23 +304,14 @@ class FirebaseHostingDeployExecutor:
         created = await self._api_request("POST", create_url, json_body=create_body)
         if not 200 <= created.status_code < 300:
             raise translate_gcp_error(created.status_code, created.text)
-        retry = await self._api_request("POST", rel_url, json_body={})
+        retry = await self._api_request("POST", rel_url, json_body=rel_body)
         if not 200 <= retry.status_code < 300:
             raise translate_gcp_error(retry.status_code, retry.text)
         return retry.json() if retry.content else {}
 
-    async def _fetch_channel_url(self, channel_id: str) -> str:
-        fallback = f"https://{self.site_id}--{channel_id}.web.app"
+    async def get_channel_release_info(self, channel_id: str) -> Optional[Dict[str, str]]:
+        """Read a Firebase Hosting channel's active release metadata (returns None only on 404/empty)."""
         url = f"{FIREBASE_HOSTING_API_BASE}/sites/{self.site_id}/channels/{channel_id}"
-        resp = await self._api_request("GET", url)
-        if not 200 <= resp.status_code < 300:
-            return fallback
-        data = resp.json() if resp.content else {}
-        return _validate_hosting_url(str(data.get("url") or ""), fallback, site_id=self.site_id)
-
-    async def get_live_release_info(self) -> Optional[Dict[str, str]]:
-        """Read the currently live Firebase Hosting version/release for idempotent retry checks."""
-        url = f"{FIREBASE_HOSTING_API_BASE}/sites/{self.site_id}/channels/live"
         resp = await self._api_request("GET", url)
         if resp.status_code == 404:
             return None
@@ -331,12 +328,49 @@ class FirebaseHostingDeployExecutor:
         ver_name = str(ver.get("name") or "").strip()
         if not ver_name:
             return None
+        raw_url = str(data.get("url") or "").strip()
+        safe_url = _validate_hosting_url(raw_url, "", site_id=self.site_id)
         return {
             "version_name": ver_name,
             "release_name": str(rel.get("name") or ""),
-            "live_url": _validate_hosting_url(
-                str(data.get("url") or ""), f"https://{self.site_id}.web.app", site_id=self.site_id
-            ),
+            "url": safe_url,
+            "message": str(rel.get("message") or ""),
+        }
+
+    async def _fetch_channel_url(self, channel_id: str) -> str:
+        """Fetch Firebase's real randomized preview URL (bounded retries; never guess a broken URL)."""
+        url = f"{FIREBASE_HOSTING_API_BASE}/sites/{self.site_id}/channels/{channel_id}"
+        last_status = 503
+        for attempt in range(3):
+            resp = await self._api_request("GET", url)
+            last_status = resp.status_code
+            if 200 <= resp.status_code < 300:
+                try:
+                    data = resp.json() if resp.content else {}
+                except ValueError:
+                    data = {}
+                safe = _validate_hosting_url(str(data.get("url") or ""), "", site_id=self.site_id)
+                if safe:
+                    return safe
+            elif resp.status_code not in (404, 429) and resp.status_code < 500:
+                raise translate_gcp_error(resp.status_code, resp.text)
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (attempt + 1))
+        raise FirebaseHostingError(
+            "FIREBASE_NETWORK_ERROR",
+            "Preview release succeeded, but Firebase did not return the preview channel URL yet. Retry shortly.",
+            status_code=last_status if last_status >= 400 else 503,
+        )
+
+    async def get_live_release_info(self) -> Optional[Dict[str, str]]:
+        """Read the currently live Firebase Hosting version/release for idempotent retry checks."""
+        info = await self.get_channel_release_info("live")
+        if info is None:
+            return None
+        return {
+            "version_name": info["version_name"],
+            "release_name": info["release_name"],
+            "live_url": info["url"] or f"https://{self.site_id}.web.app",
         }
 
     async def deploy_preview(
@@ -345,6 +379,7 @@ class FirebaseHostingDeployExecutor:
         *,
         channel_id: str,
         expire_ttl: str = "7d",
+        release_message: Optional[str] = None,
     ) -> PreviewDeployResult:
         """Deploy a static file bundle to an isolated Firebase Hosting preview channel."""
         clean_channel = validate_channel_id(channel_id)
@@ -353,7 +388,9 @@ class FirebaseHostingDeployExecutor:
         version_name = await self._create_version()
         uploaded_count = await self._populate_and_upload(version_name, path_to_hash, hash_to_gz)
         await self._finalize_version(version_name)
-        release = await self._release_to_channel(clean_channel, version_name, ttl_seconds=ttl_seconds)
+        release = await self._release_to_channel(
+            clean_channel, version_name, ttl_seconds=ttl_seconds, release_message=release_message
+        )
         preview_url = await self._fetch_channel_url(clean_channel)
         return PreviewDeployResult(
             project_id=self.project_id,

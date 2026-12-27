@@ -482,6 +482,11 @@ class CredentialStore:
                 merged_data.pop(protected_key, None)
                 if protected_key in existing_data:
                     merged_data[protected_key] = existing_data[protected_key]
+            # Saving a new Service Account JSON explicitly switches the slot back to service_account mode.
+            if incoming_data.get("service_account_json"):
+                for stale_key in ("access_token", "refresh_token", "expires_at", "owner_user_id"):
+                    merged_data.pop(stale_key, None)
+                merged_data["auth_mode"] = "service_account"
         self._validate_credential_data(merged_data, cred_type.schema_definition)
         credential.encrypted_data = self.encryption_service.encrypt_dict(merged_data)
         credential.test_status = 'not_tested'  # Reset test status
@@ -776,7 +781,7 @@ class CredentialStore:
             return self._untested_type_response(credential, cred_type, source_kind)
         cred_workspace_id = credential.workspace_id
         if hasattr(self.db, "rollback"):
-            self.db.rollback()
+            await asyncio.to_thread(self.db.rollback)
         if cred_type_name == "google_firebase_hosting" and source_kind == SOURCE_INTERNAL:
             from services.deploy_targets.firebase_auth import infer_firebase_auth_mode, resolve_firebase_access_token
             from services.deploy_targets.firebase_errors import FirebaseHostingError
@@ -793,7 +798,7 @@ class CredentialStore:
                 except FirebaseHostingError as exc:
                     return CredentialTestResponse(
                         success=False,
-                        status="expired" if exc.code == "OAUTH_TOKEN_ERROR" else "failed",
+                        status="expired" if exc.code == "OAUTH_TOKEN_EXPIRED" else "failed",
                         message=exc.user_message,
                         details={"code": exc.code, "source_kind": source_kind},
                         tested_at=datetime.utcnow(),

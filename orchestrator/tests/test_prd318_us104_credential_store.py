@@ -132,7 +132,7 @@ def test_all_425_seed_types_never_store_failed_without_real_check():
                 assert res["message"] == NO_TEST_MESSAGE
 
     _run(_check_tester())
-    assert len(REAL_TESTABLE_TYPES & {t["name"] for t in seed}) == 18
+    assert len(REAL_TESTABLE_TYPES & {t["name"] for t in seed}) == 19
 
 
 def test_external_vault_untested_type_fetches_secret_fails_on_error_and_clears_on_good_read():

@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, List
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -74,7 +75,6 @@ def _gen_rsa_pem(bits: int = 2048) -> tuple[rsa.RSAPrivateKey, str]:
 
 
 _KEY_2048, _PEM_2048 = _gen_rsa_pem(2048)
-_KEY_1024, _PEM_1024 = _gen_rsa_pem(1024)
 
 
 def _sa_json(
@@ -156,7 +156,7 @@ def test_us201_firebase_manifest_redaction_and_key_card():
 # ---------------------------------------------------------------------------
 
 
-def test_us202_service_account_validation_and_rs256_jwt():
+def test_us202_service_account_validation_and_rs256_jwt(monkeypatch):
     sa = firebase_auth.parse_and_validate_service_account(_sa_json(), expected_project_id="demo-site-12345")
     token_jwt = firebase_auth.build_rs256_jwt(sa, now=1_700_000_000)
     h_b64, c_b64, s_b64 = token_jwt.split(".")
@@ -174,10 +174,13 @@ def test_us202_service_account_validation_and_rs256_jwt():
         firebase_auth.parse_and_validate_service_account(_sa_json(), expected_project_id="other-proj-9999")
     with pytest.raises(FirebaseHostingError, match="token_uri"):
         firebase_auth.parse_and_validate_service_account(_sa_json(token_uri="https://evil.example/token"))
-    with pytest.raises(FirebaseHostingError, match="2048"):
-        firebase_auth.parse_and_validate_service_account(_sa_json(pem=_PEM_1024))
     with pytest.raises(FirebaseHostingError, match="client_email"):
         firebase_auth.parse_and_validate_service_account(_sa_json(email="user@gmail.com"))
+    weak_key = MagicMock(spec=rsa.RSAPrivateKey)
+    weak_key.key_size = 1024
+    monkeypatch.setattr(firebase_auth.serialization, "load_pem_private_key", lambda *_a, **_kw: weak_key)
+    with pytest.raises(FirebaseHostingError, match="2048"):
+        firebase_auth.parse_and_validate_service_account(_sa_json())
 
 
 def test_us202_gcp_error_translation_and_credential_tester(monkeypatch):
@@ -578,9 +581,10 @@ def test_us204_deploy_preview_check_and_tree_guards(monkeypatch):
         yield _ask
 
     class _FakeExec:
-        async def deploy_preview(self, files, *, channel_id, expire_ttl):
+        async def deploy_preview(self, files, *, channel_id, expire_ttl, release_message=None):
             assert list(files) == ["index.html"]
             assert files["index.html"] == b"<h1>Live</h1>"
+            assert release_message and release_message.endswith(f":{commit_sha}")
             return PreviewDeployResult("demo-site-12345", "demo-site-12345", channel_id, "sites/demo-site-12345/versions/v1", "https://demo-site-12345--pr-1-x.web.app", "r1", 1, 1, "abcd")
 
     async def _fake_resolve(_ws, _cid):
@@ -722,3 +726,24 @@ def test_us204_promote_preview_fail_closed_and_audit_log(isolated_db, monkeypatc
     monkeypatch.setattr(deploy_checks, "_resolve_executor", _fake_resolve_fail)
     with pytest.raises(NoAnswer):
         asyncio.run(deploy_checks.already_promote_preview(call))
+
+    # 7. already_promote_preview recovers live release even after the ApprovalGrant has expired
+    grant.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    db.commit()
+
+    class _MatchingLiveExec:
+        async def get_live_release_info(self):
+            return {
+                "version_name": "sites/demo-site-12345/versions/ver123",
+                "release_name": "sites/demo-site-12345/channels/live/releases/l1",
+                "live_url": "https://demo-site-12345.web.app",
+            }
+
+    async def _fake_resolve_match(_ws, _cid):
+        return _MatchingLiveExec(), "demo-site-12345", "demo-site-12345"
+
+    monkeypatch.setattr(deploy_checks, "_resolve_executor", _fake_resolve_match)
+    recovered = asyncio.run(deploy_checks.already_promote_preview(call))
+    assert recovered is not None
+    assert recovered["version_name"] == "sites/demo-site-12345/versions/ver123"
+    assert recovered["approval_grant_id"] == grant.id
