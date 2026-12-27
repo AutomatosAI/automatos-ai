@@ -58,6 +58,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_set_power_mode": PLATFORM_ADMIN,
     "platform_set_skill_script_execution": PLATFORM_ADMIN,
     "platform_show_key_card": PLATFORM_ADMIN,
+    "platform_show_setup_card": PLATFORM_ADMIN,
     "platform_start_channel": PLATFORM_ADMIN,
     "platform_stop_channel": PLATFORM_ADMIN,
     "platform_uninstall_plugin": PLATFORM_ADMIN,

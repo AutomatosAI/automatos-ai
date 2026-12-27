@@ -18,6 +18,9 @@ OWN_WORDS: Dict[str, str] = {
     # PRD-287 US-501: POST /api/keys needs workspace:manage, so the key card is an owner's or admin's.
     "platform_show_key_card": ("Only a workspace owner or admin can add a model key, so no key card was shown. "
                                "Ask an owner or admin to add it in Settings → Models."),
+    # IDEA-068: POST /api/credentials/guided-setup needs workspace:manage + step-up.
+    "platform_show_setup_card": ("Only a workspace owner or admin can connect workspace credentials, so no setup card was shown. "
+                                 "Ask an owner or admin to connect it in Settings → Credentials."),
 }
 
 

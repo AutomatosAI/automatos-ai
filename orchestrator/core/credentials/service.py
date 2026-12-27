@@ -162,6 +162,8 @@ class CredentialStore:
         user_id: Optional[str] = None,
         ip_address: Optional[str] = None,
         workspace_id=None,
+        *,
+        commit: bool = True,
     ) -> Credential:
         """
         Create a new credential with encryption.
@@ -275,8 +277,11 @@ class CredentialStore:
             },
         )
         
-        self.db.commit()
-        self.db.refresh(credential)
+        if commit:
+            self.db.commit()
+            self.db.refresh(credential)
+        else:
+            self.db.flush()
         
         logger.info(f"Created credential '{credential.name}' of type '{cred_type.name}' (source={source_kind})")
         return credential

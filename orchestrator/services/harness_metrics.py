@@ -171,6 +171,8 @@ RECONNECT_CODES: Dict[str, str] = {
     "integrations_unavailable": ERROR_CLASS_CONNECTION,
     # core/composio/expired_calls.py (PRD-286 Wave 5): the app's sign-in expired at the provider.
     "composio_sign_in_expired": ERROR_CLASS_AUTH,
+    # core/composio/expired_calls.py (Track B / IDEA-068): sign-in lacks required OAuth scopes.
+    "composio_insufficient_scope": ERROR_CLASS_AUTH,
 }
 # (pattern, class); the first match classes a failure, so the server's own exact words come
 # before the generic ones. Each reads the code and the message together, so a row with no

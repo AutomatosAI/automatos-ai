@@ -47,6 +47,8 @@ export function ThreadConnectApps({ apps, className = ALIGNED_CLASS }: ThreadCon
           appName={app.appName}
           displayName={app.displayName}
           expired={expired.has(app.appName.toUpperCase())}
+          missingScopes={app.missingScopes}
+          reconnectReason={app.reconnectReason}
         />
       ))}
     </div>

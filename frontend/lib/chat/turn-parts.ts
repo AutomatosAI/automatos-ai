@@ -45,6 +45,8 @@ import type {
   TurnFollowUp,
   TurnGrillMeCard,
   TurnModelKey,
+  TurnSetupConnection,
+  TurnSetupField,
   TurnWorkflowCard,
 } from '@/types'
 
@@ -56,6 +58,7 @@ export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
 export const CONNECT_APP_PART = 'connect_app@1'
 export const MODEL_KEY_PART = 'model_key@1'
+export const SETUP_CONNECTION_PART = 'setup_connection@1'
 export const DELIVERABLE_CARD_PART = 'deliverable_card@1'
 /** A provider's slug as the provider registry spells it (openai, own_server): the key save's body names it. */
 const PROVIDER_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -72,7 +75,7 @@ const SLASH_COMMAND = '/'
 
 export type LiveTurnParts = Pick<
   ChatMessage,
-  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard' | 'grillMeCard' | 'workflowCard'
+  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'setupConnections' | 'deliverableCards' | 'dashboardCard' | 'grillMeCard' | 'workflowCard'
 >
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
@@ -103,7 +106,99 @@ function connectAppOfPart(value: unknown): TurnConnectApp | undefined {
   const { app_name: appName, display_name: displayName } = part
   if (typeof appName !== 'string' || !APP_NAME.test(appName.trim())) return undefined
   if (typeof displayName !== 'string' || displayName.trim() === '') return undefined
-  return { appName: appName.trim().toUpperCase(), displayName: displayName.trim() }
+  const missingScopes = Array.isArray(part.missing_scopes)
+    ? (part.missing_scopes as readonly unknown[])
+        .filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+        .map((s) => s.trim().slice(0, 120))
+        .slice(0, 8)
+    : undefined
+  const reconnectReason = trimmedTextOf(part.reconnect_reason)?.slice(0, 200)
+  return {
+    appName: appName.trim().toUpperCase(),
+    displayName: displayName.trim(),
+    ...(missingScopes !== undefined ? { missingScopes } : {}),
+    ...(reconnectReason ? { reconnectReason } : {}),
+  }
+}
+
+const SETUP_FIELD_KINDS = new Set<TurnSetupField['kind']>(['secret', 'secret_multiline', 'text', 'url'])
+const ALLOWED_SETUP_URLS = new Set([
+  'https://app.docker.com/settings/personal-access-tokens',
+  'https://dash.cloudflare.com/profile/api-tokens',
+  'https://github.com/settings/apps',
+  'https://id.atlassian.com/manage-profile/security/api-tokens',
+])
+const URL_IN_REASON_RE = /(?:https?:\/\/|:\/\/|\bwww\.|javascript:|data:)/i
+
+function isSafeSetupUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false
+  const cleaned = raw.trim()
+  if (!ALLOWED_SETUP_URLS.has(cleaned)) return false
+  try {
+    const parsed = new URL(cleaned)
+    return (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port &&
+      !parsed.search &&
+      !parsed.hash
+    )
+  } catch {
+    return false
+  }
+}
+
+function setupFieldOf(value: unknown): TurnSetupField | undefined {
+  const rec = recordOf(value)
+  if (!rec) return undefined
+  const name = trimmedTextOf(rec.name)
+  const label = trimmedTextOf(rec.label)
+  const kind = typeof rec.kind === 'string' && SETUP_FIELD_KINDS.has(rec.kind as TurnSetupField['kind'])
+    ? (rec.kind as TurnSetupField['kind'])
+    : undefined
+  if (!name || !label || !kind) return undefined
+  return {
+    name,
+    label: label.slice(0, 80),
+    kind,
+    required: rec.required !== false,
+    placeholder: typeof rec.placeholder === 'string' ? rec.placeholder.slice(0, 120) : '',
+  }
+}
+
+function setupConnectionOfPart(value: unknown): TurnSetupConnection | undefined {
+  const part = recordOf(value)
+  if (part?.type !== SETUP_CONNECTION_PART) return undefined
+  const credentialType = trimmedTextOf(part.credential_type)?.toLowerCase()
+  const displayName = trimmedTextOf(part.display_name)
+  if (!credentialType || !PROVIDER_SLUG.test(credentialType) || !displayName) return undefined
+  if (!isSafeSetupUrl(part.deep_link_url)) return undefined
+  const fields = Array.isArray(part.fields)
+    ? part.fields.map(setupFieldOf).filter((f): f is TurnSetupField => f !== undefined)
+    : []
+  if (fields.length === 0) return undefined
+  const setupSteps = Array.isArray(part.setup_steps)
+    ? (part.setup_steps as readonly unknown[]).filter((s): s is string => typeof s === 'string' && s.trim() !== '').slice(0, 8)
+    : []
+  const requiredScopes = Array.isArray(part.required_scopes)
+    ? (part.required_scopes as readonly unknown[]).filter((s): s is string => typeof s === 'string' && s.trim() !== '').slice(0, 10)
+    : []
+  const rawReason = trimmedTextOf(part.reason)?.slice(0, MODEL_KEY_REASON_MAX) ?? null
+  const reason = rawReason && !URL_IN_REASON_RE.test(rawReason) ? rawReason : null
+  return {
+    credentialType,
+    displayName: displayName.slice(0, MODEL_KEY_LABEL_MAX),
+    category: trimmedTextOf(part.category) ?? 'integration',
+    deepLinkUrl: part.deep_link_url.trim(),
+    deepLinkLabel: (trimmedTextOf(part.deep_link_label) ?? `Open ${displayName}`).slice(0, 80),
+    setupSteps,
+    requiredScopes,
+    fields,
+    supportsVaultRef: part.supports_vault_ref === true,
+    slotName: trimmedTextOf(part.slot_name)?.slice(0, 64) ?? null,
+    reason,
+  }
 }
 
 /** Some trimmed text, or undefined for anything else and for blank text. */
@@ -166,6 +261,10 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
   const connectApps = onceEach(asked, (app) => app.appName)
   const keysAsked = list.map(modelKeyOfPart).filter((key): key is TurnModelKey => key !== undefined)
   const modelKeys = onceEach(keysAsked, (key) => key.provider)
+  const setupsAsked = list
+    .map(setupConnectionOfPart)
+    .filter((setup): setup is TurnSetupConnection => setup !== undefined)
+  const setupConnections = onceEach(setupsAsked, (setup) => setup.credentialType)
   const made = list
     .map(deliverableCardOfPart)
     .filter((card): card is TurnDeliverableCard => card !== undefined)
@@ -177,6 +276,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     ...(followUps.length > 0 ? { followUps } : {}),
     ...(connectApps.length > 0 ? { connectApps } : {}),
     ...(modelKeys.length > 0 ? { modelKeys } : {}),
+    ...(setupConnections.length > 0 ? { setupConnections } : {}),
     ...(deliverableCards.length > 0 ? { deliverableCards } : {}),
     ...(dashboardCard ? { dashboardCard } : {}),
     ...(workflowCard ? { workflowCard } : {}),
@@ -202,7 +302,7 @@ export function withTurnPartsOnTheReply(messages: ChatMessage[], live: LiveTurnP
 
 type WithTurnParts = Pick<
   ChatMessage,
-  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'deliverableCards' | 'dashboardCard' | 'workflowCard'
+  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'setupConnections' | 'deliverableCards' | 'dashboardCard' | 'workflowCard'
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
@@ -227,6 +327,12 @@ export function connectAppsOfMessage(message: WithTurnParts, saved?: LiveTurnPar
 export function modelKeysOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnModelKey[] {
   if (message.role !== 'assistant') return []
   return message.modelKeys ?? (saved ?? turnPartsOf(message.parts)).modelKeys ?? []
+}
+
+/** Track B (IDEA-068): guided setup cards an assistant message offered (`setup_connection@1`). */
+export function setupConnectionsOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnSetupConnection[] {
+  if (message.role !== 'assistant') return []
+  return message.setupConnections ?? (saved ?? turnPartsOf(message.parts)).setupConnections ?? []
 }
 
 /** The Deliverables an assistant message created: live from `turn_parts`, else from saved `deliverable_card@1` parts. */

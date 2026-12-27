@@ -254,3 +254,44 @@ actions:
     source: authored
   - text: "check the theme settings"
     source: authored
+  platform_show_setup_card:
+  - text: set up Docker remote sandboxes for PDLC
+    source: example
+  - text: connect my Cloudflare sandbox worker
+    source: example
+  - text: help me configure a GitHub App credential
+    source: example
+  - text: connect Jira API token for tickets
+    source: example
+  - text: setup card
+    source: phrase_map
+  - text: set up docker
+    source: phrase_map
+  - text: connect docker
+    source: phrase_map
+  - text: docker sandbox
+    source: phrase_map
+  - text: connect cloudflare
+    source: phrase_map
+  - text: cloudflare sandbox
+    source: phrase_map
+  - text: set up github app
+    source: phrase_map
+  - text: connect jira token
+    source: phrase_map
+  - text: help me connect docker sandboxes for coding agents
+    source: authored
+  - text: show me the guided setup card for cloudflare sandbox
+    source: authored
+  - text: i want to hook up a github app to this workspace
+    source: authored
+  - text: let me enter my jira api token securely
+    source: authored
+  - text: can you open the setup form for docker remote agents
+    source: authored
+  - text: guide me through connecting our cloudflare worker sandbox
+    source: authored
+  - text: i need to add our github app private key for pdlc
+    source: authored
+  - text: set up my jira credentials without pasting them in chat
+    source: authored

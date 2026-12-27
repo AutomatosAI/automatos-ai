@@ -104,6 +104,9 @@ class InitiateConnectionRequest(BaseModel):
     # breaks the OAuth bounce; auth_config_id pins a specific Composio config.
     auth_scheme: Optional[str] = None
     auth_config_id: Optional[str] = None
+    # Track B (IDEA-068): bypass active-connection short-circuit when re-authorizing
+    # for expanded OAuth scopes after a scope-mismatch failure.
+    force_reauth: bool = False
 
 
 class InitiateConnectionResponse(BaseModel):

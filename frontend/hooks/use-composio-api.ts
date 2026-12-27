@@ -56,9 +56,18 @@ export function useInitiateConnection() {
     const queryClient = useQueryClient()
 
     return useMutation({
-        mutationFn: async ({ appName, callbackUrl }: { appName: string; callbackUrl?: string }) => {
+        mutationFn: async ({
+            appName,
+            callbackUrl,
+            forceReauth,
+        }: {
+            appName: string
+            callbackUrl?: string
+            forceReauth?: boolean
+        }) => {
             const response = await apiClient.post(`/api/composio/connect/${appName}`, {
                 callback_url: callbackUrl,
+                ...(forceReauth ? { force_reauth: true } : {}),
             })
             // apiClient.post() returns parsed JSON directly, not wrapped in { data: ... }
             return response as { redirect_url: string; app_name: string }
