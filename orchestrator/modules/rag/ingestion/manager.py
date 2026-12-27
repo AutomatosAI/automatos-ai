@@ -901,7 +901,7 @@ class DocumentManager:
             for idx, emb in zip(misses, new_embeddings):
                 results[idx] = fresh[texts[idx]] = emb
             if fresh:
-                await asyncio.to_thread(cache.set_embeddings_batch, fresh, **cache_kw)
+                await asyncio.to_thread(cache.set_embeddings_batch, fresh, **self._cache_kwargs(self.embedding_manager.space_key()))
                 logger.info(f"Cached {len(fresh)} new embeddings")
             return results
         except EmbeddingUnavailableError:

@@ -31,7 +31,12 @@ from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.alert_rules import alert_config_fingerprint, execute_alert_rules_check
-from services.pdlc.app_check import AppCheckRunningError, execute_app_check, record_main_baseline
+from services.pdlc.app_check import AppCheckRunningError, execute_app_check
+from services.pdlc.baseline_collector import (
+    baseline_run_lock,
+    record_baseline_and_audit,
+    schedule_baseline_collection,
+)
 from services.pdlc.app_yaml import (
     AppYamlError,
     validate_app_name,
@@ -628,37 +633,31 @@ async def run_pdlc_app_baseline(
     except SandboxError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     run_id = body.run_id or uuid4()
-    try:
-        result = await execute_app_check(
-            db,
-            workspace_id=ctx.workspace_id,
-            run_id=run_id,
-            app_ref=str(row.id),
-            commit=commit,
-            owner_kind=OWNER_KIND_APP_BASELINE,
-        )
-    except AppCheckRunningError:
-        return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
-    level_before = row.level
-    baseline = record_main_baseline(db, row, result)
     actor_id = the_person(db, ctx)
-    AuditService(db).add(
-        ctx.workspace_id,
-        actor_id,
-        "pdlc_app:baseline_recorded",
-        resource_type="pdlc_app",
-        resource_id=str(row.id),
-        resource_name=row.name,
-        details={
-            "commit": commit,
-            "outcome": baseline["outcome"],
-            "tests_run": baseline["tests_run"],
-            "level_before": level_before,
-            "level_after": row.level,
-        },
-    )
-    db.commit()
-    db.refresh(row)
+    async with baseline_run_lock(run_id):
+        if body.run_id is not None:
+            db.refresh(row)
+            existing = row.main_baseline if isinstance(row.main_baseline, dict) else {}
+            if existing.get("run_id") == str(run_id) and existing.get("commit") == commit:
+                return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "baseline": existing}
+        try:
+            result = await execute_app_check(
+                db, workspace_id=ctx.workspace_id, run_id=run_id, app_ref=str(row.id),
+                commit=commit, owner_kind=OWNER_KIND_APP_BASELINE,
+            )
+        except AppCheckRunningError:
+            schedule_baseline_collection(
+                workspace_id=ctx.workspace_id, app_id=row.id, run_id=run_id, commit=commit,
+                actor_id=actor_id, owner_kind=OWNER_KIND_APP_BASELINE,
+                max_wait_seconds=float((row.timeout_seconds or DEFAULT_TIMEOUT_SECONDS) + 60),
+            )
+            return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
+        baseline = record_baseline_and_audit(
+            db, workspace_id=ctx.workspace_id, row=row, commit=commit,
+            result=result, actor_id=actor_id, run_id=run_id,
+        )
+        db.commit()
+        db.refresh(row)
     return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "check": result, "baseline": baseline}
 
 

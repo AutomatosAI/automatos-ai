@@ -27,7 +27,7 @@ from core.models.sandbox_sessions import (
     SandboxSession,
 )
 from services.native_github import find_workspace_github_app
-from services.pdlc.app_yaml import AppYamlError, validate_relative_repo_path
+from services.pdlc.app_yaml import AppYamlError, validate_command_string, validate_relative_repo_path
 from services.pdlc.junit import JUnitParseError, JUnitSummary, parse_junit_xml
 from services.sandbox.manager import SandboxManager
 from services.sandbox.protocol import (
@@ -169,13 +169,40 @@ def find_pdlc_app(db: Session, workspace_id: UUID, ref: str) -> Optional[PdlcApp
     )
 
 
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+_SHELL_PUNCT_CHARS = ";&|<>()"
+_SHELL_OPERATOR_TOKENS = frozenset({"&&", "||", ";", "|", ">", ">>", "<", ">&", "<&", ">|", "(", ")"})
+
+
+def _needs_shell(command: str, parts: List[str]) -> bool:
+    """True when a validated sandbox command uses shell chaining, redirects, grouping, or env assignments."""
+    if _ENV_ASSIGN_RE.match(parts[0]):
+        return True
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCT_CHARS)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return any(
+        tok in _SHELL_OPERATOR_TOKENS or (all(ch in _SHELL_PUNCT_CHARS for ch in tok) and any(ch in ";&|<>" for ch in tok))
+        for tok in lexer
+    )
+
+
 def _command_to_argv(command: str) -> Tuple[str, ...]:
     try:
-        parts = shlex.split(command)
+        cleaned = validate_command_string(command, field="command")
+    except AppYamlError as exc:
+        raise SandboxError(str(exc)) from None
+    if not cleaned:
+        raise SandboxError("Command cannot be empty.")
+    try:
+        parts = shlex.split(cleaned)
+        needs_shell = bool(parts) and _needs_shell(cleaned, parts)
     except ValueError as exc:
         raise SandboxError(f"Invalid command syntax: {exc}") from None
     if not parts:
         raise SandboxError("Command cannot be empty.")
+    if needs_shell:
+        return ("sh", "-c", cleaned)
     return tuple(parts)
 
 
@@ -513,7 +540,8 @@ async def execute_app_check(
     is_fork: bool = False,
     owner_kind: str = OWNER_KIND_WORKFLOW_CHECK,
     manager: Optional[SandboxManager] = None,
-) -> Dict[str, Any]:
+    poll_only: bool = False,
+) -> Optional[Dict[str, Any]]:
     """Run or resume polling an async run-owned sandbox check for ``(app_ref, commit)``."""
     raw_commit = str(commit or "").strip()
     try:
@@ -535,7 +563,11 @@ async def execute_app_check(
     if existing is not None:
         if existing.active_exec_job_id:
             return await _poll_or_finalize(mgr, db, workspace_id, existing, app, clean_commit)
+        if poll_only:
+            return None
         await _destroy_best_effort(mgr, db, workspace_id, str(existing.id))
+    elif poll_only:
+        return None
     return await _provision_and_start(
         mgr, db, workspace_id, run_id, app, clean_commit, task_id=task_id, owner_kind=owner_kind,
     )

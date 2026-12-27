@@ -119,10 +119,9 @@ def register_monitoring_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_alerts",
         description=(
-            "Get infrastructure alerts — firing, resolved, and recent. "
-            "Use to understand current system health issues. "
-            "For deeper investigation, follow up with platform_query_loki_logs "
-            "or platform_query_prometheus. Filter by status, severity, or time range."
+            "Get workspace alerts — firing, resolved, and recent. "
+            "Use to inspect current workspace health and alert history. "
+            "Filter by status, severity, or time range."
         ),
         category="monitoring",
         parameters={
@@ -144,7 +143,7 @@ def register_monitoring_actions(registry: ActionRegistry) -> None:
             "required": [],
         },
         permission_level="read",
-        super_admin_only=True,
+        admin_only=True,
         tags=["alerts", "monitoring", "infrastructure", "health"],
         examples=[
             "are there any firing alerts?",

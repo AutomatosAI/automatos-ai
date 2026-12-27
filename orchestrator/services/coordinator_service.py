@@ -2499,23 +2499,13 @@ class CoordinatorService:
         await asyncio.to_thread(end_open_transaction, db)
         activated = await with_own_session(_activate)
 
-        # The agent's max_tokens budget is resolved by AgentFactory from the
-        # agent's own Max Output Tokens setting (then the model's registry
-        # ceiling, then DEFAULT_MAX_OUTPUT_TOKENS). Power mode governs only the
-        # LLM tier and tool-iteration count — never the token budget. Do not
-        # re-introduce a power-mode token floor here: it silently capped large
-        # mission writes regardless of what the agent was configured to produce.
-
-        # Model selection is driven by power_mode + the agent's own configured
-        # model. There is intentionally NO synthesis-specific override:
-        #   light    → force_llm_tier=system_llm   (gemini-2.5-flash)
-        #   standard → agent's own model           (e.g. DeepSeek for QUILL)
-        #   max      → force_llm_tier=orchestrator_llm (Auto's premium model)
-        # System LLM is reserved for codegraph / Mem0 / planner — never
-        # auto-applied to mission tasks just because they're synthesis-typed.
+        # Power mode governs LLM tier and tool-iteration count (never token budget);
+        # sandboxed workflow coding steps receive a higher floor (Issue #2194).
+        from services.pdlc.workflow_sandbox import apply_workflow_sandbox_caps
 
         raw_ctx = task.input_context if isinstance(task.input_context, dict) else {}
         workflow_sandbox = raw_ctx.get("workflow_sandbox") if isinstance(raw_ctx.get("workflow_sandbox"), dict) else None
+        mode_caps = apply_workflow_sandbox_caps(mode_caps, workflow_sandbox)
 
         return {
             "task": task,

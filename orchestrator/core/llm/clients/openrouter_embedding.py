@@ -63,6 +63,18 @@ OPENROUTER_EMBEDDING_MODELS = {
 }
 
 
+# Ordered Matryoshka-capable fallbacks when the primary OpenRouter model returns 404 (e.g. BYOK-only).
+_OPENROUTER_404_FALLBACKS = (
+    "qwen/qwen3-embedding-4b",
+    "openai/text-embedding-3-large",
+)
+
+
+def _is_endpoint_not_found(exc: Exception) -> bool:
+    """True when OpenRouter returns HTTP 404 (e.g. endpoint removed or BYOK-only)."""
+    return getattr(exc, "status_code", None) == 404
+
+
 class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
     """
     OpenRouter embedding provider — routes through OpenRouter's unified API.
@@ -88,6 +100,7 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
         # foreign loop gets a fresh ephemeral client bound to it.
         self._primary_loop = None
         self.client = None  # created lazily per loop via _client_for_loop()
+        self._active_model = self.config.model
         self._extra_body = self._provider_routing_extra_body()
 
         if not api_key:
@@ -144,49 +157,107 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
             return self.client
         return AsyncOpenAI(api_key=self._api_key, base_url=self._base_url, **client_kwargs())
 
-    def _max_chars(self) -> int:
+    def _max_chars(self, model_id: str | None = None) -> int:
         """How much of one text the model takes: about four characters a token."""
-        return OPENROUTER_EMBEDDING_MODELS.get(self.config.model, (4096, 8192))[1] * 4
+        target = model_id or self._active_model
+        return OPENROUTER_EMBEDDING_MODELS.get(target, (4096, 8192))[1] * 4
 
     def _sized(self, vector: List[float]) -> List[float]:
         """The vector at the configured dimension, when the model gives more."""
         return vector[:self.config.dimension] if len(vector) > self.config.dimension else vector
 
-    def _log_failure(self, exc: Exception, started: float, *, single: bool) -> None:
+    def _log_failure(self, exc: Exception, started: float, *, single: bool, model_id: str | None = None) -> None:
+        target = model_id or self._active_model
         if isinstance(exc, APITimeoutError):
-            logger.error("OpenRouter embedding (%s) %s", self.config.model, timeout_note(started, single=single))
+            logger.error("OpenRouter embedding (%s) %s", target, timeout_note(started, single=single))
             return
         # The error's repr: some HTTP errors (a 402 with the credits used up) have an empty str().
         logger.error("OpenRouter embedding error (%s, status=%s): %r",
-                     self.config.model, getattr(exc, "status_code", "N/A"), exc)
+                     target, getattr(exc, "status_code", "N/A"), exc)
+
+    def _fallback_candidates(self, current_model: str) -> List[str]:
+        """Allowed Matryoshka-compatible OpenRouter fallback models for this dimension."""
+        from core.llm.model_policy_install import DisallowedModelError, enforce_install_embedding_model
+
+        candidates: List[str] = []
+        for model_id in _OPENROUTER_404_FALLBACKS:
+            if model_id == current_model:
+                continue
+            native_dim = OPENROUTER_EMBEDDING_MODELS.get(model_id, (0, 0))[0]
+            if native_dim < self.config.dimension:
+                continue
+            try:
+                enforce_install_embedding_model("openrouter", model_id)
+            except DisallowedModelError as exc:
+                logger.info("Skipping OpenRouter embedding fallback %s: %s", model_id, exc)
+                continue
+            candidates.append(model_id)
+        return candidates
+
+    async def _create_with_fallback(
+        self, client: Any, payload: Any, *, timeout: Any = None, attempted: List[str] | None = None,
+    ) -> tuple[str, Any, Any]:
+        """Call OpenRouter embeddings, falling back on 404 (BYOK-only / unavailable endpoint)."""
+        kwargs: dict[str, Any] = {"extra_body": self._extra_body}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        current = self._active_model
+        models = [current, *self._fallback_candidates(current)]
+        last_exc: Exception | None = None
+        for idx, model_id in enumerate(models):
+            if attempted is not None:
+                attempted[:] = [model_id]
+            limit = self._max_chars(model_id)
+            bounded = [t[:limit] for t in payload] if isinstance(payload, list) else payload[:limit]
+            try:
+                response = await client.embeddings.create(model=model_id, input=bounded, **kwargs)
+                if model_id != current:
+                    logger.warning(
+                        "OpenRouter embedding model %s unavailable (404); switched to fallback %s",
+                        current, model_id,
+                    )
+                    self._active_model = model_id
+                    self.config.model = model_id
+                return model_id, bounded, response
+            except Exception as exc:  # noqa: BLE001 — fallback only on 404; re-raises all other errors
+                last_exc = exc
+                if not _is_endpoint_not_found(exc) or idx == len(models) - 1:
+                    raise
+                logger.warning(
+                    "OpenRouter embedding model %s returned 404; trying fallback %s",
+                    model_id, models[idx + 1],
+                )
+        raise last_exc  # pragma: no cover
 
     async def _embed_text(self, client: Any, text: str) -> List[float]:
-        """One request for one text (already cut to the model's length)."""
+        """One request for one text (truncated per candidate model's context limit)."""
         started = time.monotonic()
+        attempted: List[str] = []
         try:
-            response = await client.embeddings.create(
-                model=self.config.model, input=text, extra_body=self._extra_body, timeout=single_text_timeout())
-            record_embedding_usage("openrouter", self.config.model, response, [text], started)
+            used_model, sent_text, response = await self._create_with_fallback(
+                client, text, timeout=single_text_timeout(), attempted=attempted,
+            )
+            record_embedding_usage("openrouter", used_model, response, [sent_text], started)
             return self._sized(response.data[0].embedding)
         except Exception as exc:
-            self._log_failure(exc, started, single=True)
+            self._log_failure(exc, started, single=True, model_id=attempted[0] if attempted else None)
             raise
 
     async def _embed_list(self, client: Any, texts: List[str]) -> List[List[float]]:
         """One request for all the texts, their vectors in the texts' order; a ``ValueError`` when the
         answer does not hold one for each."""
         started = time.monotonic()
+        attempted: List[str] = []
         try:
-            response = await client.embeddings.create(
-                model=self.config.model, input=texts, extra_body=self._extra_body)
-            record_embedding_usage("openrouter", self.config.model, response, texts, started)
+            used_model, sent_texts, response = await self._create_with_fallback(client, texts, attempted=attempted)
+            record_embedding_usage("openrouter", used_model, response, sent_texts, started)
             vectors = {at if item.index is None else item.index: self._sized(item.embedding)
                        for at, item in enumerate(response.data or [])}
             if sorted(vectors) != list(range(len(texts))):
                 raise ValueError(f"OpenRouter did not answer one vector for each of {len(texts)} texts")
             return [vectors[at] for at in range(len(texts))]
         except Exception as exc:
-            self._log_failure(exc, started, single=False)
+            self._log_failure(exc, started, single=False, model_id=attempted[0] if attempted else None)
             raise
 
     async def generate_embedding(self, text: str) -> List[float]:
@@ -197,7 +268,7 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
                 "OpenRouter API key not configured. "
                 "Set OPENROUTER_API_KEY or configure it in Settings → Models"
             )
-        return await self._embed_text(client, text[:self._max_chars()])
+        return await self._embed_text(client, text)
 
     async def generate_embeddings_batch(
         self,
@@ -213,21 +284,20 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
         if not texts:
             return []
 
-        cut = [text[:self._max_chars()] for text in texts]
         try:
-            vectors = await self._embed_list(client, cut)
+            vectors = await self._embed_list(client, texts)
         except Exception as exc:
-            if len(cut) == 1 or not is_batch_shape_error(exc):
+            if len(texts) == 1 or not is_batch_shape_error(exc):
                 raise
-            logger.warning("OpenRouter did not take %d texts in one request; asking for one at a time", len(cut))
+            logger.warning("OpenRouter did not take %d texts in one request; asking for one at a time", len(texts))
         else:
-            logger.info("Batch embedded %d texts via OpenRouter (%s) in single request", len(cut), self.config.model)
+            logger.info("Batch embedded %d texts via OpenRouter (%s) in single request", len(texts), self._active_model)
             return vectors
 
         async def embed_one(text: str) -> List[float]:
             return await self._embed_text(client, text)
 
-        return await embed_each(cut, embed_one, max_concurrent)
+        return await embed_each(texts, embed_one, max_concurrent)
 
     def get_dimension(self) -> int:
         """Return configured embedding dimension"""

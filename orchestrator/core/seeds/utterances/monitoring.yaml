@@ -1,0 +1,67 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: monitoring)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: monitoring            registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: monitoring
+actions:
+  platform_get_alerts:
+  - text: are there any firing alerts?
+    source: example
+  - text: show me critical alerts from the last 24 hours
+    source: example
+  - text: what alerts fired this week?
+    source: example
+  - text: any infrastructure issues right now?
+    source: example
+  - text: firing alerts
+    source: phrase_map
+  - text: active alerts
+    source: phrase_map
+  - text: any alerts
+    source: phrase_map
+  - text: infrastructure alerts
+    source: phrase_map
+  - text: check alerts
+    source: phrase_map
+  - text: alert history
+    source: phrase_map
+  - text: monitoring alerts
+    source: phrase_map
+  - text: system alerts
+    source: phrase_map
+  - text: what's broken
+    source: phrase_map
+  - text: any issues
+    source: phrase_map
+  - text: infrastructure issues
+    source: phrase_map
+  - text: list all firing workspace alerts
+    source: authored
+  - text: show warning and critical alerts from today
+    source: authored
+  - text: have any alerts resolved in the past 6 hours
+    source: authored
+  - text: pull recent alerts for this workspace
+    source: authored
+  - text: are any services paging or alerting right now
+    source: authored

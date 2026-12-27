@@ -51,6 +51,25 @@ logger = logging.getLogger(__name__)
 _PROTECTED_BRANCHES = frozenset({"main", "master"})
 _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 DEFAULT_AGENT_SANDBOX_MIN_TTL_S = 900
+SANDBOX_STEP_MIN_TOOL_ITERATIONS = 30
+SANDBOX_STEP_MIN_TIMEOUT_SECONDS = 420
+
+
+def apply_workflow_sandbox_caps(
+    mode_caps: Dict[str, Any], workflow_sandbox: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Ensure sandboxed workflow coding steps get enough tool iterations and wall-clock time."""
+    if not workflow_sandbox:
+        return mode_caps
+    from config import Config
+
+    base_timeout = mode_caps.get("timeout_seconds")
+    effective_timeout = Config.COORDINATOR_TASK_EXECUTION_TIMEOUT if base_timeout is None else base_timeout
+    return {
+        **mode_caps,
+        "max_tool_iterations": max(int(mode_caps.get("max_tool_iterations") or 10), SANDBOX_STEP_MIN_TOOL_ITERATIONS),
+        "timeout_seconds": max(int(effective_timeout), SANDBOX_STEP_MIN_TIMEOUT_SECONDS),
+    }
 
 
 @dataclass(frozen=True)

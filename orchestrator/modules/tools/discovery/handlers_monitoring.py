@@ -341,6 +341,18 @@ async def query_prometheus(db: Session, workspace_id: UUID, params: Dict[str, An
         return {"success": False, "error": f"Prometheus query failed: {exc}"}
 
 
+def _apply_alert_severity_filter(
+    conditions: list[str], bind_params: Dict[str, Any], severity_filter: Any,
+) -> None:
+    if not severity_filter:
+        return
+    if str(severity_filter).lower() in ("warning", "warn"):
+        conditions.append("severity IN ('warning', 'warn')")
+        return
+    conditions.append("severity = :severity")
+    bind_params["severity"] = severity_filter
+
+
 async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Get infrastructure alerts from the database."""
     from sqlalchemy import text
@@ -364,9 +376,7 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
         if status_filter and status_filter != "all":
             conditions.append("status = :status")
             bind_params["status"] = status_filter
-        if severity_filter:
-            conditions.append("severity = :severity")
-            bind_params["severity"] = severity_filter
+        _apply_alert_severity_filter(conditions, bind_params, severity_filter)
 
         where_clause = " AND ".join(conditions)
 
