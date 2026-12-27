@@ -783,12 +783,9 @@ class SandboxManager:
         if row.status in (STATUS_DESTROYED, STATUS_EXPIRED):
             return False
         driver, byo_cred_missing = self._resolve_destroy_driver(db, row, ws_uuid)
-        if byo_cred_missing:
-            logger.warning("Finalizing sandbox %s (%s): workspace BYO credential unavailable; grants revoked", row.id, row.driver)
-            self._finalize_destroyed_session(db, row, final_status)
-            return True
-        if driver is None:
-            logger.warning("Cannot destroy sandbox %s: driver '%s' is not registered in this worker", row.id, row.driver)
+        if byo_cred_missing or driver is None:
+            reason = "BYO credential unavailable" if byo_cred_missing else f"driver '{row.driver}' unregistered"
+            logger.warning("Deferring sandbox %s cleanup (%s); keeping STATUS_FAILED for retry", row.id, reason)
             row.status = STATUS_FAILED
             db.commit()
             return False

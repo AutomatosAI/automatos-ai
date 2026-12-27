@@ -507,6 +507,18 @@ class ScheduledTaskService:
             return
         # Trigger agent chat via internal API. PRD-252 R4: a schedule's id never
         # follows a '#', which now means a ticket's number.
+        created_by = getattr(task, "created_by_user_id", None)
+        owner_uid: Optional[int] = None
+        if created_by and not made_by_a_key(created_by):
+            raw_cb = str(created_by).strip()
+            if raw_cb.isdigit():
+                owner_uid = int(raw_cb)
+            else:
+                from core.auth.clerk_person import clerk_person_row
+
+                person_row = clerk_person_row(db, raw_cb)
+                if person_row and person_row[0] is not None:
+                    owner_uid = int(person_row[0])
         await ScheduledTaskService._trigger_agent_chat(
             workspace_id=str(task.workspace_id),
             agent_id=task.target_agent_id,
@@ -514,6 +526,7 @@ class ScheduledTaskService:
             db=db,
             origin_chat_id=getattr(task, "origin_chat_id", None),
             task_id=task_id,
+            owner_user_id=owner_uid,
         )
 
     @staticmethod
@@ -567,6 +580,7 @@ class ScheduledTaskService:
         db: Session,
         origin_chat_id: Optional[str] = None,
         task_id: Optional[int] = None,
+        owner_user_id: Optional[int] = None,
     ) -> None:
         """
         Execute a task on the target agent via AgentFactory.
@@ -588,6 +602,7 @@ class ScheduledTaskService:
                     db, workspace_id=workspace_id, agent_id=agent_id,
                     title=f"Scheduled: {_first}", prompt=str(message), source_type="scheduled_task",
                     source_id=source_id_for("task", task_id if task_id is not None else "adhoc", _dt.now(_tz.utc)),
+                    owner_user_id=owner_user_id,
                 )
                 logger.info("[ScheduledTask] cli agent %d — filed ticket #%s", agent_id, ticket.id)
                 if origin_chat_id:

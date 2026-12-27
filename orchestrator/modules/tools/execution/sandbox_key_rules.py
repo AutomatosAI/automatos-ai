@@ -257,7 +257,23 @@ def _credential_refusal(db: Any, workspace_id: Any, credential_id: Any) -> Optio
     return None if found is not None else _failed(NO_CREDENTIAL)
 
 
-def _byo_edition_world_refusal(db: Any, workspace_id: Any) -> Optional[Dict[str, Any]]:
+def _workspace_has_byo_sessions(db: Any, ws_uuid: UUID) -> bool:
+    from core.models.sandbox_sessions import STATUS_DESTROYED, STATUS_EXPIRED, SandboxSession
+    from services.sandbox.byo_credentials import BYO_DRIVER_CREDENTIAL_TYPES
+
+    return (
+        db.query(SandboxSession.id)
+        .filter(
+            SandboxSession.workspace_id == ws_uuid,
+            SandboxSession.driver.in_(tuple(BYO_DRIVER_CREDENTIAL_TYPES)),
+            SandboxSession.status.notin_((STATUS_DESTROYED, STATUS_EXPIRED)),
+        )
+        .first()
+        is not None
+    )
+
+
+def _byo_edition_world_refusal(db: Any, workspace_id: Any, action: str) -> Optional[Dict[str, Any]]:
     caps = editions.current()
     if caps.allows_coding_sandboxes:
         return None
@@ -271,12 +287,16 @@ def _byo_edition_world_refusal(db: Any, workspace_id: Any) -> Optional[Dict[str,
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
     except (TypeError, ValueError):
         return _failed(SANDBOXES_OFF)
-    return None if list_configured_byo_drivers(db, ws_uuid) else _failed(SANDBOXES_OFF)
+    if list_configured_byo_drivers(db, ws_uuid):
+        return None
+    if action in (LIST, DESTROY) and _workspace_has_byo_sessions(db, ws_uuid):
+        return None
+    return _failed(SANDBOXES_OFF)
 
 
 def world_refusal(db: Any, workspace_id: Any, action: str, params: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     """The refusal of a well-formed call by what the key's workspace holds now; None when it may be asked."""
-    byo_refusal = _byo_edition_world_refusal(db, workspace_id)
+    byo_refusal = _byo_edition_world_refusal(db, workspace_id, action)
     if byo_refusal is not None:
         return byo_refusal
     if action == CREATE:

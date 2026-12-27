@@ -202,7 +202,11 @@ def _session_token_host_active(db: Session, task: BoardTask) -> bool:
         )
         .first()
     )
-    return host is not None and private_host_owner_active(db, host)
+    if host is None or not private_host_owner_active(db, host):
+        return False
+    if getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.PRIVATE.value:
+        return _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None))
+    return True
 
 
 def _scan_for_session_token(db: Session, presented: str) -> Optional[BoardTask]:
@@ -715,10 +719,32 @@ def mint_terminal_grant(
 
 
 def set_host_scope(db: Session, host: CliHost, access_scope: str) -> CliHost:
-    """Switch a paired/pending host between private (pairing user only) and workspace_shared."""
+    """Switch a paired/pending host between private (pairing user only) and workspace_shared.
+
+    When narrowing a workspace_shared host to private on remote multi-person SaaS, revoke
+    session tokens and release leases on any foreign in-flight tasks immediately.
+    """
     if access_scope not in (CliHostScope.PRIVATE.value, CliHostScope.WORKSPACE_SHARED.value):
         raise ValueError("access_scope must be 'private' or 'workspace_shared'.")
+    was_shared = getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.WORKSPACE_SHARED.value
     host.access_scope = access_scope
+    if was_shared and access_scope == CliHostScope.PRIVATE.value and editions.is_remote_multi_person_cli_host(config):
+        now = _now()
+        host_id_str = str(host.id)
+        in_flight = (
+            db.query(BoardTask)
+            .filter(BoardTask.workspace_id == host.workspace_id, BoardTask.status == "in_progress")
+            .all()
+        )
+        for task in in_flight:
+            ref = dict(task.runtime_ref or {}) if isinstance(task.runtime_ref, dict) else {}
+            if ref.get("host_id") != host_id_str:
+                continue
+            if not _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None)):
+                clear_session_token(ref)
+                task.runtime_ref = ref
+                task.lease_until = now
+                task.status = "assigned"
     db.commit()
     db.refresh(host)
     return host
@@ -1372,6 +1398,12 @@ def _owned_task(db: Session, host: CliHost, task_id: int) -> BoardTask:
     ref = task.runtime_ref or {}
     if ref.get("host_id") != str(host.id):
         raise PermissionError(f"task {task_id} is not claimed by this host")
+    if (
+        editions.is_remote_multi_person_cli_host(config)
+        and getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.PRIVATE.value
+        and not _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None))
+    ):
+        raise PermissionError(f"task {task_id} does not belong to this private host's owner")
     return task
 
 

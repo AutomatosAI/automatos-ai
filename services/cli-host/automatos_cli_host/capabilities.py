@@ -25,10 +25,12 @@ def _detect_binary_version(binary: str, flag: str = "--version") -> Dict[str, An
         return {"available": False, "path": None, "version": None}
     version: Optional[str] = None
     try:
-        proc = subprocess.run([path, flag], capture_output=True, text=True, timeout=3, check=False)
+        proc = subprocess.run(
+            [path, flag], capture_output=True, text=True, errors="replace", timeout=3, check=False,
+        )
         line = (proc.stdout or proc.stderr or "").strip().splitlines()
         version = line[0][:120] if line else None
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         version = None
     return {"available": True, "path": path, "version": version}
 

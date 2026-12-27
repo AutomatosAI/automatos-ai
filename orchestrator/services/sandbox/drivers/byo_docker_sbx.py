@@ -235,7 +235,9 @@ def build_clean_subprocess_env(
     return env
 
 
-async def _read_stream_bounded(stream: Optional[asyncio.StreamReader]) -> str:
+async def _read_stream_bounded(
+    stream: Optional[asyncio.StreamReader], max_bytes: int = _MAX_CAPTURE_BYTES,
+) -> str:
     if stream is None:
         return ""
     buf = bytearray()
@@ -243,7 +245,7 @@ async def _read_stream_bounded(stream: Optional[asyncio.StreamReader]) -> str:
         chunk = await stream.read(65536)
         if not chunk:
             break
-        remaining = _MAX_CAPTURE_BYTES - len(buf)
+        remaining = max_bytes - len(buf)
         if remaining > 0:
             buf.extend(chunk[:remaining])
     return buf.decode("utf-8", errors="replace")
@@ -254,6 +256,7 @@ async def _default_run_cmd(
     env: Mapping[str, str],
     timeout_s: float,
     stdin_bytes: Optional[bytes] = None,
+    max_capture_bytes: int = _MAX_CAPTURE_BYTES,
 ) -> Tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         *argv,
@@ -269,8 +272,8 @@ async def _default_run_cmd(
             await proc.stdin.drain()
             proc.stdin.close()
         out_text, err_text = await asyncio.gather(
-            _read_stream_bounded(proc.stdout),
-            _read_stream_bounded(proc.stderr),
+            _read_stream_bounded(proc.stdout, max_bytes=max_capture_bytes),
+            _read_stream_bounded(proc.stderr, max_bytes=max_capture_bytes),
         )
         code = await proc.wait()
         return int(code or 0), out_text, err_text
@@ -289,7 +292,7 @@ async def _default_run_cmd(
 
 _SYNC_RUNNER = (
     "import json, os, subprocess, sys; d=json.load(sys.stdin); "
-    "r=subprocess.run(['bash', '-s'], input=d['script'].encode(), env={**dict(os.environ), 'REPO_URL': d['url']}, "
+    "r=subprocess.run(['bash', '-s'], input=d['script'], env={**dict(os.environ), 'REPO_URL': d['url']}, "
     "capture_output=True, text=True); sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)"
 )
 
@@ -327,8 +330,8 @@ def _resolve_exec_workdir(handle: SandboxHandle, cwd: Optional[str]) -> str:
     if cwd is None or cwd == ".":
         return handle.workdir
     clean = validate_relative_sandbox_path(cwd)
-    if clean == "repo" and handle.workdir.rstrip("/") == "/workspace/repo":
-        return "/workspace/repo"
+    if handle.workdir.rstrip("/") == "/workspace/repo" and (clean == "repo" or clean.startswith("repo/")):
+        return f"/workspace/{clean}"
     return f"{handle.workdir.rstrip('/')}/{clean}"
 
 
@@ -366,11 +369,16 @@ class ByoDockerSbxDriver:
         return (token,) if token else ()
 
     def _tenant_scope_key(self) -> str:
-        raw = "|".join([
-            str(self._credential_data.get("mode") or ""),
-            str(self._credential_data.get("org") or ""),
-            str(self._credential_data.get("token") or ""),
-        ])
+        ws_id = str(self._credential_data.get("_workspace_id") or "").strip()
+        cred_id = str(self._credential_data.get("_credential_id") or "").strip()
+        if ws_id or cred_id:
+            raw = f"ws:{ws_id}|cred:{cred_id}"
+        else:
+            raw = "|".join([
+                str(self._credential_data.get("mode") or ""),
+                str(self._credential_data.get("org") or ""),
+                str(self._credential_data.get("token") or ""),
+            ])
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _prune_jobs(self) -> None:
@@ -382,8 +390,11 @@ class ByoDockerSbxDriver:
         for k in stale:
             self._jobs.pop(k, None)
         while len(self._jobs) >= _MAX_JOBS:
-            oldest = min(self._jobs, key=lambda k: self._jobs[k]["started"])
-            self._jobs.pop(oldest, None)
+            completed = [k for k, v in self._jobs.items() if v["task"].done()]
+            if not completed:
+                raise SandboxError("Too many concurrent BYO Docker sandbox jobs; wait for an active job to finish.")
+            oldest_done = min(completed, key=lambda k: self._jobs[k]["started"])
+            self._jobs.pop(oldest_done, None)
 
     def _assert_permitted(self) -> Tuple[str, str]:
         caps = editions.current()
@@ -408,6 +419,7 @@ class ByoDockerSbxDriver:
         timeout_s: float = 120.0,
         stdin_bytes: Optional[bytes] = None,
         check: bool = True,
+        max_capture_bytes: int = _MAX_CAPTURE_BYTES,
     ) -> Tuple[int, str, str]:
         binary, mode = self._assert_permitted()
         argv = [binary, *(["--cloud"] if mode == "cloud" else []), *args]
@@ -419,7 +431,12 @@ class ByoDockerSbxDriver:
                 cloud_mode=(mode == "cloud"),
             )
             try:
-                code, out, err = await self._runner_fn(argv, env, timeout_s, stdin_bytes)
+                if self._runner_fn is _default_run_cmd:
+                    code, out, err = await _default_run_cmd(
+                        argv, env, timeout_s, stdin_bytes, max_capture_bytes=max_capture_bytes,
+                    )
+                else:
+                    code, out, err = await self._runner_fn(argv, env, timeout_s, stdin_bytes)
             except FileNotFoundError as exc:
                 raise SandboxError("Docker Sandboxes CLI ('sbx') is not installed on this host.") from exc
             except SandboxTimeoutError as exc:
@@ -580,9 +597,11 @@ class ByoDockerSbxDriver:
         clean_paths = [validate_relative_sandbox_path(p) for p in paths]
         if not clean_paths:
             return {}
+        artifact_budget = MAX_ARTIFACT_TOTAL_BYTES * 4 // 3 + 64 * 1024
         _code, out, _err = await self._run_sbx(
             ["exec", ext_ref, "--", "python3", "-c", _READ_ARTIFACTS_HELPER, handle.workdir, str(MAX_ARTIFACT_FILE_BYTES), *clean_paths],
             timeout_s=60.0,
+            max_capture_bytes=artifact_budget,
         )
         try:
             parsed = json.loads(out or "{}")
@@ -616,4 +635,9 @@ class ByoDockerSbxDriver:
             if entry and not entry["task"].done():
                 entry["cancelled"] = True
                 entry["task"].cancel()
-        await self._run_sbx(["rm", "--force", "--", ext_ref], timeout_s=60.0, check=False)
+        code, out, err = await self._run_sbx(["rm", "--force", "--", ext_ref], timeout_s=60.0, check=False)
+        if code != 0:
+            combined = f"{out} {err}".lower()
+            absent = any(m in combined for m in ("not found", "no such", "does not exist", "404"))
+            if not absent:
+                raise SandboxError(f"sbx rm failed (status {code}): {err[:300] or out[:300]}")

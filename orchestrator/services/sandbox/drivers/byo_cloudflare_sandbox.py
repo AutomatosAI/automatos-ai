@@ -124,6 +124,17 @@ def _normalize_job_status(raw: Any) -> str:
     return status
 
 
+def _parse_int_field(value: Any, *, default: int, field_name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise SandboxError(f"Cloudflare Sandbox returned invalid boolean for '{field_name}'.")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise SandboxError(f"Cloudflare Sandbox returned non-integer '{field_name}'.") from exc
+
+
 class ByoCloudflareSandboxDriver:
     """``SandboxConnector`` talking to a workspace's own Cloudflare Sandbox Worker."""
 
@@ -318,10 +329,10 @@ class ByoCloudflareSandboxDriver:
         )
         secrets = self._active_secrets()
         return ExecResult(
-            exit_code=int(data.get("exit_code", 1)),
+            exit_code=_parse_int_field(data.get("exit_code"), default=1, field_name="exit_code"),
             stdout=_scrub(str(data.get("stdout") or ""), extra_secrets=secrets),
             stderr=_scrub(str(data.get("stderr") or ""), extra_secrets=secrets),
-            duration_ms=int(data.get("duration_ms", 0)),
+            duration_ms=_parse_int_field(data.get("duration_ms"), default=0, field_name="duration_ms"),
             truncated=bool(data.get("truncated", False)),
         )
 
@@ -356,13 +367,15 @@ class ByoCloudflareSandboxDriver:
             timeout_s=30.0,
         )
         secrets = self._active_secrets()
+        raw_exit = data.get("exit_code")
+        exit_code = None if raw_exit is None else _parse_int_field(raw_exit, default=1, field_name="exit_code")
         return ExecJobStatus(
             job_id=clean_id,
             status=_normalize_job_status(data.get("status") or "running"),
-            exit_code=data.get("exit_code"),
+            exit_code=exit_code,
             stdout=_scrub(str(data.get("stdout") or ""), extra_secrets=secrets),
             stderr=_scrub(str(data.get("stderr") or ""), extra_secrets=secrets),
-            duration_ms=int(data.get("duration_ms", 0)),
+            duration_ms=_parse_int_field(data.get("duration_ms"), default=0, field_name="duration_ms"),
             truncated=bool(data.get("truncated", False)),
         )
 

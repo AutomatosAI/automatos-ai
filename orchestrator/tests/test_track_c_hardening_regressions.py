@@ -261,18 +261,27 @@ async def test_byo_expiry_reaper_isolation_default_selection_and_key_rules(db_se
         user_id=str(owner_a.id),
         workspace_id=ws_a.id,
     )
+    destroyed_refs: list[str] = []
+
+    async def _spy_runner(argv, _env, _timeout, _stdin):
+        if "rm" in argv:
+            destroyed_refs.append(argv[-1])
+        return 0, "", ""
+
     register_sandbox_driver(ByoCloudflareSandboxDriver())
-    register_sandbox_driver(ByoDockerSbxDriver())
+    register_sandbox_driver(ByoDockerSbxDriver(sbx_binary="/usr/bin/sbx", runner_fn=_spy_runner))
 
     # Default selection picks ws_a's configured driver (byo_docker_sbx), not alphabetical byo_cloudflare_sandbox
     chosen = resolve_active_driver(db=db_session, workspace_id=ws_a.id)
     assert chosen.driver_name == "byo_docker_sbx"
 
-    # Server-key parity: ws_a (BYO configured) clears edition/world check; ws_b (unconfigured) refused
+    # Server-key parity: ws_a (BYO configured) clears edition/world check; ws_b (unconfigured, 0 sessions) refused
     assert await key_rule(db_session, ws_a.id, "sandbox_create", {"task_id": "T-1", "image_ref": "python:3.12"}) is None
     assert await key_rule(db_session, ws_b.id, "sandbox_create", {"task_id": "T-1", "image_ref": "python:3.12"}) is not None
+    assert await key_rule(db_session, ws_b.id, "sandbox_list", {}) is not None
 
-    # Expire ws_a's BYO credential -> excluded from list_configured_byo_drivers, and reaper finalizes expired session
+    # Expire ws_a's BYO credential -> excluded from list_configured_byo_drivers,
+    # sandbox_list stays open for ws_a because it has an existing session, and reaper keeps STATUS_FAILED for retry
     db_cred = db_session.query(Credential).filter(Credential.id == cred.id).first()
     db_cred.expires_at = datetime.utcnow() - timedelta(minutes=5)
     expired_row = SandboxSession(
@@ -284,9 +293,17 @@ async def test_byo_expiry_reaper_isolation_default_selection_and_key_rules(db_se
     db_session.commit()
 
     assert list_configured_byo_drivers(db_session, ws_a.id) == []
-    report = await reap_expired_sessions(db_session)
+    assert await key_rule(db_session, ws_a.id, "sandbox_list", {}) is None
+    await reap_expired_sessions(db_session)
     db_session.refresh(expired_row)
-    assert report["reaped"] >= 1 and expired_row.status == STATUS_EXPIRED
+    assert expired_row.status == "failed" and destroyed_refs == []
+
+    # Restore credential -> next reaper pass destroys external sandbox and finalizes STATUS_EXPIRED
+    db_cred.expires_at = datetime.utcnow() + timedelta(hours=1)
+    db_session.commit()
+    report2 = await reap_expired_sessions(db_session)
+    db_session.refresh(expired_row)
+    assert report2["reaped"] >= 1 and expired_row.status == STATUS_EXPIRED and destroyed_refs == ["atm-exp-1"]
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +330,7 @@ def test_remote_cli_host_fail_closed_visibility_demotion_and_session_revocation(
     r_code = c_a.post("/api/v1/cli-hosts/pairing-codes", json={"name": "dev-a-box"})
     assert r_code.status_code == 200
     assert "automatos-cli-host" in r_code.json()["pair_command"]
+    assert "--url " in r_code.json()["pair_command"] and "--backend" not in r_code.json()["pair_command"]
     host_id = r_code.json()["host_id"]
     r_pair = c_a.post(
         "/api/v1/cli-hosts/pair",

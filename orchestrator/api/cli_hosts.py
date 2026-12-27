@@ -366,7 +366,7 @@ def create_pairing_code(
             db, ctx.workspace_id, body.name, owner_user_id=owner_uid, access_scope=body.access_scope,
         )
         backend_url = (getattr(config, "API_BASE_URL", None) or getattr(config, "FRONTEND_URL", None) or "https://api.automatos.app").rstrip("/")
-        pair_command = f"automatos-cli-host --backend {backend_url} --pair {code}"
+        pair_command = f"automatos-cli-host --url {backend_url} --pair {code}"
     else:
         host, code, expires = svc.create_pairing_code(db, ctx.workspace_id, body.name)
         pair_command = f"make cli-host PAIR={code}"

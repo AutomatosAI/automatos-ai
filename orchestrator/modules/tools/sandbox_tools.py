@@ -595,8 +595,25 @@ def _edition_refusal(tool_name: str, db: Any = None, workspace_id: Any = None) -
             ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         except (TypeError, ValueError):
             ws_uuid = None
-        if ws_uuid is not None and list_configured_byo_drivers(db, ws_uuid):
-            return None
+        if ws_uuid is not None:
+            if list_configured_byo_drivers(db, ws_uuid):
+                return None
+            if tool_name in ("sandbox_list", "sandbox_destroy"):
+                from core.models.sandbox_sessions import STATUS_DESTROYED, STATUS_EXPIRED, SandboxSession
+                from services.sandbox.byo_credentials import BYO_DRIVER_CREDENTIAL_TYPES
+
+                has_session = (
+                    db.query(SandboxSession.id)
+                    .filter(
+                        SandboxSession.workspace_id == ws_uuid,
+                        SandboxSession.driver.in_(tuple(BYO_DRIVER_CREDENTIAL_TYPES)),
+                        SandboxSession.status.notin_((STATUS_DESTROYED, STATUS_EXPIRED)),
+                    )
+                    .first()
+                    is not None
+                )
+                if has_session:
+                    return None
     return {
         "success": False,
         "tool": tool_name,

@@ -153,6 +153,7 @@ def file_cli_ticket(
     resume_host_id: Optional[str] = None,
     orchestration_run_id: Any = None,
     orchestration_task_id: Any = None,
+    owner_user_id: Optional[int] = None,
 ) -> BoardTask:
     """File (or reuse) the board ticket a lane owes a Claude Code agent.
 
@@ -185,6 +186,8 @@ def file_cli_ticket(
         orchestration_run_id=orchestration_run_id, orchestration_task_id=orchestration_task_id,
     )
     task.blocked_reason = _waiting_line(db, workspace_id, agent_id)
+    if owner_user_id is not None:
+        task.owner_user_id = int(owner_user_id)
     db.add(task)
     db.flush()  # the id the consent carries
     # The ticket and its consent commit together: the host never claims it first.
