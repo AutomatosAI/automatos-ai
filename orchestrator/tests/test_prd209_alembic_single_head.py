@@ -338,7 +338,8 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # merge_enabled and rootless container build columns on pdlc_apps.
 # 2026-12-26 (PRD-321 Wave 3): prd321_w3_pdlc_release_and_after_20261226 chains onto prd321_w2_pdlc_ticket_to_merge_20261226 —
 # release provenance/observability columns on pdlc_apps, pdlc_releases, and pdlc_incident_links.
-EXPECTED_HEAD = "prd321_w3_pdlc_release_and_after_20261226"
+# 2026-12-27 (Track C): track_c_cli_host_owner_and_scope_20261227
+EXPECTED_HEAD = "track_c_cli_host_owner_and_scope_20261227"
 
 
 def _literal(node: ast.AST):

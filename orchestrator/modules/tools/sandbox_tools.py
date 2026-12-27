@@ -584,9 +584,19 @@ def _attach_sandbox_approval_card(
     )
 
 
-def _edition_refusal(tool_name: str) -> Optional[Dict[str, Any]]:
-    if editions.current().allows_coding_sandboxes:
+def _edition_refusal(tool_name: str, db: Any = None, workspace_id: Any = None) -> Optional[Dict[str, Any]]:
+    caps = editions.current()
+    if caps.allows_coding_sandboxes:
         return None
+    if getattr(caps, "allows_byo_sandboxes", False) and db is not None and workspace_id is not None:
+        from services.sandbox.byo_credentials import list_configured_byo_drivers
+
+        try:
+            ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        except (TypeError, ValueError):
+            ws_uuid = None
+        if ws_uuid is not None and list_configured_byo_drivers(db, ws_uuid):
+            return None
     return {
         "success": False,
         "tool": tool_name,
@@ -603,10 +613,10 @@ def _check_sandbox_gates(
     call: Mapping[str, Any],
     trace: str,
 ) -> Optional[Dict[str, Any]]:
-    off = _edition_refusal(tool_name)
+    ws_id = call.get("workspace_id")
+    off = _edition_refusal(tool_name, getattr(executor, "db", None), ws_id)
     if off is not None:
         return off
-    ws_id = call.get("workspace_id")
     caller_ctx = call.get("caller_context")
     with scoped_action_definition(action_def):
         widget = executor._widget_gate(tool_name, parameters, trace)
@@ -651,7 +661,7 @@ async def _sandbox_gates(
 
     if not server_key_turn():
         return _check_sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
-    off = _edition_refusal(tool_name)
+    off = _edition_refusal(tool_name, getattr(executor, "db", None), call.get("workspace_id"))
     if off is not None:
         return off
     with scoped_action_definition(action_def):
@@ -697,7 +707,7 @@ async def _run_gated_sandbox_tool(
     bound = _active_workflow_sandbox()
     try:
         if bound is not None:
-            blocked = _edition_refusal(tool_name)
+            blocked = _edition_refusal(tool_name, getattr(executor, "db", None), call.get("workspace_id"))
         else:
             blocked = await _sandbox_gates(executor, action_def, tool_name, parameters, call, trace)
         if blocked is not None:

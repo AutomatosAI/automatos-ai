@@ -32,6 +32,12 @@ from services.git_proxy.grants import (
     validate_exact_branch,
     validate_repo_slug,
 )
+from services.sandbox.byo_credentials import (
+    ByoCredentialUnavailableError,
+    list_configured_byo_drivers,
+    required_credential_type_for,
+    resolve_byo_driver_credentials,
+)
 from services.sandbox.protocol import (
     ALLOWED_EGRESS_MODES,
     DEFAULT_EXEC_TIMEOUT_S,
@@ -100,23 +106,77 @@ def _workspace_lock(ws_uuid: UUID) -> asyncio.Lock:
     return lock
 
 
-def resolve_active_driver(preferred: Optional[str] = None) -> SandboxConnector:
-    """Resolve an edition-allowed registered sandbox driver or raise ``SandboxPolicyError``."""
+def _driver_permitted(driver_name: str, caps: editions.EditionCapabilities) -> bool:
+    if caps.allows_coding_sandboxes and driver_name in caps.allowed_sandbox_drivers:
+        return True
+    return bool(
+        getattr(caps, "allows_byo_sandboxes", False)
+        and driver_name in getattr(caps, "allowed_byo_sandbox_drivers", frozenset())
+    )
+
+
+def _bind_driver_for_workspace(
+    driver: SandboxConnector,
+    *,
+    db: Optional[Session] = None,
+    workspace_id: Optional[UUID] = None,
+    slot_name: Optional[str] = None,
+) -> SandboxConnector:
+    if required_credential_type_for(driver.driver_name) is None:
+        return driver
+    binder = getattr(driver, "for_workspace_credential", None)
+    if db is None or workspace_id is None or not callable(binder):
+        raise SandboxPolicyError(
+            f"BYO sandbox driver '{driver.driver_name}' requires workspace context and credential binding."
+        )
+    cred_data = resolve_byo_driver_credentials(db, workspace_id, driver.driver_name, slot_name=slot_name)
+    return binder(cred_data)
+
+
+def _select_default_driver_name(
+    caps: editions.EditionCapabilities,
+    *,
+    db: Optional[Session] = None,
+    workspace_id: Optional[UUID] = None,
+) -> str:
+    hosted = [d for d in sorted(caps.allowed_sandbox_drivers) if caps.allows_coding_sandboxes and d in _DRIVERS]
+    if hosted:
+        return hosted[0]
+    allows_byo = bool(getattr(caps, "allows_byo_sandboxes", False))
+    byo_allowed = getattr(caps, "allowed_byo_sandbox_drivers", frozenset())
+    byo = [d for d in sorted(byo_allowed) if allows_byo and d in _DRIVERS]
+    if byo and db is not None and workspace_id is not None:
+        configured = set(list_configured_byo_drivers(db, workspace_id))
+        configured_byo = [d for d in byo if d in configured]
+        if configured_byo:
+            return configured_byo[0]
+    if byo:
+        return byo[0]
+    raise SandboxPolicyError("No allowed coding sandbox driver is registered for this edition.")
+
+
+def resolve_active_driver(
+    preferred: Optional[str] = None,
+    *,
+    db: Optional[Session] = None,
+    workspace_id: Optional[UUID] = None,
+) -> SandboxConnector:
+    """Resolve an edition-allowed registered sandbox driver (hosted/operator or BYO) or raise ``SandboxPolicyError``."""
     caps = editions.current()
-    if not caps.allows_coding_sandboxes:
+    allows_byo = bool(getattr(caps, "allows_byo_sandboxes", False))
+    if not caps.allows_coding_sandboxes and not allows_byo:
         raise SandboxPolicyError("Coding sandboxes are disabled in this edition configuration.")
     candidate = (preferred or getattr(config, "SANDBOX_DEFAULT_DRIVER", "") or "").strip()
     if not candidate:
-        allowed_registered = [d for d in sorted(caps.allowed_sandbox_drivers) if d in _DRIVERS]
-        if not allowed_registered:
-            raise SandboxPolicyError("No allowed coding sandbox driver is registered for this edition.")
-        candidate = allowed_registered[0]
-    if candidate not in caps.allowed_sandbox_drivers:
+        candidate = _select_default_driver_name(caps, db=db, workspace_id=workspace_id)
+    if not _driver_permitted(candidate, caps):
+        if required_credential_type_for(candidate) is None and not caps.allows_coding_sandboxes:
+            raise SandboxPolicyError("Coding sandboxes are disabled in this edition configuration.")
         raise SandboxPolicyError(f"Sandbox driver '{candidate}' is not permitted in this edition.")
     driver = _DRIVERS.get(candidate)
     if driver is None:
         raise SandboxPolicyError(f"Sandbox driver '{candidate}' is not registered.")
-    return driver
+    return _bind_driver_for_workspace(driver, db=db, workspace_id=workspace_id)
 
 
 def image_is_allowed(image_ref: str) -> bool:
@@ -150,17 +210,24 @@ class SandboxManager:
     def __init__(self, driver: Optional[SandboxConnector] = None) -> None:
         self._explicit_driver = driver
 
-    def _driver_for(self, preferred: Optional[str] = None) -> SandboxConnector:
+    def _driver_for(
+        self,
+        preferred: Optional[str] = None,
+        *,
+        db: Optional[Session] = None,
+        workspace_id: Optional[UUID] = None,
+    ) -> SandboxConnector:
         if self._explicit_driver is not None:
             caps = editions.current()
-            if not caps.allows_coding_sandboxes:
-                raise SandboxPolicyError("Coding sandboxes are disabled in this edition configuration.")
-            if self._explicit_driver.driver_name not in caps.allowed_sandbox_drivers:
+            name = self._explicit_driver.driver_name
+            if not _driver_permitted(name, caps):
+                if required_credential_type_for(name) is None and not caps.allows_coding_sandboxes:
+                    raise SandboxPolicyError("Coding sandboxes are disabled in this edition configuration.")
                 raise SandboxPolicyError(
-                    f"Sandbox driver '{self._explicit_driver.driver_name}' is not permitted in this edition."
+                    f"Sandbox driver '{name}' is not permitted in this edition."
                 )
             return self._explicit_driver
-        return resolve_active_driver(preferred)
+        return resolve_active_driver(preferred, db=db, workspace_id=workspace_id)
 
     def _issue_bound_grant(
         self,
@@ -322,7 +389,7 @@ class SandboxManager:
             package_mirror_url=package_mirror_url, allow_public_registries=allow_public_registries,
             env=env, workspace_id=workspace_id, workflow_run_id=workflow_run_id,
         )
-        driver = self._driver_for(driver_name)
+        driver = self._driver_for(driver_name, db=db, workspace_id=ws_uuid)
         effective_ttl = effective_ttl_seconds(ttl_seconds)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=effective_ttl)
         prefix = validate_exact_branch(exact_branch) if exact_branch is not None else validate_branch_prefix(task_id)
@@ -359,7 +426,7 @@ class SandboxManager:
         """Clone/sync ONLY the session's bound repo & write posture with a fresh bounded grant."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_commit = validate_commit_sha(checkout_commit) if checkout_commit is not None else None
         if clean_commit:
             target_branch = None
@@ -420,7 +487,7 @@ class SandboxManager:
         revoked = revoke_session_grants(db, str(row.id))
         row.git_grant_id = None
         db.commit()
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         try:
             res = await driver.exec(
                 _session_handle(row),
@@ -466,7 +533,7 @@ class SandboxManager:
             db, ws_uuid, session_id, agent_id=agent_id, caller=caller,
             workflow_run_id=workflow_run_id, workflow_session_id=workflow_session_id,
         )
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_argv = validate_exec_argv(argv)
         clean_cwd = validate_relative_sandbox_path(cwd) if cwd and cwd != "." else None
         capped_timeout = max(1, min(int(timeout_s), MAX_EXEC_TIMEOUT_S))
@@ -510,7 +577,7 @@ class SandboxManager:
         """Start an asynchronous sandbox command bounded by the session's remaining TTL."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_argv = validate_exec_argv(argv)
         clean_cwd = validate_relative_sandbox_path(cwd) if cwd and cwd != "." else None
         clean_env = validate_sandbox_env(env)
@@ -540,7 +607,7 @@ class SandboxManager:
         """Poll an asynchronous sandbox command and return bounded output."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_job_id = validate_job_id(job_id)
         try:
             raw = await driver.poll_exec(_session_handle(row), clean_job_id)
@@ -574,7 +641,7 @@ class SandboxManager:
         """Cancel a running asynchronous sandbox command."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_job_id = validate_job_id(job_id)
         try:
             await driver.cancel_exec(_session_handle(row), clean_job_id)
@@ -595,7 +662,7 @@ class SandboxManager:
     ) -> None:
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         row = _load_active_session(db, ws_uuid, session_id, agent_id=agent_id, caller=caller)
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         try:
             await driver.copy_files(_session_handle(row), validate_file_transfer(files))
         except SandboxSessionRecycledError:
@@ -619,7 +686,7 @@ class SandboxManager:
             db, ws_uuid, session_id, agent_id=agent_id, caller=caller,
             workflow_run_id=workflow_run_id, workflow_session_id=workflow_session_id,
         )
-        driver = self._driver_for(row.driver)
+        driver = self._driver_for(row.driver, db=db, workspace_id=ws_uuid)
         clean_paths = [validate_relative_sandbox_path(p) for p in paths]
         try:
             raw = await driver.read_artifacts(_session_handle(row), clean_paths)
@@ -667,6 +734,27 @@ class SandboxManager:
             q = q.filter(SandboxSession.task_id == str(task_id).strip())
         return q.order_by(SandboxSession.created_at.desc()).limit(cap).all()
 
+    def _resolve_destroy_driver(
+        self, db: Session, row: SandboxSession, ws_uuid: UUID,
+    ) -> Tuple[Optional[SandboxConnector], bool]:
+        """Resolve the driver for teardown; second bool is True when BYO workspace credential is gone."""
+        if self._explicit_driver is not None:
+            return self._explicit_driver, False
+        registered = get_sandbox_driver(row.driver)
+        if registered is None:
+            return None, False
+        try:
+            return _bind_driver_for_workspace(registered, db=db, workspace_id=ws_uuid), False
+        except ByoCredentialUnavailableError:
+            return None, True
+        except SandboxPolicyError:
+            return None, False
+
+    def _finalize_destroyed_session(self, db: Session, row: SandboxSession, final_status: str) -> None:
+        row.status, row.destroyed_at = final_status, datetime.now(timezone.utc)
+        db.commit()
+        _audit_sandbox_event(db, row, action="sandbox_destroy", success=True, metadata={"final_status": final_status})
+
     async def destroy_session(
         self,
         db: Session,
@@ -677,9 +765,7 @@ class SandboxManager:
         agent_id: Optional[int] = None,
         caller: str = "system",
     ) -> bool:
-        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants. With
-        ``agent_id`` or ``caller='agent'``, engine-owned or other agents' sessions are refused before
-        anything is revoked or stopped."""
+        """Idempotently destroy sandbox container/pod and immediately revoke ``gtok_*`` grants."""
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
         try:
             sid = UUID(str(session_id))
@@ -696,7 +782,11 @@ class SandboxManager:
         revoke_session_grants(db, str(row.id))
         if row.status in (STATUS_DESTROYED, STATUS_EXPIRED):
             return False
-        driver = self._explicit_driver or get_sandbox_driver(row.driver)
+        driver, byo_cred_missing = self._resolve_destroy_driver(db, row, ws_uuid)
+        if byo_cred_missing:
+            logger.warning("Finalizing sandbox %s (%s): workspace BYO credential unavailable; grants revoked", row.id, row.driver)
+            self._finalize_destroyed_session(db, row, final_status)
+            return True
         if driver is None:
             logger.warning("Cannot destroy sandbox %s: driver '%s' is not registered in this worker", row.id, row.driver)
             row.status = STATUS_FAILED
@@ -711,8 +801,5 @@ class SandboxManager:
             row.status = STATUS_FAILED
             db.commit()
             return False
-        row.status = final_status
-        row.destroyed_at = datetime.now(timezone.utc)
-        db.commit()
-        _audit_sandbox_event(db, row, action="sandbox_destroy", success=True, metadata={"final_status": final_status})
+        self._finalize_destroyed_session(db, row, final_status)
         return True

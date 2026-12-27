@@ -97,8 +97,9 @@ def _session_model(current: Mapping[str, Any], params: Mapping[str, Any], same_c
 
 def _errors(planned: Mapping[str, Any]) -> List[str]:
     from config import config
+    from core import editions
 
-    return validate_runtime_configuration(planned, cli_enabled=bool(getattr(config, "CLI_RUNTIME_ENABLED", False)))
+    return validate_runtime_configuration(planned, cli_enabled=editions.cli_runtime_active(config))
 
 
 def _refusal(text: str) -> Dict[str, Any]:

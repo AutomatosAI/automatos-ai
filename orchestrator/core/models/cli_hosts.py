@@ -15,11 +15,19 @@ from datetime import datetime, timezone
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String
+from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.sql import func
 
 from core.database.base import Base
+
+
+class CliHostScope(str, Enum):
+    """``PRIVATE`` — only the pairing user's own tasks may run on this host (default).
+    ``WORKSPACE_SHARED`` — opt-in headless team build box shared across the workspace."""
+
+    PRIVATE = "private"
+    WORKSPACE_SHARED = "workspace_shared"
 
 
 class CliHostStatus(str, Enum):
@@ -45,6 +53,18 @@ class CliHost(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    access_scope = Column(
+        String(24),
+        nullable=False,
+        default=CliHostScope.PRIVATE.value,
+        server_default="private",
     )
     name = Column(String(120), nullable=False, default="cli-host")
     status = Column(
@@ -72,9 +92,13 @@ class CliHost(Base):
         return (datetime.now(timezone.utc) - seen).total_seconds() <= window_seconds
 
     def to_dict(self) -> dict:
+        scope = self.access_scope or CliHostScope.PRIVATE.value
         return {
             "id": str(self.id),
             "workspace_id": str(self.workspace_id) if self.workspace_id else None,
+            "owner_user_id": self.owner_user_id,
+            "access_scope": scope,
+            "workspace_shared": scope == CliHostScope.WORKSPACE_SHARED.value,
             "name": self.name,
             "status": self.status,
             "online": self.is_online(),

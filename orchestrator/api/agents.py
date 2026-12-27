@@ -45,6 +45,7 @@ def _reject_invalid_runtime(configuration, *, previous=None) -> None:
     untouched.
     """
     from config import config as _cfg
+    from core import editions as _editions
     from consumers.chatbot.lean_request import allow_list_errors
     from consumers.chatbot.lean_turn import profile_errors
     from core.security.memory_audience import AUDIENCE_KEY, audience_errors
@@ -56,7 +57,7 @@ def _reject_invalid_runtime(configuration, *, previous=None) -> None:
 
     reject_unknown_tool_groups(configuration)  # #942: an unknown session tool group is a 422
     errors = validate_runtime_configuration(
-        configuration, cli_enabled=bool(getattr(_cfg, "CLI_RUNTIME_ENABLED", False))
+        configuration, cli_enabled=_editions.cli_runtime_active(_cfg)
     ) + profile_errors(configuration) + allow_list_errors(configuration) + slug_errors(configuration) \
         + audience_errors((configuration or {}).get(AUDIENCE_KEY), f"configuration.{AUDIENCE_KEY}")  # Waves 2, 4
     errors = errors + partner_pack_errors(configuration)  # PRD-275: partner_packs is a list of pack names

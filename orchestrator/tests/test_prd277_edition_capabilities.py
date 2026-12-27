@@ -46,6 +46,9 @@ TRUTH_TABLE = {
         "allows_autonomous_webhook_triggers": True,
         "allows_coding_sandboxes": True,
         "allowed_sandbox_drivers": frozenset({"docker_local"}),
+        "allows_byo_sandboxes": True,
+        "allowed_byo_sandbox_drivers": frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+        "allows_remote_cli_host": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": True,
         "operator_is_user": True,
@@ -93,6 +96,9 @@ TRUTH_TABLE = {
         "allows_autonomous_webhook_triggers": True,
         "allows_coding_sandboxes": False,
         "allowed_sandbox_drivers": frozenset(),
+        "allows_byo_sandboxes": True,
+        "allowed_byo_sandbox_drivers": frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+        "allows_remote_cli_host": True,
         "hosted_services_by_setting": False,
         "push_needs_consent": False,
         "operator_is_user": False,
@@ -140,6 +146,9 @@ TRUTH_TABLE = {
         "allows_autonomous_webhook_triggers": False,    # PRD-295 S2.4: enterprise signals stay ticket-only
         "allows_coding_sandboxes": False,               # PRD-296 S2.1: off until ENTERPRISE_CODING_SANDBOXES_ENABLED=true
         "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner", "agentcore"}),  # PRD-296: enterprise runners
+        "allows_byo_sandboxes": False,
+        "allowed_byo_sandbox_drivers": frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+        "allows_remote_cli_host": False,
         "hosted_services_by_setting": True,             # D-12, US-704: each one is its own setting
         "push_needs_consent": True,                     # G-1
         "operator_is_user": False,                      # G-2
@@ -197,6 +206,8 @@ NON_ENTERPRISE_TRUE = (
     "allows_autonomous_webhook_triggers",
     "optional_setup_in_attention",
     "allows_public_package_registries",
+    "allows_byo_sandboxes",
+    "allows_remote_cli_host",
 )
 
 
