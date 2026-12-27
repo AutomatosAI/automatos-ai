@@ -3309,20 +3309,6 @@ class Config:
                 + "\n  - ".join(errors)
             )
 
-    def _validate_cli_runtime_flags(self, capabilities: object) -> None:
-        """Fail closed when CLI session mode or remote cli-host flags contradict the active edition."""
-        if self.CLI_RUNTIME_ENABLED and not capabilities.session_mode:
-            raise RuntimeError(
-                "CLI_RUNTIME_ENABLED=true requires AUTH_EDITION=local. Session mode "
-                "runs the user's own CLI sessions on their machine and has no meaning "
-                "in the hosted edition; unset CLI_RUNTIME_ENABLED or set AUTH_EDITION=local."
-            )
-        if self.REMOTE_CLI_HOST_ENABLED and not capabilities.allows_remote_cli_host:
-            raise RuntimeError(
-                "REMOTE_CLI_HOST_ENABLED=true is not permitted in this edition. "
-                "Unset REMOTE_CLI_HOST_ENABLED or switch to local/saas edition."
-            )
-
     def validate_auth_edition(self) -> None:
         """PRD-175 (F008): fail-closed boot guard for the open-core edition flag.
 
@@ -3396,6 +3382,20 @@ class Config:
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
         self._validate_outbound_private_allow(capabilities)
+
+    def _validate_cli_runtime_flags(self, capabilities: object) -> None:
+        """Fail closed when CLI session mode or remote cli-host flags contradict the active edition."""
+        if self.CLI_RUNTIME_ENABLED and not capabilities.session_mode:
+            raise RuntimeError(
+                "CLI_RUNTIME_ENABLED=true requires AUTH_EDITION=local. Session mode "
+                "runs the user's own CLI sessions on their machine and has no meaning "
+                "in the hosted edition; unset CLI_RUNTIME_ENABLED or set AUTH_EDITION=local."
+            )
+        if self.REMOTE_CLI_HOST_ENABLED and not capabilities.allows_remote_cli_host:
+            raise RuntimeError(
+                "REMOTE_CLI_HOST_ENABLED=true is not permitted in this edition. "
+                "Unset REMOTE_CLI_HOST_ENABLED or switch to local/saas edition."
+            )
 
     def _validate_outbound_private_allow(self, capabilities: object) -> None:
         from core.security.outbound_allow import validate_outbound_private_allow

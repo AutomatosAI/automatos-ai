@@ -368,9 +368,9 @@ def _task_belongs_to_user(db: Session, task: BoardTask, user_id: Optional[int]) 
         return False
     if str(created_by) == str(int(user_id)):
         return True
-    from core.models.core import User
+    from core.auth.clerk_person import clerk_id_query
 
-    clerk_id = db.query(User.clerk_user_id).filter(User.id == int(user_id)).scalar()
+    clerk_id = clerk_id_query(db, int(user_id)).scalar()
     return bool(clerk_id and str(created_by) == str(clerk_id))
 
 

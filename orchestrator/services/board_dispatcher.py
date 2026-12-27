@@ -201,19 +201,37 @@ def claim_tasks(
     owner_sql = ""
     owner_sql_t = ""
     if owner_user_id is not None:
-        owner_sql = (
-            "AND (owner_user_id = :owner_uid OR ("
-            "owner_user_id IS NULL AND created_by_type = 'user' AND ("
-            "created_by_id = :owner_uid_str OR created_by_id = ("
-            "SELECT u.clerk_user_id FROM users u WHERE u.id = :owner_uid AND u.clerk_user_id IS NOT NULL))))"
-        )
-        owner_sql_t = (
-            "AND (t.owner_user_id = :owner_uid OR ("
-            "t.owner_user_id IS NULL AND t.created_by_type = 'user' AND ("
-            "t.created_by_id = :owner_uid_str OR t.created_by_id = ("
-            "SELECT u.clerk_user_id FROM users u WHERE u.id = :owner_uid AND u.clerk_user_id IS NOT NULL))))"
-        )
-        ws_params = {**ws_params, "owner_uid": int(owner_user_id), "owner_uid_str": str(int(owner_user_id))}
+        from core.auth.clerk_person import clerk_id_row
+
+        row = clerk_id_row(db, int(owner_user_id))
+        owner_ext_id = str(row[0]) if row and row[0] else None
+        if owner_ext_id:
+            owner_sql = (
+                "AND (owner_user_id = :owner_uid OR ("
+                "owner_user_id IS NULL AND created_by_type = 'user' AND "
+                "(created_by_id = :owner_uid_str OR created_by_id = :owner_ext_id)))"
+            )
+            owner_sql_t = (
+                "AND (t.owner_user_id = :owner_uid OR ("
+                "t.owner_user_id IS NULL AND t.created_by_type = 'user' AND "
+                "(t.created_by_id = :owner_uid_str OR t.created_by_id = :owner_ext_id)))"
+            )
+            ws_params = {
+                **ws_params,
+                "owner_uid": int(owner_user_id),
+                "owner_uid_str": str(int(owner_user_id)),
+                "owner_ext_id": owner_ext_id,
+            }
+        else:
+            owner_sql = (
+                "AND (owner_user_id = :owner_uid OR ("
+                "owner_user_id IS NULL AND created_by_type = 'user' AND created_by_id = :owner_uid_str))"
+            )
+            owner_sql_t = (
+                "AND (t.owner_user_id = :owner_uid OR ("
+                "t.owner_user_id IS NULL AND t.created_by_type = 'user' AND t.created_by_id = :owner_uid_str))"
+            )
+            ws_params = {**ws_params, "owner_uid": int(owner_user_id), "owner_uid_str": str(int(owner_user_id))}
 
     if max_slots_per_agent is None:
         # No cap: single-statement exactly-once claim.
