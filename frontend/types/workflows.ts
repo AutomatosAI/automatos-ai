@@ -180,8 +180,10 @@ export interface Workflow {
   module_is_off: string | null
   /** What starts it when no person does. Null when only a person can. */
   by_itself: ByItself | null
-  /** Pre-run deadlock warnings for independent approval steps in solo/under-staffed workspaces. */
+  /** Pre-run deadlock warnings for independent approval steps in solo/under-staffed workspaces (displayed version). */
   approval_warnings?: string[]
+  /** Pre-run deadlock warnings evaluated against the runnable version (``runs_version``) for the Start dialog. */
+  runs_approval_warnings?: string[]
   /** Workspace approval policy and org lock metadata. */
   approval_policy?: {
     policy: string

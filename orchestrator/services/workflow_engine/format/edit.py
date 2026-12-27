@@ -218,9 +218,13 @@ def _insert_key(text: str, path: Path, value: Any, wanted: Body) -> str:
     if parent.flow_style:
         close_at = text.rfind("}", parent.start_mark.index, parent.end_mark.index)
         if close_at != -1:
-            prefix = text[:close_at].rstrip()
-            sep = " " if prefix.endswith(",") else ", "
-            candidate = f"{prefix}{sep}{key_name}: {written}{text[close_at:]}"
+            last_end = parent.value[-1][1].end_mark.index
+            head = text[last_end:close_at].split("#", 1)[0]
+            if "," in head:
+                insert_at = last_end + head.find(",") + 1
+                candidate = f"{text[:insert_at]} {key_name}: {written}{text[insert_at:]}"
+            else:
+                candidate = f"{text[:last_end]}, {key_name}: {written}{text[last_end:]}"
             if _says(candidate, wanted):
                 return candidate
     else:

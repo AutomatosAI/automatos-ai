@@ -28,6 +28,7 @@ LONGEST = timedelta(days=366)
 MAX_VALUES = 50
 NOT_ON = "It is not on"
 GIVER_MAY_NOT = "Whoever turned it on may not make this change themselves any more"
+ASKER_LOCKED = "Whoever turned it on asked for this run, and organisation policy requires an independent approver"
 COVERS_NOTHING = "No change rests on it, so there is nothing that it could cover"
 OVER_SHOWN = 50  # rules that are off, on the screen
 
@@ -133,21 +134,30 @@ class Stands:
         return f"Waiting for the standing rule {self.name}. {self.why}"
 
 
-def said(moving: Moving, step: Step, covers: List[Dict[str, Any]]) -> List[Stands]:
+def said(
+    moving: Moving, step: Step, covers: List[Dict[str, Any]], *, blocked_givers: Collection[int] = (),
+) -> List[Stands]:
     """Every rule that this approval names, as it is now."""
     found = []
     for name in rules_of(step["approval"]):
         rule = _on(moving.db, moving.run.workspace_id, name)
-        found.append(Stands(name, rule, NOT_ON if rule is None or rule.ends_at <= moving.now else _short_of(moving, rule, covers)))
+        why = NOT_ON if rule is None or rule.ends_at <= moving.now else _short_of(
+            moving, rule, covers, blocked_givers=blocked_givers,
+        )
+        found.append(Stands(name, rule, why))
     return found
 
 
-def _short_of(moving: Moving, rule: WorkflowStandingRule, covers: List[Dict[str, Any]]) -> Optional[str]:
+def _short_of(
+    moving: Moving, rule: WorkflowStandingRule, covers: List[Dict[str, Any]], *, blocked_givers: Collection[int] = (),
+) -> Optional[str]:
     if not covers:
         return COVERS_NOTHING
     outside = [change["says"] for change in covers if not _covers(moving, rule, change)]
     if outside:
         return f"It does not cover this: {words.listed(outside)}"
+    if rule.turned_on_by in blocked_givers:
+        return ASKER_LOCKED
     return None if _giver_still_may(moving.members, moving.checks[rule.check_name], rule) else GIVER_MAY_NOT
 
 

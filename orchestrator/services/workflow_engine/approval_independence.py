@@ -94,6 +94,21 @@ def is_sensitive_tier(sensitivity: str) -> bool:
     return sensitivity in SENSITIVE_TIERS
 
 
+def pdlc_risk_sensitivity(run_record: Optional[Mapping[str, Any]]) -> str:
+    """Return the sensitivity floor implied by a recorded PDLC ``risk`` step in ``run.record``."""
+    if not isinstance(run_record, Mapping):
+        return SENSITIVITY_STANDARD
+    steps = run_record.get("steps") if isinstance(run_record.get("steps"), Mapping) else run_record
+    risk_entry = steps.get("risk") if isinstance(steps, Mapping) else None
+    gave = risk_entry.get("gave") if isinstance(risk_entry, Mapping) else None
+    if not isinstance(gave, Mapping):
+        return SENSITIVITY_STANDARD
+    tier = str(gave.get("tier") or "").strip().lower()
+    if tier in SENSITIVITY_LEVELS and is_sensitive_tier(tier):
+        return tier
+    return SENSITIVITY_SENSITIVE if gave.get("is_sensitive") is True else SENSITIVITY_STANDARD
+
+
 def _text_tier(text: str) -> Optional[str]:
     if not text:
         return None
@@ -215,9 +230,13 @@ def resolve_slot_independence(
     checks: Optional[Catalogue] = None,
     org_lock: Optional[str] = None,
     filled_inputs: Optional[InputResolver] = None,
+    extra_sensitivity: str = SENSITIVITY_STANDARD,
 ) -> EffectiveApprovalDecision:
     """Resolve effective independence across Layer 1 (org lock), Layer 2 (workspace policy), and Layer 3 (step YAML)."""
-    sensitivity = classify_step_sensitivity(body, step, checks, filled_inputs=filled_inputs)
+    sensitivity = stricter_sensitivity(
+        classify_step_sensitivity(body, step, checks, filled_inputs=filled_inputs),
+        extra_sensitivity,
+    )
     if is_org_locked(sensitivity, org_lock):
         return EffectiveApprovalDecision(
             asker_may=False,

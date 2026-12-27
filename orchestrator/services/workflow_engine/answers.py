@@ -49,11 +49,17 @@ def answer(
     sort = card.details["sort"]
     if said not in TAKES[sort]:
         raise CannotAnswer("This card asks for something else. Open the run to answer it.")
-    if why := cards.refusal(people, card, person, said_yes(db, run, card)):
+    snap = cards.policy_snapshot_for_run(db, run)
+    sensitivity = cards.card_sensitivity(db, run, card) if sort == cards.APPROVAL else None
+    if why := cards.refusal(
+        people, card, person, said_yes(db, run, card), sensitivity=sensitivity, org_lock=snap["org_lock"],
+    ):
         raise NotYours(why)
     if card.status != GrantStatus.PENDING.value or run.state not in OPEN_STATES:
         raise CannotAnswer("This was already answered, or the run no longer needs it.")
-    extra_details, audit_extra = _approval_posture(db, run, card, person, said, not_an_author=not_an_author)
+    extra_details, audit_extra = _approval_posture(
+        db, run, card, person, said, not_an_author=not_an_author, sensitivity=sensitivity, org_lock=snap["org_lock"],
+    )
     gave = _typed(card, values) if said in (DONE, cards.HAPPENED) else {}
     now = datetime.now(timezone.utc)
     if said == NO:
@@ -68,7 +74,15 @@ def answer(
 
 
 def _approval_posture(
-    db: Session, run: WorkflowRun, card: ApprovalGrant, person: int, said: str, *, not_an_author: bool,
+    db: Session,
+    run: WorkflowRun,
+    card: ApprovalGrant,
+    person: int,
+    said: str,
+    *,
+    not_an_author: bool,
+    sensitivity: Optional[str] = None,
+    org_lock: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Enforce unlinked-author confirmation under Separate and record unified approval audit metadata."""
     if card.details["sort"] != cards.APPROVAL or said != YES:
@@ -76,7 +90,7 @@ def _approval_posture(
     extra: Dict[str, Any] = {}
     audit_extra: Dict[str, Any] = {}
     unlinked = card.details.get("unlinked_authors") or ()
-    effective_asker_may = cards.effective_card_asker_may(card.details)
+    effective_asker_may = cards.effective_card_asker_may(card.details, sensitivity=sensitivity, org_lock=org_lock)
     if unlinked and not effective_asker_may:
         if not not_an_author:
             names = ", ".join(str(a) for a in unlinked)
@@ -84,22 +98,21 @@ def _approval_posture(
         extra["confirmed_not_author"] = True
         audit_extra["confirmed_not_author"] = True
     policy = card.details.get("policy_at_time") or get_approval_policy(db, run.workspace_id)["policy"]
-    org_lock_enforced = bool(card.details.get("org_lock_enforced")) or (
-        bool(card.details.get("asker_may")) and not effective_asker_may
-    )
+    org_lock_enforced = cards.card_org_lock_enforced(card.details, sensitivity=sensitivity, org_lock=org_lock)
     approval_mode = "hitl" if effective_asker_may else "independent"
     self_approved = person in (card.details.get("askers") or ())
     extra["approval_mode"] = approval_mode
     extra["policy_at_time"] = policy
     extra["org_lock_enforced"] = org_lock_enforced
+    if sensitivity:
+        extra["step_sensitivity"] = sensitivity
+        audit_extra["step_sensitivity"] = sensitivity
     if self_approved:
         extra["self_approved"] = True
     audit_extra["approval_mode"] = approval_mode
     audit_extra["policy_at_time"] = policy
     audit_extra["org_lock_enforced"] = org_lock_enforced
     audit_extra["self_approved"] = self_approved
-    if card.details.get("step_sensitivity"):
-        audit_extra["step_sensitivity"] = card.details["step_sensitivity"]
     return extra, audit_extra
 
 
@@ -134,7 +147,9 @@ def name_stand_in(
         raise NotYours("Only an owner or admin can name a stand-in.")
     if stand_in == person:
         raise NotYours("You cannot name yourself.")
-    effective_asker_may = cards.effective_card_asker_may(card.details)
+    snap = cards.policy_snapshot_for_run(db, run)
+    sensitivity = cards.card_sensitivity(db, run, card) if card.details["sort"] == cards.APPROVAL else None
+    effective_asker_may = cards.effective_card_asker_may(card.details, sensitivity=sensitivity, org_lock=snap["org_lock"])
     if person in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not effective_asker_may:
         raise NotYours("You asked for this run, so someone else must name a stand-in for this approval.")
     if stand_in in card.details["askers"] and card.details["sort"] == cards.APPROVAL and not effective_asker_may:
@@ -151,8 +166,14 @@ def name_stand_in(
 
 def may_answer(db: Session, workspace_id: UUID, card: ApprovalGrant, person: int) -> bool:
     run = db.get(WorkflowRun, UUID(card.details["run"]))
+    if run is None:
+        return False
     people = cards.people_for(members_of(db, workspace_id, person), card)
-    return run is not None and cards.refusal(people, card, person, said_yes(db, run, card)) is None
+    snap = cards.policy_snapshot_for_run(db, run)
+    sensitivity = cards.card_sensitivity(db, run, card) if card.details["sort"] == cards.APPROVAL else None
+    return cards.refusal(
+        people, card, person, said_yes(db, run, card), sensitivity=sensitivity, org_lock=snap["org_lock"],
+    ) is None
 
 
 def said_yes(db: Session, run: WorkflowRun, card: ApprovalGrant) -> Set[int]:

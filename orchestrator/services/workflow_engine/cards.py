@@ -17,7 +17,15 @@ from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
 from core.services.approval_grants import create_grant
 from services.pdlc.approvals import get_approval_policy, resolve_github_authors
 from services.workflow_engine import words
-from services.workflow_engine.approval_independence import is_org_locked, stricter_org_lock
+from services.workflow_engine.approval_independence import (
+    SENSITIVITY_LEVELS,
+    SENSITIVITY_STANDARD,
+    classify_step_sensitivity,
+    is_org_locked,
+    pdlc_risk_sensitivity,
+    stricter_org_lock,
+    stricter_sensitivity,
+)
 from services.workflow_engine.people import Members, People, addresses_in, find, person_in
 
 APPROVAL, WORK, ASK = "approval", "work", "ask"
@@ -131,9 +139,14 @@ def _askers_and_unlinked(db: Session, run: WorkflowRun) -> Tuple[List[int], List
     return sorted(askers), unlinked
 
 
+def askers_of(db: Session, run: WorkflowRun) -> List[int]:
+    """Who asked for it: whoever started the run, plus trigger authors and linked PR/commit authors."""
+    return _askers_and_unlinked(db, run)[0]
+
+
 def _askers(db: Session, run: WorkflowRun) -> List[int]:
     """Who asked for it: whoever started the run, plus linked PR/commit authors (PRD-321 US-107)."""
-    return _askers_and_unlinked(db, run)[0]
+    return askers_of(db, run)
 
 
 def close(card: ApprovalGrant, why: str) -> None:
@@ -155,15 +168,52 @@ def people_for(members: Members, card: ApprovalGrant) -> People:
     return People(members, card.details.get("people") or {})
 
 
-def effective_card_asker_may(details: Mapping[str, Any]) -> bool:
+def card_sensitivity(db: Session, run: WorkflowRun, card: ApprovalGrant) -> str:
+    """Resolve effective sensitivity for a card, falling back to the saved workflow for legacy cards + PDLC risk."""
+    stored = card.details.get("step_sensitivity")
+    if isinstance(stored, str) and stored in SENSITIVITY_LEVELS:
+        base = stored
+    else:
+        base = SENSITIVITY_STANDARD
+        saved = db.get(WorkflowVersion, (run.definition_id, run.version))
+        if saved is not None:
+            from services.workflow_engine import store
+            from services.workflow_engine.checks import checks_to_read
+
+            body = store.body_of(saved)
+            step = next((s for s in body.get("steps", ()) if s.get("id") == card.details.get("step")), None)
+            if step is not None:
+                base = classify_step_sensitivity(body, step, checks_to_read(db, run.workspace_id))
+    return stricter_sensitivity(base, pdlc_risk_sensitivity(run.record))
+
+
+def effective_card_asker_may(
+    details: Mapping[str, Any], *, sensitivity: Optional[str] = None, org_lock: Optional[str] = None,
+) -> bool:
     """Whether the requester may answer this approval card, re-enforcing live Layer 1 org lock."""
     if not details.get("asker_may"):
         return False
-    sensitivity = str(details.get("step_sensitivity") or "standard")
-    return not is_org_locked(sensitivity)
+    effective = sensitivity or str(details.get("step_sensitivity") or SENSITIVITY_STANDARD)
+    return not is_org_locked(effective, org_lock)
 
 
-def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collection[int]) -> Optional[str]:
+def card_org_lock_enforced(
+    details: Mapping[str, Any], *, sensitivity: Optional[str] = None, org_lock: Optional[str] = None,
+) -> bool:
+    """Whether Layer 1 org lock applies to this card, regardless of whether requester approval was already off."""
+    effective = sensitivity or str(details.get("step_sensitivity") or SENSITIVITY_STANDARD)
+    return bool(details.get("org_lock_enforced")) or is_org_locked(effective, org_lock)
+
+
+def refusal(
+    people: People,
+    card: ApprovalGrant,
+    person: int,
+    said_yes: Collection[int],
+    *,
+    sensitivity: Optional[str] = None,
+    org_lock: Optional[str] = None,
+) -> Optional[str]:
     """Why ``person`` may not answer ``card``, or None when they may. ``said_yes``: who has already said yes in this step."""
     details: Dict[str, Any] = card.details
     stand_in = (details.get("stand_in") or {}).get("person")
@@ -171,7 +221,7 @@ def refusal(people: People, card: ApprovalGrant, person: int, said_yes: Collecti
         return f"This is for {words.some(details['from'])}."
     if details["sort"] != APPROVAL:
         return None
-    if person in details["askers"] and not effective_card_asker_may(details):
+    if person in details["askers"] and not effective_card_asker_may(details, sensitivity=sensitivity, org_lock=org_lock):
         return ASKED
     if person in said_yes:
         return "You have already said yes here, or turned on a standing rule that does. It needs another person."

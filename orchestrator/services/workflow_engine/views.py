@@ -66,21 +66,38 @@ def _approval_addresses(db: Session, workspace_id: UUID, body: Body) -> Dict[str
     return people.find(db, workspace_id, addrs) if addrs else {}
 
 
-def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None, *, viewer: Optional[int] = None) -> View:
-    found = store.definition(db, workspace_id, definition_id)
-    shown, every = store.version(db, found, number), store.versions(db, found)
-    names = people.names(db, {one for each in every for one in (each.saved_by, *confirm.let_run_by(each)) if one is not None})
-    body, checks, runs = store.body_of(shown), checks_to_read(db, workspace_id), store.may_run(db, found)
-    policy_info = get_approval_policy(db, workspace_id)
-    approval_warnings = solo_workspace_warnings(
+def _approval_warnings_for(
+    db: Session,
+    workspace_id: UUID,
+    body: Body,
+    members: people.Members,
+    checks: Any,
+    policy_info: Dict[str, Any],
+) -> List[str]:
+    return solo_workspace_warnings(
         body,
-        people.members_of(db, workspace_id),
+        members,
         workspace_policy=policy_info["policy"],
         has_explicit_policy=not policy_info["is_default"],
         checks=checks,
         org_lock=policy_info["org_lock"],
         addresses=_approval_addresses(db, workspace_id, body),
     )
+
+
+def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optional[int] = None, *, viewer: Optional[int] = None) -> View:
+    found = store.definition(db, workspace_id, definition_id)
+    shown, every = store.version(db, found, number), store.versions(db, found)
+    names = people.names(db, {one for each in every for one in (each.saved_by, *confirm.let_run_by(each)) if one is not None})
+    body, checks, runs = store.body_of(shown), checks_to_read(db, workspace_id), store.may_run(db, found)
+    members, policy_info = people.members_of(db, workspace_id), get_approval_policy(db, workspace_id)
+    approval_warnings = _approval_warnings_for(db, workspace_id, body, members, checks, policy_info)
+    if runs is None:
+        runs_approval_warnings: List[str] = []
+    elif runs.version == shown.version:
+        runs_approval_warnings = approval_warnings
+    else:
+        runs_approval_warnings = _approval_warnings_for(db, workspace_id, store.body_of(runs), members, checks, policy_info)
     return {
         "id": str(found.id), "name": found.name, "title": found.title, "archived": found.archived_at is not None,
         "version": shown.version, "latest_version": found.latest_version, "source": shown.source, "picture": draw(body, checks),
@@ -92,6 +109,7 @@ def workflow(db: Session, workspace_id: UUID, definition_id: UUID, number: Optio
             has_explicit_policy=not policy_info["is_default"],
         ),
         "approval_warnings": approval_warnings,
+        "runs_approval_warnings": runs_approval_warnings,
         "approval_policy": policy_info,
         "drafts": [draft_row(one) for one in drafts.drafts(db, workspace_id, found.id)],
         "versions": [{"version": one.version, "note": one.note, "saved_at": one.saved_at, "saved_by": names.get(one.saved_by),

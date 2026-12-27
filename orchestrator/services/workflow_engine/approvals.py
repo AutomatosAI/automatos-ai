@@ -18,6 +18,7 @@ from services.workflow_engine.approval_independence import (
     APPROVAL_MODE_INDEPENDENT,
     classify_step_sensitivity,
     is_org_locked,
+    pdlc_risk_sensitivity,
     resolve_slot_independence,
     stricter_sensitivity,
 )
@@ -65,10 +66,23 @@ def go(moving: Moving, step: Step) -> None:
         _done(moving, step)
 
 
+def _blocked_standing_givers(moving: Moving, step: Step) -> Set[int]:
+    """Under an active org lock, a standing rule turned on by a run asker cannot satisfy the step alone."""
+    snap = cards.policy_snapshot_for_run(moving.db, moving.run)
+    sensitivity = stricter_sensitivity(
+        classify_step_sensitivity(moving.body, step, moving.checks, filled_inputs=_filled_inputs_for(moving)),
+        pdlc_risk_sensitivity(moving.run.record),
+    )
+    if not is_org_locked(sensitivity, snap["org_lock"]):
+        return set()
+    return set(cards.askers_of(moving.db, moving.run))
+
+
 def _others(moving: Moving, step: Step, seconds: Optional[float] = None) -> List[Other]:
     """What says yes in place of a person: each ticket, read again if its last reading is older than ``seconds``, and each rule."""
     covered = covers(moving, step["id"])
-    return [*by_ticket.said(moving, step, covered, seconds=seconds), *standing.said(moving, step, covered)]
+    blocked = _blocked_standing_givers(moving, step)
+    return [*by_ticket.said(moving, step, covered, seconds=seconds), *standing.said(moving, step, covered, blocked_givers=blocked)]
 
 
 def _still_to_come(moving: Moving, approval: str) -> bool:
@@ -150,6 +164,7 @@ def _filled_inputs_for(moving: Moving):
 def _slots(moving: Moving, step: Step, latest: Mapping[Tuple[str, int], ApprovalGrant]) -> Iterator[Slot]:
     snap = cards.policy_snapshot_for_run(moving.db, moving.run)
     resolver = _filled_inputs_for(moving)
+    risk_tier = pdlc_risk_sensitivity(moving.run.record)
     for ask in asks(step["approval"]):
         decision = resolve_slot_independence(
             moving.body,
@@ -160,6 +175,7 @@ def _slots(moving: Moving, step: Step, latest: Mapping[Tuple[str, int], Approval
             checks=moving.checks,
             org_lock=snap["org_lock"],
             filled_inputs=resolver,
+            extra_sensitivity=risk_tier,
         )
         for number in range(ask.count):
             yield Slot(
@@ -174,9 +190,10 @@ def _slots(moving: Moving, step: Step, latest: Mapping[Tuple[str, int], Approval
             )
     for (part, number), card in latest.items():
         if part == cards.PERMISSION:
-            sensitivity = str(card.details.get("step_sensitivity") or classify_step_sensitivity(
+            base = str(card.details.get("step_sensitivity") or classify_step_sensitivity(
                 moving.body, step, moving.checks, filled_inputs=resolver,
             ))
+            sensitivity = stricter_sensitivity(base, risk_tier)
             locked = is_org_locked(sensitivity, snap["org_lock"])
             asker_may = False if locked else bool(card.details.get("asker_may"))
             yield Slot(
@@ -367,7 +384,7 @@ def lapsed(moving: Moving, step: Step) -> Optional[str]:
         approval = moving.step(one)
         by_ticket.said(moving, approval, covers(moving, one), seconds=seconds)
         gone = [said.why for said in by_ticket.last_said(moving, approval) if said.why and said.reading and not said.reading.says_nothing]
-        gone += [said.why for said in standing.said(moving, approval, covers(moving, one)) if said.why]
+        gone += [said.why for said in standing.said(moving, approval, covers(moving, one), blocked_givers=_blocked_standing_givers(moving, approval)) if said.why]
         if gone or not _stands(moving, approval):
             return ". ".join([f"{approval['title']} does not hold any more", *gone])
     return None
@@ -407,7 +424,9 @@ def acts_for(moving: Moving, step: Step) -> Optional[int]:
             raise StepFailed(f"{people.name_of(moving.db, starter)} started this run, and may not do this")
         return starter
     said_yes: List[Optional[int]] = [by for one in resting for by in sorted(_said_yes(moving, moving.step(one)))]
-    said_yes.extend(sorted(standing.givers(moving, resting)))  # a rule is the yes of whoever turned it on
+    for one in resting:
+        allowed_givers = standing.givers(moving, [one]) - _blocked_standing_givers(moving, moving.step(one))
+        said_yes.extend(sorted(allowed_givers))  # a rule is the yes of whoever turned it on (unless org-locked as asker)
     if not any(said_yes) and any(tickets_of(moving.step(one)["approval"]) for one in resting):  # a ticket is nobody here
         said_yes = [starter]
     return _first_who_may(moving, said_yes, check.permission)
@@ -426,9 +445,10 @@ def _somebody_may(moving: Moving, last: str, step: Step) -> bool:
     role = next(one for one in reversed(ROLES) if workspace_has_permission(one, permission))
     snap = cards.policy_snapshot_for_run(moving.db, moving.run)
     resolver = _filled_inputs_for(moving)
+    risk_tier = pdlc_risk_sensitivity(moving.run.record)
     approval_tier = classify_step_sensitivity(moving.body, approval, moving.checks, filled_inputs=resolver)
     step_tier = classify_step_sensitivity(None, step, moving.checks, filled_inputs=resolver)
-    combined_tier = stricter_sensitivity(approval_tier, step_tier)
+    combined_tier = stricter_sensitivity(stricter_sensitivity(approval_tier, step_tier), risk_tier)
     decisions = [
         resolve_slot_independence(
             moving.body,
@@ -439,6 +459,7 @@ def _somebody_may(moving: Moving, last: str, step: Step) -> bool:
             checks=moving.checks,
             org_lock=snap["org_lock"],
             filled_inputs=resolver,
+            extra_sensitivity=risk_tier,
         )
         for ask in asks(approval["approval"])
     ]
