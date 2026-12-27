@@ -124,6 +124,27 @@ class EntityManager:
             if c.get("app_name") and (c.get("status") or "").lower() == CONNECTED
         ]
 
+    def get_active_connection_id(self, entity_id: Any, app_name: str) -> Optional[str]:
+        """Return the stored Composio ``connection_id`` for an active ``(entity, app)`` row, if any."""
+        try:
+            entity_pk = int(entity_id)
+        except (TypeError, ValueError):
+            return None
+        app = (app_name or "").upper()
+        if not app:
+            return None
+        row = (
+            self.db.query(ComposioConnection.connection_id)
+            .filter(
+                ComposioConnection.entity_id == entity_pk,
+                ComposioConnection.app_name == app,
+                ComposioConnection.status == CONNECTED,
+            )
+            .first()
+        )
+        conn_id = (row[0] or "").strip() if row else ""
+        return conn_id or None
+
     def get_connection_metadata(
         self, entity_id: int, app_name: str
     ) -> Optional[Dict[str, Any]]:

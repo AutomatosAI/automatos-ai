@@ -56,16 +56,26 @@ def newest_enabled(configs: List[Any], preferred_scheme: Optional[str] = None) -
     return None
 
 
+def _created_at_sort_key(account: Any) -> str:
+    val = getattr(account, "created_at", None)
+    return val.isoformat() if hasattr(val, "isoformat") else str(val or "")
+
+
+def _sort_newest_first(accounts: List[Any]) -> List[Any]:
+    """Order Composio accounts by ``created_at`` descending so a freshly re-authorized account wins."""
+    return sorted(accounts, key=_created_at_sort_key, reverse=True)
+
+
 def toolkit_accounts(composio: Any, entity_id: str, app_slug: str, auth_config_id: Optional[str]) -> List[Any]:
-    """The entity's connected accounts for the toolkit: those under ``auth_config_id``,
-    or, when it has none there, those under any of the toolkit's configs."""
+    """The entity's connected accounts for the toolkit, newest first: those under
+    ``auth_config_id``, or, when it has none there, those under any of the toolkit's configs."""
     if auth_config_id:
         under = _items(composio.connected_accounts.list(user_ids=[entity_id], auth_config_ids=[auth_config_id]))
         if under:
-            return under
+            return _sort_newest_first(under)
     slug = app_slug.lower()
     every = _items(composio.connected_accounts.list(user_ids=[entity_id], toolkit_slugs=[slug]))
-    return [a for a in every if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug]
+    return _sort_newest_first([a for a in every if (getattr(getattr(a, "toolkit", None), "slug", "") or "").lower() == slug])
 
 
 def _every_page(composio: Any, query: Dict[str, Any], what: str) -> List[Any]:
@@ -96,7 +106,7 @@ def every_toolkit_account(composio: Any, entity_id: str, app_slug: str) -> List[
     of the list must never be taken for the whole (Disconnect would report success)."""
     slug = app_slug.lower()
     accounts = _every_page(composio, {"user_ids": [entity_id], "toolkit_slugs": [slug]}, slug)
-    return [a for a in accounts if account_slug(a) == slug]
+    return _sort_newest_first([a for a in accounts if account_slug(a) == slug])
 
 
 def every_account(composio: Any, entity_id: str) -> List[Any]:
