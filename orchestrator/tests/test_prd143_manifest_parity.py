@@ -121,6 +121,8 @@ ADMIN_ONLY = {
     "platform_show_key_card",
     # IDEA-068: guided credential setup card (POST /api/credentials/guided-setup is workspace:manage + step-up).
     "platform_show_setup_card",
+    # PRD-322 US-304: Zero-to-Site repository & PDLC app bootstrap (workspace:manage + OWNER_ONLY_ACTIONS).
+    "platform_bootstrap_site_pdlc",
     # Issue #2199: workspace-scoped alerts (matches GET /api/workspaces/current/alerts; excluded from server keys).
     "platform_get_alerts",
     # PRD-300 US-113's platform_save_dashboard left this tier on 15 Dec 2026 (the owner's decision): a server key

@@ -44,6 +44,7 @@ from modules.tools.discovery import card_question_publish as publish
 from modules.tools.discovery import card_question_playbooks as playbooks
 from modules.tools.discovery import card_question_rows as rows
 from modules.tools.discovery import card_question_sends as sends
+from modules.tools.discovery import card_question_site as site_cards
 from modules.tools.discovery import card_question_skill_create as skill_create
 from modules.tools.discovery import card_question_skills as skills
 from modules.tools.discovery import card_question_social_plans as social_plans
@@ -185,6 +186,8 @@ READERS: Dict[str, Lines] = {
     "platform_import_mission_plan": mission_moves.import_plan_lines,
     "platform_save_mission_as_playbook": mission_moves.save_as_playbook_lines,
     "platform_update_scheduled_task_status": mission_moves.resume_lines,
+    # PRD-322 US-304: Zero-to-Site bootstrap confirmation shows target repo, Firebase credential, and approval posture.
+    "platform_bootstrap_site_pdlc": site_cards.bootstrap_site_lines,
 }
 
 

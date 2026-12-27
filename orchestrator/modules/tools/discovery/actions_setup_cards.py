@@ -15,8 +15,9 @@ def register_setup_card_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_show_setup_card",
         description=(
-            "Show a guided inline setup card in your reply for connecting a non-OAuth integration or "
-            "BYO sandbox credential (docker_sandboxes, cloudflare_sandbox, github_app, jira_api_token). "
+            "Show a guided inline setup card in your reply for connecting a non-OAuth integration, "
+            "hosting deploy target, or BYO sandbox credential (docker_sandboxes, cloudflare_sandbox, "
+            "github_app, jira_api_token, google_firebase_hosting). "
             "The card shows server-pinned setup steps, a link to the provider's token page, and masked "
             "fields that save directly to the workspace's encrypted vault (or Enterprise external vault "
             "reference) without any secret ever touching chat. Never ask the user to paste a token, "
@@ -30,7 +31,7 @@ def register_setup_card_actions(registry: ActionRegistry) -> None:
                     "type": "string",
                     "description": (
                         "The integration to connect: one of docker_sandboxes, cloudflare_sandbox, "
-                        "github_app, or jira_api_token."
+                        "github_app, jira_api_token, or google_firebase_hosting."
                     ),
                 },
                 "slot_name": {

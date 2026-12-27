@@ -135,6 +135,11 @@ def _load_app_config(workspace_id: UUID, app_ref: str) -> _AppSandboxConfig:
         app = find_pdlc_app(db, workspace_id, app_ref)
         if app is None:
             raise SandboxPolicyError(f"PDLC app '{app_ref}' not found in this workspace.")
+        detected = app.detected_config if isinstance(app.detected_config, Mapping) else {}
+        if detected.get("sandbox_mode") == "none":
+            raise SandboxPolicyError(
+                f"PDLC app '{app.name}' uses sandbox_mode='none' and cannot execute container-sandboxed steps."
+            )
         found_gh = find_workspace_github_app(db, workspace_id)
         if found_gh is None:
             raise SandboxPolicyError(

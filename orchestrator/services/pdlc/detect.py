@@ -95,6 +95,7 @@ class DetectedApp:
     check_command: Optional[str]
     junit_report_path: Optional[str]
     sandbox_image: Optional[str]
+    sandbox_mode: Optional[str] = None
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     sensitive_paths: Tuple[str, ...] = ()
     dockerfile_path: Optional[str] = None
@@ -129,6 +130,7 @@ class DetectedApp:
             "check_command": self.check_command,
             "junit_report_path": self.junit_report_path,
             "sandbox_image": self.sandbox_image,
+            "sandbox_mode": self.sandbox_mode,
             "timeout_seconds": self.timeout_seconds,
             "sensitive_paths": list(self.sensitive_paths),
             "dockerfile_path": self.dockerfile_path,
@@ -485,6 +487,7 @@ def detect_app_from_files(
         check_command=(override.check if override and override.check is not None else proposal["check"]),
         junit_report_path=(override.junit_report if override and override.junit_report is not None else proposal["junit"]),
         sandbox_image=(override.image if override and override.image is not None else (dc_image or proposal["image"])),
+        sandbox_mode=(override.sandbox_mode if override else None),
         timeout_seconds=(override.timeout_seconds if override and override.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS),
         sensitive_paths=(override.sensitive_paths if override else ()),
         dockerfile_path=dockerfile_path,

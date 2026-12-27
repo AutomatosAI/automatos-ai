@@ -498,6 +498,61 @@ def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
                      if answer is not None and _row_id(answer.get("follow_up_id")))
 
 
+def _validate_site_card(raw: Any) -> Optional[Part]:
+    if not isinstance(raw, dict):
+        return None
+    part_type = raw.get("type")
+    if part_type == MODEL_KEY_PART:
+        return key_card_part(raw)
+    if part_type == SETUP_CONNECTION_PART:
+        return setup_card_part(raw)
+    if part_type == CONNECT_APP_PART and raw.get("app_name") == "GITHUB":
+        return {"type": CONNECT_APP_PART, "app_name": "GITHUB", "display_name": "GitHub"}
+    return None
+
+
+def _site_setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """Emit the latest validated inline card from ``platform_check_site_setup`` unless already resolved in this turn."""
+    latest_card: Optional[Part] = None
+    connected_apps: set[str] = set()
+    for action, _params, result in outcomes:
+        name = str(action).strip()
+        answer = action_answer(result)
+        if name == CONNECT_APP and isinstance(answer, dict) and answer.get("status") == APP_CONNECTED:
+            app_slug = _named(answer.get("app_name"))
+            if app_slug:
+                connected_apps.add(app_slug.upper())
+        elif name == "platform_check_site_setup" and isinstance(answer, dict):
+            latest_card = _validate_site_card(answer.get("next_card"))
+    if latest_card is None:
+        return ()
+    if latest_card["type"] == CONNECT_APP_PART and latest_card["app_name"] in connected_apps:
+        return ()
+    return (latest_card,)
+
+
+def _dedup_site_cards(
+    site_cards: Tuple[Part, ...], connect_cards: Tuple[Part, ...],
+    key_cards: Tuple[Part, ...], setup_cards: Tuple[Part, ...],
+) -> Tuple[Part, ...]:
+    seen_connect = {p["app_name"] for p in connect_cards}
+    seen_key = {p["provider"] for p in key_cards}
+    seen_setup = {p["credential_type"] for p in setup_cards}
+    out: list[Part] = []
+    for part in site_cards:
+        ptype = part["type"]
+        if ptype == CONNECT_APP_PART and part["app_name"] not in seen_connect:
+            seen_connect.add(part["app_name"])
+            out.append(part)
+        elif ptype == MODEL_KEY_PART and part["provider"] not in seen_key:
+            seen_key.add(part["provider"])
+            out.append(part)
+        elif ptype == SETUP_CONNECTION_PART and part["credential_type"] not in seen_setup:
+            seen_setup.add(part["credential_type"])
+            out.append(part)
+    return tuple(out)
+
+
 def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     """The parts the turn's saved reply carries after its text: its reply chips, then one for each
     follow-up it scheduled and did not cancel, once each, in order, then one connect card for each app
@@ -510,12 +565,17 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     lines = [part for part in (follow_up_part(action, result) for action, _params, result in outcomes)
              if part and part["follow_up_id"] not in gone]
     follow_ups = {part["follow_up_id"]: part for part in lines}  # once each, in the order first scheduled
+    connect_cards = _connect_cards(outcomes)
+    key_cards = _key_cards(outcomes)
+    setup_cards = _setup_cards(outcomes)
+    site_cards = _dedup_site_cards(_site_setup_cards(outcomes), connect_cards, key_cards, setup_cards)
     return (
         *((chips,) if chips else ()),
         *follow_ups.values(),
-        *_connect_cards(outcomes),
-        *_key_cards(outcomes),
-        *_setup_cards(outcomes),
+        *connect_cards,
+        *key_cards,
+        *setup_cards,
+        *site_cards,
         *_deliverable_cards(outcomes),
         *_dashboard_card(outcomes),
         *_grill_me_card(outcomes),

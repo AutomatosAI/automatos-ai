@@ -28,6 +28,14 @@ from services.pdlc.deploy_checks import (
     do_deploy_preview,
     do_promote_preview,
 )
+from services.pdlc.site_checks import (
+    SITE_CHECK_PERMISSION,
+    already_commit_site_draft,
+    already_merge_site_pr,
+    do_commit_site_draft,
+    do_merge_site_pr,
+    do_site_approval_mode,
+)
 from services.pdlc.github_checks import (
     COMMIT_CHECK_PERMISSION,
     GithubCheckFailedError,
@@ -656,5 +664,61 @@ PDLC_PROMOTE_PREVIEW = Check(
     do=do_promote_preview,
     already=already_promote_preview,
     permission=DEPLOY_PERMISSION,
+    timeout_seconds=60,
+)
+
+PDLC_COMMIT_SITE_DRAFT = Check(
+    spec=CheckSpec(
+        takes={
+            "repo": "text",
+            "branch": "text",
+            "base": "text",
+            "site_title": "text",
+            "site_summary": "text",
+            "public_dir": "text",
+            "files_json": "text",
+        },
+        gives={"branch": "text", "commit_sha": "text", "files_committed": "text"},
+        changes=True,
+    ),
+    title="Commit a static site draft to a task branch",
+    says="Commit static site draft to {branch} in {repo}",
+    do=do_commit_site_draft,
+    already=already_commit_site_draft,
+    permission=SITE_CHECK_PERMISSION,
+    timeout_seconds=90,
+)
+
+PDLC_SITE_APPROVAL_MODE = Check(
+    spec=CheckSpec(
+        takes={},
+        gives={
+            "policy": {"one_of": list(PDLC_APPROVAL_POLICIES)},
+            "active_members": "number",
+            "org_lock": "text",
+            "mode": {"one_of": ["solo", "independent"]},
+            "approval_step_id": {"one_of": ["approve-live-solo", "approve-live-independent"]},
+            "has_github_app": "yes/no",
+        },
+        changes=False,
+    ),
+    title="Evaluate runtime solo vs independent site approval posture",
+    says="Evaluate runtime approval posture for site live deploy",
+    do=do_site_approval_mode,
+    looks=True,
+    timeout_seconds=30,
+)
+
+PDLC_MERGE_SITE_PR = Check(
+    spec=CheckSpec(
+        takes={"repo": "text", "number": "number", "commit": "text", "into": "text"},
+        gives={"merged_as": "text", "commit_sha": "text"},
+        changes=True,
+    ),
+    title="Merge a zero-sandbox site pull request at a pinned commit",
+    says="Merge site pull request {number} in {repo} into {into} at commit {commit}",
+    do=do_merge_site_pr,
+    already=already_merge_site_pr,
+    permission=SITE_CHECK_PERMISSION,
     timeout_seconds=60,
 )

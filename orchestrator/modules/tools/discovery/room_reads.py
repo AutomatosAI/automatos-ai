@@ -244,6 +244,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     # an agent deleted (its heartbeat and runs with it), a key revoked (the runs it drives), the key card (a
     # model key it saves moves later runs; one person's to add, never in front of the room)
     "platform_delete_agent", "platform_revoke_api_key", "platform_show_key_card", "platform_show_setup_card",
+    # PRD-322 US-304: Zero-to-Site onboarding cards & repo bootstrap belong to one person's own chat.
+    "platform_check_site_setup", "platform_bootstrap_site_pdlc",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
 # read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there,

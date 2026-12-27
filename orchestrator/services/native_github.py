@@ -63,7 +63,6 @@ def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any,
     """Return ``(credential, decrypted_fields)`` for the workspace's active ``github_app``, or None."""
     if db is None or workspace_id is None:
         return None
-    from core.credentials.encryption import get_encryption_service
     from core.models.credentials import Credential, CredentialType
 
     row = (
@@ -270,14 +269,16 @@ class NativeGitHubExecutor:
                 return {"success": False, "error": f"Unsupported native GitHub action '{action}'."}
             is_graphql = path == "/graphql"
             target_url = graphql_api_url(base) if is_graphql else f"{base}{path}"
+            is_org_create = action == "GITHUB_CREATE_AN_ORGANIZATION_REPOSITORY"
             minted = await mint_installation_token(
                 app_id=str(self.fields["app_id"]),
                 private_key_pem=str(self.fields["private_key_pem"]),
                 installation_id=str(self.fields["installation_id"]),
                 api_base_url=base,
-                repository=repo_full,
+                repository=None if is_org_create else repo_full,
                 permissions=perms,
-                allowed_repositories=self.fields.get("allowed_repositories"),
+                allow_installation_wide=is_org_create,
+                allowed_repositories=None if is_org_create else self.fields.get("allowed_repositories"),
                 transport=self.transport,
                 db=self.db,
                 credential=self.credential,
@@ -382,9 +383,48 @@ class NativeGitHubExecutor:
         body = {k: params[k] for k in ("title", "body", "state") if params.get(k) is not None}
         return "PATCH", f"/repos/{owner}/{repo}/pulls/{num}", {"pull_requests": "write"}, body
 
+    @staticmethod
+    def _plan_content_or_repo_action(
+        action: str, params: Mapping[str, Any], owner: str, repo: str,
+    ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
+        if action == "GITHUB_GET_REPOSITORY_CONTENT":
+            raw_path = quote(str(params.get("path") or "").lstrip("/"), safe="/")
+            ref = str(params.get("ref") or "").strip()
+            suffix = f"?{urlencode({'ref': ref})}" if ref else ""
+            return "GET", f"/repos/{owner}/{repo}/contents/{raw_path}{suffix}", {"contents": "read"}, None
+        if action == "GITHUB_CREATE_A_REFERENCE":
+            body = {"ref": str(params["ref"]), "sha": str(params["sha"])}
+            return "POST", f"/repos/{owner}/{repo}/git/refs", {"contents": "write"}, body
+        if action == "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS":
+            raw_path = quote(str(params["path"]).lstrip("/"), safe="/")
+            body = {
+                "message": str(params["message"]),
+                "content": str(params["content"]),
+                "branch": str(params["branch"]),
+            }
+            if params.get("sha"):
+                body["sha"] = str(params["sha"])
+            return "PUT", f"/repos/{owner}/{repo}/contents/{raw_path}", {"contents": "write"}, body
+        if action == "GITHUB_CREATE_AN_ORGANIZATION_REPOSITORY":
+            org = quote(str(params.get("org") or "").strip(), safe="")
+            if not org:
+                raise GitHubAppError("org is required to create an organization repository.")
+            body = {
+                "name": str(params["name"]),
+                "private": True,
+                "auto_init": bool(params.get("auto_init", True)),
+            }
+            if params.get("description"):
+                body["description"] = str(params["description"])[:300]
+            return "POST", f"/orgs/{org}/repos", {"administration": "write"}, body
+        return None, "", {}, None
+
     def _plan_write_or_pr_action(
         self, action: str, params: Mapping[str, Any], owner: str, repo: str
     ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
+        planned = self._plan_content_or_repo_action(action, params, owner, repo)
+        if planned[0] is not None:
+            return planned
         if action == "GITHUB_LIST_PULL_REQUESTS":
             return self._plan_list_prs(params, owner, repo)
         if action in ("GITHUB_CREATE_A_PULL_REQUEST", "GITHUB_UPDATE_A_PULL_REQUEST"):

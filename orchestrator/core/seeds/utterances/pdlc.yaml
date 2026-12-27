@@ -1,0 +1,83 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: pdlc)
+# =============================================================================
+# Schema:
+#   version:  1          corpus schema version
+#   category: pdlc       registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS
+#     authored   — written for this corpus
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+version: 1
+category: pdlc
+actions:
+  platform_check_site_setup:
+  - text: check my site setup progress
+    source: example
+  - text: help me set up publishing a website from scratch
+    source: example
+  - text: what do I still need to publish a draft site
+    source: example
+  - text: check zero to site prerequisites
+    source: example
+  - text: site setup
+    source: phrase_map
+  - text: publish a website
+    source: phrase_map
+  - text: zero to site
+    source: phrase_map
+  - text: draft site setup
+    source: phrase_map
+  - text: am I ready to deploy a website with Firebase Hosting
+    source: authored
+  - text: walk me through setting up my account to publish a site
+    source: authored
+  - text: check if my LLM key GitHub and Firebase Hosting are connected
+    source: authored
+  - text: what setup steps are left before I can deploy my website
+    source: authored
+  - text: show my zero to site onboarding checklist
+    source: authored
+  - text: help me connect my key GitHub and free hosting for a website
+    source: authored
+  - text: is my workspace configured for draft-site-to-deploy
+    source: authored
+  - text: check whether my website hosting and repository are connected
+    source: authored
+  platform_bootstrap_site_pdlc:
+  - text: bootstrap my draft site repository and Firebase hosting app
+    source: example
+  - text: create a private GitHub repo and connect it to Firebase Hosting for PDLC
+    source: example
+  - text: register my website repo for zero-to-site deployment
+    source: example
+  - text: link my GitHub repository to Firebase Hosting for draft site deploys
+    source: example
+  - text: bootstrap site
+    source: phrase_map
+  - text: create site repo
+    source: phrase_map
+  - text: link site repo
+    source: phrase_map
+  - text: setup site pdlc
+    source: phrase_map
+  - text: spin up a new private repo for my draft website and wire it to Firebase
+    source: authored
+  - text: connect my existing website repository to Firebase Hosting in PDLC
+    source: authored
+  - text: set up zero sandbox PDLC for my static website repo
+    source: authored
+  - text: register my site repository without writing app yaml by hand
+    source: authored
+  - text: create a private GitHub repository and attach my Firebase deploy target
+    source: authored
+  - text: wire my Firebase Hosting credential to a new private website repo
+    source: authored
+  - text: bootstrap zero-to-site deployment for my new landing page
+    source: authored
+  - text: register a zero-to-site PDLC app with my Firebase Hosting connection
+    source: authored

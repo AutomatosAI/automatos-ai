@@ -14,8 +14,14 @@ export const AGENTS_STILL_STOPPED = 'These agents still cannot run on their mode
 export const MOVE_THEM_TOO = 'Move them too'
 export const MOVE_THEM_TOO_HINT = 'Moves each of them to the workspace’s default model. Nothing moves until you press it.'
 export const MOVING = 'Moving…'
+export const SWITCHING = 'Switching…'
+export const DISMISS = 'Dismiss'
 export const DONE = 'Done'
 export const KEY_WORKS = 'The key works'
+
+export function switchAutoTo(modelId: string, providerLabel: string): string {
+  return `Switch Auto to ${modelId} (${providerLabel})?`
+}
 
 export function autoNowRunsOn(modelId: string, providerLabel: string): string {
   return `Auto now runs on ${modelId} (${providerLabel}).`

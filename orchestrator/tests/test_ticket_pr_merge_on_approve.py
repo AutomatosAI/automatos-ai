@@ -550,7 +550,12 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "services.ticket_pr_merge"
 # PRD-320: a workflow's own merge step, which runs only after every approval its file asks for, and with the permission of
 # someone who may merge (tests/test_prd320_w1_checks.py).
-ALLOWED = {"api/board_card_moves.py", "services/ticket_pr_merge.py", "services/workflow_engine/checks/github.py"}
+ALLOWED = {
+    "api/board_card_moves.py",
+    "services/ticket_pr_merge.py",
+    "services/workflow_engine/checks/github.py",
+    "services/pdlc/site_checks.py",
+}
 # Its public names. ``Readiness`` is left out: another module has a class of that name.
 PUBLIC = frozenset(tpm.__all__) - {"Readiness"}
 

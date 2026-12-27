@@ -110,6 +110,46 @@ describe('a key saved in the key form', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1), WAIT)
     expect(screen.queryByTestId('key-follow-up')).toBeNull()
   })
+
+  it('offers a dismissible 1-click switch when auto_can_run carries a suggested model (PRD-322 D6)', async () => {
+    api.put.mockResolvedValue({ llm: { provider: 'anthropic', model_id: 'claude-s' } })
+    const canRunWithOffer: AutoMove = {
+      ...CAN_RUN_AUTO,
+      provider: 'openai',
+      model_id: 'gpt-x',
+      suggested_provider: 'anthropic',
+      suggested_model_id: 'claude-s',
+    }
+    const onSaved = renderForm({ auto_move: canRunWithOffer, agents_to_move: NONE_STOPPED })
+    const btn = await screen.findByTestId('switch-auto-button', {}, WAIT)
+    expect(btn).toHaveTextContent('Switch Auto to claude-s (Anthropic)?')
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(api.put).not.toHaveBeenCalled()
+
+    fireEvent.click(btn)
+    await waitFor(
+      () => expect(api.put).toHaveBeenCalledWith('/api/workspaces/current/orchestrator', {
+        llm: { provider: 'anthropic', model_id: 'claude-s' },
+      }),
+      WAIT,
+    )
+    expect(await screen.findByTestId('auto-move-line', {}, WAIT)).toHaveTextContent(autoNowRunsOn('claude-s', 'Anthropic'))
+  })
+
+  it('dismisses the 1-click Auto switch offer without calling the orchestrator route', async () => {
+    const canRunWithOffer: AutoMove = {
+      ...CAN_RUN_AUTO,
+      provider: 'openai',
+      model_id: 'gpt-x',
+      suggested_provider: 'anthropic',
+      suggested_model_id: 'claude-s',
+    }
+    renderForm({ auto_move: canRunWithOffer, agents_to_move: NONE_STOPPED })
+    const dismiss = await screen.findByTestId('switch-auto-dismiss', {}, WAIT)
+    fireEvent.click(dismiss)
+    expect(screen.queryByTestId('switch-auto-offer')).toBeNull()
+    expect(api.put).not.toHaveBeenCalled()
+  })
 })
 
 describe('"Move them too"', () => {

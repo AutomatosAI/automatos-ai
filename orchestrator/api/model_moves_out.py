@@ -3,9 +3,9 @@
 wherever a key is saved (R16). Builders turn the services' frozen dataclasses into these."""
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 from core.llm.no_key import provider_label
 from services.agent_model_fix import Fix
@@ -28,6 +28,22 @@ class AutoMoveOut(BaseModel):
     provider: Optional[str] = None  # where Auto is now (moved, auto_can_run) or the model it was refused
     model_id: Optional[str] = None
     reason: Optional[str] = None
+    suggested_provider: Optional[str] = None
+    suggested_model_id: Optional[str] = None
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "moved": self.moved,
+            "code": self.code,
+            "provider": self.provider,
+            "model_id": self.model_id,
+            "reason": self.reason,
+        }
+        if self.suggested_provider is not None and self.suggested_model_id is not None:
+            payload["suggested_provider"] = self.suggested_provider
+            payload["suggested_model_id"] = self.suggested_model_id
+        return payload
 
 
 class AgentModelOut(BaseModel):
@@ -103,8 +119,15 @@ def by_fallback_out(state: AgentRunState) -> AgentByFallbackOut:
 
 
 def auto_move_out(move: AutoMove) -> AutoMoveOut:
-    return AutoMoveOut(moved=move.moved, code=move.code, provider=move.provider, model_id=move.model_id,
-                       reason=move.reason)
+    return AutoMoveOut(
+        moved=move.moved,
+        code=move.code,
+        provider=move.provider,
+        model_id=move.model_id,
+        reason=move.reason,
+        suggested_provider=move.suggested_provider,
+        suggested_model_id=move.suggested_model_id,
+    )
 
 
 def agents_to_move_out(offer: AgentsToMove) -> AgentsToMoveOut:

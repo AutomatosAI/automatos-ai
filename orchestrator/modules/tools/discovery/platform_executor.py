@@ -108,6 +108,7 @@ from modules.tools.discovery.handlers_tools_llms import (
 )
 from modules.tools.discovery.handlers_model_keys import show_key_card  # PRD-287 US-501: the key card
 from modules.tools.discovery.handlers_setup_cards import show_setup_card  # IDEA-068: guided setup card
+from modules.tools.discovery.handlers_zero_to_site import bootstrap_site_pdlc, check_site_setup  # PRD-322 US-304
 from modules.tools.discovery.handlers_marketplace import (
     browse_marketplace_agents,
     browse_marketplace_plugins,
@@ -1425,6 +1426,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_llms": list_llms,
     "platform_show_key_card": show_key_card,
     "platform_show_setup_card": show_setup_card,
+    "platform_check_site_setup": check_site_setup,
+    "platform_bootstrap_site_pdlc": bootstrap_site_pdlc,
     "platform_list_datasources": list_datasources,
     "platform_workspace_stats": workspace_stats,
     # Self-management
