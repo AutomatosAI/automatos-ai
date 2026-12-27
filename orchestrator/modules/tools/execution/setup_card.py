@@ -10,10 +10,15 @@ Stdlib only: chat seams (``consumers.chatbot.turn_parts``) import this directly.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional
 from urllib.parse import urlparse
 
+from core.credentials.connection_specs import (
+    SetupFieldSpec,
+    SetupManifest,
+    setup_aliases_map,
+    setup_manifests_map,
+)
 from modules.tools.execution.key_card import LABEL_MAX, REASON_MAX, looks_like_a_key, one_line
 
 SHOW_SETUP_CARD = "platform_show_setup_card"
@@ -38,139 +43,9 @@ ALLOWED_DEEP_LINK_HOSTS: FrozenSet[str] = frozenset({
 })
 
 
-@dataclass(frozen=True)
-class SetupFieldSpec:
-    """One field rendered by the guided setup card."""
+SETUP_MANIFESTS: Mapping[str, SetupManifest] = setup_manifests_map()
 
-    name: str
-    label: str
-    kind: str  # "secret" | "secret_multiline" | "text" | "url"
-    required: bool = True
-    placeholder: str = ""
-
-    def as_dict(self) -> Dict[str, Any]:
-        return {
-            "name": self.name,
-            "label": self.label,
-            "kind": self.kind,
-            "required": self.required,
-            "placeholder": self.placeholder,
-        }
-
-
-@dataclass(frozen=True)
-class SetupManifest:
-    """Server-pinned guided setup instructions and form specification for one CredentialType."""
-
-    credential_type: str
-    display_name: str
-    category: str
-    deep_link_url: str
-    deep_link_label: str
-    setup_steps: Tuple[str, ...]
-    required_scopes: Tuple[str, ...]
-    fields: Tuple[SetupFieldSpec, ...]
-    supports_vault_ref: bool = True
-
-    def as_dict(self) -> Dict[str, Any]:
-        return {
-            "credential_type": self.credential_type,
-            "display_name": self.display_name,
-            "category": self.category,
-            "deep_link_url": self.deep_link_url,
-            "deep_link_label": self.deep_link_label,
-            "setup_steps": list(self.setup_steps),
-            "required_scopes": list(self.required_scopes),
-            "fields": [f.as_dict() for f in self.fields],
-            "supports_vault_ref": self.supports_vault_ref,
-        }
-
-
-SETUP_MANIFESTS: Mapping[str, SetupManifest] = {
-    "docker_sandboxes": SetupManifest(
-        credential_type="docker_sandboxes",
-        display_name="Docker Sandboxes",
-        category="sandbox",
-        deep_link_url="https://app.docker.com/settings/personal-access-tokens",
-        deep_link_label="Open Docker Personal Access Tokens",
-        setup_steps=(
-            "Open Docker Personal Access Tokens and click Generate new token.",
-            "Give it a descriptive name (e.g. Automatos PDLC) with Read & Write sandbox permissions.",
-            "Copy the generated token (dckr_pat_...) and paste it into the secure field below.",
-        ),
-        required_scopes=("sandbox:run", "repo:read"),
-        fields=(
-            SetupFieldSpec("token", "Docker Personal Access Token", "secret", True, "dckr_pat_..."),
-            SetupFieldSpec("org", "Docker Namespace / Org (optional)", "text", False, "my-org"),
-            SetupFieldSpec("mode", "Execution mode (cloud or local)", "text", False, "cloud"),
-        ),
-    ),
-    "cloudflare_sandbox": SetupManifest(
-        credential_type="cloudflare_sandbox",
-        display_name="Cloudflare Sandbox Worker",
-        category="sandbox",
-        deep_link_url="https://dash.cloudflare.com/profile/api-tokens",
-        deep_link_label="Open Cloudflare API Tokens",
-        setup_steps=(
-            "Open Cloudflare API Tokens and create a token scoped to your Sandbox Worker.",
-            "Copy your Worker endpoint URL (https://<worker>.workers.dev) and Account ID.",
-            "Paste the API token and endpoint details into the encrypted form below.",
-        ),
-        required_scopes=("Workers Scripts:Edit", "Account Settings:Read"),
-        fields=(
-            SetupFieldSpec("api_token", "Cloudflare API Token", "secret", True, "Paste token"),
-            SetupFieldSpec("worker_url", "Sandbox Worker URL", "url", True, "https://sandbox.example.workers.dev"),
-            SetupFieldSpec("account_id", "Cloudflare Account ID", "text", True, "32-char account id"),
-        ),
-    ),
-    "github_app": SetupManifest(
-        credential_type="github_app",
-        display_name="GitHub App",
-        category="source_control",
-        deep_link_url="https://github.com/settings/apps",
-        deep_link_label="Open GitHub App Settings",
-        setup_steps=(
-            "Open GitHub App Settings, select your app, and note the App ID and Installation ID.",
-            "Generate a private key (.pem) if you have not already downloaded one.",
-            "Paste the IDs and private key below — Automatos encrypts the key in your workspace vault.",
-        ),
-        required_scopes=("Contents:Read & Write", "Pull requests:Read & Write", "Checks:Read & Write"),
-        fields=(
-            SetupFieldSpec("app_id", "GitHub App ID", "text", True, "123456"),
-            SetupFieldSpec("installation_id", "Installation ID", "text", True, "78901234"),
-            SetupFieldSpec("private_key_pem", "Private Key (PEM)", "secret_multiline", True, "-----BEGIN RSA PRIVATE KEY-----"),
-        ),
-    ),
-    "jira_api_token": SetupManifest(
-        credential_type="jira_api_token",
-        display_name="Jira API Token",
-        category="issue_tracking",
-        deep_link_url="https://id.atlassian.com/manage-profile/security/api-tokens",
-        deep_link_label="Open Atlassian API Tokens",
-        setup_steps=(
-            "Open Atlassian API Tokens and click Create API token.",
-            "Label it for Automatos and copy the token once shown.",
-            "Enter your Jira site URL, account email, and token below.",
-        ),
-        required_scopes=("read:jira-work", "write:jira-work"),
-        fields=(
-            SetupFieldSpec("site_url", "Jira Site URL", "url", True, "https://your-org.atlassian.net"),
-            SetupFieldSpec("email", "Atlassian Account Email", "text", True, "you@company.com"),
-            SetupFieldSpec("api_token", "Jira API Token", "secret", True, "ATATT3x..."),
-        ),
-    ),
-}
-
-_ALIASES: Mapping[str, str] = {
-    "docker": "docker_sandboxes",
-    "docker_sandbox": "docker_sandboxes",
-    "docker_remote": "docker_sandboxes",
-    "sbx": "docker_sandboxes",
-    "cloudflare": "cloudflare_sandbox",
-    "cf_sandbox": "cloudflare_sandbox",
-    "github": "github_app",
-    "jira": "jira_api_token",
-}
+_ALIASES: Mapping[str, str] = setup_aliases_map()
 
 
 def normalize_credential_type(raw: Any) -> Optional[str]:

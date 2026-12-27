@@ -86,13 +86,13 @@ def _ensure_type(db, name: str, display_name: str | None = None) -> CredentialTy
 
 
 def test_all_425_seed_types_never_store_failed_without_real_check():
-    """US-104 Acceptance #1: iterate all 425 seeded types; none stores 'failed' without a real check."""
+    """US-104 Acceptance #1: iterate all seeded types; none stores 'failed' without a real check."""
     seed = json.loads(SEED_PATH.read_text(encoding="utf-8"))
-    assert len(seed) == 425
+    assert len(seed) == 428
 
     enc = get_encryption_service()
     untested_types = [t["name"] for t in seed if not has_real_test(t["name"])]
-    assert len(untested_types) == 425 - 18  # 3 telemetry + 404 other
+    assert len(untested_types) == 428 - 18  # 3 telemetry + 407 other
 
     for type_name in untested_types:
         cred = SimpleNamespace(

@@ -256,6 +256,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-296 Wave 4 -- Workspace coding sandbox status, live sessions, and kill switch (/api/sandboxes/*);
     # owners and admins (workspace:manage), own workspace only.
     RouterSpec("api.sandboxes"),
+    # PRD-322 Wave 1 (US-103) -- Read-only unified workspace connections projection (GET /api/v1/connections);
+    # NO_KEY + playbooks:read, PRD-318 D8/D12 role redaction, zero DB writes.
+    RouterSpec("api.connections_registry"),
 )
 
 

@@ -15,6 +15,7 @@ export const SERVERS_PATH = '/api/mcp-connectors'
 export const DATASOURCES_PATH = '/api/dashboards/datasources'
 export const CLUSTER_PATH = '/api/dashboards/datasources/cluster-defaults'
 export const SANDBOXES_PATH = '/api/sandboxes/status'
+export const UNIFIED_CONNECTIONS_PATH = '/api/v1/connections'
 /** What core refuses someone who may not manage the workspace. */
 export const MANAGERS_ONLY = [PACKS_PATH, SERVERS_PATH, SANDBOXES_PATH] as const
 
@@ -141,6 +142,16 @@ export function answerOf(world: ToolsWorld, path: string): unknown {
     case DATASOURCES_PATH: return { datasources: world.datasources }
     case CLUSTER_PATH: return world.cluster
     case SANDBOXES_PATH: return world.sandboxes
+    case UNIFIED_CONNECTIONS_PATH:
+      return {
+        workspace_id: 'ws-1',
+        edition: 'local',
+        composio_enabled: true,
+        total: 0,
+        silo_counts: {},
+        connections: [],
+        suggestions: [],
+      }
     default: return []
   }
 }

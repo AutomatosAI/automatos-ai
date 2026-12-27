@@ -75,6 +75,40 @@ _UPSERT_CREDENTIAL_TYPE = """
            EXCLUDED.test_endpoint::jsonb, EXCLUDED.documentation_url)
 """
 
+_UPSERT_CREDENTIAL_TYPE_AUTO_ID = """
+    INSERT INTO credential_types
+    (name, display_name, category, icon, description,
+     schema_definition, test_endpoint, documentation_url, is_system, is_active,
+     created_at, updated_at)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+    ON CONFLICT (name) DO UPDATE SET
+        display_name = EXCLUDED.display_name,
+        category = EXCLUDED.category,
+        icon = EXCLUDED.icon,
+        description = EXCLUDED.description,
+        schema_definition = EXCLUDED.schema_definition,
+        test_endpoint = EXCLUDED.test_endpoint,
+        documentation_url = EXCLUDED.documentation_url,
+        created_at = COALESCE(credential_types.created_at, NOW()),
+        updated_at = NOW()
+    WHERE credential_types.created_at IS NULL
+       OR (credential_types.display_name, credential_types.category, credential_types.icon,
+           credential_types.description, credential_types.schema_definition::jsonb,
+           credential_types.test_endpoint::jsonb, credential_types.documentation_url)
+          IS DISTINCT FROM
+          (EXCLUDED.display_name, EXCLUDED.category, EXCLUDED.icon,
+           EXCLUDED.description, EXCLUDED.schema_definition::jsonb,
+           EXCLUDED.test_endpoint::jsonb, EXCLUDED.documentation_url)
+"""
+
+_SYNC_CREDENTIAL_TYPES_SEQ = """
+    SELECT setval(
+        pg_get_serial_sequence('credential_types', 'id'),
+        COALESCE((SELECT MAX(id) FROM credential_types), 1),
+        (SELECT MAX(id) FROM credential_types) IS NOT NULL
+    )
+"""
+
 # What one credential-type upsert did.
 WRITTEN, UNCHANGED, FAILED = "written", "unchanged", "failed"
 
@@ -117,22 +151,39 @@ def _credential_row(cred: dict) -> tuple:
     )
 
 
+def _is_pk_collision(exc: Exception) -> bool:
+    """True when an insert collided on credential_types_pkey (id already used by another name)."""
+    diag = getattr(exc, "diag", None)
+    constraint = getattr(diag, "constraint_name", None)
+    return isinstance(exc, psycopg2.errors.UniqueViolation) and (
+        constraint == "credential_types_pkey" or "credential_types_pkey" in str(exc)
+    )
+
+
 def _upsert_credential_type(cursor, cred: dict) -> str:
     """Upsert one credential type inside a savepoint: WRITTEN, UNCHANGED, or FAILED (logged).
 
-    A failed statement aborts the whole PostgreSQL transaction, so without the
-    savepoint one bad row would fail every later upsert and the final commit would
-    silently roll them all back. rowcount is read before RELEASE, which resets it;
-    it is 0 when the row already matched the seed.
+    Falls back to sequence-assigned ``id`` when an existing database already allocated
+    the seed's ``id`` to a dynamically created type (PRD-322 US-101).
     """
+    row = _credential_row(cred)
     cursor.execute("SAVEPOINT credential_type")
     try:
-        cursor.execute(_UPSERT_CREDENTIAL_TYPE, _credential_row(cred))
+        cursor.execute(_UPSERT_CREDENTIAL_TYPE, row)
         outcome = WRITTEN if cursor.rowcount > 0 else UNCHANGED
-    except Exception:
-        logger.exception("Error inserting credential type %s", cred.get('name'))
+    except Exception as exc:
         cursor.execute("ROLLBACK TO SAVEPOINT credential_type")
-        return FAILED
+        if not _is_pk_collision(exc):
+            logger.exception("Error inserting credential type %s", cred.get('name'))
+            return FAILED
+        try:
+            cursor.execute(_SYNC_CREDENTIAL_TYPES_SEQ)
+            cursor.execute(_UPSERT_CREDENTIAL_TYPE_AUTO_ID, row[1:])
+            outcome = WRITTEN if cursor.rowcount > 0 else UNCHANGED
+        except Exception:
+            logger.exception("Error inserting credential type %s (auto-id fallback)", cred.get('name'))
+            cursor.execute("ROLLBACK TO SAVEPOINT credential_type")
+            return FAILED
     cursor.execute("RELEASE SAVEPOINT credential_type")
     return outcome
 
@@ -144,7 +195,9 @@ def _load_credential_types(conn) -> None:
         return
     credential_types = json.loads(_CREDENTIAL_TYPES_FILE.read_text(encoding='utf-8'))
     with conn.cursor() as cursor:
+        cursor.execute(_SYNC_CREDENTIAL_TYPES_SEQ)
         outcomes = Counter(_upsert_credential_type(cursor, with_overrides(cred)) for cred in credential_types)
+        cursor.execute(_SYNC_CREDENTIAL_TYPES_SEQ)
     conn.commit()
     logger.info(
         "Credential types: %d written, %d unchanged, %d failed",

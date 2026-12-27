@@ -1,5 +1,5 @@
 {
-  "route_count": 1293,
+  "route_count": 1294,
   "routes": [
     {
       "method": "GET",
@@ -3740,6 +3740,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cli-hosts/{host_id}/terminal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/connections"
     },
     {
       "method": "GET",
