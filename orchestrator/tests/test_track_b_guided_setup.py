@@ -118,7 +118,8 @@ def test_server_pinned_manifests_and_anti_phishing():
         assert looks_like_a_key(secret), f"Failed to detect secret: {secret}"
     assert not is_allowed_deep_link("https://evil.example/tokens")
     assert not is_allowed_deep_link("http://app.docker.com/settings/personal-access-tokens")
-    assert "app.docker.com" in ALLOWED_DEEP_LINK_HOSTS
+    assert is_allowed_deep_link("https://app.docker.com/settings/personal-access-tokens")
+    assert ALLOWED_DEEP_LINK_HOSTS.issuperset({"app.docker.com"})
 
 
 def test_show_setup_card_tool_refuses_secrets_non_admins_and_unknown_types(db_session, monkeypatch):
