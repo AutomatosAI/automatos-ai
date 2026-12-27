@@ -252,6 +252,8 @@
     {"match": "GET /api/code-graph/search/semantic", "action": "platform_codegraph_search"},
     {"match": "GET /api/code-graph/search/symbols", "action": "platform_codegraph_search"},
     {"match": "POST /api/connectors/oauth/callback", "reason": "apps"},
+    {"match": "POST /api/connectors/oauth/firebase/start", "reason": "apps"},
+    {"match": "GET /api/connectors/oauth/firebase/status", "reason": "apps"},
     {"match": "POST /api/connectors/oauth/start", "reason": "apps"},
     {"match": "GET /api/context/memory-stats", "reason": "plumbing"},
     {"match": "GET /api/context/optimize", "reason": "plumbing"},

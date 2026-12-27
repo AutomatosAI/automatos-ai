@@ -168,6 +168,32 @@ _JIRA_API_TOKEN_MANIFEST = SetupManifest(
     ),
 )
 
+_GOOGLE_FIREBASE_HOSTING_MANIFEST = SetupManifest(
+    credential_type="google_firebase_hosting",
+    display_name="Google Firebase Hosting",
+    category="deploy_target",
+    deep_link_url="https://console.firebase.google.com/",
+    deep_link_label="Open Firebase Console",
+    setup_steps=(
+        "Open Firebase Console and create or select a project on the $0 Spark plan (click Continue once to accept Firebase Terms of Service).",
+        "In Google Cloud IAM -> Service Accounts, create a service account with the Firebase Hosting Admin (roles/firebasehosting.admin) role and download a JSON key.",
+        "Enter your Firebase Project ID, Hosting Site ID (defaults to Project ID), and paste the Service Account JSON below — or use Google OAuth sign-in if enabled.",
+    ),
+    required_scopes=("roles/firebasehosting.admin",),
+    fields=(
+        SetupFieldSpec("project_id", "Firebase Project ID", "text", True, "my-project-12345"),
+        SetupFieldSpec("site_id", "Hosting Site ID (defaults to Project ID)", "text", False, "my-project-12345"),
+        SetupFieldSpec(
+            "service_account_json",
+            "Service Account JSON",
+            "secret_multiline",
+            True,
+            '{"type": "service_account", "project_id": "...", ...}',
+        ),
+    ),
+    supports_vault_ref=True,
+)
+
 CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
     # Custom connectors (Partner Pack v2 supported types)
     ConnectionTypeSpec("generic_api", "custom_api", "openapi", ("actions",), "connectors"),
@@ -199,6 +225,17 @@ CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
         "sandboxes",
         setup_manifest=_CLOUDFLARE_SANDBOX_MANIFEST,
         setup_aliases=("cloudflare", "cf_sandbox"),
+    ),
+    # Deploy targets (PRD-322 Wave 2)
+    ConnectionTypeSpec(
+        "google_firebase_hosting",
+        "cloud_and_sandboxes",
+        "automatos_native",
+        ("deploy_target",),
+        "deploy_targets",
+        setup_manifest=_GOOGLE_FIREBASE_HOSTING_MANIFEST,
+        setup_aliases=("firebase", "firebase_hosting", "google_firebase"),
+        supports_vault_ref=True,
     ),
     # Issue tracking (guided setup)
     ConnectionTypeSpec(

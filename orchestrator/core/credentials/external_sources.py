@@ -441,6 +441,10 @@ def map_remote_secret_to_fields(
             parsed = json.loads(payload)
         except ValueError:
             parsed = None
+        if isinstance(parsed, dict) and parsed.get("type") == "service_account" and "private_key" in parsed and "service_account_json" in secrets:
+            result["service_account_json"] = payload
+            result.setdefault("auth_mode", "service_account")
+            return result
         if isinstance(parsed, dict) and any(k in parsed for k in secrets):
             for k in secrets:
                 if parsed.get(k) is not None:

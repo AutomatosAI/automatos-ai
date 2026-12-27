@@ -821,6 +821,10 @@ class Config:
     # FRONTEND_URL as set, without the default: enterprise's public address (PRD-277 US-103).
     _FRONTEND_URL_FROM_ENV: str = (os.getenv("FRONTEND_URL") or "").strip()
     API_URL: str = os.getenv("API_URL", "http://localhost:8000")
+    # PRD-322 Wave 2 (US-202): Optional Google OAuth 2.0 PKCE client for Firebase Hosting.
+    # When unset, the setup card falls back cleanly to Service Account JSON only.
+    GOOGLE_FIREBASE_OAUTH_CLIENT_ID: str = (os.getenv("GOOGLE_FIREBASE_OAUTH_CLIENT_ID") or "").strip()
+    GOOGLE_FIREBASE_OAUTH_CLIENT_SECRET: str = (os.getenv("GOOGLE_FIREBASE_OAUTH_CLIENT_SECRET") or "").strip()
 
     # =============================================================================
     # EXTERNAL SERVICE URLS

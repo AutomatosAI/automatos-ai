@@ -83,7 +83,13 @@ def _client(db, ws_id, user: User, *, pass_step_up: bool = False) -> TestClient:
 
 
 def test_server_pinned_manifests_and_anti_phishing():
-    assert set(SETUP_MANIFESTS) == {"docker_sandboxes", "cloudflare_sandbox", "github_app", "jira_api_token"}
+    assert set(SETUP_MANIFESTS) == {
+        "docker_sandboxes",
+        "cloudflare_sandbox",
+        "github_app",
+        "jira_api_token",
+        "google_firebase_hosting",
+    }
     for key, manifest in SETUP_MANIFESTS.items():
         assert is_allowed_deep_link(manifest.deep_link_url), f"{key} deep link not allowlisted"
 
@@ -114,6 +120,7 @@ def test_server_pinned_manifests_and_anti_phishing():
         "-----BEGIN RSA PRIVATE KEY-----",
         "Bearer eyJhbGciOiJIUzI1NiJ9.payload",
         "ATATT3xFfGF0123456789",
+        "ya29.a0AfB_byC1234567890abcdef",
     ):
         assert looks_like_a_key(secret), f"Failed to detect secret: {secret}"
     assert not is_allowed_deep_link("https://evil.example/tokens")

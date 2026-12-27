@@ -165,19 +165,47 @@ def _validate_local_fields(manifest: SetupManifest, raw_fields: Dict[str, str]) 
         if not val:
             continue
         cleaned[spec.name] = validate_guided_url(val, spec.label) if spec.kind == "url" else val
+    if manifest.credential_type == "google_firebase_hosting":
+        from services.deploy_targets.firebase_auth import parse_and_validate_service_account
+        from services.deploy_targets.firebase_errors import (
+            FirebaseHostingError,
+            validate_project_id,
+            validate_site_id,
+        )
+
+        try:
+            project_id = validate_project_id(cleaned.get("project_id", ""))
+            site_id = validate_site_id(cleaned.get("site_id", ""), fallback_project_id=project_id)
+            parse_and_validate_service_account(cleaned.get("service_account_json", ""), expected_project_id=project_id)
+        except FirebaseHostingError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.user_message) from exc
+        cleaned["project_id"] = project_id
+        cleaned["site_id"] = site_id
+        cleaned["auth_mode"] = "service_account"
     return cleaned
 
 
 def _validate_external_plain_urls(manifest: SetupManifest, validated_ext: Dict[str, Any]) -> Dict[str, Any]:
-    """Enforce SSRF URL validation on any ``url`` fields stored inside Enterprise ``plain_fields``."""
+    """Enforce SSRF URL validation and Firebase project/site validation inside Enterprise ``plain_fields``."""
     plain = validated_ext.get("plain_fields")
     if not isinstance(plain, dict):
-        return validated_ext
+        plain = {}
     updated_plain = dict(plain)
     for spec in manifest.fields:
         if spec.kind == "url" and updated_plain.get(spec.name):
             updated_plain[spec.name] = validate_guided_url(str(updated_plain[spec.name]), spec.label)
-    return {**validated_ext, "plain_fields": updated_plain}
+    if manifest.credential_type == "google_firebase_hosting":
+        from services.deploy_targets.firebase_errors import FirebaseHostingError, validate_project_id, validate_site_id
+
+        try:
+            pid = validate_project_id(str(updated_plain.get("project_id") or ""))
+            sid = validate_site_id(str(updated_plain.get("site_id") or ""), fallback_project_id=pid)
+        except FirebaseHostingError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.user_message) from exc
+        updated_plain["project_id"] = pid
+        updated_plain["site_id"] = sid
+        updated_plain.setdefault("auth_mode", "service_account")
+    return {**validated_ext, "plain_fields": updated_plain} if updated_plain else validated_ext
 
 
 def _build_guided_payload(
@@ -249,6 +277,12 @@ def _update_existing_guided_credential(
         merged: Dict[str, Any] = {}
         if existing.source_kind == SOURCE_INTERNAL and existing.encrypted_data:
             merged.update(store.encryption_service.decrypt_dict(existing.encrypted_data))
+        if cred_type.name == "google_firebase_hosting":
+            for stale_oauth_key in (
+                "access_token", "refresh_token", "expires_at", "client_id",
+                "client_secret", "authorize_url", "token_url", "scopes", "required_scope",
+            ):
+                merged.pop(stale_oauth_key, None)
         merged.update(payload.credential_data or {})
         store._validate_credential_data(merged, cred_type.schema_definition)
         existing.encrypted_data = store.encryption_service.encrypt_dict(merged)

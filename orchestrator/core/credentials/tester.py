@@ -54,6 +54,7 @@ REAL_TESTABLE_TYPES = frozenset({
     "huggingface_api",
     "xai_api",
     "linkedInCommunityManagementOAuth2Api",
+    "google_firebase_hosting",
 })
 TELEMETRY_CREDENTIAL_TYPES = frozenset({
     "telemetry_bearer_token",
@@ -154,6 +155,7 @@ class CredentialTester:
             'huggingface_api': self._test_huggingface,
             'xai_api': self._test_xai,
             'linkedInCommunityManagementOAuth2Api': self._test_linkedin_community,
+            'google_firebase_hosting': self._test_google_firebase_hosting,
         }
 
         if credential_type not in test_methods:
@@ -777,6 +779,34 @@ class CredentialTester:
                     'message': f'xAI API error: {response.status}',
                     'details': {'status': response.status, 'error': error_text[:200]}
                 }
+
+    async def _test_google_firebase_hosting(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Verify Google Firebase Hosting auth and project/site availability (PRD-322 US-202)."""
+        from services.deploy_targets.firebase_auth import (
+            probe_firebase_hosting_sites,
+            resolve_firebase_access_token,
+        )
+        from services.deploy_targets.firebase_errors import FirebaseHostingError
+
+        try:
+            access_token, project_id, site_id = await resolve_firebase_access_token(data)
+            use_user_proj = str(data.get("auth_mode") or "").strip().lower() == "oauth2_pkce" or (
+                not data.get("service_account_json") and bool(data.get("access_token"))
+            )
+            info = await probe_firebase_hosting_sites(
+                access_token, project_id, site_id, use_user_project_header=use_user_proj
+            )
+        except FirebaseHostingError as exc:
+            return {
+                'success': False,
+                'message': exc.user_message,
+                'details': {'code': exc.code, 'status_code': exc.status_code},
+            }
+        return {
+            'success': True,
+            'message': f"Connected to Firebase Hosting site '{info['site_id']}' ({info['default_url']}).",
+            'details': info,
+        }
 
 
 # Usage example
