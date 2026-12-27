@@ -47,6 +47,19 @@ OAUTH_STATE_CATEGORY = "oauth_pkce_state"
 OAUTH_STATE_KEY_PREFIX = "oauth_pkce:"
 OAUTH_DRIVER_MANAGED_FIELDS = frozenset({"owner_user_id", "access_token", "refresh_token", "expires_at"})
 OAUTH_REDACTED_FIELDS = frozenset({"access_token", "refresh_token"})
+FIREBASE_OAUTH_PROTECTED_FIELDS = frozenset({
+    "owner_user_id",
+    "access_token",
+    "refresh_token",
+    "expires_at",
+    "token_url",
+    "authorize_url",
+    "client_id",
+    "client_secret",
+    "required_scope",
+    "scope_kind",
+    "auth_mode",
+})
 
 
 class OAuth2DriverError(RuntimeError):
@@ -80,6 +93,7 @@ class PendingOAuthState:
     code_verifier: str
     redirect_uri: str
     created_at: float
+    metadata: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +174,7 @@ def _store_pending_state(pending: PendingOAuthState, db: Any = None) -> None:
             "code_verifier": pending.code_verifier,
             "redirect_uri": pending.redirect_uri,
             "created_at": pending.created_at,
+            "metadata": pending.metadata,
         })
         db.add(SystemSetting(
             category=OAUTH_STATE_CATEGORY,
@@ -213,6 +228,7 @@ def issue_authorization_url(
     scopes: str,
     allowed_redirect_uris: Iterable[str],
     extra_params: Optional[Mapping[str, str]] = None,
+    state_metadata: Optional[Dict[str, Any]] = None,
     db: Any = None,
 ) -> OAuthStartResult:
     """Issue an S256 PKCE authorization URL with a single-use 10-min CSRF state."""
@@ -231,6 +247,7 @@ def issue_authorization_url(
     pending = PendingOAuthState(
         state=state, workspace_id=ws_str, user_id=user_str, credential_id=int(credential_id),
         code_verifier=verifier, redirect_uri=cleaned_redirect, created_at=time.time(),
+        metadata=dict(state_metadata) if state_metadata else None,
     )
     _store_pending_state(pending, db=db)
     params = _build_authorize_params(
@@ -273,6 +290,7 @@ def _consume_state_from_db(
         state=state, workspace_id=data["workspace_id"], user_id=data["user_id"],
         credential_id=int(data["credential_id"]), code_verifier=data["code_verifier"],
         redirect_uri=data["redirect_uri"], created_at=float(data["created_at"]),
+        metadata=data.get("metadata") if isinstance(data.get("metadata"), dict) else None,
     )
 
 
@@ -426,6 +444,67 @@ def _apply_token_response(cred_data: Dict[str, Any], payload: Mapping[str, Any])
     return updated
 
 
+def _assert_required_scope(cred_data: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
+    required_scope = str(cred_data.get("required_scope") or "").strip()
+    if not required_scope:
+        return
+    granted_scopes = set(str(payload.get("scope") or "").split())
+    if required_scope not in granted_scopes:
+        raise OAuth2DriverError(
+            f"OAuth consent did not grant required scope '{required_scope}'. Reconnect and approve all requested permissions."
+        )
+
+
+def _assert_not_another_users_personal_token(cred_data: Mapping[str, Any], user_id: str) -> None:
+    if str(cred_data.get("scope_kind") or "workspace").lower() != "user":
+        return
+    existing_owner = str(cred_data.get("owner_user_id") or "").strip()
+    if existing_owner and existing_owner != str(user_id):
+        raise OAuthScopeIsolationError(
+            "This personal OAuth connection belongs to another user and cannot be reassigned."
+        )
+
+
+def _merged_oauth_config(
+    cred_data: Mapping[str, Any], server_overrides: Optional[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    merged = dict(cred_data)
+    if server_overrides:
+        for key, value in server_overrides.items():
+            if value is not None:
+                merged[key] = value
+    return merged
+
+
+def _strip_server_secrets(
+    updated: Dict[str, Any], server_overrides: Optional[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    if not server_overrides:
+        return updated
+    cleaned = dict(updated)
+    for key in ("client_id", "client_secret", "token_url", "authorize_url", "required_scope"):
+        if key in server_overrides:
+            cleaned.pop(key, None)
+    return cleaned
+
+
+def _save_code_exchange_sync(
+    db: Any, credential: Any, updated: Dict[str, Any], user_id: str
+) -> None:
+    enc = get_encryption_service()
+    credential.encrypted_data = enc.encrypt_dict(updated)
+    credential.test_status = "passed"
+    credential.test_message = "OAuth connection authorized"
+    if hasattr(credential, "updated_at"):
+        credential.updated_at = datetime.utcnow()
+    db.commit()
+    _audit_oauth(
+        db, credential.id, action="oauth2_code_exchange", success=True, user_id=user_id,
+        error_message=None,
+        metadata={"provider": updated.get("provider"), "scope_kind": updated.get("scope_kind", "workspace")},
+    )
+
+
 async def exchange_authorization_code(
     db: Any,
     *,
@@ -434,6 +513,7 @@ async def exchange_authorization_code(
     user_id: str,
     code: str,
     state: str,
+    server_overrides: Optional[Mapping[str, Any]] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Dict[str, Any]:
     """Verify CSRF state + PKCE verifier, enforce user-scope ownership, and store encrypted tokens."""
@@ -441,43 +521,31 @@ async def exchange_authorization_code(
         raise OAuth2DriverError(
             "OAuth2 PKCE connections require source_kind='internal_encrypted' to persist refreshed tokens."
         )
-    enc = get_encryption_service()
-    cred_data = enc.decrypt_dict(credential.encrypted_data)
-    if str(cred_data.get("scope_kind") or "workspace").lower() == "user":
-        existing_owner = str(cred_data.get("owner_user_id") or "").strip()
-        if existing_owner and existing_owner != str(user_id):
-            raise OAuthScopeIsolationError(
-                "This personal OAuth connection belongs to another user and cannot be reassigned."
-            )
-    pending = consume_state(state, workspace_id=workspace_id, user_id=user_id, db=db)
+    cred_data = get_encryption_service().decrypt_dict(credential.encrypted_data)
+    _assert_not_another_users_personal_token(cred_data, user_id)
+    pending = await asyncio.to_thread(consume_state, state, workspace_id=workspace_id, user_id=user_id, db=db)
     if pending.credential_id != int(credential.id):
         raise OAuthStateError("OAuth state does not match the target credential.")
+    effective = _merged_oauth_config(cred_data, server_overrides)
     form = {
         "grant_type": "authorization_code",
         "code": (code or "").strip(),
         "redirect_uri": pending.redirect_uri,
-        "client_id": str(cred_data.get("client_id") or "").strip(),
+        "client_id": str(effective.get("client_id") or "").strip(),
         "code_verifier": pending.code_verifier,
     }
-    if cred_data.get("client_secret"):
-        form["client_secret"] = str(cred_data["client_secret"])
+    if effective.get("client_secret"):
+        form["client_secret"] = str(effective["client_secret"])
 
-    resp = await _post_token_form(str(cred_data.get("token_url") or ""), form, transport)
+    resp = await _post_token_form(str(effective.get("token_url") or ""), form, transport)
     if not 200 <= resp.status_code < 300:
         raise OAuth2DriverError(f"OAuth authorization code exchange failed (HTTP {resp.status_code}).")
-    updated = _apply_token_response(cred_data, resp.json())
+    payload = resp.json()
+    _assert_required_scope(effective, payload)
+    updated = _strip_server_secrets(_apply_token_response(cred_data, payload), server_overrides)
     if str(updated.get("scope_kind") or "workspace").lower() == "user":
         updated["owner_user_id"] = str(user_id)
-
-    credential.encrypted_data = enc.encrypt_dict(updated)
-    credential.test_status = "passed"
-    credential.test_message = "OAuth connection authorized"
-    db.commit()
-    _audit_oauth(
-        db, credential.id, action="oauth2_code_exchange", success=True, user_id=user_id,
-        error_message=None,
-        metadata={"provider": updated.get("provider"), "scope_kind": updated.get("scope_kind", "workspace")},
-    )
+    await asyncio.to_thread(_save_code_exchange_sync, db, credential, updated, user_id)
     return {"connected": True, "provider": updated.get("provider"), "expires_at": updated.get("expires_at")}
 
 
@@ -497,6 +565,55 @@ def _persist_refreshed_tokens(db: Any, credential: Any, updated: Dict[str, Any],
     return str(updated["access_token"])
 
 
+def _read_credential_state_sync(
+    db: Any, credential: Any, *, refresh: bool = False
+) -> Tuple[int, str, Any]:
+    """Read primitive credential fields before rolling back so ORM expiry never triggers event-loop SQL."""
+    try:
+        if refresh and hasattr(db, "refresh"):
+            try:
+                db.refresh(credential)
+            except Exception:  # noqa: BLE001 — detached/mock credential in pure unit tests
+                pass
+        cred_id = int(credential.id)
+        source_kind = getattr(credential, "source_kind", "internal_encrypted") or "internal_encrypted"
+        encrypted_data = credential.encrypted_data
+        return cred_id, source_kind, encrypted_data
+    finally:
+        if hasattr(db, "rollback"):
+            db.rollback()
+
+
+def _acquire_pg_advisory_lock_sync(db: Any, cred_id: int) -> Optional[Any]:
+    """Acquire a session-level Postgres advisory lock without opening/holding a DB transaction."""
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    engine = getattr(bind, "engine", bind)
+    if engine is None or getattr(getattr(engine, "dialect", None), "name", "") != "postgresql":
+        return None
+    if not hasattr(engine, "connect"):
+        return None
+    raw_conn = engine.connect()
+    try:
+        ac_conn = raw_conn.execution_options(isolation_level="AUTOCOMMIT")
+        ac_conn.execute(text("SET statement_timeout = '5s'"))
+        ac_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _advisory_lock_key(cred_id)})
+        return ac_conn
+    except Exception:
+        raw_conn.close()
+        raise
+
+
+def _release_pg_advisory_lock_sync(lock_conn: Optional[Any], cred_id: int) -> None:
+    if lock_conn is None:
+        return
+    try:
+        lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _advisory_lock_key(cred_id)})
+    except Exception:  # noqa: BLE001 — connection closing releases session lock regardless
+        pass
+    finally:
+        lock_conn.close()
+
+
 async def _refresh_locked(
     db: Any,
     *,
@@ -504,23 +621,29 @@ async def _refresh_locked(
     cred_data: Dict[str, Any],
     workspace_id: Any,
     acting_user_id: Optional[str],
+    cred_id: Optional[int] = None,
+    server_overrides: Optional[Mapping[str, Any]] = None,
     transport: Optional[httpx.AsyncBaseTransport],
 ) -> str:
-    refresh_token = str(cred_data.get("refresh_token") or "").strip()
-    provider = str(cred_data.get("provider") or "oauth2")
+    resolved_cred_id = cred_id if cred_id is not None else int(credential.id)
+    effective = _merged_oauth_config(cred_data, server_overrides)
+    refresh_token = str(effective.get("refresh_token") or "").strip()
+    provider = str(effective.get("provider") or "oauth2")
     if not refresh_token:
         reason = "OAuth access token expired and no refresh_token is stored."
-        mark_credential_expired(db, credential=credential, workspace_id=workspace_id, app_name=provider, reason=reason)
+        await asyncio.to_thread(
+            mark_credential_expired, db, credential=credential, workspace_id=workspace_id, app_name=provider, reason=reason
+        )
         raise OAuthTokenExpiredError(reason)
 
     form = {
         "grant_type": "refresh_token",
         "refresh_token": refresh_token,
-        "client_id": str(cred_data.get("client_id") or "").strip(),
+        "client_id": str(effective.get("client_id") or "").strip(),
     }
-    if cred_data.get("client_secret"):
-        form["client_secret"] = str(cred_data["client_secret"])
-    resp = await _post_token_form(str(cred_data.get("token_url") or ""), form, transport)
+    if effective.get("client_secret"):
+        form["client_secret"] = str(effective["client_secret"])
+    resp = await _post_token_form(str(effective.get("token_url") or ""), form, transport)
     if resp.status_code in (400, 401):
         try:
             err_body = resp.json() if resp.content else {}
@@ -528,9 +651,11 @@ async def _refresh_locked(
             err_body = {}
         if err_body.get("error") == "invalid_grant":
             reason = "OAuth refresh rejected (invalid_grant); reconnect required."
-            mark_credential_expired(db, credential=credential, workspace_id=workspace_id, app_name=provider, reason=reason)
-            _audit_oauth(
-                db, credential.id, action="oauth2_token_refresh", success=False,
+            await asyncio.to_thread(
+                mark_credential_expired, db, credential=credential, workspace_id=workspace_id, app_name=provider, reason=reason
+            )
+            await asyncio.to_thread(
+                _audit_oauth, db, resolved_cred_id, action="oauth2_token_refresh", success=False,
                 user_id=acting_user_id, error_message=reason,
                 metadata={"provider": provider, "error": "invalid_grant"},
             )
@@ -538,8 +663,17 @@ async def _refresh_locked(
     if not 200 <= resp.status_code < 300:
         raise OAuth2DriverError(f"OAuth token refresh failed (HTTP {resp.status_code}).")
 
-    updated = _apply_token_response(cred_data, resp.json())
-    return _persist_refreshed_tokens(db, credential, updated, acting_user_id)
+    updated = _strip_server_secrets(_apply_token_response(cred_data, resp.json()), server_overrides)
+    return await asyncio.to_thread(_persist_refreshed_tokens, db, credential, updated, acting_user_id)
+
+
+async def _audit_fresh_token_access(db: Any, cred_id: int, cred_data: Mapping[str, Any], acting_user_id: Optional[str]) -> str:
+    await asyncio.to_thread(
+        _audit_oauth, db, cred_id, action="oauth2_token_access", success=True,
+        user_id=acting_user_id, error_message=None,
+        metadata={"provider": cred_data.get("provider"), "refreshed": False},
+    )
+    return str(cred_data["access_token"])
 
 
 async def get_or_refresh_access_token(
@@ -548,41 +682,40 @@ async def get_or_refresh_access_token(
     credential: Any,
     workspace_id: Any,
     acting_user_id: Optional[str] = None,
+    server_overrides: Optional[Mapping[str, Any]] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> str:
-    """Return a valid OAuth access token, serializing refreshes without blocking the event loop."""
-    if getattr(credential, "source_kind", "internal_encrypted") != "internal_encrypted":
+    """Return a valid OAuth access token serialized across event loops/workers with zero open TX across HTTP."""
+    cred_id, source_kind, encrypted_data = await asyncio.to_thread(
+        _read_credential_state_sync, db, credential, refresh=False
+    )
+    if source_kind != "internal_encrypted":
         raise OAuth2DriverError(
             "OAuth2 PKCE connections require source_kind='internal_encrypted' to persist refreshed tokens."
         )
     enc = get_encryption_service()
-    cred_data = enc.decrypt_dict(credential.encrypted_data)
+    cred_data = enc.decrypt_dict(encrypted_data)
     assert_token_access_allowed(cred_data, acting_user_id=acting_user_id)
     if _is_token_fresh(cred_data):
-        _audit_oauth(
-            db, credential.id, action="oauth2_token_access", success=True,
-            user_id=acting_user_id, error_message=None,
-            metadata={"provider": cred_data.get("provider"), "refreshed": False},
-        )
-        return str(cred_data["access_token"])
+        return await _audit_fresh_token_access(db, cred_id, cred_data, acting_user_id)
 
-    async with _get_async_refresh_lock(credential.id):
-        await asyncio.to_thread(_reload_under_pg_lock, db, credential)
+    async with _get_async_refresh_lock(cred_id):
+        lock_conn = await asyncio.to_thread(_acquire_pg_advisory_lock_sync, db, cred_id)
         try:
-            cred_data = enc.decrypt_dict(credential.encrypted_data)
+            cred_id, _, encrypted_data = await asyncio.to_thread(
+                _read_credential_state_sync, db, credential, refresh=True
+            )
+            cred_data = enc.decrypt_dict(encrypted_data)
             assert_token_access_allowed(cred_data, acting_user_id=acting_user_id)
             if _is_token_fresh(cred_data):
-                _audit_oauth(
-                    db, credential.id, action="oauth2_token_access", success=True,
-                    user_id=acting_user_id, error_message=None,
-                    metadata={"provider": cred_data.get("provider"), "refreshed": False},
-                )
-                return str(cred_data["access_token"])
+                return await _audit_fresh_token_access(db, cred_id, cred_data, acting_user_id)
             return await _refresh_locked(
-                db, credential=credential, cred_data=cred_data, workspace_id=workspace_id,
-                acting_user_id=acting_user_id, transport=transport,
+                db, credential=credential, cred_id=cred_id, cred_data=cred_data, workspace_id=workspace_id,
+                acting_user_id=acting_user_id, server_overrides=server_overrides, transport=transport,
             )
         except Exception:
             if hasattr(db, "rollback"):
-                db.rollback()
+                await asyncio.to_thread(db.rollback)
             raise
+        finally:
+            await asyncio.to_thread(_release_pg_advisory_lock_sync, lock_conn, cred_id)

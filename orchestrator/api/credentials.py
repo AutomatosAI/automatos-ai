@@ -84,6 +84,15 @@ def get_client_ip(request: Request) -> str:
     return client_ip(request)
 
 
+_FIREBASE_REDACTED_FIELDS = frozenset({
+    "service_account_json",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "private_key",
+})
+
+
 def _redact_credential_data(cred_type_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
     """Strip write-only private keys and OAuth tokens before returning API responses."""
     if cred_type_name == "oauth2_app_connection":
@@ -94,6 +103,8 @@ def _redact_credential_data(cred_type_name: str, data: Dict[str, Any]) -> Dict[s
         return {k: v for k, v in data.items() if k not in MTLS_REDACTED_FIELDS}
     if cred_type_name == "github_app":
         return {k: v for k, v in data.items() if k != "private_key_pem"}
+    if cred_type_name == "google_firebase_hosting":
+        return {k: v for k, v in data.items() if k not in _FIREBASE_REDACTED_FIELDS}
     return data
 
 

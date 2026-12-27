@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, ExternalLink, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { FirebaseOAuthSection } from '@/components/onboarding/firebase-oauth-section'
 import { stepUpRefusalOf } from '@/components/shared/credentials/use-credential-requests'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +26,7 @@ import type { TurnSetupConnection, TurnSetupField } from '@/types'
 
 const ALLOWED_DEEP_LINK_URLS = new Set([
   'https://app.docker.com/settings/personal-access-tokens',
+  'https://console.firebase.google.com/',
   'https://dash.cloudflare.com/profile/api-tokens',
   'https://github.com/settings/apps',
   'https://id.atlassian.com/manage-profile/security/api-tokens',
@@ -436,6 +438,13 @@ export function SetupConnectionCard({
       ) : (
         <>
           <SetupGuideHeader setup={setup} safeLink={safeLink} />
+          {setup.credentialType === 'google_firebase_hosting' && sourceKind === 'local' && (
+            <FirebaseOAuthSection
+              projectId={values.project_id ?? ''}
+              siteId={values.site_id ?? ''}
+              slotName={setup.slotName}
+            />
+          )}
           {isEnterprise && setup.supportsVaultRef && (
             <div className="space-y-1">
               <Label htmlFor={`${idPrefix}-source-${setup.credentialType}`} className="text-xs">Secret storage</Label>

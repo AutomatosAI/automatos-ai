@@ -32,7 +32,7 @@ HOW = ("A person saves a workflow, starts it and approves its steps, on the Work
        "reply. No tool does any of these. platform_draft_workflow writes one for them to save.")
 MOST_RUNS, MOST_DRAFTS = 50, 10
 # A chat turn keeps about 2,000 tokens of one answer.
-MOST_CHARACTERS = 6_500
+MOST_CHARACTERS = 7_500
 MOST_NOTE = 500
 EDITS = '"edits": [{"old": "count: 1", "new": "count: 2"}]'
 _FENCE = re.compile(r"^```\w*\n|\n```\s*$")

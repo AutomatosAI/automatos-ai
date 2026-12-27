@@ -6,6 +6,7 @@ Comprehensive credential management inspired by n8n's architecture.
 Handles CRUD operations, encryption, testing, and audit logging.
 """
 
+import asyncio
 import logging
 import json
 from typing import List, Dict, Any, Optional
@@ -203,6 +204,10 @@ class CredentialStore:
             if cred_type.name == "oauth2_app_connection":
                 from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
                 for protected_key in OAUTH_DRIVER_MANAGED_FIELDS:
+                    payload_data.pop(protected_key, None)
+            elif cred_type.name == "google_firebase_hosting":
+                from core.credentials.drivers.oauth2_pkce import FIREBASE_OAUTH_PROTECTED_FIELDS
+                for protected_key in FIREBASE_OAUTH_PROTECTED_FIELDS:
                     payload_data.pop(protected_key, None)
             self._validate_credential_data(payload_data, cred_type.schema_definition)
             try:
@@ -472,6 +477,17 @@ class CredentialStore:
                 merged_data.pop(protected_key, None)
                 if protected_key in existing_data:
                     merged_data[protected_key] = existing_data[protected_key]
+        elif cred_type.name == "google_firebase_hosting":
+            from core.credentials.drivers.oauth2_pkce import FIREBASE_OAUTH_PROTECTED_FIELDS
+            for protected_key in FIREBASE_OAUTH_PROTECTED_FIELDS:
+                merged_data.pop(protected_key, None)
+                if protected_key in existing_data:
+                    merged_data[protected_key] = existing_data[protected_key]
+            # Saving a new Service Account JSON explicitly switches the slot back to service_account mode.
+            if incoming_data.get("service_account_json"):
+                for stale_key in ("access_token", "refresh_token", "expires_at", "owner_user_id"):
+                    merged_data.pop(stale_key, None)
+                merged_data["auth_mode"] = "service_account"
         self._validate_credential_data(merged_data, cred_type.schema_definition)
         credential.encrypted_data = self.encryption_service.encrypt_dict(merged_data)
         credential.test_status = 'not_tested'  # Reset test status
@@ -761,8 +777,33 @@ class CredentialStore:
             from core.credentials.github_app_recheck import recheck_github_app
 
             return await recheck_github_app(decrypted_data, source_kind=source_kind)
-        if not has_real_test(cred_type.name):
+        cred_type_name = cred_type.name
+        if not has_real_test(cred_type_name):
             return self._untested_type_response(credential, cred_type, source_kind)
+        cred_workspace_id = credential.workspace_id
+        if hasattr(self.db, "rollback"):
+            await asyncio.to_thread(self.db.rollback)
+        if cred_type_name == "google_firebase_hosting" and source_kind == SOURCE_INTERNAL:
+            from services.deploy_targets.firebase_auth import infer_firebase_auth_mode, resolve_firebase_access_token
+            from services.deploy_targets.firebase_errors import FirebaseHostingError
+
+            if infer_firebase_auth_mode(decrypted_data) == "oauth2_pkce":
+                try:
+                    fresh_tok, _, _ = await resolve_firebase_access_token(
+                        decrypted_data,
+                        db=self.db,
+                        credential=credential,
+                        workspace_id=cred_workspace_id,
+                    )
+                    decrypted_data = {**decrypted_data, "access_token": fresh_tok, "auth_mode": "oauth2_pkce"}
+                except FirebaseHostingError as exc:
+                    return CredentialTestResponse(
+                        success=False,
+                        status="expired" if exc.code == "OAUTH_TOKEN_EXPIRED" else "failed",
+                        message=exc.user_message,
+                        details={"code": exc.code, "source_kind": source_kind},
+                        tested_at=datetime.utcnow(),
+                    )
         return await self._perform_credential_test(cred_type, decrypted_data)
 
     async def test_credential(

@@ -21,6 +21,13 @@ from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.approvals import read_approval_policy_rules
 from services.pdlc.build_provenance import ProvenanceVerificationError, verify_app_build_provenance
 from services.pdlc.container_build import ALL_BUILD_OUTCOMES, execute_container_build
+from services.pdlc.deploy_checks import (
+    DEPLOY_PERMISSION,
+    already_deploy_preview,
+    already_promote_preview,
+    do_deploy_preview,
+    do_promote_preview,
+)
 from services.pdlc.github_checks import (
     COMMIT_CHECK_PERMISSION,
     GithubCheckFailedError,
@@ -592,5 +599,62 @@ PDLC_RELEASE_CHANGE = Check(
     already=already_release_change,
     take_back=take_back_release_change,
     permission=RELEASE_PERMISSION,
+    timeout_seconds=60,
+)
+
+PDLC_DEPLOY_PREVIEW = Check(
+    spec=CheckSpec(
+        takes={
+            "repo": "text",
+            "commit": "text",
+            "credential_id": "number",
+            "channel_id": "text",
+            "public_dir": "text",
+            "expire_ttl": "text",
+        },
+        gives={
+            "commit_sha": "text",
+            "version_name": "text",
+            "site_id": "text",
+            "channel_id": "text",
+            "preview_url": "text",
+            "credential_id": "number",
+            "content_manifest_sha256": "text",
+        },
+        changes=True,
+    ),
+    title="Deploy a commit-pinned preview to Firebase Hosting",
+    says="Deploy {repo} at commit {commit} to preview channel {channel_id}",
+    do=do_deploy_preview,
+    already=already_deploy_preview,
+    permission=DEPLOY_PERMISSION,
+    timeout_seconds=180,
+)
+
+PDLC_PROMOTE_PREVIEW = Check(
+    spec=CheckSpec(
+        takes={
+            "version_name": "text",
+            "site_id": "text",
+            "credential_id": "number",
+            "commit_sha": "text",
+            "preview_step_id": "text",
+            "merge_step_id": "text",
+            "approval_step_id": "text",
+        },
+        gives={
+            "site_id": "text",
+            "version_name": "text",
+            "live_url": "text",
+            "release_name": "text",
+            "approval_grant_id": "number",
+        },
+        changes=True,
+    ),
+    title="Promote an approved preview version to live Firebase Hosting",
+    says="Promote approved version {version_name} on site {site_id} to live",
+    do=do_promote_preview,
+    already=already_promote_preview,
+    permission=DEPLOY_PERMISSION,
     timeout_seconds=60,
 )

@@ -35,6 +35,9 @@ const WIDTH = 'w-[17rem] max-w-full'
 
 const GROUP_ORDER: readonly string[] = [
   'connectors',
+  'deploy_targets',
+  'sandboxes',
+  'issue_tracking',
   'databases',
   'telemetry',
   'ssh',

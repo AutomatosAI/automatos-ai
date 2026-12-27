@@ -30,7 +30,7 @@ _SLUG = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # as one too: no word, sentence or model id holds twenty of them without a break.
 _KEY_PREFIXES = re.compile(
     r"(?<![A-Za-z0-9])(?:sk-|sk_|AIza|xai-|nvapi-|hf_|gsk_|gh[posru]_|github_pat_|dckr_pat_|"
-    r"xox[abprs]-|xapp-|ATATT3x|cfut_|AKIA|ASIA|r8_)[A-Za-z0-9_\-]{8,}"
+    r"xox[abprs]-|xapp-|ATATT3x|cfut_|AKIA|ASIA|r8_|ya29\.)[A-Za-z0-9_.\-]{8,}"
     r"|-----BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY-----"
     r"|(?<![A-Za-z0-9])(?i:Bearer)\s+[A-Za-z0-9._\-]{16,}",
 )

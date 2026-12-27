@@ -628,6 +628,7 @@
       "credential:created",
       "credential:updated"
     ],
+    "POST /api/connectors/oauth/firebase/start": "first_step",
     "POST /api/connectors/oauth/start": "first_step",
     "POST /api/connectors/webhook": "machine",
     "POST /api/context/summarize": "reads",

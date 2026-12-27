@@ -1,5 +1,5 @@
 {
-  "route_count": 1294,
+  "route_count": 1296,
   "routes": [
     {
       "method": "GET",
@@ -1052,6 +1052,14 @@
     {
       "method": "POST",
       "path": "/api/connectors/oauth/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/oauth/firebase/start"
+    },
+    {
+      "method": "GET",
+      "path": "/api/connectors/oauth/firebase/status"
     },
     {
       "method": "POST",

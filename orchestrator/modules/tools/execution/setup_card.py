@@ -37,6 +37,7 @@ _URL_IN_TEXT_RE = re.compile(r"(?:https?://|://|\bwww\.)", re.I)
 
 ALLOWED_DEEP_LINK_HOSTS: FrozenSet[str] = frozenset({
     "app.docker.com",
+    "console.firebase.google.com",
     "dash.cloudflare.com",
     "github.com",
     "id.atlassian.com",
