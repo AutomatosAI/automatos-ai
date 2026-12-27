@@ -467,6 +467,26 @@ class ComposioClient:
         logger.info("Removed %d Composio account(s) for %s", len(accounts), app)
         return len(accounts)
 
+    def disconnect_account(self, entity_id: str, app: str, connected_account_id: str) -> int:
+        """Remove one specific Composio connected account owned by ``(entity_id, app)``.
+
+        Verifies tenant/entity ownership via ``every_toolkit_account`` before deletion so an
+        account belonging to another workspace can never be deleted, and treats already-deleted
+        (missing/404) accounts as a clean no-op (returning ``0``) so local cleanup never deadlocks.
+        """
+        if not self.composio:
+            raise ValueError("Composio client not initialized.")
+        cid = (connected_account_id or "").strip()
+        if not cid:
+            return 0
+        owned = every_toolkit_account(self.composio, entity_id, app)
+        if not any(getattr(a, "id", None) == cid for a in owned):
+            logger.info("Composio account %s not found under entity %s / %s; already removed", cid, entity_id, app)
+            return 0
+        self.composio.connected_accounts.delete(nanoid=cid)
+        logger.info("Removed single Composio account %s for %s", cid, app)
+        return 1
+
     def get_available_apps(self) -> List[Dict[str, Any]]:
         """
         Get all available Composio apps with full pagination.

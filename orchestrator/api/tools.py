@@ -303,14 +303,19 @@ def _settle_row(entity_manager, client, entity, conn: Dict[str, Any], workspace_
     """One pending row settled against Composio (F258), with what becoming connected
     runs (PRD-286 R8); the row as it was on a failure."""
     app_name = conn.get("app_name", "")
+    alias = (conn.get("alias") or "default").strip().lower()
     try:
-        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id)
+        settled = (
+            settle_connection(entity_manager, client, entity, app_name, workspace_id, alias=alias)
+            if alias != "default"
+            else settle_connection(entity_manager, client, entity, app_name, workspace_id)
+        )
     except Exception:
-        logger.exception(f"[CONNECTED_APPS] Pending sync failed for {app_name}")
+        logger.exception(f"[CONNECTED_APPS] Pending sync failed for {app_name} ({alias})")
         return conn
     if settled.status == PENDING:
         return conn
-    logger.info(f"[CONNECTED_APPS] Synced {app_name} from pending → {settled.status}")
+    logger.info(f"[CONNECTED_APPS] Synced {app_name} ({alias}) from pending → {settled.status}")
     return {**conn, "status": settled.status, "connection_id": settled.connection_id}
 
 
@@ -661,15 +666,23 @@ def _refresh_row(entity_manager, client, entity, conn: Dict[str, Any], workspace
     pending is stamped as checked, so the next refresh doesn't retry it in a storm.
     ``on_change`` runs only when this call changed the row to active."""
     app_name = conn.get("app_name") or ""
+    alias = (conn.get("alias") or "default").strip().lower()
     try:
-        settled = settle_connection(entity_manager, client, entity, app_name, workspace_id, on_change)
+        settled = (
+            settle_connection(entity_manager, client, entity, app_name, workspace_id, on_change, alias=alias)
+            if alias != "default"
+            else settle_connection(entity_manager, client, entity, app_name, workspace_id, on_change)
+        )
     except Exception:
-        logger.exception(f"[REFRESH] Failed to sync {app_name}")
+        logger.exception(f"[REFRESH] Failed to sync {app_name} ({alias})")
         return PENDING
     if settled.status == PENDING:
-        entity_manager.update_connection_status(entity_id=entity["id"], app_name=app_name, status=PENDING)
+        if alias != "default":
+            entity_manager.update_connection_status(entity_id=entity["id"], app_name=app_name, status=PENDING, alias=alias)
+        else:
+            entity_manager.update_connection_status(entity_id=entity["id"], app_name=app_name, status=PENDING)
     else:
-        logger.info(f"[REFRESH] Updated {app_name} to {settled.status}")
+        logger.info(f"[REFRESH] Updated {app_name} ({alias}) to {settled.status}")
     return settled.status
 
 

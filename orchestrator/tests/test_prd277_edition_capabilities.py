@@ -75,6 +75,7 @@ TRUTH_TABLE = {
         "pdlc_default_approval_policy": "flexible",
         "independent_approval_lock": "off",
         "independent_approval_lock_by_setting": False,
+        "enforces_write_account_approval": False,
     },
     "saas": {
         "sign_in": "clerk",
@@ -125,6 +126,7 @@ TRUTH_TABLE = {
         "pdlc_default_approval_policy": "flexible",
         "independent_approval_lock": "off",
         "independent_approval_lock_by_setting": False,
+        "enforces_write_account_approval": False,
     },
     "enterprise": {
         "sign_in": "oidc",                              # §5.1
@@ -175,6 +177,7 @@ TRUTH_TABLE = {
         "pdlc_default_approval_policy": "separate",     # PRD-321 D3: separate on enterprise, flexible elsewhere
         "independent_approval_lock": "production_and_sensitive",  # Track A Layer 1: default lock for prod/sensitive steps
         "independent_approval_lock_by_setting": True,   # Track A Layer 1: ENTERPRISE_LOCK_INDEPENDENT_APPROVAL
+        "enforces_write_account_approval": True,        # Track D: write_approved bindings require approval on enterprise
     },
 }
 
@@ -197,7 +200,8 @@ SAAS_TRUE = (
 # D42's approval of a page's version). Each is False on both, so neither edition's behaviour moves.
 ENTERPRISE_ONLY = ("issues_sessions", "hosted_services_by_setting", "agent_http_own_hosts_only",
                    "device_pairing_by_setting", "api_on_public_address", "requires_verified_database_tls",
-                   "device_tokens_age_out", "page_changes_need_approval", "independent_approval_lock_by_setting")
+                   "device_tokens_age_out", "page_changes_need_approval",
+                   "independent_approval_lock_by_setting", "enforces_write_account_approval")
 # Capabilities True on both local and saas, off by default in enterprise (PRD-295 D1).
 NON_ENTERPRISE_TRUE = (
     "calls_composio",

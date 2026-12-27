@@ -59,6 +59,7 @@ SIGN_IN_SAID = "{app} needs a sign-in: open the link to connect it. The link wor
 SIGN_IN_NOTE = ("Give the person connect_url. {app} is connected only once they finish signing in: check with "
                 "platform_list_connected_apps before saying it is connected.")
 DISCONNECTED_SAID = "{app} is disconnected. {agents}"
+DISCONNECTED_ALIAS_SAID = "{app} ({alias}) is disconnected. Other {app} bindings remain active for this workspace."
 AGENTS_KEEP_IT = "These agents keep it assigned and cannot use it until it is connected again: {names}."
 NO_AGENT_HAS_IT = "No agent has it assigned."
 
@@ -121,11 +122,25 @@ def _integrations_on() -> bool:
     return composio_available()
 
 
+def _connect_choice(params: Dict[str, Any]) -> Optional[Any]:
+    alias = str(params.get("alias") or "").strip() or None
+    scope_tier = str(params.get("scope_tier") or "").strip() or None
+    if not alias and not scope_tier:
+        return None
+    from types import SimpleNamespace
+
+    return SimpleNamespace(alias=alias, scope_tier=scope_tier)
+
+
 def _connect_answer(app: str, shown: str, answer: Dict[str, Any]) -> Dict[str, Any]:
     """The connect route's answer as Auto relays it: an empty link means connected."""
     from modules.tools.execution.call_effects import SIGN_IN_NEEDED  # the one name the claims and the card read
 
-    named = {"success": True, "app_name": app, "display_name": shown}
+    named: Dict[str, Any] = {"success": True, "app_name": app, "display_name": shown}
+    if answer.get("alias") and answer["alias"] != "default":
+        named["alias"] = answer["alias"]
+    if answer.get("scope_tier") and answer["scope_tier"] != "standard":
+        named["scope_tier"] = answer["scope_tier"]
     link = answer.get("redirect_url") or ""
     if not link:
         return {**named, "status": STATUS_CONNECTED, "message": CONNECTED_SAID.format(app=shown)}
@@ -136,9 +151,7 @@ def _connect_answer(app: str, shown: str, answer: Dict[str, Any]) -> Dict[str, A
 
 
 async def connect_app(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """platform_connect_app: connect an app for the workspace the way Connect does, or answer the
-    sign-in link that connects it. Refused plainly when integrations are not set up, the app is not
-    in the catalogue (or the catalogue was never synced), or the sign-in could not be started."""
+    """platform_connect_app: connect an app (or named alias/scope_tier) for the workspace."""
     from api.composio_connect import connect_workspace_app
 
     app = _app_name(params)
@@ -149,10 +162,17 @@ async def connect_app(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
     cached = await run_in_threadpool(_catalogue_entry, db, app)
     if cached is None:
         return _refusal(await run_in_threadpool(_not_catalogued, db, app, CONNECTED_WORD))
-    app, shown = str(cached.app_name).upper(), _shown(app, cached)  # named as the catalogue and the rows hold it
+    app, shown = str(cached.app_name).upper(), _shown(app, cached)
+    choice = _connect_choice(params)
     try:
-        answer = await run_in_threadpool(connect_workspace_app, db, workspace_id, app)
-    except HTTPException as refused:  # connect_workspace_app logged the detail
+        answer = (
+            await run_in_threadpool(connect_workspace_app, db, workspace_id, app, choice)
+            if choice is not None
+            else await run_in_threadpool(connect_workspace_app, db, workspace_id, app)
+        )
+    except HTTPException as refused:
+        if refused.status_code == 422:
+            return _refusal(str(refused.detail))
         reason = NOT_SET_UP if refused.status_code == NOT_CONFIGURED else COULD_NOT_START
         return _refusal(reason.format(app=shown))
     return _connect_answer(app, shown, answer)
@@ -165,30 +185,48 @@ def _agents_keeping(db: Session, workspace_id: UUID, app: str) -> List[str]:
     return [str(agent["name"]) for agent in agents_who_can_use_apps(db, workspace_id, [app]).get(app, [])]
 
 
-def _held(db: Session, workspace_id: UUID, app: str) -> bool:
-    """Whether the workspace holds the app: a row that is not ``disconnected`` (the route's own test)."""
+def _held(db: Session, workspace_id: UUID, app: str, *, alias: Optional[str] = None) -> bool:
+    """Whether the workspace holds the app (and optional alias): a row that is not ``disconnected``."""
     from api import composio_connect
 
     manager = composio_connect.EntityManager(db)
     entity = manager.get_entity_by_workspace(workspace_id)
-    return bool(entity) and composio_connect.holds_app(manager, entity, app)
+    if not entity:
+        return False
+    if alias is not None:
+        return composio_connect.holds_app(manager, entity, app, alias=alias)
+    return composio_connect.holds_app(manager, entity, app)
 
 
 def _disconnect_checked(db: Session, workspace_id: UUID, params: Dict[str, Any]
                         ) -> Tuple[str, Optional[Any], Optional[str]]:
     """(the app as the rows hold it, its catalogue entry, why it cannot be disconnected or None).
     An empty catalogue names no app either way, so the workspace's rows decide."""
+    from core.composio.scope_tiers import normalize_alias
+
     app = _app_name(params)
     if not app:
         return app, None, NO_APP_NAMED
     if not _integrations_on():
         return app, None, NOT_SET_UP.format(app=app)
+    raw_alias_param = params.get("alias")
+    clean_alias: Optional[str] = None
+    if raw_alias_param is not None:
+        raw_alias = str(raw_alias_param).strip()
+        if not raw_alias:
+            return app, None, "Connection alias must not be blank."
+        try:
+            clean_alias = normalize_alias(raw_alias)
+        except ValueError as exc:
+            return app, None, str(exc)
     cached = _catalogue_entry(db, app)
     if cached is None and _catalogue_synced(db):
         return app, None, NOT_IN_CATALOGUE.format(app=app, done=DISCONNECTED_WORD)
     app = str(cached.app_name).upper() if cached is not None else app
-    if not _held(db, workspace_id, app):
-        return app, cached, NOT_CONNECTED.format(app=_shown(app, cached))
+    held = _held(db, workspace_id, app, alias=clean_alias) if clean_alias is not None else _held(db, workspace_id, app)
+    if not held:
+        label = f"{_shown(app, cached)} ({clean_alias})" if clean_alias else _shown(app, cached)
+        return app, cached, NOT_CONNECTED.format(app=label)
     return app, cached, None
 
 
@@ -207,30 +245,43 @@ def disconnect_refused_before_the_card(db: Any, workspace_id: Any, action: str,
     return _refusal(refusal) if refusal else None
 
 
-def _disconnect(db: Session, workspace_id: UUID, app: str) -> Dict[str, Any]:
+def _disconnect(db: Session, workspace_id: UUID, app: str, alias: Optional[str] = None) -> Dict[str, Any]:
     """The route's disconnect, with the Composio client the shared Connect uses."""
     from api import composio_connect
 
+    if alias:
+        return composio_connect.disconnect_workspace_app(
+            db, workspace_id, app, composio_connect.get_composio_client(), alias=alias,
+        )
     return composio_connect.disconnect_workspace_app(db, workspace_id, app, composio_connect.get_composio_client())
 
 
 async def disconnect_app(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """platform_disconnect_app: disconnect an app the way Disconnect does (it runs only after the
-    person's approval: the action is destructive and owner-only), and name the agents that keep
-    it assigned. An app the workspace does not hold is refused and nothing changes; so is one
-    Composio cannot remove."""
+    """platform_disconnect_app: disconnect an app (or single alias) the way Disconnect does."""
     app, cached, refusal = await run_in_threadpool(_disconnect_checked, db, workspace_id, params)
     if refusal:
         return _refusal(refusal)
     shown = _shown(app, cached)
+    raw_alias_param = params.get("alias")
+    alias = str(raw_alias_param).strip().lower() if raw_alias_param is not None else None
     try:
-        await run_in_threadpool(_disconnect, db, workspace_id, app)
-    except HTTPException as refused:  # disconnect_workspace_app logged the detail; its 503 words name the app
+        await run_in_threadpool(_disconnect, db, workspace_id, app, alias)
+    except HTTPException as refused:
         return _refusal(NOT_CONNECTED.format(app=shown) if refused.status_code == NO_ENTITY else str(refused.detail))
-    agents = await run_in_threadpool(_agents_keeping, db, workspace_id, app)
-    said = AGENTS_KEEP_IT.format(names=", ".join(agents)) if agents else NO_AGENT_HAS_IT
-    return {"success": True, "status": STATUS_DISCONNECTED, "app_name": app, "display_name": shown,
-            "agents": agents, "message": DISCONNECTED_SAID.format(app=shown, agents=said)}
+    still_held = bool(alias) and await run_in_threadpool(_held, db, workspace_id, app)
+    agents = [] if still_held else await run_in_threadpool(_agents_keeping, db, workspace_id, app)
+    if still_held:
+        msg = DISCONNECTED_ALIAS_SAID.format(app=shown, alias=alias)
+    else:
+        said = AGENTS_KEEP_IT.format(names=", ".join(agents)) if agents else NO_AGENT_HAS_IT
+        msg = DISCONNECTED_SAID.format(app=shown, agents=said)
+    out: Dict[str, Any] = {
+        "success": True, "status": STATUS_DISCONNECTED, "app_name": app, "display_name": shown,
+        "agents": agents, "message": msg,
+    }
+    if alias:
+        out["alias"] = alias
+    return out
 
 
 __all__ = ["DISCONNECT_APP", "catalogue_name", "connect_app", "disconnect_app", "disconnect_refused_before_the_card"]

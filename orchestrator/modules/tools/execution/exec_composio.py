@@ -144,11 +144,13 @@ async def execute_composio_tool(
         f"agent={agent_id} workspace={workspace_id} params_keys={list(params.keys()) if isinstance(params, dict) else type(params).__name__}"
     )
 
+    agent_ctx = {"agent_id": agent_id, "is_subagent": bool(getattr(executor, "is_subagent", False))}
     res = await executor.composio_executor.execute(
         action=action,
         params=params,
         agent_id=agent_id,
-        workspace_id=workspace_id
+        workspace_id=workspace_id,
+        agent_context=agent_ctx,
     )
     if isinstance(res, dict):
         from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY
@@ -230,12 +232,14 @@ async def execute_composio_execute(
         f"(raw: {raw_action}) agent={agent_id} workspace={workspace_id} params_keys={list(params.keys())}"
     )
 
+    agent_ctx = {"agent_id": agent_id, "is_subagent": bool(getattr(executor, "is_subagent", False))}
     result = await executor.composio_executor.execute(
         action=action,
         params=params,
         agent_id=agent_id,
         workspace_id=workspace_id,
         app_name=str(app_name).upper().strip() if app_name else None,
+        agent_context=agent_ctx,
     )
 
     # Post-process: upload local image files to image store and replace paths with public URLs

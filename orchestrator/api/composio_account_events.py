@@ -103,7 +103,13 @@ def _mark(db: Session, event: ExpiredEvent) -> Dict[str, Any]:
     row, entity = found
     app = (row.app_name or "").upper()
     owner = {"id": entity.id, "composio_entity_id": entity.composio_entity_id, "workspace_id": entity.workspace_id}
-    if mark_expired(db, _client(), owner, app):
+    row_alias = getattr(row, "alias", None) or "default"
+    row_cid = getattr(row, "connection_id", None)
+    try:
+        expired = mark_expired(db, _client(), owner, app, alias=row_alias, connection_id=row_cid)
+    except TypeError:
+        expired = mark_expired(db, _client(), owner, app)
+    if expired:
         return _answer(MARKED, app_name=app)
     return _answer(UNCHANGED, app_name=app, reason=STILL_CONNECTED)
 

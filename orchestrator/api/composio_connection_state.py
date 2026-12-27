@@ -20,7 +20,7 @@ from anyio import from_thread
 from api.shopify import _product_sync_impl
 from core.composio.entity_manager import EntityManager
 from core.composio.pending_connections import (
-    CONNECTED, DISCONNECTED, PENDING, Settled, connect_row, live_account, settle_pending,
+    COMPOSIO_CONNECTED, CONNECTED, DISCONNECTED, PENDING, Settled, app_attempts, connect_row, live_account, settle_pending,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,11 +34,18 @@ OUTCOME_ENDED = "ended"
 _OUTCOME_BY_STATUS = {CONNECTED: OUTCOME_CONNECTED, DISCONNECTED: OUTCOME_ENDED}
 
 
-def stored_auth_config_id(entity_manager: EntityManager, entity_id: Any, app_name: str) -> Optional[str]:
-    """The Auth Config the connect flow recorded for this app, if any: the exact key for
+def stored_auth_config_id(
+    entity_manager: EntityManager, entity_id: Any, app_name: str, *, alias: Optional[str] = None,
+) -> Optional[str]:
+    """The Auth Config the connect flow recorded for this app/alias, if any: the exact key for
     the Composio lookup. The lookup still has its fallback when it cannot be read."""
     try:
-        meta = entity_manager.get_connection_metadata(entity_id, (app_name or "").upper()) or {}
+        app = (app_name or "").upper()
+        meta = (
+            entity_manager.get_connection_metadata(entity_id, app, alias=alias)
+            if alias is not None
+            else entity_manager.get_connection_metadata(entity_id, app)
+        ) or {}
     except Exception:
         logger.exception("Could not read the stored auth config for %s", app_name)
         return None
@@ -119,70 +126,132 @@ def _became_connected(entity_manager: EntityManager, app_name: str, workspace_id
 def settle_connection(
     entity_manager: EntityManager, client: Any, entity: Dict[str, Any], app_name: str, workspace_id: Any,
     on_change: Optional[Callable[[], None]] = None,
+    *,
+    alias: Optional[str] = None,
 ) -> Settled:
-    """Settle one row that is not active yet from Composio's record (F258). What must
-    happen when it becomes connected runs only for the call whose conditional update
-    changed the row, so two settles at once fire it once; ``on_change`` runs then too.
-    Raises what the Composio lookup raises."""
+    """Settle one row that is not active yet from Composio's record (F258)."""
+    auth_cfg = stored_auth_config_id(entity_manager, entity["id"], app_name, alias=alias)
     return settle_pending(
-        entity_manager, client, entity, app_name, stored_auth_config_id(entity_manager, entity["id"], app_name),
+        entity_manager, client, entity, app_name, auth_cfg,
         on_connected=_became_connected(entity_manager, app_name, workspace_id, on_change),
+        alias=alias,
     )
 
 
-def _row(entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str) -> Optional[Dict[str, Any]]:
-    """The workspace's row for the app; None when it has no row."""
+def _row(
+    entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str, *, alias: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """The workspace's row for the app (and optional alias); None when it has no row."""
     if not entity:
         return None
     app = (app_name or "").upper()
-    return next((c for c in entity_manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app), None)
+    rows = [c for c in entity_manager.get_entity_connections(str(entity["id"])) if c.get("app_name") == app]
+    target = (alias or "default").strip().lower()
+    exact = next((c for c in rows if (c.get("alias") or "default").strip().lower() == target), None)
+    if exact is not None or alias is not None:
+        return exact
+    return rows[0] if len(rows) == 1 else None
 
 
-def row_status(entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str) -> Optional[str]:
-    """The status of the workspace's row for the app; None when it has no row."""
-    row = _row(entity_manager, entity, app_name)
+def row_status(
+    entity_manager: EntityManager, entity: Optional[Dict[str, Any]], app_name: str, *, alias: Optional[str] = None,
+) -> Optional[str]:
+    """The status of the workspace's row for the app/alias; None when it has no row."""
+    row = _row(entity_manager, entity, app_name, alias=alias)
     return (row.get("status") or "").lower() if row else None
 
 
 def settle_after_sign_in(
     entity_manager: EntityManager, client: Any, entity: Dict[str, Any], app_name: str, workspace_id: Any,
+    *,
+    alias: Optional[str] = None,
 ) -> Optional[str]:
-    """The sign-in window came back: the row's status once settled (PRD-286 R1). None when
-    the workspace has no row for the app. ``active`` is connected, ``pending`` is a sign-in
-    still under way, ``disconnected`` an ended one. An active row is answered as it is: it was
-    written by Composio's own record or the no-sign-in activation. Any other row settles
-    from Composio; when Composio cannot be read, the row stays as it was and the answer is
-    ``pending``, not settled yet (a listing settles it later)."""
-    status = row_status(entity_manager, entity, app_name)
+    """The sign-in window came back: the row's status once settled (PRD-286 R1)."""
+    row = _row(entity_manager, entity, app_name, alias=alias)
+    status = (row.get("status") or "").lower() if row else None
     if status is None or status == CONNECTED:
         return status
+    resolved_alias = alias
+    if resolved_alias is None and row is not None:
+        row_alias = (row.get("alias") or "default").strip().lower()
+        if row_alias != "default":
+            resolved_alias = row_alias
     try:
-        return settle_connection(entity_manager, client, entity, app_name, workspace_id).status
+        return settle_connection(entity_manager, client, entity, app_name, workspace_id, alias=resolved_alias).status
     except Exception:
         logger.exception("[CALLBACK] Could not settle %s from Composio", app_name)
         return PENDING
 
 
+def _live_account_for_default(
+    entity_manager: EntityManager,
+    client: Any,
+    entity: Dict[str, Any],
+    app: str,
+    sibling_rows: list[Dict[str, Any]],
+    sibling_ids: set[str],
+    default_row: Optional[Dict[str, Any]],
+) -> Optional[Any]:
+    """Find a live Composio account for ``alias='default'`` without touching any sibling's config or account."""
+    auth_config_id = stored_auth_config_id(entity_manager, entity["id"], app) if default_row or not sibling_rows else None
+    if not sibling_rows:
+        account = live_account(client, entity["composio_entity_id"], app, auth_config_id)
+        return None if account is None or getattr(account, "id", None) in sibling_ids else account
+    if not auth_config_id:
+        return None
+    attempts = app_attempts(client, entity["composio_entity_id"], app, auth_config_id)
+    pinned_id = (default_row or {}).get("connection_id")
+    if pinned_id and pinned_id not in sibling_ids:
+        pinned = next(
+            (a for a in attempts if getattr(a, "id", None) == pinned_id and str(getattr(a, "status", "") or "").upper() == COMPOSIO_CONNECTED),
+            None,
+        )
+        if pinned is not None:
+            return pinned
+    sibling_cfgs = {
+        stored_auth_config_id(entity_manager, entity["id"], app, alias=c.get("alias"))
+        for c in sibling_rows
+    }
+    if auth_config_id in sibling_cfgs:
+        return None
+    return next(
+        (
+            a for a in attempts
+            if str(getattr(a, "status", "") or "").upper() == COMPOSIO_CONNECTED
+            and getattr(a, "id", None) not in sibling_ids
+        ),
+        None,
+    )
+
+
 def connected_at_composio(
     entity_manager: EntityManager, client: Any, entity: Dict[str, Any], app_name: str, workspace_id: Any,
 ) -> bool:
-    """Connect asks Composio before any sign-in, whatever the row says (PRD-286 R3): with a
-    live account the app is connected and needs no sign-in. An active row is left as it is.
-    A row that is not active (its callback was missed), or no row, becomes connected through
-    the one conditional change, so the on-connected effects fire once, as the next listing's
-    settle would. An active row whose account id is not the live one's keeps the live id (no
-    on-connected effects: it was connected already). Raises what the Composio lookups raise."""
+    """Connect asks Composio before any sign-in for the default standard binding (PRD-286 R3).
+
+    Scoped strictly to ``alias='default'``: never reuses a Composio account already bound to
+    (or pending on) a non-default scoped alias (e.g. ``write_approved`` or ``read_only``),
+    preventing silent cross-tier privilege escalation.
+    """
     app = (app_name or "").upper()
-    auth_config_id = stored_auth_config_id(entity_manager, entity["id"], app)
-    account = live_account(client, entity["composio_entity_id"], app, auth_config_id)
+    all_rows = [
+        c for c in entity_manager.get_entity_connections(str(entity["id"]))
+        if (c.get("app_name") or "").upper() == app
+    ]
+    sibling_rows = [c for c in all_rows if (c.get("alias") or "default").strip().lower() != "default"]
+    if any((c.get("status") or "").lower() == PENDING for c in sibling_rows):
+        return False
+    sibling_ids = {str(c["connection_id"]) for c in sibling_rows if c.get("connection_id")}
+    default_row = _row(entity_manager, entity, app, alias="default")
+    account = _live_account_for_default(entity_manager, client, entity, app, sibling_rows, sibling_ids, default_row)
     if account is None:
         return False
-    row = _row(entity_manager, entity, app)
-    status = (row.get("status") or "").lower() if row else None
+    status = (default_row.get("status") or "").lower() if default_row else None
     if status == CONNECTED:
-        if row.get("connection_id") != account.id:
-            entity_manager.update_connection_status(entity_id=entity["id"], app_name=app, status=CONNECTED,
-                                                    connection_id=account.id)
+        if default_row.get("connection_id") != account.id:
+            entity_manager.update_connection_status(
+                entity_id=entity["id"], app_name=app, status=CONNECTED, connection_id=account.id,
+            )
         return True
     if status is None:  # mark_connected changes an existing row: start it as not connected yet
         entity_manager.add_connection(entity_id=entity["id"], app_name=app, status=PENDING)

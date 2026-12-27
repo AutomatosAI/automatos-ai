@@ -157,7 +157,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     ),
     "composio_connections": Watched(
         "app_connection", name="app_name", owner=Ref("composio_entities", "entity_id"),
-        values=frozenset({"app_name", "status", "sync_enabled"}),
+        values=frozenset({"app_name", "alias", "scope_tier", "inheritable", "is_default", "status", "sync_enabled"}),
         quiet=frozenset({
             "connected_at", "expires_at", "connection_metadata", "last_synced_at", "total_documents_synced",
             "last_successful_sync",

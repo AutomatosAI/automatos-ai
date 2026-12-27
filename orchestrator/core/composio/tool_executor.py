@@ -195,6 +195,95 @@ class ComposioToolExecutor:
             app_name=app_name, upload_params=upload_params, way_through=way_through,
         )
 
+    @staticmethod
+    def _policy_error_result(
+        error: str, error_type: str, action_upper: str, start_time: float,
+    ) -> Dict[str, Any]:
+        return {
+            "success": False,
+            "error": error,
+            "error_type": error_type,
+            "data": None,
+            "action": action_upper,
+            "execution_time_ms": int((time.time() - start_time) * 1000),
+        }
+
+    def _lookup_execution_connection(
+        self,
+        entity: Dict[str, Any],
+        app_name: str,
+        action_upper: str,
+        connection_alias: Optional[str],
+        start_time: float,
+    ) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        from core.composio.entity_manager import EntityManager
+
+        em = EntityManager(self.db)
+        try:
+            chosen = em.resolve_execution_connection(
+                entity["id"], app_name, alias=connection_alias, action_name=action_upper,
+            )
+        except SQLAlchemyError as db_err:
+            logger.exception("DB error resolving connection policy for %s: %s", app_name, db_err)
+            return None, self._policy_error_result(
+                f"Could not verify connection scope policy for '{app_name}'; refusing action.",
+                "connection_policy_unavailable", action_upper, start_time,
+            )
+        except AttributeError as stub_err:
+            logger.debug("Stub DB could not resolve connected_account_id for %s: %s", app_name, stub_err)
+            return None, None
+        if chosen is None and connection_alias:
+            return None, self._policy_error_result(
+                f"No active '{app_name}' connection found for alias '{connection_alias}'.",
+                "connection_alias_not_found", action_upper, start_time,
+            )
+        return chosen, None
+
+    def _resolve_and_authorize_connection(
+        self,
+        entity: Dict[str, Any],
+        workspace_id: UUID,
+        app_name: Optional[str],
+        action_upper: str,
+        *,
+        agent_id: int,
+        connection_alias: Optional[str],
+        alias_from_llm: bool,
+        approval_context: Optional[Dict[str, Any]],
+        agent_context: Optional[Dict[str, Any]],
+        way_through: Optional[object],
+        start_time: float,
+    ) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """Resolve ``connected_account_id`` for ``(entity, app, alias)`` and enforce Track D scope-tier policy."""
+        if entity.get("id") is None or not app_name:
+            return None, None
+        from core.composio.scope_tiers import check_connection_execution_policy
+
+        chosen, lookup_err = self._lookup_execution_connection(
+            entity, app_name, action_upper, connection_alias, start_time,
+        )
+        if lookup_err is not None or chosen is None:
+            return None, lookup_err
+        refusal = check_connection_execution_policy(
+            self.db,
+            workspace_id,
+            chosen,
+            app_name=app_name,
+            action_name=action_upper,
+            explicit_alias=connection_alias,
+            alias_from_llm=alias_from_llm,
+            agent_id=agent_id,
+            approval_context=approval_context,
+            agent_context=agent_context,
+            way_through=way_through,
+        )
+        if refusal is not None:
+            return None, {
+                **refusal, "data": None, "action": action_upper,
+                "execution_time_ms": int((time.time() - start_time) * 1000),
+            }
+        return (str(chosen.get("connection_id") or "").strip() or None), None
+
     @no_workspace_files_in_a_room  # PRD-289 §5.6: in a room, no file from the workspace's volume
     async def execute(
         self,
@@ -206,6 +295,9 @@ class ComposioToolExecutor:
         skip_validation: bool = False,
         *,
         way_through: Optional[object] = None,
+        connection_alias: Optional[str] = None,
+        approval_context: Optional[Dict[str, Any]] = None,
+        agent_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Execute a Composio action.
@@ -554,14 +646,32 @@ class ComposioToolExecutor:
                 "execution_time_ms": int((time.time() - start_time) * 1000)
             }
         
-        connected_account_id: Optional[str] = None
-        if entity.get("id") is not None and app_name:
-            try:
-                from core.composio.entity_manager import EntityManager
-
-                connected_account_id = EntityManager(self.db).get_active_connection_id(entity["id"], app_name)
-            except Exception as conn_err:  # noqa: BLE001 — fallback to entity_id if lookup unavailable in tests
-                logger.debug("Could not resolve connected_account_id for %s: %s", app_name, conn_err)
+        alias_from_llm = False
+        if isinstance(params, dict):
+            params = dict(params)
+            raw_alias = params.pop("_connection_alias", None)
+            if connection_alias is None and isinstance(raw_alias, str) and raw_alias.strip():
+                connection_alias = raw_alias.strip()
+                alias_from_llm = True
+            # Never trust authorization or delegation context injected via untrusted LLM params;
+            # strip any spoofed keys so they neither influence policy nor leak to Composio.
+            params.pop("_approval_context", None)
+            params.pop("_agent_context", None)
+        connected_account_id, tier_refusal = self._resolve_and_authorize_connection(
+            entity,
+            workspace_id,
+            app_name,
+            action_upper,
+            agent_id=agent_id,
+            connection_alias=connection_alias,
+            alias_from_llm=alias_from_llm,
+            approval_context=approval_context,
+            agent_context=agent_context,
+            way_through=way_through,
+            start_time=start_time,
+        )
+        if tier_refusal is not None:
+            return tier_refusal
 
         # Every check has run: the uploads and the app's answer are waited for holding no connection.
         release_if_read_only(self.db)
@@ -588,6 +698,12 @@ class ComposioToolExecutor:
         if action_upper == "LINKEDIN_CREATE_LINKED_IN_POST":
             from core.composio.linkedin_image_workaround import has_image_params, execute_linkedin_image_post
             if has_image_params(params):
+                if connection_alias and connection_alias.strip().lower() != "default":
+                    remove_temp_files(temp_files)
+                    return self._policy_error_result(
+                        f"LinkedIn image posts do not yet support non-default connection alias '{connection_alias}'.",
+                        "linkedin_image_alias_unsupported", action_upper, start_time,
+                    )
                 logger.info("[LinkedIn] Intercepting %s with images", action_upper)
                 try:
                     result = await execute_linkedin_image_post(

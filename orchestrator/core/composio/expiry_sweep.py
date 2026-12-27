@@ -34,18 +34,24 @@ Workspace = Tuple[Dict[str, Any], List[str]]
 
 
 def _workspaces_with_active_rows(db: Any) -> List[Workspace]:
-    """Each workspace's entity (``id``, ``composio_entity_id``, ``workspace_id``) with the apps it
-    has an ``active`` row with an account id for, upper-case, leaving out the apps that need no
-    sign-in: the rows whose sign-in could have ended."""
+    """Each workspace's entity with the distinct upper-case apps that have an ``active`` row
+    holding an account id (excluding no-sign-in apps)."""
     from core.composio.expired_connections import no_sign_in_apps
     from core.models.composio import ComposioConnection, ComposioEntity
 
     rows = (
-        db.query(ComposioEntity.id, ComposioEntity.composio_entity_id, ComposioEntity.workspace_id,
-                 ComposioConnection.app_name)
+        db.query(
+            ComposioEntity.id,
+            ComposioEntity.composio_entity_id,
+            ComposioEntity.workspace_id,
+            ComposioConnection.app_name,
+        )
         .join(ComposioConnection, ComposioConnection.entity_id == ComposioEntity.id)
-        .filter(ComposioConnection.status == CONNECTED, ComposioConnection.connection_id.isnot(None),
-                ComposioConnection.connection_id != "")
+        .filter(
+            ComposioConnection.status == CONNECTED,
+            ComposioConnection.connection_id.isnot(None),
+            ComposioConnection.connection_id != "",
+        )
         .order_by(ComposioEntity.id, ComposioConnection.app_name)
         .all()
     )
@@ -55,31 +61,76 @@ def _workspaces_with_active_rows(db: Any) -> List[Workspace]:
         if not app or app.upper() in no_sign_in:
             continue
         entity = {"id": entity_pk, "composio_entity_id": composio_id, "workspace_id": workspace_id}
-        found.setdefault(entity_pk, (entity, []))[1].append(app.upper())
+        app_list = found.setdefault(entity_pk, (entity, []))[1]
+        if app.upper() not in app_list:
+            app_list.append(app.upper())
     return list(found.values())
 
 
-def _live_apps(client: Any, composio_entity_id: str) -> Set[str]:
-    """The toolkits the entity holds an ACTIVE account for, lower-case: one paginated listing.
-    Raises what the listing raises (a partial list is never taken for the whole)."""
+def _live_apps_and_ids(client: Any, composio_entity_id: str) -> Tuple[Set[str], Set[str]]:
+    """Active toolkit slugs (lower-case) and active Composio account IDs in one paginated listing."""
     accounts = every_account(client.composio, composio_entity_id)
-    return {account_slug(a) for a in accounts if str(getattr(a, "status", "") or "").upper() == COMPOSIO_CONNECTED}
+    live_slugs: Set[str] = set()
+    live_ids: Set[str] = set()
+    for a in accounts:
+        if str(getattr(a, "status", "") or "").upper() == COMPOSIO_CONNECTED:
+            live_slugs.add(account_slug(a))
+            acc_id = str(getattr(a, "id", "") or "").strip()
+            if acc_id:
+                live_ids.add(acc_id)
+    return live_slugs, live_ids
+
+
+def _live_apps(client: Any, composio_entity_id: str) -> Set[str]:
+    """The toolkits the entity holds an ACTIVE account for, lower-case: one paginated listing."""
+    return _live_apps_and_ids(client, composio_entity_id)[0]
+
+
+def _active_bindings_for_apps(db: Any, entity: Dict[str, Any], apps: List[str]) -> List[Tuple[str, str, Optional[str]]]:
+    """Resolve ``(app, alias, connection_id)`` tuples for active rows matching ``apps``."""
+    from core.composio.entity_manager import EntityManager
+
+    wanted = {a.upper() for a in apps if a}
+    if not wanted or db is None or entity.get("id") is None:
+        return []
+    try:
+        rows = EntityManager(db).get_entity_connections(str(entity["id"]))
+    except Exception:  # noqa: BLE001 — test stubs without DB tables fall back to app-level check
+        return []
+    return [
+        (c["app_name"].upper(), (c.get("alias") or "default").strip().lower(), c.get("connection_id"))
+        for c in rows
+        if (c.get("app_name") or "").upper() in wanted
+        and (c.get("status") or "").lower() == CONNECTED
+        and c.get("connection_id")
+    ]
 
 
 def check_workspace(db: Any, client: Any, entity: Dict[str, Any], apps: List[str]) -> int:
-    """Mark expired each of this workspace's ``apps`` (its ``active`` rows) with no ACTIVE account
-    at Composio; how many rows changed. When Composio cannot be reached nothing changes (0, logged)."""
+    """Mark expired each of this workspace's active app bindings whose account is no longer ACTIVE
+    at Composio (handles multi-account aliases cleanly without a sibling masking expiry)."""
     from core.composio.expired_connections import mark_expired
 
     if not entity.get("composio_entity_id"):
         return 0
     try:
-        live = _live_apps(client, entity["composio_entity_id"])
+        live_slugs, live_ids = _live_apps_and_ids(client, entity["composio_entity_id"])
     except Exception:
         logger.exception("[EXPIRED] Could not list workspace %s's Composio accounts: nothing changed",
                          entity.get("workspace_id"))
         return 0
-    dead = [app for app in apps if app and app.lower() not in live]
+    bindings = _active_bindings_for_apps(db, entity, apps)
+    if bindings:
+        changed = 0
+        for app, alias, cid in bindings:
+            if cid and cid in live_ids:
+                continue
+            if not cid and app.lower() in live_slugs:
+                continue
+            if mark_expired(db, client, entity, app, alias=alias, connection_id=cid):
+                changed += 1
+        return changed
+    dead = [app for app in apps if app and app.lower() not in live_slugs]
     return sum(1 for app in dead if mark_expired(db, client, entity, app))
 
 

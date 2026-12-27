@@ -324,6 +324,9 @@
     "PATCH /api/code-graph/projects/{project_id}/auto-reindex": [
       "code_project:updated"
     ],
+    "PATCH /api/composio/connections/{app_name}/{alias}": [
+      "app_connection:updated"
+    ],
     "PATCH /api/dashboards/datasources/{datasource_id}": [
       "telemetry_source:updated"
     ],

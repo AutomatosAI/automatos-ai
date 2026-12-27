@@ -364,6 +364,11 @@ async def post_action_refusal(action: Any, workspace_id: Any, *, way_through: An
     return refusal
 
 
+def is_platform_publisher(way_through: Any) -> bool:
+    """True iff ``way_through`` is the platform publisher's own private sentinel."""
+    return way_through is PLATFORM_PUBLISHER
+
+
 def refused_result(refusal: str) -> Dict[str, Any]:
     """The standard failed-execution envelope for a call the gate refused: the
     reason, and the tool an agent drafts the post with instead."""

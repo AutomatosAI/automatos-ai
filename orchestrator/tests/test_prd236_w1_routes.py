@@ -658,7 +658,9 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     assert 'down_revision = "prd321_w2_pdlc_ticket_to_merge_20261226"' in pdlc_w3
     track_c = (versions / "track_c_cli_host_owner_and_scope_20261227.py").read_text()
     assert 'down_revision = "prd321_w3_pdlc_release_and_after_20261226"' in track_c
-    assert 'EXPECTED_HEAD = "track_c_cli_host_owner_and_scope_20261227"' in guard
+    track_d = (versions / "track_d_multi_account_composio_bindings_20261227.py").read_text()
+    assert 'down_revision = "track_c_cli_host_owner_and_scope_20261227"' in track_d
+    assert 'EXPECTED_HEAD = "track_d_multi_account_composio_bindings_20261227"' in guard
 
 
 def test_orm_row_is_keyed_by_route():
