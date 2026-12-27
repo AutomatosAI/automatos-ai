@@ -61,10 +61,14 @@ def apply_workflow_sandbox_caps(
     """Ensure sandboxed workflow coding steps get enough tool iterations and wall-clock time."""
     if not workflow_sandbox:
         return mode_caps
+    from config import Config
+
+    base_timeout = mode_caps.get("timeout_seconds")
+    effective_timeout = Config.COORDINATOR_TASK_EXECUTION_TIMEOUT if base_timeout is None else base_timeout
     return {
         **mode_caps,
         "max_tool_iterations": max(int(mode_caps.get("max_tool_iterations") or 10), SANDBOX_STEP_MIN_TOOL_ITERATIONS),
-        "timeout_seconds": max(int(mode_caps.get("timeout_seconds") or 240), SANDBOX_STEP_MIN_TIMEOUT_SECONDS),
+        "timeout_seconds": max(int(effective_timeout), SANDBOX_STEP_MIN_TIMEOUT_SECONDS),
     }
 
 

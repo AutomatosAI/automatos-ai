@@ -196,7 +196,7 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
 
     async def _create_with_fallback(
         self, client: Any, payload: Any, *, timeout: Any = None, attempted: List[str] | None = None,
-    ) -> tuple[str, Any]:
+    ) -> tuple[str, Any, Any]:
         """Call OpenRouter embeddings, falling back on 404 (BYOK-only / unavailable endpoint)."""
         kwargs: dict[str, Any] = {"extra_body": self._extra_body}
         if timeout is not None:
@@ -217,7 +217,8 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
                         current, model_id,
                     )
                     self._active_model = model_id
-                return model_id, response
+                    self.config.model = model_id
+                return model_id, bounded, response
             except Exception as exc:  # noqa: BLE001 — fallback only on 404; re-raises all other errors
                 last_exc = exc
                 if not _is_endpoint_not_found(exc) or idx == len(models) - 1:
@@ -233,10 +234,10 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
         started = time.monotonic()
         attempted: List[str] = []
         try:
-            used_model, response = await self._create_with_fallback(
+            used_model, sent_text, response = await self._create_with_fallback(
                 client, text, timeout=single_text_timeout(), attempted=attempted,
             )
-            record_embedding_usage("openrouter", used_model, response, [text], started)
+            record_embedding_usage("openrouter", used_model, response, [sent_text], started)
             return self._sized(response.data[0].embedding)
         except Exception as exc:
             self._log_failure(exc, started, single=True, model_id=attempted[0] if attempted else None)
@@ -248,8 +249,8 @@ class OpenRouterEmbeddingProvider(BaseEmbeddingProvider):
         started = time.monotonic()
         attempted: List[str] = []
         try:
-            used_model, response = await self._create_with_fallback(client, texts, attempted=attempted)
-            record_embedding_usage("openrouter", used_model, response, texts, started)
+            used_model, sent_texts, response = await self._create_with_fallback(client, texts, attempted=attempted)
+            record_embedding_usage("openrouter", used_model, response, sent_texts, started)
             vectors = {at if item.index is None else item.index: self._sized(item.embedding)
                        for at, item in enumerate(response.data or [])}
             if sorted(vectors) != list(range(len(texts))):

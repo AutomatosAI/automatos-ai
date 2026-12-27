@@ -170,17 +170,21 @@ def find_pdlc_app(db: Session, workspace_id: UUID, ref: str) -> Optional[PdlcApp
 
 
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
-_SHELL_OPERATOR_TOKENS = frozenset({"&&", "||", ";", "|", ">", ">>", "<", ">&", "<&", ">|"})
+_SHELL_PUNCT_CHARS = ";&|<>()"
+_SHELL_OPERATOR_TOKENS = frozenset({"&&", "||", ";", "|", ">", ">>", "<", ">&", "<&", ">|", "(", ")"})
 
 
 def _needs_shell(command: str, parts: List[str]) -> bool:
-    """True when a validated sandbox command uses shell chaining, redirects, or leading env assignments."""
+    """True when a validated sandbox command uses shell chaining, redirects, grouping, or env assignments."""
     if _ENV_ASSIGN_RE.match(parts[0]):
         return True
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCT_CHARS)
     lexer.whitespace_split = True
     lexer.commenters = ""
-    return any(tok in _SHELL_OPERATOR_TOKENS for tok in lexer)
+    return any(
+        tok in _SHELL_OPERATOR_TOKENS or (all(ch in _SHELL_PUNCT_CHARS for ch in tok) and any(ch in ";&|<>" for ch in tok))
+        for tok in lexer
+    )
 
 
 def _command_to_argv(command: str) -> Tuple[str, ...]:

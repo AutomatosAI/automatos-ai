@@ -14,13 +14,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict, Optional, Set
+from typing import Any, AsyncIterator, Dict, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from core.database.database import SessionLocal
-from core.models.pdlc_apps import PdlcApp
+from core.models.pdlc_apps import MAX_TIMEOUT_SECONDS, PdlcApp
 from core.models.sandbox_sessions import STATUS_ACTIVE, SandboxSession
 from core.workspaces.audit import AuditService
 from services.pdlc.app_check import AppCheckRunningError, execute_app_check, record_main_baseline
@@ -30,9 +30,10 @@ logger = logging.getLogger(__name__)
 _INITIAL_POLL_DELAY_SECONDS = 2.0
 _MAX_POLL_DELAY_SECONDS = 5.0
 _DEFAULT_MAX_WAIT_SECONDS = 630.0
-_MAX_COLLECTOR_WAIT_SECONDS = 1800.0
+_MAX_COLLECTOR_WAIT_SECONDS = float(MAX_TIMEOUT_SECONDS + 60)
+_PERSIST_RETRY_DELAYS = (1.0, 2.0, 4.0)
 
-_ACTIVE_COLLECTORS: Set[asyncio.Task[None]] = set()
+_ACTIVE_COLLECTORS: Dict[UUID, asyncio.Task[None]] = {}
 _RUN_LOCKS: Dict[UUID, asyncio.Lock] = {}
 _RUN_LOCK_REFS: Dict[UUID, int] = {}
 
@@ -100,7 +101,10 @@ def schedule_baseline_collection(
     owner_kind: str,
     max_wait_seconds: float = _DEFAULT_MAX_WAIT_SECONDS,
 ) -> asyncio.Task[None]:
-    """Spawn a detached, tracked collector task outside the HTTP request lifecycle."""
+    """Spawn a detached, tracked collector task once per ``run_id`` outside the HTTP request lifecycle."""
+    existing = _ACTIVE_COLLECTORS.get(run_id)
+    if existing is not None and not existing.done():
+        return existing
     capped = max(5.0, min(float(max_wait_seconds), _MAX_COLLECTOR_WAIT_SECONDS))
     task = asyncio.create_task(
         collect_baseline_in_background(
@@ -114,15 +118,15 @@ def schedule_baseline_collection(
         ),
         name=f"pdlc-baseline-collector-{run_id}",
     )
-    _ACTIVE_COLLECTORS.add(task)
-    task.add_done_callback(_ACTIVE_COLLECTORS.discard)
+    _ACTIVE_COLLECTORS[run_id] = task
+    task.add_done_callback(lambda t: _ACTIVE_COLLECTORS.pop(run_id, None) if _ACTIVE_COLLECTORS.get(run_id) is t else None)
     return task
 
 
 def cancel_baseline_collectors() -> int:
     """Cancel all in-flight background baseline collector tasks (graceful shutdown hook)."""
     cancelled = 0
-    for task in list(_ACTIVE_COLLECTORS):
+    for task in list(_ACTIVE_COLLECTORS.values()):
         if not task.done():
             task.cancel()
             cancelled += 1
@@ -252,10 +256,35 @@ async def _poll_once(
             await asyncio.to_thread(db.close)
         if result is None:
             return True
+        await _persist_with_retry(workspace_id, app_id, run_id, commit, result, actor_id)
+        return True
+
+
+async def _persist_with_retry(
+    workspace_id: UUID,
+    app_id: UUID,
+    run_id: UUID,
+    commit: str,
+    result: Dict[str, Any],
+    actor_id: Optional[int],
+) -> bool:
+    """Retry persisting a finalized baseline result across transient DB errors without re-polling."""
+    attempts = len(_PERSIST_RETRY_DELAYS) + 1
+    for attempt in range(attempts):
         try:
             await asyncio.to_thread(
                 _persist_collected_baseline, workspace_id, app_id, run_id, commit, result, actor_id,
             )
-        except Exception:  # noqa: BLE001 — background task must log and exit cleanly
-            logger.exception("Baseline background persistence failed (app=%s run=%s)", app_id, run_id)
-        return True
+            return True
+        except Exception:  # noqa: BLE001 — bounded retry then exit cleanly
+            if attempt >= len(_PERSIST_RETRY_DELAYS):
+                logger.exception(
+                    "Baseline background persistence exhausted retries (app=%s run=%s)", app_id, run_id,
+                )
+                return False
+            logger.warning(
+                "Baseline background persistence failed (attempt %d/%d, app=%s run=%s); retrying",
+                attempt + 1, attempts, app_id, run_id,
+            )
+            await asyncio.sleep(_PERSIST_RETRY_DELAYS[attempt])
+    return False

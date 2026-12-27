@@ -19,9 +19,12 @@ from modules.tools.discovery.actions_monitoring import register_monitoring_actio
 from services.coordinator_service import _POWER_MODE_DEFAULTS
 from services.pdlc.app_check import AppCheckRunningError, _command_to_argv, execute_app_check
 from services.pdlc.baseline_collector import (
+    _MAX_COLLECTOR_WAIT_SECONDS,
     _persist_collected_baseline,
+    _persist_with_retry,
     _poll_once,
     collect_baseline_in_background,
+    schedule_baseline_collection,
 )
 from services.pdlc.workflow_sandbox import (
     SANDBOX_STEP_MIN_TIMEOUT_SECONDS,
@@ -64,6 +67,9 @@ def test_sandbox_step_receives_iteration_and_timeout_floor():
     assert max_with_sandbox["timeout_seconds"] == max(max_mode["timeout_seconds"], SANDBOX_STEP_MIN_TIMEOUT_SECONDS)
     assert none_with_sandbox["max_tool_iterations"] == SANDBOX_STEP_MIN_TOOL_ITERATIONS
     assert none_with_sandbox["timeout_seconds"] == SANDBOX_STEP_MIN_TIMEOUT_SECONDS
+    with patch("config.Config.COORDINATOR_TASK_EXECUTION_TIMEOUT", 600):
+        global_override = apply_workflow_sandbox_caps(none_caps, {"session_id": "sbx-1"})
+    assert global_override["timeout_seconds"] == 600
 
 
 # ---------------------------------------------------------------------------
@@ -132,13 +138,17 @@ async def test_openrouter_embedding_batch_404_chains_and_truncates_to_candidate_
     with (
         patch.object(provider, "_client_for_loop", return_value=fake_client),
         patch("core.llm.model_policy_install.enforce_install_embedding_model", return_value=None),
-        patch("core.llm.clients.openrouter_embedding.record_embedding_usage"),
+        patch("core.llm.clients.openrouter_embedding.record_embedding_usage") as mock_usage,
     ):
         vecs = await provider.generate_embeddings_batch([huge_text, "short"])
 
     assert len(vecs) == 2 and len(vecs[0]) == 2048
     assert provider._active_model == "openai/text-embedding-3-large"
+    assert provider.config.model == "openai/text-embedding-3-large"
     assert seen_lengths["openai/text-embedding-3-large"] == 8192 * 4
+    # Usage records the truncated request texts, not the oversized raw text.
+    recorded_texts = mock_usage.call_args.args[3]
+    assert len(recorded_texts[0]) == 8192 * 4
 
 
 @pytest.mark.asyncio
@@ -227,6 +237,7 @@ def test_command_to_argv_keeps_simple_commands_direct_and_wraps_compound_shell()
     assert _command_to_argv('pytest -k "foo;bar"') == ("pytest", "-k", "foo;bar")
     assert _command_to_argv("ruff check . && pytest -q") == ("sh", "-c", "ruff check . && pytest -q")
     assert _command_to_argv("ruff check .&&pytest -q") == ("sh", "-c", "ruff check .&&pytest -q")
+    assert _command_to_argv("ruff check .&&(pytest -q)") == ("sh", "-c", "ruff check .&&(pytest -q)")
     assert _command_to_argv("PYTHONPATH=. pytest -q") == ("sh", "-c", "PYTHONPATH=. pytest -q")
     assert _command_to_argv("pytest -q || echo failed") == ("sh", "-c", "pytest -q || echo failed")
     assert _command_to_argv("npm ci; npm test") == ("sh", "-c", "npm ci; npm test")
@@ -363,6 +374,46 @@ def test_persist_collected_baseline_deduplicates_by_run_id():
     fake_db.close.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_baseline_collector_max_wait_dedup_and_persist_retry():
+    from core.models.pdlc_apps import MAX_TIMEOUT_SECONDS
+
+    assert _MAX_COLLECTOR_WAIT_SECONDS >= float(MAX_TIMEOUT_SECONDS + 60)
+
+    # Deduplication by run_id: scheduling twice returns the exact same task.
+    run_id = uuid4()
+
+    async def _noop(**_kwargs):
+        return None
+
+    with patch("services.pdlc.baseline_collector.collect_baseline_in_background", side_effect=_noop):
+        t1 = schedule_baseline_collection(
+            workspace_id=uuid4(), app_id=uuid4(), run_id=run_id,
+            commit="f" * 40, actor_id=1, owner_kind="app_baseline",
+        )
+        t2 = schedule_baseline_collection(
+            workspace_id=uuid4(), app_id=uuid4(), run_id=run_id,
+            commit="f" * 40, actor_id=1, owner_kind="app_baseline",
+        )
+        assert t1 is t2
+        await t1
+
+    # Bounded persistence retry recovers from transient DB failure using retained result.
+    attempts = {"n": 0}
+
+    def _flaky_persist(*_args):
+        attempts["n"] += 1
+        if attempts["n"] < 2:
+            raise RuntimeError("transient db blip")
+
+    with (
+        patch("services.pdlc.baseline_collector._PERSIST_RETRY_DELAYS", (0.001, 0.001)),
+        patch("services.pdlc.baseline_collector._persist_collected_baseline", side_effect=_flaky_persist),
+    ):
+        ok = await _persist_with_retry(uuid4(), uuid4(), uuid4(), "f" * 40, {"outcome": "passed"}, 1)
+    assert ok is True and attempts["n"] == 2
+
+
 # ---------------------------------------------------------------------------
 # Issue #2197: Sync engine normalizes asyncpg DATABASE_URL
 # ---------------------------------------------------------------------------
@@ -441,3 +492,24 @@ def test_platform_get_alerts_is_workspace_admin_scoped_and_excluded_from_server_
     assert action.admin_only is True
     assert action.super_admin_only is False
     assert "platform_get_alerts" in SERVER_KEY_EXCLUDED_ACTIONS
+
+
+@pytest.mark.asyncio
+async def test_get_alerts_warning_filter_matches_warn_alias():
+    from modules.tools.discovery.handlers_monitoring import get_alerts
+
+    captured: dict = {}
+
+    class _FakeExec:
+        def fetchall(self):
+            return []
+
+    def _exec(stmt, params):
+        captured["sql"] = str(stmt)
+        captured["params"] = dict(params)
+        return _FakeExec()
+
+    fake_db = SimpleNamespace(execute=_exec)
+    res = await get_alerts(fake_db, uuid4(), {"severity": "warning", "hours": 24})
+    assert res["success"] is True
+    assert "severity IN ('warning', 'warn')" in captured["sql"]

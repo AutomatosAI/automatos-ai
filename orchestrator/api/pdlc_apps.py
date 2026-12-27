@@ -635,18 +635,22 @@ async def run_pdlc_app_baseline(
     run_id = body.run_id or uuid4()
     actor_id = the_person(db, ctx)
     async with baseline_run_lock(run_id):
+        if body.run_id is not None:
+            db.refresh(row)
+            existing = row.main_baseline if isinstance(row.main_baseline, dict) else {}
+            if existing.get("run_id") == str(run_id) and existing.get("commit") == commit:
+                return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "baseline": existing}
         try:
             result = await execute_app_check(
                 db, workspace_id=ctx.workspace_id, run_id=run_id, app_ref=str(row.id),
                 commit=commit, owner_kind=OWNER_KIND_APP_BASELINE,
             )
         except AppCheckRunningError:
-            if body.run_id is None:
-                schedule_baseline_collection(
-                    workspace_id=ctx.workspace_id, app_id=row.id, run_id=run_id, commit=commit,
-                    actor_id=actor_id, owner_kind=OWNER_KIND_APP_BASELINE,
-                    max_wait_seconds=float((row.timeout_seconds or DEFAULT_TIMEOUT_SECONDS) + 60),
-                )
+            schedule_baseline_collection(
+                workspace_id=ctx.workspace_id, app_id=row.id, run_id=run_id, commit=commit,
+                actor_id=actor_id, owner_kind=OWNER_KIND_APP_BASELINE,
+                max_wait_seconds=float((row.timeout_seconds or DEFAULT_TIMEOUT_SECONDS) + 60),
+            )
             return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
         baseline = record_baseline_and_audit(
             db, workspace_id=ctx.workspace_id, row=row, commit=commit,
