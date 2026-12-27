@@ -6,6 +6,7 @@ Comprehensive credential management inspired by n8n's architecture.
 Handles CRUD operations, encryption, testing, and audit logging.
 """
 
+import asyncio
 import logging
 import json
 from typing import List, Dict, Any, Optional
