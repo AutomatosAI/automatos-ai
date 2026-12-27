@@ -155,6 +155,7 @@ def claim_tasks(
     runtime: str = RUNTIME_API,
     workspace_id=None,
     providers: Optional[Sequence[str]] = None,
+    owner_user_id: Optional[int] = None,
 ) -> List[BoardTask]:
     """Atomically claim up to ``limit`` assigned tasks for this worker.
 
@@ -197,6 +198,40 @@ def claim_tasks(
     provider_sql_t = provider_predicate_sql(providers, alias="t")
     if providers is not None:
         ws_params = {**ws_params, "providers": list(providers)}
+    owner_sql = ""
+    owner_sql_t = ""
+    if owner_user_id is not None:
+        from core.auth.clerk_person import clerk_id_row
+
+        row = clerk_id_row(db, int(owner_user_id))
+        owner_ext_id = str(row[0]) if row and row[0] else None
+        if owner_ext_id:
+            owner_sql = (
+                "AND (owner_user_id = :owner_uid OR ("
+                "owner_user_id IS NULL AND created_by_type = 'user' AND "
+                "(created_by_id = :owner_uid_str OR created_by_id = :owner_ext_id)))"
+            )
+            owner_sql_t = (
+                "AND (t.owner_user_id = :owner_uid OR ("
+                "t.owner_user_id IS NULL AND t.created_by_type = 'user' AND "
+                "(t.created_by_id = :owner_uid_str OR t.created_by_id = :owner_ext_id)))"
+            )
+            ws_params = {
+                **ws_params,
+                "owner_uid": int(owner_user_id),
+                "owner_uid_str": str(int(owner_user_id)),
+                "owner_ext_id": owner_ext_id,
+            }
+        else:
+            owner_sql = (
+                "AND (owner_user_id = :owner_uid OR ("
+                "owner_user_id IS NULL AND created_by_type = 'user' AND created_by_id = :owner_uid_str))"
+            )
+            owner_sql_t = (
+                "AND (t.owner_user_id = :owner_uid OR ("
+                "t.owner_user_id IS NULL AND t.created_by_type = 'user' AND t.created_by_id = :owner_uid_str))"
+            )
+            ws_params = {**ws_params, "owner_uid": int(owner_user_id), "owner_uid_str": str(int(owner_user_id))}
 
     if max_slots_per_agent is None:
         # No cap: single-statement exactly-once claim.
@@ -209,6 +244,7 @@ def claim_tasks(
                AND {runtime_sql}
                {ws_sql}
                {provider_sql}
+               {owner_sql}
              ORDER BY {_PRIORITY_ORDER_SQL}, created_at
              FOR UPDATE SKIP LOCKED
              LIMIT :limit
@@ -242,6 +278,7 @@ def claim_tasks(
                        AND {runtime_sql_t}
                        {ws_sql_t}
                        {provider_sql_t}
+                       {owner_sql_t}
                 )
                 SELECT id FROM ranked WHERE rn <= free ORDER BY rn, id LIMIT :limit
                 """

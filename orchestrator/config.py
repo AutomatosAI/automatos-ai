@@ -1021,6 +1021,9 @@ class Config:
     # LLM factory. Local edition ONLY: validate_auth_edition() aborts a saas boot
     # that sets this (the SaaS path stays byte-identical). Default off everywhere.
     CLI_RUNTIME_ENABLED: bool = os.getenv("CLI_RUNTIME_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on")
+    # Track C (IDEA-067): outbound-polling remote cli-host on SaaS & Local (zero inbound ports,
+    # private to pairing user by default, opt-in workspace-shared headless build box).
+    REMOTE_CLI_HOST_ENABLED: bool = os.getenv("REMOTE_CLI_HOST_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on")
     # PRD-256 FX-016: the runtime a new agent gets when platform_create_agent names none:
     # 'api' (the platform's models) or 'cli' (a session, which needs CLI_RUNTIME_ENABLED).
     DEFAULT_AGENT_RUNTIME: str = os.getenv("DEFAULT_AGENT_RUNTIME", "api").strip().lower()
@@ -3342,16 +3345,8 @@ class Config:
         capabilities = capabilities_for(self.AUTH_EDITION)
         errors: list[str] = []
 
-        # PRD-234 S1a: session mode is a local-edition feature. A saas boot with
-        # CLI_RUNTIME_ENABLED set is a misconfiguration that would expose the CLI
-        # host routes to tenants — abort, never a silent partial enable. Runs
-        # outside run_stage (main.py) like the rest of this guard, so it is real.
-        if self.CLI_RUNTIME_ENABLED and not capabilities.session_mode:
-            raise RuntimeError(
-                "CLI_RUNTIME_ENABLED=true requires AUTH_EDITION=local. Session mode "
-                "runs the user's own CLI sessions on their machine and has no meaning "
-                "in the hosted edition; unset CLI_RUNTIME_ENABLED or set AUTH_EDITION=local."
-            )
+        # PRD-234 S1a + Track C: fail closed on contradictory CLI runtime flags.
+        self._validate_cli_runtime_flags(capabilities)
 
         if capabilities.sign_in == SIGN_IN_CLERK:
             if not (self.CLERK_JWKS_URL or "").strip():
@@ -3387,6 +3382,20 @@ class Config:
                                       "FRONTEND_URL": self._FRONTEND_URL_FROM_ENV})
         check_database_tls(capabilities, {name: getattr(self, name) for name in DATABASE_TLS_START_UP_SETTINGS})
         self._validate_outbound_private_allow(capabilities)
+
+    def _validate_cli_runtime_flags(self, capabilities: object) -> None:
+        """Fail closed when CLI session mode or remote cli-host flags contradict the active edition."""
+        if self.CLI_RUNTIME_ENABLED and not capabilities.session_mode:
+            raise RuntimeError(
+                "CLI_RUNTIME_ENABLED=true requires AUTH_EDITION=local. Session mode "
+                "runs the user's own CLI sessions on their machine and has no meaning "
+                "in the hosted edition; unset CLI_RUNTIME_ENABLED or set AUTH_EDITION=local."
+            )
+        if self.REMOTE_CLI_HOST_ENABLED and not capabilities.allows_remote_cli_host:
+            raise RuntimeError(
+                "REMOTE_CLI_HOST_ENABLED=true is not permitted in this edition. "
+                "Unset REMOTE_CLI_HOST_ENABLED or switch to local/saas edition."
+            )
 
     def _validate_outbound_private_allow(self, capabilities: object) -> None:
         from core.security.outbound_allow import validate_outbound_private_allow

@@ -215,7 +215,8 @@ async def test_runner_app_bearer_auth_and_full_local_pdlc_flow(db_session, monke
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "SANDBOX_LOCAL_RUNNER_URL", "http://sandbox-runner")
     monkeypatch.setattr(config, "SANDBOX_RUNNER_TOKEN", "runner-secret-token")
-    assert register_configured_sandbox_drivers() == ["docker_local"]
+    registered = register_configured_sandbox_drivers()
+    assert "docker_local" in registered
 
     # Full local PDLC smoke test: create -> sync -> exec -> verify proxy branch-guard -> destroy
     monkeypatch.setattr(config, "AUTH_EDITION", "local")

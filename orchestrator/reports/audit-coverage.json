@@ -216,6 +216,9 @@
       "approver_key:removed",
       "change:key_removed"
     ],
+    "DELETE /api/v1/cli-hosts/{host_id}": [
+      "cli_host:revoked"
+    ],
     "DELETE /api/v1/jobs/{job_id}": [
       "job:cleared"
     ],
@@ -380,6 +383,9 @@
     ],
     "PATCH /api/socials/posts/{post_id}": [
       "social_post:updated"
+    ],
+    "PATCH /api/v1/cli-hosts/{host_id}/scope": [
+      "cli_host:scope_updated"
     ],
     "PATCH /api/v1/mobile/devices/{device_id}": "own_choice",
     "PATCH /api/v1/pdlc/apps/{app_id}": [

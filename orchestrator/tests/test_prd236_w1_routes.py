@@ -656,7 +656,9 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # release provenance/observability columns on pdlc_apps, pdlc_releases, and pdlc_incident_links; the guard follows it.
     pdlc_w3 = (versions / "prd321_w3_pdlc_release_and_after_20261226.py").read_text()
     assert 'down_revision = "prd321_w2_pdlc_ticket_to_merge_20261226"' in pdlc_w3
-    assert 'EXPECTED_HEAD = "prd321_w3_pdlc_release_and_after_20261226"' in guard
+    track_c = (versions / "track_c_cli_host_owner_and_scope_20261227.py").read_text()
+    assert 'down_revision = "prd321_w3_pdlc_release_and_after_20261226"' in track_c
+    assert 'EXPECTED_HEAD = "track_c_cli_host_owner_and_scope_20261227"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

@@ -56,11 +56,13 @@ SERVER_VERSION = "1.0"
 
 
 def _require_cli_runtime() -> None:
-    if not bool(getattr(config, "CLI_RUNTIME_ENABLED", False)):
+    from core import editions
+
+    if not editions.cli_runtime_active(config):
         raise HTTPException(
             status_code=404,
-            detail="Session mode (CLI runtime) is not enabled on this instance "
-                   "(CLI_RUNTIME_ENABLED=true, local edition only).",
+            detail="Session mode / remote CLI host is not enabled on this instance "
+                   "(CLI_RUNTIME_ENABLED=true on local or REMOTE_CLI_HOST_ENABLED=true on SaaS/local).",
         )
 
 

@@ -216,6 +216,9 @@ class EditionCapabilities:
     allows_autonomous_webhook_triggers: bool
     allows_coding_sandboxes: bool
     allowed_sandbox_drivers: FrozenSet[str]
+    allows_byo_sandboxes: bool
+    allowed_byo_sandbox_drivers: FrozenSet[str]
+    allows_remote_cli_host: bool
     hosted_services_by_setting: bool
     push_needs_consent: bool
     operator_is_user: bool
@@ -264,6 +267,9 @@ _LOCAL = EditionCapabilities(
     allows_autonomous_webhook_triggers=True,
     allows_coding_sandboxes=True,
     allowed_sandbox_drivers=frozenset({"docker_local"}),
+    allows_byo_sandboxes=True,
+    allowed_byo_sandbox_drivers=frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+    allows_remote_cli_host=True,
     hosted_services_by_setting=False,
     push_needs_consent=True,
     operator_is_user=True,
@@ -312,6 +318,9 @@ _SAAS = EditionCapabilities(
     allows_autonomous_webhook_triggers=True,
     allows_coding_sandboxes=False,
     allowed_sandbox_drivers=frozenset(),
+    allows_byo_sandboxes=True,
+    allowed_byo_sandbox_drivers=frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+    allows_remote_cli_host=True,
     hosted_services_by_setting=False,
     push_needs_consent=False,
     operator_is_user=False,
@@ -364,6 +373,9 @@ _ENTERPRISE = EditionCapabilities(
     allows_autonomous_webhook_triggers=False,
     allows_coding_sandboxes=False,
     allowed_sandbox_drivers=frozenset({"k8s_sandbox_runner", "agentcore"}),
+    allows_byo_sandboxes=False,
+    allowed_byo_sandbox_drivers=frozenset({"byo_docker_sbx", "byo_cloudflare_sandbox"}),
+    allows_remote_cli_host=False,
     hosted_services_by_setting=True,
     push_needs_consent=True,
     operator_is_user=False,
@@ -569,6 +581,24 @@ def current() -> EditionCapabilities:
     )
 
 
+def cli_runtime_active(cfg: object) -> bool:
+    """Whether CLI session mode (local) or outbound-polling remote cli-host (SaaS/local) is enabled."""
+    if bool(getattr(cfg, "CLI_RUNTIME_ENABLED", False)):
+        return True
+    return bool(getattr(cfg, "REMOTE_CLI_HOST_ENABLED", False)) and bool(
+        getattr(current(), "allows_remote_cli_host", False)
+    )
+
+
+def is_remote_multi_person_cli_host(cfg: object) -> bool:
+    """True when multi-person remote cli-host mode is active (SaaS with REMOTE_CLI_HOST_ENABLED)."""
+    return (
+        bool(current().multi_person)
+        and bool(getattr(cfg, "REMOTE_CLI_HOST_ENABLED", False))
+        and not bool(getattr(cfg, "CLI_RUNTIME_ENABLED", False))
+    )
+
+
 __all__ = [
     "CAPABILITIES",
     "DEVICE_PAIRING_SETTING",
@@ -605,9 +635,11 @@ __all__ = [
     "EditionCapabilities",
     "UnknownEdition",
     "capabilities_for",
+    "cli_runtime_active",
     "current",
     "current_name",
     "is_independent_approval_lock_form",
+    "is_remote_multi_person_cli_host",
     "is_switch_form",
     "is_switched_on",
     "started_as",

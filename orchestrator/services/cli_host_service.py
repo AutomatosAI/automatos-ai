@@ -39,7 +39,7 @@ from core.llm.usage_context import LANE_BOARD_TASK, LANE_SESSION
 from core.local_projects_mount import PROJECTS_FOLDER, clean_relative
 from services.host_paths import as_host_path, is_absolute_host_path, relative_to_root
 from core.models.approval_grants import CLI_PERMISSION_MARKER, SUBJECT_BOARD_TASK
-from core.models.cli_hosts import CliHost, CliHostStatus
+from core.models.cli_hosts import CliHost, CliHostScope, CliHostStatus
 from core.models.core import Agent, BoardTask
 from core.workspaces.audit import AuditService
 from core.workspaces.audit_capture import log_is_here
@@ -176,8 +176,37 @@ def resolve_session_token(db: Session, token: Optional[str]) -> Optional[Tuple[B
         task = _scan_for_session_token(db, presented)
     if task is None:
         return None
+    if not _session_token_host_active(db, task):
+        return None
     agent = db.query(Agent).filter(Agent.id == task.assigned_agent_id).first() if task.assigned_agent_id else None
     return task, agent
+
+
+def _session_token_host_active(db: Session, task: BoardTask) -> bool:
+    """On remote multi-person SaaS, verify the claiming host is still PAIRED and owner is active."""
+    if not editions.is_remote_multi_person_cli_host(config):
+        return True
+    from uuid import UUID
+
+    ref = task.runtime_ref if isinstance(task.runtime_ref, dict) else {}
+    try:
+        host_uuid = UUID(str(ref.get("host_id") or ""))
+    except (TypeError, ValueError):
+        return False
+    host = (
+        db.query(CliHost)
+        .filter(
+            CliHost.id == host_uuid,
+            CliHost.workspace_id == task.workspace_id,
+            CliHost.status == CliHostStatus.PAIRED.value,
+        )
+        .first()
+    )
+    if host is None or not private_host_owner_active(db, host):
+        return False
+    if getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.PRIVATE.value:
+        return _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None))
+    return True
 
 
 def _scan_for_session_token(db: Session, presented: str) -> Optional[BoardTask]:
@@ -203,13 +232,21 @@ def _scan_for_session_token(db: Session, presented: str) -> Optional[BoardTask]:
 # ── pairing ─────────────────────────────────────────────────────────────────
 
 def create_pairing_code(
-    db: Session, workspace_id: Any, name: Optional[str] = None
+    db: Session,
+    workspace_id: Any,
+    name: Optional[str] = None,
+    *,
+    owner_user_id: Optional[int] = None,
+    access_scope: str = CliHostScope.PRIVATE.value,
 ) -> Tuple[CliHost, str, datetime]:
     """Issue a one-time pairing code (returned in clear ONCE) as a pending host row."""
+    scope = access_scope if access_scope in (CliHostScope.PRIVATE.value, CliHostScope.WORKSPACE_SHARED.value) else CliHostScope.PRIVATE.value
     code = new_pairing_code()
     expires = _now() + timedelta(seconds=PAIRING_CODE_TTL_SECONDS)
     host = CliHost(
         workspace_id=workspace_id,
+        owner_user_id=owner_user_id,
+        access_scope=scope,
         name=(name or "cli-host")[:120],
         status=CliHostStatus.PENDING.value,
         pairing_code_hash=hash_secret(normalize_pairing_code(code)),
@@ -282,10 +319,83 @@ def resolve_host_by_token(db: Session, token: Optional[str]) -> Optional[CliHost
     return host
 
 
+def _visible_hosts(
+    rows: Sequence[CliHost],
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> List[CliHost]:
+    """Filter hosts visible to ``viewer_user_id`` (admins see all; others see own + workspace_shared)."""
+    if is_admin:
+        return list(rows)
+    return [
+        h for h in rows
+        if getattr(h, "access_scope", None) == CliHostScope.WORKSPACE_SHARED.value
+        or (viewer_user_id is not None and getattr(h, "owner_user_id", None) == viewer_user_id)
+    ]
+
+
+def _is_private_host(host: Any) -> bool:
+    return (getattr(host, "access_scope", None) or CliHostScope.PRIVATE.value) != CliHostScope.WORKSPACE_SHARED.value
+
+
+def private_host_owner_active(db: Session, host: Any) -> bool:
+    """On remote multi-person editions, a private host requires an active owner with ``playbooks:execute``."""
+    if not editions.is_remote_multi_person_cli_host(config) or not _is_private_host(host):
+        return True
+    owner_uid = getattr(host, "owner_user_id", None)
+    if owner_uid is None:
+        return False
+    from core.auth import person as people
+    from core.models.core import User
+    from modules.policy.roles import WorkspaceRole, workspace_has_permission
+
+    user = db.query(User).filter(User.id == owner_uid, User.is_active.is_(True)).first()
+    if user is None:
+        return False
+    person = people.by_user_pk(owner_uid)
+    member = people.member_row(db, person, host.workspace_id)
+    role = member[0] if member else (WorkspaceRole.OWNER.value if people.owns_workspace(db, person, host.workspace_id) else None)
+    return bool(role and workspace_has_permission(role, "playbooks:execute"))
+
+
+def _task_belongs_to_user(db: Session, task: BoardTask, user_id: Optional[int]) -> bool:
+    """True when ``task`` is owned by ``user_id`` (explicit ``owner_user_id`` or user-created match)."""
+    if user_id is None:
+        return False
+    if getattr(task, "owner_user_id", None) is not None:
+        return int(task.owner_user_id) == int(user_id)
+    if getattr(task, "created_by_type", None) != "user":
+        return False
+    created_by = getattr(task, "created_by_id", None)
+    if not created_by:
+        return False
+    if str(created_by) == str(int(user_id)):
+        return True
+    from core.auth.clerk_person import clerk_id_query
+
+    clerk_id = clerk_id_query(db, int(user_id)).scalar()
+    return bool(clerk_id and str(created_by) == str(clerk_id))
+
+
 def revoke_host(db: Session, host: CliHost) -> None:
+    now = _now()
     host.status = CliHostStatus.REVOKED.value
     host.token_hash = None
-    host.revoked_at = _now()
+    host.revoked_at = now
+    host_id_str = str(host.id)
+    in_flight = (
+        db.query(BoardTask)
+        .filter(BoardTask.workspace_id == host.workspace_id, BoardTask.status == "in_progress")
+        .all()
+    )
+    for task in in_flight:
+        ref = dict(task.runtime_ref or {}) if isinstance(task.runtime_ref, dict) else {}
+        if ref.get("host_id") != host_id_str:
+            continue
+        clear_session_token(ref)
+        task.runtime_ref = ref
+        task.lease_until = now
     db.commit()
 
 
@@ -324,17 +434,24 @@ def contract_fields() -> Dict[str, Any]:
     return {"host_contract": HOST_CONTRACT, "expected_host_version": EXPECTED_CLI_HOST_VERSION}
 
 
-def host_health(db: Session, workspace_id: Any) -> Dict[str, Any]:
+def host_health(
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> Dict[str, Any]:
     """The executor view the board needs: is any paired host online, since when
     was it last seen, and how many Claude Code tickets are waiting for it."""
     from core.cli_runtime import RUNTIME_CLI
     from core.models.core import Agent
 
-    hosts = (
+    all_hosts = (
         db.query(CliHost)
         .filter(CliHost.workspace_id == workspace_id, CliHost.status == CliHostStatus.PAIRED.value)
         .all()
     )
+    hosts = _visible_hosts(all_hosts, viewer_user_id=viewer_user_id, is_admin=is_admin)
     online = [h for h in hosts if h.is_online()]
     last_seen = max((h.last_seen_at for h in hosts if h.last_seen_at), default=None)
     cli_agent_ids = [
@@ -399,14 +516,21 @@ def serving_providers(db: Session, workspace_id: Any) -> List[str]:
     return sorted(out)
 
 
-def host_allow_dirs(db: Session, workspace_id: Any) -> List[str]:
+def host_allow_dirs(
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> List[str]:
     """The directories the workspace's paired hosts announced they may run in
     (``capabilities.allow_dirs``, PRD-239 S6). Empty when no host reported any."""
-    hosts = (
+    all_hosts = (
         db.query(CliHost)
         .filter(CliHost.workspace_id == workspace_id, CliHost.status == CliHostStatus.PAIRED.value)
         .all()
     )
+    hosts = _visible_hosts(all_hosts, viewer_user_id=viewer_user_id, is_admin=is_admin)
     roots: List[str] = []
     for host in hosts:
         caps = host.capabilities if isinstance(host.capabilities, dict) else {}
@@ -421,7 +545,14 @@ def _inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "/")
 
 
-def workspace_check(db: Session, workspace_id: Any, path: str) -> Dict[str, Any]:
+def workspace_check(
+    db: Session,
+    workspace_id: Any,
+    path: str,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> Dict[str, Any]:
     """PRD-239 S6: what a cli agent's ``working_directory`` would mean, before it
     is saved — valid or not, browsable in the Canvas as which root, and inside
     the paired host's allowed directories or not (``None`` when no host has
@@ -432,7 +563,11 @@ def workspace_check(db: Session, workspace_id: Any, path: str) -> Dict[str, Any]
     errors = validate_working_directory(path)
     projects_dir = getattr(config, "LOCAL_PROJECTS_DIR", "") or None
     root = None if errors else browsable_root(path, str(workspace_id), projects_dir)
-    roots = host_allow_dirs(db, workspace_id)
+    roots = (
+        host_allow_dirs(db, workspace_id)
+        if (is_admin and viewer_user_id is None)
+        else host_allow_dirs(db, workspace_id, viewer_user_id=viewer_user_id, is_admin=is_admin)
+    )
     allowed: Optional[bool] = None
     if roots and not errors:
         allowed = any(_inside(path, r) for r in roots)
@@ -583,14 +718,52 @@ def mint_terminal_grant(
     }
 
 
-def list_hosts(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+def set_host_scope(db: Session, host: CliHost, access_scope: str) -> CliHost:
+    """Switch a paired/pending host between private (pairing user only) and workspace_shared.
+
+    When narrowing a workspace_shared host to private on remote multi-person SaaS, revoke
+    session tokens and release leases on any foreign in-flight tasks immediately.
+    """
+    if access_scope not in (CliHostScope.PRIVATE.value, CliHostScope.WORKSPACE_SHARED.value):
+        raise ValueError("access_scope must be 'private' or 'workspace_shared'.")
+    was_shared = getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.WORKSPACE_SHARED.value
+    host.access_scope = access_scope
+    if was_shared and access_scope == CliHostScope.PRIVATE.value and editions.is_remote_multi_person_cli_host(config):
+        now = _now()
+        host_id_str = str(host.id)
+        in_flight = (
+            db.query(BoardTask)
+            .filter(BoardTask.workspace_id == host.workspace_id, BoardTask.status == "in_progress")
+            .all()
+        )
+        for task in in_flight:
+            ref = dict(task.runtime_ref or {}) if isinstance(task.runtime_ref, dict) else {}
+            if ref.get("host_id") != host_id_str:
+                continue
+            if not _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None)):
+                clear_session_token(ref)
+                task.runtime_ref = ref
+                task.lease_until = now
+                task.status = "assigned"
+    db.commit()
+    db.refresh(host)
+    return host
+
+
+def list_hosts(
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> List[Dict[str, Any]]:
     rows = (
         db.query(CliHost)
         .filter(CliHost.workspace_id == workspace_id)
         .order_by(CliHost.created_at.desc())
         .all()
     )
-    return [h.to_dict() for h in rows]
+    return [h.to_dict() for h in _visible_hosts(rows, viewer_user_id=viewer_user_id, is_admin=is_admin)]
 
 
 # ── heartbeat + reconciliation ───────────────────────────────────────────────
@@ -608,7 +781,13 @@ def _workspace_row(db: Session, workspace_id: Any):
     return db.query(Workspace).filter(Workspace.id == workspace_id).first()
 
 
-def session_mode_settings(db: Session, workspace_id: Any) -> Dict[str, Any]:
+def session_mode_settings(
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> Dict[str, Any]:
     """What the operator sees and sets on Settings → Session mode: where tickets
     run when their agent names no folder, plus the projects folder as the stack
     was started with (a Docker mount — set in .env, read here) and how it is
@@ -637,7 +816,11 @@ def session_mode_settings(db: Session, workspace_id: Any) -> Dict[str, Any]:
         "session_tools": [
             {"name": d["name"], "description": d["description"]} for d in session_tool_definitions()
         ],
-        "host_allowed_roots": host_allow_dirs(db, workspace_id),
+        "host_allowed_roots": (
+            host_allow_dirs(db, workspace_id)
+            if (is_admin and viewer_user_id is None)
+            else host_allow_dirs(db, workspace_id, viewer_user_id=viewer_user_id, is_admin=is_admin)
+        ),
     }
 
 
@@ -739,18 +922,76 @@ def _launch_summary(launch: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]
     return {"kind": launch.get("kind"), "session_id": launch.get("session_id"), "agent_name": launch.get("agent_name")}
 
 
-def newest_online_host(db: Session, workspace_id: Any) -> Optional[CliHost]:
+def newest_online_host(
+    db: Session,
+    workspace_id: Any,
+    *,
+    viewer_user_id: Optional[int] = None,
+    is_admin: bool = True,
+) -> Optional[CliHost]:
     """The paired host that heartbeated most recently — where a Runtime Canvas
     session opens — or None when no host is online."""
     from core.models.cli_hosts import CliHostStatus
 
-    hosts = db.query(CliHost).filter(
-        CliHost.workspace_id == workspace_id, CliHost.status == CliHostStatus.PAIRED.value,
-    ).all()
+    hosts = _visible_hosts(
+        db.query(CliHost).filter(
+            CliHost.workspace_id == workspace_id, CliHost.status == CliHostStatus.PAIRED.value,
+        ).all(),
+        viewer_user_id=viewer_user_id,
+        is_admin=is_admin,
+    )
     online = [h for h in hosts if h.is_online()]
     if not online:
         return None
     return max(online, key=lambda h: h.last_seen_at or datetime.min.replace(tzinfo=timezone.utc))
+
+
+def _heartbeat_scope_allows_task(db: Session, host: Any, task: BoardTask) -> bool:
+    if not editions.is_remote_multi_person_cli_host(config) or not _is_private_host(host):
+        return True
+    return private_host_owner_active(db, host) and _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None))
+
+
+def _reconcile_heartbeat_item(
+    db: Session,
+    host: CliHost,
+    item: Dict[str, Any],
+    lease_seconds: int,
+    reattached: List[int],
+    stale: List[int],
+) -> None:
+    task_id = item.get("task_id")
+    session_id = item.get("session_id")
+    task = (
+        db.query(BoardTask)
+        .filter(BoardTask.id == task_id, BoardTask.workspace_id == host.workspace_id)
+        .first()
+    )
+    if task is None:
+        stale.append(task_id)
+        return
+    ref = dict(task.runtime_ref or {})
+    ours = ref.get("host_id") == str(host.id) and (
+        session_id is None or ref.get("session_id") == session_id
+    )
+    if ours and not _heartbeat_scope_allows_task(db, host, task):
+        stale.append(task.id)
+        return
+    if task.status == "in_progress" and ours:
+        task.lease_until = _now() + timedelta(seconds=lease_seconds)
+        return
+    if task.status == "assigned" and ours:
+        task.status = "in_progress"
+        task.lease_until = _now() + timedelta(seconds=lease_seconds)
+        ref["reattached_at"] = _iso(_now())
+        task.runtime_ref = ref  # rebuild, never mutate in place (JSONB)
+        reattached.append(task.id)
+        notify_board_event(
+            db, workspace_id=host.workspace_id, task_id=task.id,
+            status="in_progress", event="task_claimed",
+        )
+        return
+    stale.append(task.id)
 
 
 def record_heartbeat(
@@ -759,14 +1000,7 @@ def record_heartbeat(
     capabilities: Optional[Dict[str, Any]],
     running: Optional[Iterable[Dict[str, Any]]],
 ) -> Dict[str, Any]:
-    """Update presence + capabilities and reconcile the sessions the host says it runs.
-
-    * a session on an ``in_progress`` ticket this host owns → lease kept alive;
-    * a session on an ``assigned`` ticket this host owns (the sweeper requeued it
-      while the host was away) → re-attached, never re-dispatched (PRD-234 §B6);
-    * anything else (terminal, cancelled, not ours) → reported ``stale`` so the
-      host stops that process.
-    """
+    """Update presence + capabilities and reconcile the sessions the host says it runs."""
     lease_seconds = config.BOARD_DISPATCH_LEASE_SECONDS
     host.last_seen_at = _now()
     if capabilities is not None:
@@ -775,35 +1009,7 @@ def record_heartbeat(
     reattached: List[int] = []
     stale: List[int] = []
     for item in running or []:
-        task_id = item.get("task_id")
-        session_id = item.get("session_id")
-        task = (
-            db.query(BoardTask)
-            .filter(BoardTask.id == task_id, BoardTask.workspace_id == host.workspace_id)
-            .first()
-        )
-        if task is None:
-            stale.append(task_id)
-            continue
-        ref = dict(task.runtime_ref or {})
-        ours = ref.get("host_id") == str(host.id) and (
-            session_id is None or ref.get("session_id") == session_id
-        )
-        if task.status == "in_progress" and ours:
-            task.lease_until = _now() + timedelta(seconds=lease_seconds)
-            continue
-        if task.status == "assigned" and ours:
-            task.status = "in_progress"
-            task.lease_until = _now() + timedelta(seconds=lease_seconds)
-            ref["reattached_at"] = _iso(_now())
-            task.runtime_ref = ref  # rebuild, never mutate in place (JSONB)
-            reattached.append(task.id)
-            notify_board_event(
-                db, workspace_id=host.workspace_id, task_id=task.id,
-                status="in_progress", event="task_claimed",
-            )
-            continue
-        stale.append(task.id)
+        _reconcile_heartbeat_item(db, host, item, lease_seconds, reattached, stale)
     db.commit()
     return {
         "reattached": reattached,
@@ -990,6 +1196,16 @@ def claim_for_host(db: Session, host: CliHost, limit: int = 1) -> Dict[str, Any]
     if providers is not None and not providers:
         logger.info("[cli-host] host %s announces no CLI it can run — claiming nothing", host.id)
         return {"tasks": [], "parked": []}
+    private_owner: Optional[int] = None
+    if _is_private_host(host):
+        owner_uid = getattr(host, "owner_user_id", None)
+        if editions.is_remote_multi_person_cli_host(config):
+            if not private_host_owner_active(db, host):
+                logger.info("[cli-host] private host %s failed owner/membership check — claiming nothing", host.id)
+                return {"tasks": [], "parked": []}
+            private_owner = owner_uid
+        elif owner_uid is not None:
+            private_owner = owner_uid
     claimed = claim_tasks(
         db,
         worker_id=f"cli-host:{host.id}",
@@ -999,6 +1215,7 @@ def claim_for_host(db: Session, host: CliHost, limit: int = 1) -> Dict[str, Any]
         runtime=RUNTIME_CLI,
         workspace_id=host.workspace_id,
         providers=providers,
+        owner_user_id=private_owner,
     )
     out: List[Dict[str, Any]] = []
     parked: List[Dict[str, Any]] = []
@@ -1181,6 +1398,12 @@ def _owned_task(db: Session, host: CliHost, task_id: int) -> BoardTask:
     ref = task.runtime_ref or {}
     if ref.get("host_id") != str(host.id):
         raise PermissionError(f"task {task_id} is not claimed by this host")
+    if (
+        editions.is_remote_multi_person_cli_host(config)
+        and getattr(host, "access_scope", CliHostScope.PRIVATE.value) == CliHostScope.PRIVATE.value
+        and not _task_belongs_to_user(db, task, getattr(host, "owner_user_id", None))
+    ):
+        raise PermissionError(f"task {task_id} does not belong to this private host's owner")
     return task
 
 

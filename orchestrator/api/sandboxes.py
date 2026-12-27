@@ -31,6 +31,7 @@ from core.models.sandbox_sessions import (
     SandboxSession,
 )
 from core.workspaces.audit_route import records
+from services.sandbox.byo_credentials import list_configured_byo_drivers
 from services.sandbox.manager import SandboxManager, registered_sandbox_drivers
 
 router = APIRouter(prefix="/api/sandboxes", tags=["sandboxes"])
@@ -138,10 +139,18 @@ def get_sandbox_status(
         statuses=None if include_inactive else _PANEL_ACTIVE_STATUSES,
         limit=25,
     )
+    configured_byo = (
+        list_configured_byo_drivers(db, ctx.workspace_id)
+        if getattr(caps, "allows_byo_sandboxes", False)
+        else []
+    )
     return {
         "allows_coding_sandboxes": bool(caps.allows_coding_sandboxes),
+        "allows_byo_sandboxes": bool(getattr(caps, "allows_byo_sandboxes", False)),
         "edition": editions.current_name(),
         "allowed_drivers": sorted(caps.allowed_sandbox_drivers),
+        "allowed_byo_drivers": sorted(getattr(caps, "allowed_byo_sandbox_drivers", frozenset())),
+        "configured_byo_drivers": configured_byo,
         "registered_drivers": reg_drivers,
         "default_driver": str(getattr(config, "SANDBOX_DEFAULT_DRIVER", "") or ""),
         "allowed_images": _parse_allowed_images(),
@@ -149,7 +158,7 @@ def get_sandbox_status(
         "max_concurrent_per_workspace": int(getattr(config, "SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", 3) or 3),
         "policy_plane_mode": str(getattr(config, "POLICY_PLANE_MODE", "off") or "off"),
         "git_proxy_configured": bool(str(getattr(config, "GIT_PROXY_BASE_URL", "") or "").strip()),
-        "runner_configured": bool(runner_url),
+        "runner_configured": bool(runner_url or configured_byo),
         "sessions": [_serialize_session(r) for r in rows],
         "recent_audits": _recent_sandbox_audits(db, ctx.workspace_id, limit=20),
     }

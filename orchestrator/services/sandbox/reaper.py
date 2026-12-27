@@ -94,10 +94,14 @@ async def reap_expired_sessions(
     candidates = [*expired_candidates, *(row for row in orphaned_workflows if row.id not in seen)]
     reaped = 0
     for row in candidates:
-        if await mgr.destroy_session(
-            db, workspace_id=row.workspace_id, session_id=str(row.id), final_status=STATUS_EXPIRED,
-        ):
-            reaped += 1
+        try:
+            if await mgr.destroy_session(
+                db, workspace_id=row.workspace_id, session_id=str(row.id), final_status=STATUS_EXPIRED,
+            ):
+                reaped += 1
+        except Exception:  # noqa: BLE001 — one tenant's broken Worker/credential must never block other tenants
+            logger.exception("[sandbox] reaper failed destroying session %s in workspace %s", row.id, row.workspace_id)
+            db.rollback()
     return {"checked": len(candidates), "reaped": reaped}
 
 
