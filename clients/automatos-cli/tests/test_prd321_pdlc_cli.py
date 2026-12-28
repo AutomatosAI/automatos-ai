@@ -240,7 +240,7 @@ def _make_pdlc_transport(
     return httpx.MockTransport(handler)
 
 
-def test_cli_version_is_0_4_0():
+def test_cli_version_matches_release():
     runner = CliRunner()
     res = runner.invoke(cli, ["--version"])
     assert res.exit_code == 0

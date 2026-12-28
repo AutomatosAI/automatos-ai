@@ -83,13 +83,20 @@ def apps_group() -> None:
     pass
 
 
+def _app_sandbox_mode(app: Dict[str, Any]) -> str:
+    cfg = app.get("detected_config")
+    mode = cfg.get("sandbox_mode") if isinstance(cfg, dict) else None
+    return str(mode) if isinstance(mode, str) and mode.strip() else "container"
+
+
 @apps_group.command("list", help="List connected PDLC apps in the active workspace.")
 @common_options
 @click.pass_obj
 def apps_list(ctx: AppContext) -> None:
     with human_client(ctx) as client:
         data = client.request_json("GET", "/api/v1/pdlc/apps")
-    items: List[Dict[str, Any]] = list(data.get("items") or []) if isinstance(data, dict) else []
+    raw_items = data.get("items") if isinstance(data, dict) else None
+    items: List[Dict[str, Any]] = [a for a in raw_items if isinstance(a, dict)] if isinstance(raw_items, list) else []
     rows = [
         (
             a.get("id"),
@@ -98,7 +105,7 @@ def apps_list(ctx: AppContext) -> None:
             a.get("folder") or ".",
             a.get("default_branch") or "main",
             a.get("level") or "-",
-            (a.get("detected_config") or {}).get("sandbox_mode") or "container",
+            _app_sandbox_mode(a),
         )
         for a in items
     ]

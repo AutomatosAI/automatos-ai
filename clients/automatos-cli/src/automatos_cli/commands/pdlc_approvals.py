@@ -14,13 +14,15 @@ from automatos_cli.output import emit_data
 
 _POLICIES = ("separate", "separate_when_sensitive", "flexible")
 _GH_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def _validate_github_login(raw: str) -> str:
     cleaned = (raw or "").strip().lstrip("@")
-    if not cleaned or not _GH_LOGIN_RE.fullmatch(cleaned):
+    if not cleaned or "--" in cleaned or not _GH_LOGIN_RE.fullmatch(cleaned):
+        safe_raw = _CTRL_RE.sub("", raw or "")[:64]
         raise ConfigError(
-            f"Invalid GitHub login '{raw}': expected 1-39 alphanumeric characters or single hyphens."
+            f"Invalid GitHub login '{safe_raw}': expected 1-39 alphanumeric characters or single hyphens."
         )
     return cleaned
 

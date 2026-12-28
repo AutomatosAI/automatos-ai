@@ -46,10 +46,14 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
   write_approved: 'Write approved',
 }
 
+function capabilitiesOf(item: UnifiedConnection): readonly string[] {
+  return Array.isArray(item.capabilities) ? item.capabilities : []
+}
+
 function matchesCapabilityFilter(item: UnifiedConnection, filter: CapabilityFilter): boolean {
   if (filter === 'all') return true
   if (filter === 'observability') return item.domain_category === 'observability'
-  return item.capabilities.includes(filter)
+  return capabilitiesOf(item).includes(filter)
 }
 
 function providerLabel(kind: string): string {
@@ -90,7 +94,7 @@ function ConnectionSummaryRow({ item }: { readonly item: UnifiedConnection }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        {item.capabilities.map((cap) => (
+        {capabilitiesOf(item).map((cap) => (
           <Badge key={cap} variant="secondary" className="text-[11px] font-normal">
             {capabilityLabel(cap)}
           </Badge>
@@ -160,7 +164,11 @@ export function DeployTargetsSection({ canManage }: { readonly canManage: boolea
 
   const connections = useMemo(() => data?.connections ?? [], [data])
   const deployTargets = useMemo(
-    () => connections.filter((c) => c.capabilities.includes('deploy_target')),
+    () => connections.filter((c) => capabilitiesOf(c).includes('deploy_target')),
+    [connections],
+  )
+  const otherConnections = useMemo(
+    () => connections.filter((c) => !capabilitiesOf(c).includes('deploy_target')),
     [connections],
   )
   const filtered = useMemo(
@@ -202,9 +210,9 @@ export function DeployTargetsSection({ canManage }: { readonly canManage: boolea
       {filter === 'all' ? (
         <div className="space-y-3">
           <DeployTargetsCard deployTargets={deployTargets} canManage={canManage} />
-          {connections.length > 0 && (
+          {otherConnections.length > 0 && (
             <ul className="m-0 list-none space-y-2 p-0" data-testid="unified-connections-all-list">
-              {connections.map((item) => <ConnectionSummaryRow key={item.id} item={item} />)}
+              {otherConnections.map((item) => <ConnectionSummaryRow key={item.id} item={item} />)}
             </ul>
           )}
         </div>

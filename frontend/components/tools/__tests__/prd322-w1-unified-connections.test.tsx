@@ -96,10 +96,11 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     expect(within(deployCard).getByText('Manage credentials')).toBeInTheDocument()
     expect(within(deployCard).getByText('Deploy target')).toBeInTheDocument()
 
-    // Under "All", all connected items are visible right below Deploy targets
+    // Under "All", non-deploy connections appear below Deploy targets without duplicating DDEF Firebase
     const allList = within(section).getByTestId('unified-connections-all-list')
     expect(within(allList).getByText('GITHUB')).toBeInTheDocument()
     expect(within(allList).getByText('Prod Prom')).toBeInTheDocument()
+    expect(within(allList).queryByText('DDEF Firebase')).not.toBeInTheDocument()
     expect(within(allList).getAllByText('Read-only').length).toBeGreaterThan(0)
 
     // Filter to Observability

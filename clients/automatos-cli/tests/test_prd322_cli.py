@@ -182,17 +182,28 @@ def test_connections_list_filters_table_and_firebase_oauth(tmp_path: Path):
     assert res_tbl.exit_code == 0
     assert "DDEF Firebase Free" in res_tbl.output and "ddef-studios-github-app" in res_tbl.output
 
+    res_quiet = _invoke(["connections", "list"], transport=tr, config_path=cfg, mode=OutputMode.QUIET)
+    assert res_quiet.exit_code == 0
+    assert res_quiet.output.splitlines() == ["credential:1", "credential:2"]
+
     res_fb = _invoke(["connections", "firebase-oauth-status"], transport=tr, config_path=cfg)
     assert res_fb.exit_code == 0
     assert json.loads(res_fb.output)["oauth_enabled"] is False
 
 
-def test_connections_list_rejects_oversized_filter(tmp_path: Path):
+def test_connections_list_rejects_invalid_and_oversized_filters(tmp_path: Path):
     cfg = tmp_path / "config.toml"
     _save_human(cfg)
     seen: List[Tuple[str, str, Dict[str, List[str]], Any]] = []
-    res = _invoke(["connections", "list", "--category", "x" * 65], transport=_make_transport(seen), config_path=cfg)
-    assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    tr = _make_transport(seen)
+    for bad_args in (
+        ["connections", "list", "--category", "x" * 65],
+        ["connections", "list", "--category", "../etc"],
+        ["connections", "list", "--capability", "actions\x1b[31m"],
+        ["connections", "list", "--provider", "evil_provider"],
+    ):
+        res = _invoke(bad_args, transport=tr, config_path=cfg)
+        assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert seen == []
 
 
@@ -227,9 +238,21 @@ def test_pdlc_approval_policy_and_github_link_errors_and_validation(tmp_path: Pa
     _save_human(cfg)
     seen: List[Tuple[str, str, Dict[str, List[str]], Any]] = []
 
-    bad_gh = _invoke(["pdlc", "github-link", "set", "../evil"], transport=_make_transport(seen), config_path=cfg)
-    assert bad_gh.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    for bad_login in ("../evil", "a--b", "bad\x1b[31mlogin"):
+        bad_gh = _invoke(["pdlc", "github-link", "set", bad_login], transport=_make_transport(seen), config_path=cfg)
+        assert bad_gh.exit_code == int(ExitCode.AUTH_OR_USAGE)
+        assert "\x1b" not in bad_gh.output
     assert seen == []
+
+    # Defensive guard: non-dict detected_config never crashes apps list
+    weird_tr = httpx.MockTransport(
+        lambda _r: httpx.Response(
+            200,
+            json={"items": [{"id": APP_ID, "name": "odd", "repository": "a/b", "detected_config": "raw-string"}]},
+        )
+    )
+    r_odd = _invoke(["pdlc", "apps", "list"], transport=weird_tr, config_path=cfg, mode=OutputMode.TABLE)
+    assert r_odd.exit_code == 0 and "container" in r_odd.output
 
     locked = _invoke(["pdlc", "approval-policy", "set", "flexible"], transport=_make_transport(seen, policy_409=True), config_path=cfg)
     assert locked.exit_code == int(ExitCode.ACTION_ERROR)

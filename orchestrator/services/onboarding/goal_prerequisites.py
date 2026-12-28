@@ -44,11 +44,12 @@ _SITE_GOAL_HINTS = ("publish", "firebase", "hosting", "deploy", "draft", "launch
 
 def normalize_goal(raw: Optional[str]) -> str:
     """Normalize a goal identifier; raises ``ValueError`` for unsupported goals."""
-    cleaned = str(raw or GOAL_PUBLISH_SITE).strip().lower().replace(" ", "_")
+    stripped = str(raw or "").strip()
+    cleaned = (stripped or GOAL_PUBLISH_SITE).lower().replace(" ", "_")
     canonical = _GOAL_ALIASES.get(cleaned)
     if canonical is not None:
         return canonical
-    if "website" in cleaned or ("site" in cleaned and any(h in cleaned for h in _SITE_GOAL_HINTS)):
+    if ("website" in cleaned or "site" in cleaned) and any(h in cleaned for h in _SITE_GOAL_HINTS):
         return GOAL_PUBLISH_SITE
     raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {GOAL_PUBLISH_SITE}.")
 

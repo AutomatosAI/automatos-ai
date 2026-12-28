@@ -355,6 +355,14 @@ def project_sandboxes_and_cli_hosts(
     )
 
 
+def _credential_silo(caps: List[str]) -> str:
+    if "deploy_target" in caps:
+        return "deploy_target_credentials"
+    if "sandbox" in caps:
+        return "byo_sandbox_credentials"
+    return "managed_credentials"
+
+
 def project_managed_credentials(
     db: Session, workspace_id: UUID, *, can_manage: bool
 ) -> List[Dict[str, Any]]:
@@ -376,12 +384,7 @@ def project_managed_credentials(
         spec = specs.get(ctype.name)
         caps = list(spec.capabilities) if spec else ["sandbox"]
         cat = spec.domain_category if spec else "cloud_and_sandboxes"
-        if "deploy_target" in caps:
-            silo = "deploy_target_credentials"
-        elif "sandbox" in caps:
-            silo = "byo_sandbox_credentials"
-        else:
-            silo = "managed_credentials"
+        silo = _credential_silo(caps)
         st = "active" if cred.is_active else "disconnected"
         if cred.is_active and (_is_expired(cred.expires_at) or cred.test_status == "expired"):
             st = "expired"

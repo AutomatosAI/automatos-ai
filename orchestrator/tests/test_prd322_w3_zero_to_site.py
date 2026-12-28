@@ -591,11 +591,14 @@ def test_us301_install_managed_env_key_and_natural_language_goal_normalization(w
     from services import provider_access
     from services.onboarding import goal_prerequisites as gp
 
-    # Natural-language site publishing goal normalizes cleanly while unrelated goals still fail
+    # Natural-language site publishing goal and whitespace-only default normalize cleanly; unrelated goals still fail
+    assert gp.normalize_goal("   ") == "publish_site"
     assert gp.normalize_goal("Publish a website for DDEF Studios to Firebase Hosting") == "publish_site"
     assert gp.normalize_goal("deploy my draft site") == "publish_site"
     with pytest.raises(ValueError, match="Unsupported onboarding goal"):
         gp.normalize_goal("provision_kubernetes_cluster")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("audit_website_security")
 
     with world.sessions() as db:
         ws, _ = _make_solo_workspace(db)
