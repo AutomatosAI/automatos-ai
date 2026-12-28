@@ -9,7 +9,7 @@
  */
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Rocket } from 'lucide-react'
+import { Plus, Rocket } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,22 @@ const FILTER_OPTIONS: readonly { readonly id: CapabilityFilter; readonly label: 
   { id: 'channel', label: 'Channels' },
 ]
 
+const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
+  actions: 'Actions',
+  data_source: 'Data source',
+  deploy_target: 'Deploy target',
+  sandbox: 'Sandbox',
+  triggers: 'Triggers',
+  channel: 'Channel',
+  notifications: 'Notifications',
+}
+
+const SCOPE_LABELS: Readonly<Record<string, string>> = {
+  read_only: 'Read-only',
+  standard: 'Standard',
+  write_approved: 'Write approved',
+}
+
 function matchesCapabilityFilter(item: UnifiedConnection, filter: CapabilityFilter): boolean {
   if (filter === 'all') return true
   if (filter === 'observability') return item.domain_category === 'observability'
@@ -44,25 +60,97 @@ function providerLabel(kind: string): string {
   return kind
 }
 
+function capabilityLabel(cap: string): string {
+  return CAPABILITY_LABELS[cap] ?? cap.replace(/_/g, ' ')
+}
+
+function scopeLabel(scope: string): string {
+  return SCOPE_LABELS[scope] ?? scope.replace(/_/g, ' ')
+}
+
+function statusDotClass(status: string): string {
+  if (status === 'active') return 'bg-emerald-500'
+  if (status === 'pending') return 'bg-amber-400'
+  if (status === 'degraded' || status === 'expired') return 'bg-destructive'
+  return 'bg-muted-foreground/60'
+}
+
 function ConnectionSummaryRow({ item }: { readonly item: UnifiedConnection }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/60 px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-foreground">{item.display_name}</span>
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/60 px-3.5 py-2.5 text-sm">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(item.status)}`}
+          aria-hidden="true"
+        />
+        <span className="font-medium text-foreground truncate">{item.display_name}</span>
         <Badge variant="outline" className="text-xs font-normal">{providerLabel(item.provider_kind)}</Badge>
         {item.scope_tier && (
-          <Badge variant="secondary" className="text-xs font-normal">{item.scope_tier}</Badge>
+          <Badge variant="secondary" className="text-xs font-normal">{scopeLabel(item.scope_tier)}</Badge>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         {item.capabilities.map((cap) => (
-          <Badge key={cap} variant="secondary" className="text-[11px] font-normal">{cap}</Badge>
+          <Badge key={cap} variant="secondary" className="text-[11px] font-normal">
+            {capabilityLabel(cap)}
+          </Badge>
         ))}
-        <Badge variant={item.status === 'active' ? 'default' : 'outline'} className="text-[11px]">
+        <Badge variant={item.status === 'active' ? 'default' : 'outline'} className="text-[11px] capitalize">
           {item.status}
         </Badge>
       </div>
     </li>
+  )
+}
+
+function DeployTargetsCard({
+  deployTargets,
+  canManage,
+}: {
+  readonly deployTargets: readonly UnifiedConnection[]
+  readonly canManage: boolean
+}) {
+  const credentialsHref = settingsSectionHref('credentials')
+  return (
+    <div
+      className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-3"
+      data-testid="deploy-targets-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Rocket className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-foreground">Deploy targets</h3>
+          <Badge variant="secondary" className="text-xs">{deployTargets.length}</Badge>
+        </div>
+        {canManage && (
+          <Link
+            href={credentialsHref}
+            className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
+          >
+            Manage credentials
+          </Link>
+        )}
+      </div>
+      {deployTargets.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border/70 bg-background/40 px-3.5 py-3">
+          <p className="text-xs text-muted-foreground max-w-xl">
+            No hosting targets connected yet. Connect Google Firebase Hosting ($0 Spark tier) to publish preview and live releases from site publish workflows.
+          </p>
+          {canManage && (
+            <Button asChild size="sm" variant="secondary" className="gap-1.5 shrink-0">
+              <Link href={credentialsHref}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Connect Firebase Hosting
+              </Link>
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ul className="m-0 list-none space-y-2 p-0">
+          {deployTargets.map((item) => <ConnectionSummaryRow key={item.id} item={item} />)}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -112,32 +200,11 @@ export function DeployTargetsSection({ canManage }: { readonly canManage: boolea
       </div>
 
       {filter === 'all' ? (
-        <div
-          className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-3"
-          data-testid="deploy-targets-card"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Rocket className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-foreground">Deploy targets</h3>
-              <Badge variant="secondary" className="text-xs">{deployTargets.length}</Badge>
-            </div>
-            {canManage && (
-              <Link
-                href={settingsSectionHref('credentials')}
-                className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
-              >
-                Manage credentials
-              </Link>
-            )}
-          </div>
-          {deployTargets.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No hosting or deploy targets connected yet. Connect a deploy target credential to publish preview and live releases from PDLC workflows.
-            </p>
-          ) : (
-            <ul className="m-0 list-none space-y-2 p-0">
-              {deployTargets.map((item) => <ConnectionSummaryRow key={item.id} item={item} />)}
+        <div className="space-y-3">
+          <DeployTargetsCard deployTargets={deployTargets} canManage={canManage} />
+          {connections.length > 0 && (
+            <ul className="m-0 list-none space-y-2 p-0" data-testid="unified-connections-all-list">
+              {connections.map((item) => <ConnectionSummaryRow key={item.id} item={item} />)}
             </ul>
           )}
         </div>

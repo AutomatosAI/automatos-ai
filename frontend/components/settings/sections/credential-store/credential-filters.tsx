@@ -24,7 +24,7 @@ export function CredentialFilters({ search, environment, onSearch, onEnvironment
     <div className="flex flex-wrap gap-3 py-3" data-testid="credential-filters">
       <Input
         type="search" aria-label={SEARCH_LABEL} placeholder={SEARCH_PLACEHOLDER} value={search}
-        onChange={(event) => onSearch(event.target.value)} className="min-w-[12rem] flex-1"
+        onChange={(event) => onSearch(event.target.value)} className="min-w-[15rem] flex-1"
       />
       <select aria-label={ENVIRONMENT_LABEL} value={environment} onChange={(event) => onEnvironment(event.target.value)} className={SELECT_CLASS}>
         <option value="">{ALL_ENVIRONMENTS}</option>

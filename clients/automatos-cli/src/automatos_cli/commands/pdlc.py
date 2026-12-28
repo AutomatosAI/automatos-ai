@@ -15,6 +15,7 @@ from automatos_cli.commands.pdlc_common import (
     validate_repo_slug,
     validate_uuid,
 )
+from automatos_cli.commands.pdlc_approvals import approval_policy_group, github_link_group
 from automatos_cli.commands.pdlc_releases import incidents_group, releases_group
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
@@ -97,13 +98,14 @@ def apps_list(ctx: AppContext) -> None:
             a.get("folder") or ".",
             a.get("default_branch") or "main",
             a.get("level") or "-",
+            (a.get("detected_config") or {}).get("sandbox_mode") or "container",
         )
         for a in items
     ]
     emit_data(
         data,
         ctx.output_mode,
-        table_headers=("ID", "NAME", "REPOSITORY", "FOLDER", "BRANCH", "LEVEL"),
+        table_headers=("ID", "NAME", "REPOSITORY", "FOLDER", "BRANCH", "LEVEL", "SANDBOX"),
         table_rows=rows,
     )
 
@@ -304,5 +306,7 @@ def changes_release(
 
 pdlc_group.add_command(releases_group, name="releases")
 pdlc_group.add_command(incidents_group, name="incidents")
+pdlc_group.add_command(approval_policy_group, name="approval-policy")
+pdlc_group.add_command(github_link_group, name="github-link")
 
 __all__ = ["pdlc_group"]

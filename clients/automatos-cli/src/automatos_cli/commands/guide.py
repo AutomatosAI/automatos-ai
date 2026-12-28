@@ -5,7 +5,7 @@ import click
 
 AGENT_GUIDE_TEXT = """\
 # Automatos CLI
-Drive an Automatos workspace via server-key MCP (`AUTOMATOS_URL` + `AUTOMATOS_API_KEY`, or profile; never pass keys in argv) or human auth (`auth login --user`: `credentials`, `datasources`, `alerts`, `pdlc`). Use `--json` (or `-q` for IDs); diagnostics go to stderr.
+Drive an Automatos workspace via server-key MCP (`AUTOMATOS_URL` + `AUTOMATOS_API_KEY`, or profile; never pass keys in argv) or human auth (`auth login --user`: `connections`, `credentials`, `datasources`, `alerts`, `pdlc`). Use `--json` (`-q` for IDs); diagnostics to stderr.
 
 ## Commands
 - Discover: `automatos find "<intent>" --json`
@@ -17,7 +17,7 @@ Drive an Automatos workspace via server-key MCP (`AUTOMATOS_URL` + `AUTOMATOS_AP
 - `0` ok | `1` action/scope error | `2` auth/usage
 - `3` waiting on approval (`approval_id` -> `automatos approvals wait <id> --json` or `--wait`)
 - `4`/`5`/`6` denied/revoked, expired, timeout
-- `7` transient (`chat` `1`/`7`/`8`: reuse `--idempotency-key` only to replay a finished turn; failed/>15m reruns)
+- `7` transient (`chat` `1`/`7`/`8`: reuse `--idempotency-key` only to replay finished turn; failed/>15m reruns)
 - `8` truncated at 40k chars (narrow filters or `--raw`) | `130` interrupted
 """
 

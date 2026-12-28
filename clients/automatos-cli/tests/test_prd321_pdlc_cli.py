@@ -244,8 +244,8 @@ def test_cli_version_is_0_4_0():
     runner = CliRunner()
     res = runner.invoke(cli, ["--version"])
     assert res.exit_code == 0
-    assert __version__ == "0.4.0"
-    assert "0.4.0" in res.output
+    assert __version__ == "0.5.0"
+    assert "0.5.0" in res.output
 
 
 def test_auth_status_user_json_table_and_secret_redaction(tmp_path: Path):

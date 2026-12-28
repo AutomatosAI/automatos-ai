@@ -39,13 +39,25 @@ _GOAL_ALIASES: Mapping[str, str] = {
 }
 
 
+_SITE_GOAL_HINTS = ("publish", "firebase", "hosting", "deploy", "draft", "launch")
+
+
 def normalize_goal(raw: Optional[str]) -> str:
     """Normalize a goal identifier; raises ``ValueError`` for unsupported goals."""
     cleaned = str(raw or GOAL_PUBLISH_SITE).strip().lower().replace(" ", "_")
     canonical = _GOAL_ALIASES.get(cleaned)
-    if canonical is None:
-        raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {GOAL_PUBLISH_SITE}.")
-    return canonical
+    if canonical is not None:
+        return canonical
+    if "website" in cleaned or ("site" in cleaned and any(h in cleaned for h in _SITE_GOAL_HINTS)):
+        return GOAL_PUBLISH_SITE
+    raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {GOAL_PUBLISH_SITE}.")
+
+
+_DIRECT_PAYS = frozenset({
+    provider_access.PAYS_OWN_KEY,
+    provider_access.PAYS_INSTALL_KEY,
+    provider_access.PAYS_OWN_SERVER,
+})
 
 
 def _check_llm_key(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any], Optional[Dict[str, Any]]]:
@@ -55,13 +67,18 @@ def _check_llm_key(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any
         .all()
     )
     byok_providers = sorted({str(r[0]).strip().lower() for r in rows if r and r[0]})
-    keys_allowed = bool(llm_registry.workspace_keys_allowed())
     if byok_providers:
         return True, {"providers": byok_providers, "byok_configured": True}, None
-    if not keys_allowed:
-        access = provider_access.workspace_provider_access(db, workspace_id)
-        if any(getattr(state, "is_callable", False) for state in access.values()):
-            return True, {"providers": sorted(access.keys()), "byok_configured": False, "install_managed": True}, None
+    keys_allowed = bool(llm_registry.workspace_keys_allowed())
+    access = provider_access.workspace_provider_access(db, workspace_id)
+    direct = sorted(
+        slug
+        for slug, state in access.items()
+        if getattr(state, "is_callable", False)
+        and (not keys_allowed or getattr(state, "pays", None) in _DIRECT_PAYS)
+    )
+    if direct:
+        return True, {"providers": direct, "byok_configured": False, "install_managed": True}, None
     card = key_card_part({
         "provider": "openrouter",
         "label": "OpenRouter",

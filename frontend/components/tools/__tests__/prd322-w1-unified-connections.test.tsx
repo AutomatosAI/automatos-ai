@@ -94,12 +94,52 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     const deployCard = within(section).getByTestId('deploy-targets-card')
     expect(within(deployCard).getByText('DDEF Firebase')).toBeInTheDocument()
     expect(within(deployCard).getByText('Manage credentials')).toBeInTheDocument()
+    expect(within(deployCard).getByText('Deploy target')).toBeInTheDocument()
+
+    // Under "All", all connected items are visible right below Deploy targets
+    const allList = within(section).getByTestId('unified-connections-all-list')
+    expect(within(allList).getByText('GITHUB')).toBeInTheDocument()
+    expect(within(allList).getByText('Prod Prom')).toBeInTheDocument()
+    expect(within(allList).getAllByText('Read-only').length).toBeGreaterThan(0)
 
     // Filter to Observability
     fireEvent.click(within(section).getByRole('button', { name: /Observability/i }))
     const list = within(section).getByTestId('unified-connections-list')
     expect(within(list).getByText('Prod Prom')).toBeInTheDocument()
     expect(within(list).queryByText('DDEF Firebase')).not.toBeInTheDocument()
+  })
+
+  it('shows Connect Firebase Hosting CTA in empty Deploy targets state for managers', async () => {
+    api.get.mockResolvedValue({
+      workspace_id: 'ws-1',
+      edition: 'local',
+      composio_enabled: true,
+      total: 1,
+      silo_counts: { managed_credentials: 1 },
+      connections: [
+        {
+          id: 'credential:1',
+          name: 'github_app',
+          display_name: 'ddef-studios-github-app',
+          domain_category: 'git_and_code',
+          capabilities: ['actions', 'data_source'],
+          provider_kind: 'automatos_native',
+          status: 'active',
+          source_silo: 'managed_credentials',
+          scope_tier: null,
+          alias: null,
+          can_manage: true,
+          metadata: null,
+        },
+      ],
+      suggestions: [],
+    })
+
+    renderPanel(true)
+    const section = await screen.findByTestId('unified-connections-overview')
+    const deployCard = within(section).getByTestId('deploy-targets-card')
+    expect(within(deployCard).getByRole('link', { name: /Connect Firebase Hosting/i })).toBeInTheDocument()
+    expect(within(section).getByText('ddef-studios-github-app')).toBeInTheDocument()
   })
 
   it('hides Manage credentials link for non-managers and handles empty array mocks gracefully', async () => {

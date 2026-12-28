@@ -358,11 +358,12 @@ def project_sandboxes_and_cli_hosts(
 def project_managed_credentials(
     db: Session, workspace_id: UUID, *, can_manage: bool
 ) -> List[Dict[str, Any]]:
-    """Project BYO sandbox and deploy-target credentials (never exposing encrypted_data)."""
-    target_types = types_in_group("sandboxes") | types_in_group("deploy_targets")
+    """Project guided native, BYO sandbox, and deploy-target credentials (never exposing encrypted_data)."""
+    specs = spec_by_type_name()
+    guided_types = {name for name, spec in specs.items() if spec.setup_manifest is not None}
+    target_types = types_in_group("sandboxes") | types_in_group("deploy_targets") | guided_types
     if not target_types:
         return []
-    specs = spec_by_type_name()
     rows = (
         db.query(Credential, CredentialType)
         .join(CredentialType, CredentialType.id == Credential.credential_type_id)
@@ -375,7 +376,12 @@ def project_managed_credentials(
         spec = specs.get(ctype.name)
         caps = list(spec.capabilities) if spec else ["sandbox"]
         cat = spec.domain_category if spec else "cloud_and_sandboxes"
-        silo = "deploy_target_credentials" if "deploy_target" in caps else "byo_sandbox_credentials"
+        if "deploy_target" in caps:
+            silo = "deploy_target_credentials"
+        elif "sandbox" in caps:
+            silo = "byo_sandbox_credentials"
+        else:
+            silo = "managed_credentials"
         st = "active" if cred.is_active else "disconnected"
         if cred.is_active and (_is_expired(cred.expires_at) or cred.test_status == "expired"):
             st = "expired"
