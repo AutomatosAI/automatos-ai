@@ -7,6 +7,7 @@ or signals that the workspace is ready to bootstrap / launch ``draft-site-to-dep
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
@@ -39,7 +40,9 @@ _GOAL_ALIASES: Mapping[str, str] = {
 }
 
 
-_SITE_GOAL_HINTS = ("publish", "firebase", "hosting", "deploy", "draft", "launch")
+_SITE_TARGET_WORDS = frozenset({"site", "website"})
+_SITE_PUBLISH_WORDS = frozenset({"publish", "publishing", "deploy", "deploying", "launch", "draft", "firebase"})
+_NON_PUBLISH_WORDS = frozenset({"audit", "pentest", "scan", "delete", "remove", "teardown", "destroy"})
 
 
 def normalize_goal(raw: Optional[str]) -> str:
@@ -49,7 +52,8 @@ def normalize_goal(raw: Optional[str]) -> str:
     canonical = _GOAL_ALIASES.get(cleaned)
     if canonical is not None:
         return canonical
-    if ("website" in cleaned or "site" in cleaned) and any(h in cleaned for h in _SITE_GOAL_HINTS):
+    words = set(re.findall(r"[a-z0-9]+", cleaned))
+    if (words & _SITE_TARGET_WORDS) and (words & _SITE_PUBLISH_WORDS) and not (words & _NON_PUBLISH_WORDS):
         return GOAL_PUBLISH_SITE
     raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {GOAL_PUBLISH_SITE}.")
 

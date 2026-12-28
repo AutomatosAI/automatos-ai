@@ -599,6 +599,10 @@ def test_us301_install_managed_env_key_and_natural_language_goal_normalization(w
         gp.normalize_goal("provision_kubernetes_cluster")
     with pytest.raises(ValueError, match="Unsupported onboarding goal"):
         gp.normalize_goal("audit_website_security")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("publish composite package")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("audit website hosting security")
 
     with world.sessions() as db:
         ws, _ = _make_solo_workspace(db)
