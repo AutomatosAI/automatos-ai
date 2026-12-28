@@ -1,6 +1,6 @@
 # Hardened ARM64 non-root PDLC sandbox image for AWS Bedrock AgentCore Runtime (PRD-296 Wave 4).
 # Execution role MUST hold ECR pull (this image repo only) + CloudWatch logs only — zero data/LLM/Git secrets.
-FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
