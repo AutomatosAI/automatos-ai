@@ -585,3 +585,51 @@ def test_us304_auto_tools_owner_only_secret_guards_and_turn_parts(world, monkeyp
         assert any(p["type"] == "workflow_card@1" and p["kind"] == "draft" for p in wf_parts)
         assert db.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == ws.id).count() == 0
         assert db.query(WorkflowRun).filter(WorkflowRun.workspace_id == ws.id).count() == 0
+
+
+def test_us301_install_managed_env_key_and_natural_language_goal_normalization(world, monkeypatch):
+    from services import provider_access
+    from services.onboarding import goal_prerequisites as gp
+
+    # Natural-language site publishing goal and whitespace-only default normalize cleanly; unrelated goals still fail
+    assert gp.normalize_goal("   ") == "publish_site"
+    assert gp.normalize_goal("Publish a website for DDEF Studios to Firebase Hosting") == "publish_site"
+    assert gp.normalize_goal("deploy my draft site") == "publish_site"
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("provision_kubernetes_cluster")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("audit_website_security")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("publish composite package")
+    with pytest.raises(ValueError, match="Unsupported onboarding goal"):
+        gp.normalize_goal("audit website hosting security")
+
+    with world.sessions() as db:
+        ws, _ = _make_solo_workspace(db)
+        # Local install env key (pays='install_key') satisfies llm_key even when workspace_keys_allowed() is True
+        monkeypatch.setattr(gp.llm_registry, "workspace_keys_allowed", lambda: True)
+        monkeypatch.setattr(
+            provider_access,
+            "workspace_provider_access",
+            lambda _db, _ws: {
+                "openrouter": provider_access.ProviderAccess(
+                    provider="openrouter", is_callable=True, lane="env", pays=provider_access.PAYS_INSTALL_KEY,
+                )
+            },
+        )
+        res_local = check_goal_prerequisites(db, ws.id)
+        llm_step = next(s for s in res_local["steps"] if s["id"] == "llm_key")
+        assert llm_step["status"] == "done" and llm_step["details"]["install_managed"] is True
+
+        # Hosted SaaS bundled credits (pays='credits') still prompts for BYOK key
+        monkeypatch.setattr(
+            provider_access,
+            "workspace_provider_access",
+            lambda _db, _ws: {
+                "openrouter": provider_access.ProviderAccess(
+                    provider="openrouter", is_callable=True, lane="operator_workspace", pays=provider_access.PAYS_CREDITS,
+                )
+            },
+        )
+        res_saas = check_goal_prerequisites(db, ws.id)
+        assert res_saas["next_step"] == "llm_key" and res_saas["next_card"]["type"] == "model_key@1"

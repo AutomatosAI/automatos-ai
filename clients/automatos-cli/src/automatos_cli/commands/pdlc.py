@@ -15,6 +15,7 @@ from automatos_cli.commands.pdlc_common import (
     validate_repo_slug,
     validate_uuid,
 )
+from automatos_cli.commands.pdlc_approvals import approval_policy_group, github_link_group
 from automatos_cli.commands.pdlc_releases import incidents_group, releases_group
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
@@ -82,13 +83,20 @@ def apps_group() -> None:
     pass
 
 
+def _app_sandbox_mode(app: Dict[str, Any]) -> str:
+    cfg = app.get("detected_config")
+    mode = cfg.get("sandbox_mode") if isinstance(cfg, dict) else None
+    return str(mode) if isinstance(mode, str) and mode.strip() else "container"
+
+
 @apps_group.command("list", help="List connected PDLC apps in the active workspace.")
 @common_options
 @click.pass_obj
 def apps_list(ctx: AppContext) -> None:
     with human_client(ctx) as client:
         data = client.request_json("GET", "/api/v1/pdlc/apps")
-    items: List[Dict[str, Any]] = list(data.get("items") or []) if isinstance(data, dict) else []
+    raw_items = data.get("items") if isinstance(data, dict) else None
+    items: List[Dict[str, Any]] = [a for a in raw_items if isinstance(a, dict)] if isinstance(raw_items, list) else []
     rows = [
         (
             a.get("id"),
@@ -97,13 +105,14 @@ def apps_list(ctx: AppContext) -> None:
             a.get("folder") or ".",
             a.get("default_branch") or "main",
             a.get("level") or "-",
+            _app_sandbox_mode(a),
         )
         for a in items
     ]
     emit_data(
         data,
         ctx.output_mode,
-        table_headers=("ID", "NAME", "REPOSITORY", "FOLDER", "BRANCH", "LEVEL"),
+        table_headers=("ID", "NAME", "REPOSITORY", "FOLDER", "BRANCH", "LEVEL", "SANDBOX"),
         table_rows=rows,
     )
 
@@ -304,5 +313,7 @@ def changes_release(
 
 pdlc_group.add_command(releases_group, name="releases")
 pdlc_group.add_command(incidents_group, name="incidents")
+pdlc_group.add_command(approval_policy_group, name="approval-policy")
+pdlc_group.add_command(github_link_group, name="github-link")
 
 __all__ = ["pdlc_group"]

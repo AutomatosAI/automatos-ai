@@ -20,7 +20,9 @@ def _register_check_site_setup(registry: ActionRegistry) -> None:
             "properties": {
                 "goal": {
                     "type": "string",
-                    "description": "Onboarding goal to evaluate (defaults to 'publish_site').",
+                    "enum": ["publish_site"],
+                    "default": "publish_site",
+                    "description": "Onboarding goal code to evaluate (use 'publish_site').",
                 },
             },
             "required": [],

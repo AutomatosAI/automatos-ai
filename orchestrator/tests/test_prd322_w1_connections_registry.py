@@ -408,3 +408,39 @@ def test_connections_http_route_admin_calls_cluster_probe_and_strips_url_secrets
     assert by_name["Expired Docker"]["status"] == "expired"
     assert by_name["Pending Laptop"]["status"] == "pending"
     assert any(s["suggestion_id"] == "auto:cluster_prometheus" for s in body["suggestions"])
+
+
+def test_unified_registry_projects_guided_github_app_and_jira_credentials_without_secrets(isolated_db):
+    db = isolated_db
+    ws = _make_workspace(db)
+    enc = get_encryption_service()
+    ct_gh = _ensure_cred_type(db, "github_app")
+    ct_jira = _ensure_cred_type(db, "jira_api_token")
+    db.add_all([
+        Credential(
+            name="ddef-studios-github-app",
+            credential_type_id=ct_gh.id,
+            workspace_id=ws,
+            encrypted_data=enc.encrypt_dict({"app_id": "123", "private_key_pem": "-----BEGIN PRIVATE KEY-----SECRET"}),
+            environment="production",
+            is_active=True,
+        ),
+        Credential(
+            name="DDEF Jira",
+            credential_type_id=ct_jira.id,
+            workspace_id=ws,
+            encrypted_data=enc.encrypt_dict({"api_token": "ATATT3x_super_secret"}),
+            environment="production",
+            is_active=True,
+        ),
+    ])
+    db.flush()
+
+    res = list_workspace_connections(db, ws, viewer_user_id=1, can_manage=True, edition_override="local")
+    raw = res.model_dump_json()
+    assert "BEGIN PRIVATE KEY" not in raw and "ATATT3x_super_secret" not in raw
+    by_name = {c.display_name: c for c in res.connections}
+    assert by_name["ddef-studios-github-app"].domain_category == "git_and_code"
+    assert by_name["ddef-studios-github-app"].source_silo == "managed_credentials"
+    assert by_name["DDEF Jira"].domain_category == "work_and_ticketing"
+    assert by_name["DDEF Jira"].source_silo == "managed_credentials"

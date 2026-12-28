@@ -113,17 +113,27 @@ automatos profile use prod
 automatos auth logout
 ```
 
-### Human auth & PDLC (`automatos pdlc`)
+### Human auth, connections & PDLC (`automatos connections`, `automatos pdlc`)
 
-Human-only workspace routes (`credentials`, `datasources`, `alerts`, and `pdlc`) require a human session signed in via
+Human-only workspace routes (`connections`, `credentials`, `datasources`, `alerts`, and `pdlc`) require a human session signed in via
 `--user` (server keys `ak_srv_` are never accepted on human endpoints):
 
 ```sh
 automatos auth login --user --url "https://<your install's API>"
 automatos auth status --user --json
 
-# PDLC apps, Change Proofs, signed releases, and incident traceability
+# Unified external connections & Firebase Hosting OAuth status (PRD-322)
+automatos connections list --json
+automatos connections list --category cloud_and_sandboxes --capability deploy_target --json
+automatos connections firebase-oauth-status --json
+
+# PDLC apps, approval policy, GitHub link, Change Proofs, signed releases, and incident traceability
 automatos pdlc status --json
+automatos pdlc approval-policy get --json
+automatos pdlc approval-policy set separate_when_sensitive --json
+automatos pdlc github-link get --json
+automatos pdlc github-link set my-handle --json
+automatos pdlc github-link delete --json
 automatos pdlc apps list
 automatos pdlc apps detect owner/repo --folder . --branch main --json
 automatos pdlc apps protection <app_id> --json
@@ -249,10 +259,10 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 
 | Key preset | MCP default (tools / 5-turn est. tokens) | MCP `?tools=all` (tools / 5-turn est. tokens) | CLI + `agent-guide` (5 turns, curated) | CLI + `agent-guide` + on-demand `describe` (5 turns) | Reduction vs MCP default (with describe) | Reduction vs `?tools=all` |
 |---|---|---|---|---|---|---|
-| `read_everything` | 14 / 13,525 (2,705/turn) | 148 / 125,290 (25,058/turn) | 1,240 (248/turn) | 1,804 (+564 describe) | **86.7%** | **98.6%** |
-| `read_and_write` | 17 / 19,490 (3,898/turn) | 271 / 302,075 (60,415/turn) | 1,240 (248/turn) | 2,762 (+1,522 describe) | **85.8%** | **99.1%** |
+| `read_everything` | 14 / 13,525 (2,705/turn) | 148 / 125,290 (25,058/turn) | 1,250 (250/turn) | 1,814 (+564 describe) | **86.6%** | **98.6%** |
+| `read_and_write` | 17 / 19,490 (3,898/turn) | 271 / 302,075 (60,415/turn) | 1,250 (250/turn) | 2,772 (+1,522 describe) | **85.8%** | **99.1%** |
 
-*Note:* measured with dashboards switched off. `automatos agent-guide` is `992` bytes (`248` estimated tokens, under the
+*Note:* measured with dashboards switched off. `automatos agent-guide` is `999` bytes (`250` estimated tokens, under the
 `<= 250` token budget). These figures
 measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
 runs against a deployed install (PRD-302 §10).
