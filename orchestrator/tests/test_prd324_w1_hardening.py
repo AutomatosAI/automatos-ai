@@ -307,3 +307,40 @@ def test_review_compare_warnings_and_again_inner_when(world, db, outside_system,
     moving.write("ship@1:do-merge", rule=["ok: yes"])
     assert "flag" in again._sources(moving, moving.step("ship@1:do-merge"), [])
     db.rollback()
+
+
+def test_cold_import_repeat_and_examples_without_circular_import():
+    """Importing ``examples`` or ``repeat`` in a fresh interpreter must not cycle with ``format``."""
+    import os
+    import pathlib
+    import subprocess
+    import sys
+
+    from services.workflow_engine import repeat
+    from services.workflow_engine.format import kinds, spec
+
+    assert repeat.BUILTIN_GIVES == {
+        "attempts": kinds.NUMBER,
+        "succeeded": kinds.YES_NO,
+        "last_error": kinds.TEXT,
+    }
+    assert repeat.BUILTIN_GIVES is spec.REPEAT_BUILTIN_GIVES
+
+    orchestrator_dir = str(pathlib.Path(__file__).resolve().parents[1])
+    existing_pp = os.environ.get("PYTHONPATH", "")
+    py_path = f"{orchestrator_dir}{os.pathsep}{existing_pp}" if existing_pp else orchestrator_dir
+    env = {**os.environ, "PYTHONPATH": py_path}
+    for snippet in (
+        "from services.workflow_engine import examples; assert len(examples.offered()) >= 5",
+        "from services.workflow_engine import repeat; assert repeat.MAX_ATTEMPTS == 10",
+        "from services.workflow_engine import format; assert callable(format.parse)",
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-c", snippet],
+            cwd=orchestrator_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert proc.returncode == 0, f"Cold import failed for {snippet!r}: {proc.stderr}"

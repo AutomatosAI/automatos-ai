@@ -8,8 +8,18 @@ from services.workflow_engine.format import kinds, rules, transform
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
 from services.workflow_engine.format.graph import Graph, changes, signed
-from services.workflow_engine.format.spec import ITEM, REF, RESERVED, Body, Catalogue, Step
-from services.workflow_engine.repeat import BUILTIN_GIVES, LOOP_CONTEXT, ON_EXHAUSTED_CONTINUE, ON_EXHAUSTED_FAIL
+from services.workflow_engine.format.spec import (
+    ITEM,
+    REF,
+    REPEAT_BUILTIN_GIVES as BUILTIN_GIVES,
+    REPEAT_LOOP_CONTEXT as LOOP_CONTEXT,
+    REPEAT_ON_EXHAUSTED_CONTINUE as ON_EXHAUSTED_CONTINUE,
+    REPEAT_ON_EXHAUSTED_FAIL as ON_EXHAUSTED_FAIL,
+    RESERVED,
+    Body,
+    Catalogue,
+    Step,
+)
 
 _LOOP_KINDS: Mapping[str, Any] = {
     "attempt": kinds.NUMBER,
