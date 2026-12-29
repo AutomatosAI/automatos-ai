@@ -4,6 +4,19 @@
  */
 import { apiClient } from '@/lib/api-client'
 import type { PdlcChangeProofSpec, PdlcContextManifest } from './pdlc-specs'
+import type { PdlcVerificationScorecard } from './pdlc-scorecard'
+
+export type {
+  PdlcAcCoverage,
+  PdlcReviewAttestation,
+  PdlcRoutingDecision,
+  PdlcScorecardCost,
+  PdlcScorecardSpeed,
+  PdlcTestIntegrity,
+  PdlcTestIntegrityFinding,
+  PdlcTestIntegrityVerdict,
+  PdlcVerificationScorecard,
+} from './pdlc-scorecard'
 
 export type PdlcAppLevel = 'connected' | 'checkable' | 'traceable' | 'releasable'
 export type PdlcApprovalPolicyValue = 'separate' | 'separate_when_sensitive' | 'flexible'
@@ -629,6 +642,7 @@ export interface PdlcChangeProof {
   readonly audit_trail: readonly PdlcAuditRow[]
   readonly spec?: PdlcChangeProofSpec | null
   readonly context_manifests?: readonly PdlcContextManifest[]
+  readonly scorecard?: PdlcVerificationScorecard | null
 }
 
 export interface ProvePrRequest {

@@ -37,6 +37,7 @@ _CHECKS: Dict[str, Check] = {
     "pdlc.merge-site-pr": pdlc.PDLC_MERGE_SITE_PR,
     "pdlc.promote-preview": pdlc.PDLC_PROMOTE_PREVIEW,
     "pdlc.release-change": pdlc.PDLC_RELEASE_CHANGE,
+    "pdlc.run-pr-review": pdlc.PDLC_RUN_PR_REVIEW,
     "pdlc.site-approval-mode": pdlc.PDLC_SITE_APPROVAL_MODE,
     "pdlc.verified-head": pdlc.PDLC_VERIFIED_HEAD,
     "ticket.comment": tickets.COMMENT,

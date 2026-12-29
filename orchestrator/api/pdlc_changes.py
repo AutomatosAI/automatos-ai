@@ -37,6 +37,7 @@ from services.pdlc.prove_pr import (
     pdlc_module_status,
     start_prove_pr_run,
 )
+from services.pdlc.scorecard import build_verification_scorecard
 from services.pdlc.ticket_to_merge import resolve_workspace_ticket, start_ticket_to_merge_run
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.origin import KeptElsewhere
@@ -345,6 +346,28 @@ async def start_from_ticket(
         body.app_id,
         body.ticket_id,
     )
+
+
+@router.get("/{run_id}/scorecard", dependencies=[VIEWER])
+def get_pdlc_change_scorecard(
+    run_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Read the deterministic, strictly read-only VerificationScorecard for one PDLC run."""
+    run = (
+        db.query(WorkflowRun)
+        .join(WorkflowDefinition, WorkflowRun.definition_id == WorkflowDefinition.id)
+        .filter(
+            WorkflowRun.id == run_id,
+            WorkflowRun.workspace_id == ctx.workspace_id,
+            WorkflowDefinition.name.in_(PDLC_WORKFLOW_NAMES),
+        )
+        .first()
+    )
+    if run is None:
+        raise HTTPException(status_code=404, detail="Change proof run not found.")
+    return build_verification_scorecard(db, ctx.workspace_id, run)
 
 
 @router.get("/{run_id}", dependencies=[VIEWER])

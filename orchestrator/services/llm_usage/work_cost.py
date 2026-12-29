@@ -47,6 +47,7 @@ OUTCOME_BY_STATUS = {"done": FINISHED, "completed": FINISHED, "failed": FAILED, 
 # How ``llm_usage.execution_id`` names the thing that spent (a Playbook run is named by its own id alone).
 TICKET_PREFIX = "board_task:"
 MISSION_PREFIX = "mission:"
+WORKFLOW_RUN_PREFIX = "workflow_run:"
 HEARTBEAT_CARD = "heartbeat"
 MISSION_SESSION_CARD = "mission"  # a Mission step's card that a session on someone's computer runs
 # Tickets that are not a task someone asked for: another piece of work's card, or an agent's check-in.
@@ -85,12 +86,24 @@ _SPEND_BY_WORK = text("""
         FROM traced GROUP BY work
     ), placed AS (
         SELECT p.cost_usd, p.tokens, p.plan_tokens, p.api_calls, run.recipe_id, playbook.name AS playbook_name,
-               CASE WHEN mission.id IS NOT NULL THEN :mission WHEN run.id IS NOT NULL THEN :playbook
+               CASE WHEN mission.id IS NOT NULL OR wf_run.id IS NOT NULL THEN :mission
+                    WHEN run.id IS NOT NULL THEN :playbook
                     WHEN p.task_status IS NOT NULL THEN :task ELSE :other END AS kind,
-               COALESCE(mission.state, run.status, p.task_status) AS status
+               COALESCE(
+                   mission.state,
+                   CASE WHEN wf_run.state = 'failed' THEN 'failed'
+                        WHEN wf_run.state = 'stopped' THEN 'cancelled'
+                        WHEN wf_run.state = 'finished' AND wf_run.outcome = 'failed' THEN 'failed'
+                        WHEN wf_run.state = 'finished' THEN 'completed'
+                        ELSE wf_run.state END,
+                   run.status,
+                   p.task_status
+               ) AS status
         FROM pieces p
         LEFT JOIN orchestration_runs mission ON mission.workspace_id = CAST(:workspace_id AS uuid)
               AND p.work = :mission_prefix || CAST(mission.id AS text)
+        LEFT JOIN workflow_runs wf_run ON wf_run.workspace_id = CAST(:workspace_id AS uuid)
+              AND p.work = :workflow_run_prefix || CAST(wf_run.id AS text)
         LEFT JOIN recipe_executions run ON run.workspace_id = CAST(:workspace_id AS uuid) AND run.execution_id = p.work
         LEFT JOIN workflow_recipes playbook ON playbook.id = run.recipe_id
               AND playbook.workspace_id = CAST(:workspace_id AS uuid)
@@ -129,6 +142,7 @@ def spend_by_work(db: Session, workspace_id: Any, since: datetime) -> List[Spend
     rows = db.execute(_SPEND_BY_WORK, {
         "workspace_id": str(workspace_id), "since": since, "sync_copy": ACTIVITY_SYNC_REQUEST_TYPE,
         "plan_tier": TIER_SUBSCRIPTION, "ticket_prefix": TICKET_PREFIX, "mission_prefix": MISSION_PREFIX,
+        "workflow_run_prefix": WORKFLOW_RUN_PREFIX,
         "playbook_card": PLAYBOOK_CARD, "playbook_step_like": f"{PLAYBOOK_STEP_PREFIX}%", "separator": ":",
         "not_a_task": list(NOT_A_TASK), "task": TASK, "mission": MISSION, "playbook": PLAYBOOK, "other": OTHER,
     }).fetchall()

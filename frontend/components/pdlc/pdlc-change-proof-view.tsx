@@ -28,6 +28,7 @@ import {
   SignedBuildProvenanceCard,
 } from './pdlc-release-proof-cards'
 import { ContainerBuildCard, MergeStatusCard, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
+import { PdlcScorecardPanel } from './pdlc-scorecard-panel'
 import { PdlcSpecManifestPanel } from './pdlc-spec-manifest-panel'
 
 const RISK_STYLE: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
@@ -391,6 +392,8 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
       </div>
 
       <ChangeProofVerdictStrip proof={proof} />
+
+      <PdlcScorecardPanel proof={proof} />
 
       {errorBanner && (
         <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

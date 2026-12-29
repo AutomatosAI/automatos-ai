@@ -730,7 +730,7 @@ def test_ticket_to_merge_yaml_alert_rules_gate_blocks_approval_and_surfaces_in_c
     spec_cat = {name: chk.spec for name, chk in CATALOGUE.items()}
     parsed = parse_workflow(TICKET_TO_MERGE_WORKFLOW_YAML, spec_cat)
     steps = parsed.body["steps"]
-    assert len(steps) == 82 and len(steps) <= MAX_STEPS
+    assert len(steps) == 83 and len(steps) <= MAX_STEPS
     by_id = {s["id"]: s for s in steps}
     assert "runbook" in by_id["agree"]["does"].lower() and "alert rules" in by_id["agree"]["does"].lower()
     assert "runbook" in by_id["change-r1"]["does"].lower() and "alert rules" in by_id["change-r1"]["does"].lower()

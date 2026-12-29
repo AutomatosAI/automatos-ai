@@ -197,7 +197,8 @@ class Moving:
             self.looks.append(look)
 
     def done(self, step_id: str, gave: Mapping[str, Any], **changes: Any) -> None:
-        self.write(step_id, state=journal.DONE, gave=dict(gave), ended=self.now.isoformat(), why=None, stuck=None, since=None,
+        ts = self.now.isoformat()
+        self.write(step_id, state=journal.DONE, gave=dict(gave), ended=ts, completed_at=ts, why=None, stuck=None, since=None,
                    error=None, **changes)
 
     def fails(self, step_id: str, why: str) -> None:
@@ -205,4 +206,5 @@ class Moving:
         if self.step(step_id).get("may_fail"):
             self.done(step_id, {"failed": True, "error": why})
         else:
-            self.write(step_id, state=journal.FAILED, why=why, ended=self.now.isoformat(), stuck=None, since=None)
+            ts = self.now.isoformat()
+            self.write(step_id, state=journal.FAILED, why=why, ended=ts, completed_at=ts, stuck=None, since=None)

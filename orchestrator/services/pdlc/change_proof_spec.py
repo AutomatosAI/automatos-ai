@@ -10,8 +10,12 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.models.pdlc_apps import PdlcApp
 from core.models.workflow_definitions import WorkflowRun
+from services.pdlc.incident_links import serialize_incident_links_for_releases
 from services.pdlc.living_spec import SpecParseError, parse_living_spec, project_change_proof_block
+from services.pdlc.release_state import load_run_releases, read_release_live_state, serialize_release
+from services.workflow_engine import people
 
 _SPEC_STEP_IDS = ("load-spec", "load-living-spec")
 _VERIFY_STEP_IDS = ("verify-r3", "verify-r2", "verify-r1")
@@ -219,8 +223,73 @@ def extract_agreement_with_spec_fallback(
     }
 
 
+def extract_provenance(run: WorkflowRun, releases: list[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Return read-only build provenance projection for Change Proof."""
+    record = run.record if isinstance(run.record, Mapping) else {}
+    steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
+    entry = steps.get("verify-build") if isinstance(steps.get("verify-build"), Mapping) else {}
+    if entry:
+        ans = _step_answer(run, "verify-build")
+        return {
+            "state": entry.get("state"),
+            "verified": ans.get("verified"),
+            "mode": ans.get("mode"),
+            "repository": ans.get("repository"),
+            "commit": ans.get("commit"),
+            "digest": ans.get("digest"),
+            "image_ref": ans.get("image_ref"),
+            "workflow_ref": ans.get("workflow_ref"),
+            "issuer": ans.get("issuer"),
+            "why": str(ans.get("why") or entry.get("why") or ""),
+            "error": entry.get("error"),
+        }
+    for rel in releases:
+        summary = rel.get("provenance_summary")
+        if isinstance(summary, Mapping) and summary:
+            return {"state": "done", **dict(summary)}
+    return None
+
+
+def extract_releases_and_incidents(
+    db: Any, workspace_id: Any, run_id: Any, names: Mapping[int, str],
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Return read-only release and linked incident lists for Change Proof."""
+    rows = load_run_releases(db, workspace_id, run_id)
+    if not rows:
+        return [], []
+    app_ids = {r.app_id for r in rows}
+    apps = {
+        a.id: a
+        for a in db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id.in_(app_ids)).all()
+    }
+    rel_names = dict(names)
+    missing_uids = {int(r.released_by) for r in rows if r.released_by is not None and int(r.released_by) not in rel_names}
+    if missing_uids:
+        rel_names.update(people.names(db, missing_uids))
+    by_release, deduped_incidents = serialize_incident_links_for_releases(db, workspace_id, [r.id for r in rows])
+    items: List[Dict[str, Any]] = []
+    for rel in rows:
+        proposal, rollback, eff_status, eff_released_at, eff_rolled_back_at = read_release_live_state(db, rel)
+        items.append(
+            serialize_release(
+                rel,
+                app=apps.get(rel.app_id),
+                proposal=proposal,
+                rollback=rollback,
+                incidents=by_release.get(rel.id, ()),
+                names=rel_names,
+                status_override=eff_status,
+                released_at_override=eff_released_at,
+                rolled_back_at_override=eff_rolled_back_at,
+            )
+        )
+    return items, deduped_incidents
+
+
 __all__ = [
     "extract_agreement_with_spec_fallback",
     "extract_context_manifests",
+    "extract_provenance",
+    "extract_releases_and_incidents",
     "extract_spec_projection",
 ]

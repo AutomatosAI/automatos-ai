@@ -116,3 +116,10 @@ actions:
     source: example
   - text: show what files fit inside a 12000 token context packet
     source: example
+  platform_get_verification_scorecard:
+  - text: show verification scorecard for run 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: check the test integrity verdict and cost per verified task for this run
+    source: example
+  - text: is this PDLC run auto_eligible under a standing rule
+    source: example

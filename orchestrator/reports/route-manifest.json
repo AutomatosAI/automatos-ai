@@ -1,5 +1,5 @@
 {
-  "route_count": 1318,
+  "route_count": 1319,
   "routes": [
     {
       "method": "GET",
@@ -4024,6 +4024,10 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/changes/{run_id}/release"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/changes/{run_id}/scorecard"
     },
     {
       "method": "POST",

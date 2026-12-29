@@ -52,6 +52,7 @@ from services.pdlc.release_build import (
     take_back_release_change,
 )
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
+from services.pdlc.scorecard_checks import do_run_pr_review, emit_scorecard_for_run_best_effort, persist_run_sec08
 from services.pdlc.spec_checks import do_compile_context_packet, do_load_living_spec
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import cards, people
@@ -161,7 +162,9 @@ async def do_alert_rules_check(call: Call) -> Answer:
 
 async def do_merge_policy(call: Call) -> Answer:
     """Evaluate the three D6 workflow PR merge gates off the event loop."""
-    return await evaluate_merge_policy(call.workspace_id, str(call.inputs.get("app") or ""))
+    res = await evaluate_merge_policy(call.workspace_id, str(call.inputs.get("app") or ""))
+    await asyncio.to_thread(emit_scorecard_for_run_best_effort, call.workspace_id, call.run_id)
+    return res
 
 
 def _resolve_verified_round_commit(workspace_id: UUID, run_id: UUID) -> str:
@@ -298,6 +301,9 @@ async def do_app_risk(call: Call) -> Answer:
         )
     except RiskEvaluationError as exc:
         raise CheckFailed(str(exc)) from None
+    sec08 = result.pop("test_integrity", None)
+    base_sha = result.pop("base_sha", None)
+    await asyncio.to_thread(persist_run_sec08, call.workspace_id, call.run_id, base_sha, sec08)
     await _refresh_ticket_run_authors(call, repo, pull_number, raw_commit)
     return result
 
@@ -729,19 +735,10 @@ PDLC_LOAD_LIVING_SPEC = Check(
         takes={},
         optional_takes={"deliverable_id": "text"},
         gives={
-            "has_spec": "yes/no",
-            "ok": "yes/no",
-            "deliverable_id": "text",
-            "spec_id": "text",
-            "version": "number",
-            "digest_sha256": "text",
-            "ceremony_tier": "text",
-            "risk_tier": "text",
-            "acceptance-criteria": "text",
-            "plan": "text",
-            "verifier_checklist": "text",
-            "rubric_markdown": "text",
-            "spec_markdown": "text",
+            "has_spec": "yes/no", "ok": "yes/no", "deliverable_id": "text", "spec_id": "text",
+            "version": "number", "digest_sha256": "text", "ceremony_tier": "text", "risk_tier": "text",
+            "acceptance-criteria": "text", "plan": "text", "verifier_checklist": "text",
+            "rubric_markdown": "text", "spec_markdown": "text",
         },
         changes=False,
     ),
@@ -768,6 +765,19 @@ PDLC_COMPILE_CONTEXT_PACKET = Check(
     title="Compile a hard-budgeted Context Packet",
     says="Compile context packet for {base_ref}",
     do=do_compile_context_packet,
+    looks=True,
+    timeout_seconds=60,
+)
+
+PDLC_RUN_PR_REVIEW = Check(
+    spec=CheckSpec(
+        takes={"repo": "text", "pull": "number", "head_sha": "text"},
+        gives={"review_run_id": "text", "attestation_event_id": "text", "head_sha": "text", "blocking": "yes/no", "skipped": "yes/no"},
+        changes=False,
+    ),
+    title="Run or link final-head PR review attestation",
+    says="Link PRD-323 review attestation for {repo}#{pull} at {head_sha}",
+    do=do_run_pr_review,
     looks=True,
     timeout_seconds=60,
 )

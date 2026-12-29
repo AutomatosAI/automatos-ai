@@ -121,7 +121,11 @@ def _start(moving: Moving, step: Step, problem: Optional[str] = None) -> None:
         moving.waits(step["id"], why, stuck=True)
         return
     sbx_spec = _sandbox_spec(moving, step)
-    input_context: Dict[str, Any] = {"pinned_agent_id": agent, STEP_KEY: step["id"]}
+    input_context: Dict[str, Any] = {
+        "pinned_agent_id": agent,
+        STEP_KEY: step["id"],
+        "workflow_run_id": str(moving.run.id),
+    }
     if sbx_spec is not None:
         input_context["workflow_sandbox"] = sbx_spec
     if moving.changes(step):

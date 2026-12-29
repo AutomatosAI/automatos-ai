@@ -2427,11 +2427,14 @@ class CoordinatorService:
         # ask_orchestrator resolves its clarification subject from server
         # context (never a tool param) — present even when the run has no
         # field. field_id is added only when the mission actually has one.
+        raw_input_ctx = task.input_context if isinstance(task.input_context, dict) else {}
+        wf_run_id = raw_input_ctx.get("workflow_run_id")
         field_context = {
             "run_id": str(run.id),
             "task_id": str(task.id),
             "agent_id": agent_id,
             "mission_id": str(run.id),
+            **({"workflow_run_id": str(wf_run_id)} if wf_run_id else {}),
             **({"field_id": field_id} if field_id else {}),
         }
 

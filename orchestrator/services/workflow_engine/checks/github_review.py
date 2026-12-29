@@ -416,6 +416,9 @@ async def _record_github_attestation(
     html_url: str,
 ) -> Tuple[str, str]:
     verdict = compute_review_verdict(filtered, block_on=cfg.block_on, summary=summary)
+    from services.pdlc.scorecard_telemetry import aggregate_review_telemetry_best_effort
+
+    telemetry = await asyncio.to_thread(aggregate_review_telemetry_best_effort, call.workspace_id, call.run_id)
     attestation = build_review_attestation(
         forge="github",
         repo=repo,
@@ -432,6 +435,7 @@ async def _record_github_attestation(
         resolved_thread_ids=resolved_ids,
         review_id=str(review_id) if review_id else None,
         review_url=html_url,
+        telemetry=telemetry,
     )
     att_res = await asyncio.to_thread(record_review_attestation_best_effort, call.workspace_id, attestation)
     return (att_res[0] if att_res else ""), str(attestation["diff_sha256"])
