@@ -78,9 +78,17 @@ def map_to_signal(
         comment = payload.get("comment") if isinstance(payload.get("comment"), Mapping) else {}
         user = comment.get("user") if isinstance(comment.get("user"), Mapping) else {}
         raw_comment_body = str(comment.get("body") or "")
+        signal_payload["pull_number"] = issue.get("number")
         signal_payload["is_pull_request"] = isinstance(issue.get("pull_request"), Mapping)
         signal_payload["comment_author_type"] = str(user.get("type") or "").strip()
+        signal_payload["author_association"] = str(comment.get("author_association") or "").strip().upper()
         signal_payload["mentions_bot"] = bool(_BOT_MENTION_RE.search(raw_comment_body))
+    if prov == "github" and ev == "pull_request":
+        pr = payload.get("pull_request") if isinstance(payload.get("pull_request"), Mapping) else {}
+        rr = payload.get("requested_reviewer") if isinstance(payload.get("requested_reviewer"), Mapping) else {}
+        signal_payload["pull_number"] = pr.get("number")
+        signal_payload["requested_reviewer_login"] = str(rr.get("login") or "").strip()
+        signal_payload["requested_reviewer_type"] = str(rr.get("type") or "").strip()
     return {
         "schema": SIGNAL_SCHEMA,
         "source": prov,
@@ -178,7 +186,7 @@ def create_triage_ticket_for_signal(db: Any, workspace_id: Any, signal: Mapping[
 
 
 def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
-    """Map one accepted ``ConnectorWebhookEvent`` to ``automatos-signal/v1`` and route it."""
+    """Map one accepted ``ConnectorWebhookEvent`` to ``automatos-signal/v1`` and commit triage ticket."""
     ev_uuid = event_id if isinstance(event_id, UUID) else UUID(str(event_id))
     row = db.query(ConnectorWebhookEvent).filter(ConnectorWebhookEvent.id == ev_uuid).first()
     if row is None:
@@ -195,16 +203,20 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
         )
         actionable = is_actionable_signal(signal)
         ticket_id = create_triage_ticket_for_signal(db, row.workspace_id, signal) if actionable else None
+        triggers_allowed = allows_autonomous_webhook_triggers()
         row.signal_json = signal
         row.status = STATUS_PROCESSED
         row.error_message = None
         row.processed_at = datetime.now(timezone.utc)
+        ws_id_str = str(row.workspace_id)
         db.commit()
         return {
             "processed": True,
             "ignored": not actionable,
             "ticket_id": ticket_id,
-            "routing_mode": "ticket_only" if not allows_autonomous_webhook_triggers() else "ticket_default",
+            "workspace_id": ws_id_str,
+            "signal": signal if (actionable and triggers_allowed) else None,
+            "routing_mode": "ticket_only" if not triggers_allowed else "ticket_default",
             "signal_kind": signal["kind"],
         }
     except Exception as exc:  # noqa: BLE001 — record failure and let PRD-276 retry
@@ -228,7 +240,28 @@ def _run_job_sync(job: Any) -> Dict[str, Any]:
         db.close()
 
 
+async def _route_pr_review_async(workspace_id_str: str, signal: Mapping[str, Any]) -> Optional[str]:
+    """Run opt-in PR review routing AFTER the webhook DB transaction has committed."""
+    if not allows_autonomous_webhook_triggers():
+        return None
+    from services.pdlc.pr_review_triggers import PR_REVIEW_TRIGGER_KINDS, maybe_route_pr_review_signal
+
+    if str(signal.get("kind") or "").lower() not in PR_REVIEW_TRIGGER_KINDS:
+        return None
+    try:
+        run_id = await maybe_route_pr_review_signal(None, UUID(workspace_id_str), signal)
+        return str(run_id) if run_id is not None else None
+    except Exception as exc:  # noqa: BLE001 — transient GitHub errors must never fail webhook triage
+        logger.warning("PR review webhook trigger skipped due to error: %s", type(exc).__name__)
+        return None
+
+
 @job_handler(PROCESS_WEBHOOK_JOB_KIND, concurrency=4, max_attempts=5)
 async def handle_process_webhook_job(job: Any) -> Dict[str, Any]:
     """Durable PRD-276 worker handler for accepted connector webhooks."""
-    return await asyncio.to_thread(_run_job_sync, job)
+    result = await asyncio.to_thread(_run_job_sync, job)
+    signal = result.get("signal") if isinstance(result, Mapping) else None
+    ws_id_str = result.get("workspace_id") if isinstance(result, Mapping) else None
+    if signal and ws_id_str and allows_autonomous_webhook_triggers():
+        result["review_run_id"] = await _route_pr_review_async(str(ws_id_str), signal)
+    return result

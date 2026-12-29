@@ -1275,6 +1275,10 @@
     "POST /api/v1/pdlc/releases/{release_id}/rollback": [
       "pdlc_release:rollback_linked"
     ],
+    "POST /api/v1/pdlc/reviews/start": [
+      "workflow_run:started"
+    ],
+    "POST /api/v1/pdlc/reviews/validate-config": "reads",
     "POST /api/v1/reports": [
       "report:created"
     ],

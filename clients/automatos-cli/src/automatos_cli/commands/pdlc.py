@@ -17,6 +17,7 @@ from automatos_cli.commands.pdlc_common import (
 )
 from automatos_cli.commands.pdlc_approvals import approval_policy_group, github_link_group
 from automatos_cli.commands.pdlc_releases import incidents_group, releases_group
+from automatos_cli.commands.pdlc_reviews import review_config, review_runs, review_show, review_start
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
 from automatos_cli.output import emit_data
@@ -315,5 +316,9 @@ pdlc_group.add_command(releases_group, name="releases")
 pdlc_group.add_command(incidents_group, name="incidents")
 pdlc_group.add_command(approval_policy_group, name="approval-policy")
 pdlc_group.add_command(github_link_group, name="github-link")
+pdlc_group.add_command(review_start, name="review")
+pdlc_group.add_command(review_runs, name="review-runs")
+pdlc_group.add_command(review_show, name="review-show")
+pdlc_group.add_command(review_config, name="review-config")
 
 __all__ = ["pdlc_group"]

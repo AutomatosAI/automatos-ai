@@ -36,6 +36,8 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_try_workflow": A_PERSON_ONLY,
     "platform_draft_workflow": A_PERSON_ONLY,  # a draft waits for the person it was made for
     "platform_offer_workflow_start": A_PERSON_ONLY,  # a form in the asking person's own reply
+    "platform_list_pr_reviews": A_PERSON_ONLY,  # PRD-323 W2: /api/v1/pdlc/** routes are person-only
+    "platform_validate_pr_review_config": A_PERSON_ONLY,  # PRD-323 W2: /api/v1/pdlc/** routes are person-only
     "platform_check_site_setup": A_PERSON_ONLY,  # PRD-322 US-304: returns inline setup cards for the asking person
     # platform-admin: every admin_only and super_admin_only action (D9), and one read of the install's own settings.
     "platform_change_module_page": PLATFORM_ADMIN,

@@ -1,5 +1,5 @@
 {
-  "route_count": 1297,
+  "route_count": 1302,
   "routes": [
     {
       "method": "GET",
@@ -4060,6 +4060,26 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/releases/{release_id}/rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/reviews/config"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/reviews/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/reviews/runs/{run_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/reviews/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/reviews/validate-config"
     },
     {
       "method": "POST",

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
+from services.pdlc.pr_review_bot import ReviewFinding, parse_review_findings
 from services.pdlc.prove_pr import ProvePrError, WorkflowConfirmationRequiredError
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import confirm, people, start, store
@@ -46,13 +48,14 @@ def _create_review_workflow(
     db: Session, workspace_id: UUID, *, saved_by: int,
 ) -> Tuple[Optional[WorkflowDefinition], bool]:
     try:
-        saved = store.create(
-            db,
-            workspace_id,
-            review_pr_workflow_yaml(),
-            saved_by=saved_by,
-            note="Built-in Sovereign PR Review Bot workflow",
-        )
+        with db.begin_nested():
+            saved = store.create(
+                db,
+                workspace_id,
+                review_pr_workflow_yaml(),
+                saved_by=saved_by,
+                note="Built-in Sovereign PR Review Bot workflow",
+            )
     except store.NameTaken:
         existing = _review_workflow_definition(db, workspace_id)
         if existing is not None:
@@ -62,7 +65,6 @@ def _create_review_workflow(
             "Restore it on the Workflows page first."
         ) from None
     except IntegrityError:
-        db.rollback()
         return None, False
     return store.definition(db, workspace_id, saved.definition_id), True
 
@@ -138,3 +140,149 @@ def start_pr_review(
     defn = ensure_review_workflow(db, workspace_id, saved_by=started_by)
     facts = {"repo": clean_repo, "pull": pull_num, "commit": clean_commit, "branch": clean_branch}
     return start.start(db, workspace_id, defn.id, facts, start.Starter(person=started_by, created_by=created_by))
+
+
+def _step_answer(run: WorkflowRun, step_id: str) -> Mapping[str, Any]:
+    record = run.record if isinstance(run.record, Mapping) else {}
+    steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
+    entry = steps.get(step_id)
+    if not isinstance(entry, Mapping):
+        return {}
+    for key in ("gave", "answer", "so_far"):
+        val = entry.get(key)
+        if isinstance(val, Mapping) and val:
+            return val
+    return {}
+
+
+def _coerce_bool(raw: Any) -> Optional[bool]:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("true", "yes", "1"):
+            return True
+        if low in ("false", "no", "0"):
+            return False
+    return None
+
+
+def _coerce_int(raw: Any) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_parse_findings(raw_json: Any) -> Tuple[str, List[ReviewFinding]]:
+    if not raw_json or not isinstance(raw_json, str):
+        return "", []
+    try:
+        return parse_review_findings(raw_json)
+    except (ValueError, TypeError, OverflowError):
+        return "", []
+
+
+def _optional_str(raw: Any) -> Optional[str]:
+    text = str(raw or "").strip()
+    return text or None
+
+
+def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> Dict[str, Any]:
+    """Project one ``review-pull-request`` WorkflowRun into the API summary/detail shape."""
+    facts = run.facts if isinstance(run.facts, Mapping) else {}
+    review_ans = _step_answer(run, "review")
+    post_ans = _step_answer(run, "post-review")
+    check_ans = _step_answer(run, "review-check")
+
+    parsed_summary, findings = _safe_parse_findings(review_ans.get("findings-json"))
+    summary = _optional_str(review_ans.get("summary")) or _optional_str(parsed_summary)
+    raw_pull = facts.get("pull")
+    pull_num = _coerce_int(raw_pull) if raw_pull is not None else None
+
+    projected: Dict[str, Any] = {
+        "run_id": str(run.id),
+        "state": run.state,
+        "outcome": run.outcome,
+        "repo": _optional_str(facts.get("repo")),
+        "pull": pull_num,
+        "commit": _optional_str(facts.get("commit")),
+        "branch": _optional_str(facts.get("branch")),
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "ended_at": run.ended_at.isoformat() if run.ended_at else None,
+        "summary": summary or "",
+        "blocking": _coerce_bool(review_ans.get("blocking")) is True,
+        "inline_count": _coerce_int(post_ans.get("inline_count")),
+        "demoted_count": _coerce_int(post_ans.get("demoted_count")),
+        "resolved_stale_count": _coerce_int(post_ans.get("resolved_stale_count")),
+        "findings_count": len(findings),
+        "review_url": _optional_str(post_ans.get("html_url")),
+        "check_url": _optional_str(check_ans.get("html_url")),
+        "event": _optional_str(post_ans.get("event")) or "",
+    }
+    if include_findings:
+        projected["findings"] = [f.to_dict() for f in findings]
+    return projected
+
+
+def compute_review_metrics(items: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Aggregate PR review run metrics including inline anchor rate (None when no comments)."""
+    total_inline = sum(_coerce_int(it.get("inline_count")) for it in items)
+    total_demoted = sum(_coerce_int(it.get("demoted_count")) for it in items)
+    denom = total_inline + total_demoted
+    return {
+        "total_reviews": len(items),
+        "completed_reviews": sum(1 for it in items if it.get("state") == "finished"),
+        "blocking_reviews": sum(1 for it in items if it.get("blocking") is True),
+        "total_inline_comments": total_inline,
+        "total_demoted_comments": total_demoted,
+        "inline_anchor_rate": round(total_inline / denom, 4) if denom > 0 else None,
+        "total_resolved_stale": sum(_coerce_int(it.get("resolved_stale_count")) for it in items),
+    }
+
+
+def _review_definition_ids(db: Session, workspace_id: UUID) -> List[UUID]:
+    return [
+        row.id
+        for row in db.query(WorkflowDefinition.id).filter(
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.name == REVIEW_PR_WORKFLOW_NAME,
+        )
+    ]
+
+
+def list_review_runs(
+    db: Session, workspace_id: UUID, *, limit: int = 25, repo: Optional[str] = None,
+) -> Dict[str, Any]:
+    """List workspace-scoped ``review-pull-request`` runs newest-first with aggregate metrics."""
+    defn_ids = _review_definition_ids(db, workspace_id)
+    if not defn_ids:
+        return {"runs": [], "metrics": compute_review_metrics(())}
+    query = db.query(WorkflowRun).filter(
+        WorkflowRun.workspace_id == workspace_id,
+        WorkflowRun.definition_id.in_(defn_ids),
+    )
+    if repo:
+        query = query.filter(func.lower(WorkflowRun.facts["repo"].astext) == repo.strip().lower())
+    rows = query.order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).limit(limit).all()
+    runs = [project_review_run(r) for r in rows]
+    return {"runs": runs, "metrics": compute_review_metrics(runs)}
+
+
+def get_review_run(db: Session, workspace_id: UUID, run_id: UUID) -> Optional[Dict[str, Any]]:
+    """Fetch one workspace-scoped ``review-pull-request`` run including parsed findings."""
+    defn_ids = _review_definition_ids(db, workspace_id)
+    if not defn_ids:
+        return None
+    run = (
+        db.query(WorkflowRun)
+        .filter(
+            WorkflowRun.id == run_id,
+            WorkflowRun.workspace_id == workspace_id,
+            WorkflowRun.definition_id.in_(defn_ids),
+        )
+        .first()
+    )
+    return project_review_run(run, include_findings=True) if run is not None else None

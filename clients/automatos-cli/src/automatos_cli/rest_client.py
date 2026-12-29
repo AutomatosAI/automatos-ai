@@ -197,11 +197,15 @@ class HumanApiClient:
         *,
         params: Optional[Mapping[str, Any]] = None,
         json_body: Optional[Mapping[str, Any]] = None,
+        timeout: Optional[float] = None,
     ) -> Any:
         safe_path = validate_relative_api_path(path)
         self._log(f"{method} {self.base_url}{safe_path}")
+        kwargs: Dict[str, Any] = {"params": params, "json": json_body}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
         try:
-            resp = self._client.request(method, safe_path, params=params, json=json_body)
+            resp = self._client.request(method, safe_path, **kwargs)
         except httpx.TransportError as exc:
             detail = redact_secret(str(exc), self._token).strip() or type(exc).__name__
             raise TransientError(f"Network error contacting {self.base_url}{safe_path}: {detail}") from exc

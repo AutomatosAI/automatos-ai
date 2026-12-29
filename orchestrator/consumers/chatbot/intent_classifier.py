@@ -410,6 +410,12 @@ class SmartIntentClassifier:
                 return True
         return False
 
+    @staticmethod
+    def _pr_review_tool_hints(query_lower: str) -> tuple[str, ...]:
+        if any(p in query_lower for p in ("pr review", "pull request review", "review bot", "automatos-review")):
+            return ("platform_list_pr_reviews", "platform_validate_pr_review_config")
+        return ()
+
     def _get_platform_tool_hints(self, query_lower: str) -> List[str]:
         """PRD-64: Return platform action tool hints based on query keywords."""
         hints = []
@@ -425,6 +431,9 @@ class SmartIntentClassifier:
         if "workflow" in query_lower:
             hints.extend(("platform_list_workflows", "platform_read_workflow", "platform_draft_workflow", "platform_try_workflow",
                           "platform_offer_workflow_start"))
+
+        # PRD-323 W2: Sovereign PR Review Bot read-only helpers
+        hints.extend(self._pr_review_tool_hints(query_lower))
 
         # Playbook queries (people also say recipe)
         if any(w in query_lower for w in ["playbook", "playbooks", "recipe", "recipes"]):

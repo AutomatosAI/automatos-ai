@@ -149,9 +149,19 @@ automatos pdlc incidents context --task-id 42 --json
 automatos pdlc incidents link <release_id> --task-id 42 --reason "post-release regression" --json
 automatos pdlc incidents unlink <release_id> <link_id> --json
 
+# Sovereign PR Review Bot (PRD-323): start, wait for findings, list runs, inspect config
+automatos pdlc review owner/repo#42 --json
+automatos pdlc review "https://github.com/owner/repo/pull/42" --wait --timeout 180 --poll-interval 3 --json
+automatos pdlc review-runs --repo owner/repo --limit 25 --json
+automatos pdlc review-runs --quiet
+automatos pdlc review-show <run_id> --json
+automatos pdlc review-config owner/repo --json
+
 # End the human session when done
 automatos auth logout --user
 ```
+
+On `automatos pdlc review`, `--timeout` sets the total `--wait` polling budget (default `180` seconds), while `--http-timeout` sets the per-request HTTP timeout. When `--wait` is enabled, terminal `failed`, `stopped`, or `cancelled` runs still emit their payload and exit `1`; exceeding `--timeout` exits `6`.
 
 ---
 
