@@ -151,10 +151,9 @@ def _make_transport(
     return httpx.MockTransport(_handler)
 
 
-def test_version_is_0_5_0():
-    assert __version__ == "0.5.0"
+def test_version_matches_cli_output():
     res = CliRunner().invoke(cli, ["--version"])
-    assert res.exit_code == 0 and "0.5.0" in res.output
+    assert res.exit_code == 0 and __version__ in res.output
 
 
 def test_connections_list_filters_table_and_firebase_oauth(tmp_path: Path):
