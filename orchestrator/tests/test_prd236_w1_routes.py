@@ -660,7 +660,7 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     assert 'down_revision = "prd321_w3_pdlc_release_and_after_20261226"' in track_c
     track_d = (versions / "track_d_multi_account_composio_bindings_20261227.py").read_text()
     assert 'down_revision = "track_c_cli_host_owner_and_scope_20261227"' in track_d
-    assert 'EXPECTED_HEAD = "prd324_w3_event_bridge_20261229"' in guard
+    assert 'EXPECTED_HEAD = "prd324_w3_stage2_drop_legacy_alerts_unique_20261229"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

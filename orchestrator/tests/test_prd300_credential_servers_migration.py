@@ -87,7 +87,7 @@ def test_the_revision_chains_onto_the_head_before_it_and_the_head_pins_follow():
     single_head = (ORCH / "tests" / "test_prd209_alembic_single_head.py").read_text(encoding="utf-8")
     # prd321_w3_pdlc_release_and_after_20261226 is now the last on it: the pin names this revision in its history, and that one as
     # the head.
-    assert REVISION in single_head and 'EXPECTED_HEAD = "prd324_w3_event_bridge_20261229"' in single_head
+    assert REVISION in single_head and 'EXPECTED_HEAD = "prd324_w3_stage2_drop_legacy_alerts_unique_20261229"' in single_head
     chain = (ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
     assert f'(versions / "{REVISION}.py")' in chain and f'down_revision = "{PARENT}"' in chain
     assert f"Revision ID: {REVISION}\nRevises: {PARENT}\n" in MIGRATION.read_text(encoding="utf-8")
