@@ -196,12 +196,19 @@ def _decode_github_blob(payload: Any) -> Optional[str]:
     return content[:MAX_BASE_FILE_BYTES]
 
 
+def _is_not_found_exc(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "404" in text or "not found" in text or "no commit found" in text or "does not exist" in text
+
+
 async def fetch_github_base_files(
     workspace_id: UUID,
     owner: str,
     name: str,
     base_ref: str,
     paths: Sequence[str],
+    *,
+    raise_on_error: bool = False,
 ) -> InMemoryBaseRefProvider:
     """Fetch protected base-branch files from GitHub API into an ``InMemoryBaseRefProvider``."""
     from services.workflow_engine.checks import github as gh
@@ -217,7 +224,9 @@ async def fetch_github_base_files(
                     GET_FILE_CONTENT_ACTION,
                     {"owner": owner, "repo": name, "path": clean, "ref": safe_ref},
                 )
-            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                if raise_on_error and not _is_not_found_exc(exc):
+                    raise BaseRefError(f"Failed to read '{clean}' at {safe_ref[:12]}: {exc}") from None
                 continue
             text = _decode_github_blob(_payload_of(res) if isinstance(res, Mapping) else res)
             if text is not None:

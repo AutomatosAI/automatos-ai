@@ -22,10 +22,13 @@ from services.pdlc.app_check import OUTCOME_PASSED, find_pdlc_app
 from services.pdlc.test_integrity import (
     APP_YAML_PATH,
     VERDICT_ALLOW,
+    VERDICT_ERROR,
     evaluate_test_integrity,
     format_sec08_reasons,
     is_sec08_protected_path,
 )
+
+MAX_SEC08_AST_FILES = 20
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.ticket_pull_request import GITHUB_HOST, parse_pull_request_url
 
@@ -527,20 +530,101 @@ def _load_app_risk_context(
         db.close()
 
 
+def _changed_py_test_paths(diff_files: Sequence[DiffFile]) -> Tuple[str, ...]:
+    paths: List[str] = []
+    for df in diff_files:
+        for p in _paths_of(df):
+            if p.lower().endswith(".py") and _is_test_path(p) and p not in paths:
+                paths.append(p)
+        if len(paths) >= MAX_SEC08_AST_FILES:
+            break
+    return tuple(paths[:MAX_SEC08_AST_FILES])
+
+
+def _base_unreadable_sec08(detail: str, fallback_cmd: Optional[str]) -> Dict[str, Any]:
+    return {
+        "verdict": VERDICT_ERROR,
+        "passed": False,
+        "escalates_to_sensitive": True,
+        "base_check_cmd": fallback_cmd,
+        "base_config_sha256": None,
+        "pr_attempted_harness_override": False,
+        "finding_codes": ["base_config_unreadable"],
+        "findings": [{"code": "base_config_unreadable", "severity": "error", "path": APP_YAML_PATH, "detail": detail}],
+        "elapsed_ms": 0.0,
+    }
+
+
 async def _load_base_provider_best_effort(
-    workspace_id: UUID, repo: str, base_sha: Optional[str],
-) -> Optional[Any]:
+    workspace_id: UUID,
+    repo: str,
+    base_sha: Optional[str],
+    extra_paths: Sequence[str] = (),
+) -> Tuple[Optional[Any], Optional[str]]:
     if not base_sha:
+        return None, None
+    address = parse_pull_request_url(f"https://{GITHUB_HOST}/{repo}/pull/1")
+    if address is None:
+        return None, None
+    from services.pdlc.base_ref_files import BaseRefError, fetch_github_base_files
+
+    paths = tuple(dict.fromkeys([APP_YAML_PATH, *extra_paths]))
+    try:
+        provider = await fetch_github_base_files(
+            workspace_id, address.owner, address.repo, base_sha, paths, raise_on_error=True,
+        )
+        return provider, None
+    except BaseRefError as exc:
+        return None, str(exc)
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        return None, f"Failed to read base-branch files: {exc}"
+
+
+async def _load_head_test_files(
+    workspace_id: UUID, repo: str, head_sha: Optional[str], test_paths: Sequence[str],
+) -> Optional[Dict[str, str]]:
+    if not head_sha or not test_paths:
         return None
     address = parse_pull_request_url(f"https://{GITHUB_HOST}/{repo}/pull/1")
     if address is None:
         return None
-    try:
-        from services.pdlc.base_ref_files import fetch_github_base_files
+    from services.pdlc.base_ref_files import fetch_github_base_files
 
-        return await fetch_github_base_files(workspace_id, address.owner, address.repo, base_sha, (APP_YAML_PATH,))
+    try:
+        head_prov = await fetch_github_base_files(
+            workspace_id, address.owner, address.repo, head_sha, test_paths, raise_on_error=False,
+        )
+        out = {p: txt for p in test_paths if (txt := head_prov.read_text(p)) is not None}
+        return out or None
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         return None
+
+
+async def _run_live_sec08(
+    workspace_id: UUID,
+    repo: str,
+    diff_files: Sequence[DiffFile],
+    eff_base_sha: Optional[str],
+    pinned_commit: Optional[str],
+    check_cmd: Optional[str],
+) -> Dict[str, Any]:
+    test_paths = _changed_py_test_paths(diff_files)
+    loaded = await _load_base_provider_best_effort(workspace_id, repo, eff_base_sha, test_paths)
+    if isinstance(loaded, tuple):
+        base_provider, base_read_err = loaded
+    else:
+        base_provider, base_read_err = loaded, None
+    if base_read_err:
+        return _base_unreadable_sec08(base_read_err, check_cmd)
+    head_files = await _load_head_test_files(workspace_id, repo, pinned_commit, test_paths)
+    return evaluate_test_integrity(
+        diff_files,
+        base_ref_provider=base_provider,
+        base_sha=eff_base_sha,
+        head_sha=pinned_commit,
+        fallback_check_command=check_cmd,
+        head_files=head_files,
+    )
 
 
 async def evaluate_pr_risk(
@@ -568,14 +652,7 @@ async def evaluate_pr_risk(
         workspace_id, repo, pull_number, expected_commit=pinned_commit,
     )
     eff_base_sha = str(base_sha or detected_base_sha or "").strip() or None
-    base_provider = await _load_base_provider_best_effort(workspace_id, repo, eff_base_sha)
-    sec08 = evaluate_test_integrity(
-        diff_files,
-        base_ref_provider=base_provider,
-        base_sha=eff_base_sha,
-        head_sha=pinned_commit,
-        fallback_check_command=check_cmd,
-    )
+    sec08 = await _run_live_sec08(workspace_id, repo, diff_files, eff_base_sha, pinned_commit, check_cmd)
     result = evaluate_risk(
         diff_files,
         app_sensitive_paths=sensitive_paths,
@@ -584,7 +661,7 @@ async def evaluate_pr_risk(
         diff_truncated=truncated,
         has_binary=has_binary,
         check_outcome=clean_outcome,
-        sec08_result=sec08 if eff_base_sha and pinned_commit else None,
+        sec08_result=sec08,
     )
     return {
         "tier": result.tier,

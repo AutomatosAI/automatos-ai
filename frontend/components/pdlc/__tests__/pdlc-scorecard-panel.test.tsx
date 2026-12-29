@@ -276,6 +276,30 @@ describe('PdlcScorecardPanel', () => {
 
     expect(screen.getByTestId('pdlc-scorecard-attestation').textContent).toContain('missing')
   })
+
+  it('renders unverified (not tampered) when signature_status is key_unknown or not_signed', () => {
+    for (const signature_status of ['key_unknown', 'not_signed', 'unsigned'] as const) {
+      cleanup()
+      const scorecard = makeScorecard({
+        review_attestation: {
+          present: true,
+          event_id: 'evt_u',
+          attestation_sha256: 'f'.repeat(64),
+          verdict_kind: 'advisory',
+          blocking: false,
+          digest_valid: true,
+          signature_status,
+          verified: false,
+          commit_matches: true,
+          telemetry_present: true,
+        },
+      })
+      render(<PdlcScorecardPanel proof={{ ...BASE_PROOF, scorecard }} />)
+      const card = screen.getByTestId('pdlc-scorecard-attestation')
+      expect(card.textContent).toContain('unverified')
+      expect(card.textContent).not.toContain('tampered')
+    }
+  })
 })
 
 describe('getVerificationScorecard', () => {

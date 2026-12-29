@@ -33,10 +33,14 @@ function riskEscalated(sc: PdlcVerificationScorecard): boolean {
   return Boolean(sc.base_risk_tier && sc.final_risk_tier && sc.base_risk_tier !== sc.final_risk_tier)
 }
 
+const UNVERIFIED_SIG_STATUSES = new Set(['key_unknown', 'not_signed', 'unsigned'])
+
 function attestationBadge(scorecard: PdlcVerificationScorecard): { label: string; status: StatusVariant } {
   const att = scorecard.review_attestation
   if (!att.present) return { label: 'missing', status: 'warning' }
   if (att.verified) return { label: 'verified', status: 'success' }
+  if (att.digest_valid === false || att.signature_status === 'altered') return { label: 'tampered', status: 'error' }
+  if (att.signature_status && UNVERIFIED_SIG_STATUSES.has(att.signature_status)) return { label: 'unverified', status: 'warning' }
   return { label: 'tampered', status: 'error' }
 }
 

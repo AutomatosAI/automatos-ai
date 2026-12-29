@@ -159,21 +159,38 @@ def _compute_ac_coverage(run: WorkflowRun, head_sha: Optional[str]) -> Dict[str,
     }
 
 
+_VERIFY_ROUND_COMMIT_STEPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("verify-r3", ("head-v3", "head-rv3")),
+    ("verify-r2", ("head-v2", "head-rv2")),
+    ("verify-r1", ("head-v1", "head-check")),
+)
+
+
+def _paired_round_commit(run: WorkflowRun, head_steps: Tuple[str, ...], ans: Mapping[str, Any]) -> str:
+    for hsid in head_steps:
+        entry = _step_entry(run, hsid)
+        if entry.get("state") in (None, "off"):
+            continue
+        sha = str(_step_answer(run, hsid).get("commit") or "").strip()
+        if sha:
+            return sha.lower()
+    return str(ans.get("commit") or "").strip().lower()
+
+
 def _select_ac_results(run: WorkflowRun, head_sha: Optional[str]) -> List[Mapping[str, Any]]:
-    fallback: List[Mapping[str, Any]] = []
-    for sid in _VERIFY_STEPS:
+    if not head_sha:
+        return []
+    target = head_sha.lower()
+    for sid, head_steps in _VERIFY_ROUND_COMMIT_STEPS:
         ans = _step_answer(run, sid)
         items = _parse_json_list(ans.get("ac_results") or ans.get("ac-results"))
         if not items:
             items = _extract_ac_results_from_findings(ans.get("findings"))
         if not items:
             continue
-        if not fallback:
-            fallback = items
-        round_commit = str(ans.get("commit") or "").strip().lower()
-        if head_sha and round_commit == head_sha.lower():
+        if _paired_round_commit(run, head_steps, ans) == target:
             return items
-    return fallback
+    return []
 
 
 def _resolve_test_integrity(

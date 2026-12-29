@@ -8,6 +8,7 @@ with explicit machine-readable gap codes so ``VerificationScorecard`` disqualifi
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
@@ -104,21 +105,14 @@ def aggregate_run_llm_usage(
     *,
     mission_id: Optional[UUID] = None,
 ) -> Dict[str, Any]:
-    """Aggregate workspace-scoped ``llm_usage`` rows for ``workflow_run:<id>`` (with ``mission:<id>`` fallback)."""
-    primary_ref = f"workflow_run:{run_id}"
+    """Aggregate deduplicated workspace-scoped ``llm_usage`` rows for ``workflow_run:<id>`` and ``mission:<id>``."""
+    refs = _execution_refs(run_id, mission_id)
     rows = (
         db.query(LLMUsage)
-        .filter(LLMUsage.workspace_id == workspace_id, LLMUsage.execution_id == primary_ref)
+        .filter(LLMUsage.workspace_id == workspace_id, LLMUsage.execution_id.in_(refs))
         .order_by(LLMUsage.created_at.desc(), LLMUsage.id.desc())
         .all()
     )
-    if not rows and mission_id is not None:
-        rows = (
-            db.query(LLMUsage)
-            .filter(LLMUsage.workspace_id == workspace_id, LLMUsage.execution_id == f"mission:{mission_id}")
-            .order_by(LLMUsage.created_at.desc(), LLMUsage.id.desc())
-            .all()
-        )
     if not rows:
         return {
             "present": False,
@@ -173,6 +167,19 @@ def aggregate_review_telemetry_best_effort(
         return None
 
 
+def _resolve_sandbox_rate(rate_usd_per_hour: Optional[float]) -> Optional[float]:
+    raw_rate = (
+        rate_usd_per_hour
+        if rate_usd_per_hour is not None
+        else getattr(config, "PDLC_DEFAULT_SANDBOX_USD_PER_HOUR", 0.08)
+    )
+    try:
+        rate = float(raw_rate)
+    except (TypeError, ValueError):
+        return None
+    return rate if (math.isfinite(rate) and rate >= 0) else None
+
+
 def aggregate_sandbox_usage(
     db: Session,
     workspace_id: UUID,
@@ -181,11 +188,9 @@ def aggregate_sandbox_usage(
     rate_usd_per_hour: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Sum completed sandbox runtime seconds and cost for ``run_id`` strictly within ``workspace_id``."""
-    rate = float(
-        rate_usd_per_hour
-        if rate_usd_per_hour is not None
-        else getattr(config, "PDLC_DEFAULT_SANDBOX_USD_PER_HOUR", 0.08)
-    )
+    rate = _resolve_sandbox_rate(rate_usd_per_hour)
+    if rate is None:
+        return {"present": False, "seconds": None, "cost_usd": None, "rate_usd_per_hour": None, "gaps": ["invalid_sandbox_rate"]}
     sessions = (
         db.query(SandboxSession)
         .filter(SandboxSession.workspace_id == workspace_id, SandboxSession.workflow_run_id == run_id)

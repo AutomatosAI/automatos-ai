@@ -14,7 +14,7 @@ from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
 from automatos_cli.output import OutputMode, emit_data
 
-_YAML_SAFE_STR_RE = re.compile(r"^[A-Za-z0-9_./:-]+$")
+_YAML_SAFE_STR_RE = re.compile(r"^[A-Za-z0-9_./](?:[A-Za-z0-9_./:-]*[A-Za-z0-9_./-])?$")
 _YAML_RESERVED = {"null", "true", "false", "yes", "no", "on", "off", "~", ".nan", ".inf", "-.inf"}
 _NUMERIC_LIKE_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 
@@ -127,10 +127,20 @@ def _format_sec08(ti: Any) -> str:
     return verdict
 
 
+_UNVERIFIED_SIG_STATUSES = {"key_unknown", "not_signed", "unsigned"}
+
+
 def _format_attestation(att: Any) -> str:
     if not isinstance(att, dict) or not att.get("present"):
         return "missing"
-    status = "verified" if att.get("verified") else "tampered"
+    if att.get("verified"):
+        status = "verified"
+    elif att.get("digest_valid") is False or att.get("signature_status") == "altered":
+        status = "tampered"
+    elif att.get("signature_status") in _UNVERIFIED_SIG_STATUSES:
+        status = "unverified"
+    else:
+        status = "tampered"
     sha = att.get("attestation_sha256")
     if isinstance(sha, str) and sha:
         return f"{status} (sha256:{sha[:12]})"

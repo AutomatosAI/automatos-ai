@@ -312,3 +312,71 @@ def test_scorecard_refuses_server_key(tmp_path: Path) -> None:
     assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "ak_srv_" in res.output
     assert calls == []
+
+
+def test_scorecard_yaml_quotes_colon_and_dash_strings(tmp_path: Path) -> None:
+    payload = _sample_scorecard(
+        standing_rule_name="echo a:",
+        telemetry_gaps=[":", "-", "trail:"],
+    )
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg)
+    tr = httpx.MockTransport(lambda _r: httpx.Response(200, json=payload))
+
+    res = _invoke(["pdlc", "scorecard", RUN_ID, "--yaml"], transport=tr, config_path=cfg)
+    assert res.exit_code == 0, res.output
+    assert 'standing_rule_name: "echo a:"' in res.stdout
+    assert '- ":"' in res.stdout
+    assert '- "-"' in res.stdout
+    assert '- "trail:"' in res.stdout
+
+
+def test_scorecard_unverified_attestation_statuses_in_table(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg)
+
+    for sig_status in ("key_unknown", "not_signed", "unsigned"):
+        payload = _sample_scorecard(
+            review_attestation={
+                "present": True,
+                "event_id": "evt_1",
+                "attestation_sha256": ATT_SHA,
+                "verdict_kind": "advisory",
+                "blocking": False,
+                "digest_valid": True,
+                "signature_status": sig_status,
+                "verified": False,
+                "commit_matches": True,
+                "telemetry_present": True,
+            }
+        )
+        res = _invoke(
+            ["pdlc", "scorecard", RUN_ID, "--table"],
+            transport=httpx.MockTransport(lambda _r, p=payload: httpx.Response(200, json=p)),
+            config_path=cfg,
+        )
+        assert res.exit_code == 0, res.output
+        assert f"unverified (sha256:{ATT_SHA[:12]})" in res.stdout
+        assert "tampered" not in res.stdout
+
+    tampered = _sample_scorecard(
+        review_attestation={
+            "present": True,
+            "event_id": "evt_2",
+            "attestation_sha256": ATT_SHA,
+            "verdict_kind": "advisory",
+            "blocking": False,
+            "digest_valid": True,
+            "signature_status": "altered",
+            "verified": False,
+            "commit_matches": True,
+            "telemetry_present": True,
+        }
+    )
+    res_t = _invoke(
+        ["pdlc", "scorecard", RUN_ID, "--table"],
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=tampered)),
+        config_path=cfg,
+    )
+    assert res_t.exit_code == 0, res_t.output
+    assert f"tampered (sha256:{ATT_SHA[:12]})" in res_t.stdout

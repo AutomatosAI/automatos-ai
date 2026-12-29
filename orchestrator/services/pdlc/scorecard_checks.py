@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, Mapping, Optional
 from uuid import UUID
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from core.database.database import SessionLocal
@@ -73,26 +73,22 @@ def _find_matching_review_run(
 ) -> Optional[WorkflowRun]:
     from services.pdlc.pr_review_runner import REVIEW_PR_WORKFLOW_NAME
 
-    rows = (
+    return (
         db.query(WorkflowRun)
         .join(WorkflowDefinition, WorkflowRun.definition_id == WorkflowDefinition.id)
         .filter(
             WorkflowRun.workspace_id == workspace_id,
             WorkflowDefinition.name == REVIEW_PR_WORKFLOW_NAME,
+            func.lower(WorkflowRun.facts["repo"].astext) == repo.lower(),
+            or_(
+                WorkflowRun.facts["pull"].astext == str(pull),
+                WorkflowRun.facts["mr"].astext == str(pull),
+            ),
+            func.lower(WorkflowRun.facts["commit"].astext) == head_sha.lower(),
         )
         .order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc())
-        .limit(20)
-        .all()
+        .first()
     )
-    for row in rows:
-        facts = row.facts if isinstance(row.facts, Mapping) else {}
-        if (
-            str(facts.get("repo") or "").lower() == repo.lower()
-            and str(facts.get("pull") or "") == str(pull)
-            and str(facts.get("commit") or "").lower() == head_sha.lower()
-        ):
-            return row
-    return None
 
 
 def _skipped_answer(clean_sha: str) -> Answer:
