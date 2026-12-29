@@ -14,6 +14,7 @@ Enforces fail-closed review governance:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
@@ -26,19 +27,26 @@ from services.pdlc.github_checks import (
     _find_all_our_commit_checks,
     post_commit_check,
 )
-from services.pdlc.pr_diff_mapper import parse_unified_diff
+from services.pdlc.pr_diff_mapper import _strip_outer_fences, parse_unified_diff
 from services.pdlc.pr_review_bot import (
     MAX_CONFIG_BYTES,
     ReviewBotConfig,
     ReviewConfigError,
     actor_matches,
     compose_review_payload,
+    compute_review_verdict,
     extract_fingerprint_marker,
     extract_thread_root_comment_with_type,
     filter_findings_by_severity,
     find_threads_to_resolve,
     parse_review_config,
     parse_review_findings,
+)
+from services.pdlc.review_attestation import (
+    build_review_attestation,
+    find_review_attestation_event_id_best_effort,
+    record_review_attestation_best_effort,
+    sha256_text,
 )
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.checks.base import Answer, Call, CannotTell, Check, CheckFailed, NoAnswer
@@ -286,6 +294,9 @@ async def already_post_review(call: Call) -> Optional[Answer]:
         if inline_cnt is None or demoted_cnt is None:
             cfg = await _load_base_review_config(executor, call.workspace_id, owner, name, pull_num)
             inline_cnt, demoted_cnt = _recompute_counts_from_inputs(call, cfg)
+    att_evt = await asyncio.to_thread(
+        find_review_attestation_event_id_best_effort, call.workspace_id, call.run_id,
+    )
     return {
         "review_id": review_id,
         "event": rev_event,
@@ -294,6 +305,8 @@ async def already_post_review(call: Call) -> Optional[Answer]:
         "resolved_stale_count": 0,
         "commit": commit,
         "html_url": html_url,
+        "attestation_event_id": att_evt,
+        "diff_sha256": sha256_text(_strip_outer_fences(str(call.inputs.get("diff") or ""))),
     }
 
 
@@ -360,17 +373,17 @@ async def _auto_resolve_stale_threads(
     name: str,
     pull_num: int,
     active_fingerprints: Sequence[str],
-) -> int:
+) -> List[str]:
     try:
         viewer_login, viewer_type, threads = await _collect_threads_paginated(
             executor, workspace_id, owner, name, pull_num,
         )
     except NoAnswer:
-        return 0
+        return []
     if not viewer_login or not threads:
-        return 0
+        return []
     stale = find_threads_to_resolve(threads, active_fingerprints, bot_login=viewer_login, bot_type=viewer_type)
-    resolved = 0
+    resolved_ids: List[str] = []
     for item in stale:
         res = await executor.execute(
             action=RESOLVE_PR_REVIEW_THREAD_ACTION,
@@ -382,28 +395,67 @@ async def _auto_resolve_stale_threads(
         )
         out = (((res or {}).get("data") or {}).get("resolveReviewThread") or {}).get("thread") or {}
         if isinstance(res, Mapping) and res.get("success") and out.get("isResolved") is True:
-            resolved += 1
-    return resolved
+            resolved_ids.append(str(item["thread_id"]))
+    return resolved_ids
 
 
-async def do_post_review(call: Call) -> Answer:
-    """Load pinned config, anchor findings, post commit-pinned review, and auto-resolve stale threads."""
+async def _record_github_attestation(
+    call: Call,
+    *,
+    repo: str,
+    pull_num: int,
+    commit: str,
+    diff_text: str,
+    cfg: ReviewBotConfig,
+    filtered: Sequence[Any],
+    summary: str,
+    inline_count: int,
+    demoted_count: int,
+    resolved_ids: Sequence[str],
+    review_id: int,
+    html_url: str,
+) -> Tuple[str, str]:
+    verdict = compute_review_verdict(filtered, block_on=cfg.block_on, summary=summary)
+    attestation = build_review_attestation(
+        forge="github",
+        repo=repo,
+        pull=pull_num,
+        commit=commit,
+        branch=str(call.inputs.get("branch") or ""),
+        run_id=str(call.run_id),
+        diff_text=diff_text,
+        config=cfg,
+        verdict=verdict,
+        findings=filtered,
+        inline_count=inline_count,
+        demoted_count=demoted_count,
+        resolved_thread_ids=resolved_ids,
+        review_id=str(review_id) if review_id else None,
+        review_url=html_url,
+    )
+    att_res = await asyncio.to_thread(record_review_attestation_best_effort, call.workspace_id, attestation)
+    return (att_res[0] if att_res else ""), str(attestation["diff_sha256"])
+
+
+async def _execute_github_review_post(
+    call: Call,
+    owner: str,
+    name: str,
+    pull_num: int,
+    commit: str,
+    event: str,
+    summary_text: str,
+    diff_text: str,
+    findings: Sequence[Any],
+) -> Tuple[ReviewBotConfig, List[Any], int, int, List[str], int, str]:
     from services.workflow_engine.checks import github as gh
-
-    _, owner, name = _split_repo(call.inputs.get("repo"))
-    pull_num = _validate_pull_num(call.inputs.get("pull"))
-    commit = _validate_sha(call.inputs.get("commit"))
-    event = _validate_event(call.inputs.get("event"))
-    summary_input = str(call.inputs.get("summary") or "").strip()
-    diff_text = str(call.inputs.get("diff") or "")
-    parsed_summary, findings = _parse_findings_input(str(call.inputs.get("findings_json") or ""))
 
     async with gh._executor(call.workspace_id) as executor:
         cfg = await _load_base_review_config(executor, call.workspace_id, owner, name, pull_num)
         filtered = filter_findings_by_severity(findings, cfg.min_severity)
         mapped = parse_unified_diff(diff_text, ignore_paths=cfg.ignore_paths)
         body, anchored, demoted = compose_review_payload(
-            filtered, mapped, summary=summary_input or parsed_summary, max_comments=cfg.max_comments,
+            filtered, mapped, summary=summary_text, max_comments=cfg.max_comments,
         )
         marker = _format_run_marker(call, len(anchored), len(demoted))
         api_comments = [{"path": c["path"], "line": c["line"], "side": c["side"], "body": c["body"]} for c in anchored]
@@ -418,25 +470,44 @@ async def do_post_review(call: Call) -> Answer:
         )
         if not isinstance(result, Mapping) or not result.get("success"):
             raise NoAnswer(str((result or {}).get("error") or "GitHub PR review creation failed.")[:300])
-        resolved_stale_count = 0
+        resolved_ids: List[str] = []
         if cfg.auto_resolve:
             active_fps = [c["fingerprint"] for c in anchored] + [
                 d["fingerprint"]
                 for d in demoted
                 if d.get("demote_reason") == "max_comments_cap" and d.get("fingerprint")
             ]
-            resolved_stale_count = await _auto_resolve_stale_threads(
+            resolved_ids = await _auto_resolve_stale_threads(
                 executor, call.workspace_id, owner, name, pull_num, active_fps,
             )
     data = result.get("data") if isinstance(result.get("data"), Mapping) else {}
+    return cfg, filtered, len(api_comments), len(demoted), resolved_ids, int(data.get("id") or 0), str(data.get("html_url") or "")
+
+
+async def do_post_review(call: Call) -> Answer:
+    """Load pinned config, anchor findings, post commit-pinned review, auto-resolve stale threads, and attest."""
+    clean_repo, owner, name = _split_repo(call.inputs.get("repo"))
+    pull_num = _validate_pull_num(call.inputs.get("pull"))
+    commit = _validate_sha(call.inputs.get("commit"))
+    event = _validate_event(call.inputs.get("event"))
+    summary_input = str(call.inputs.get("summary") or "").strip()
+    diff_text = str(call.inputs.get("diff") or "")
+    parsed_summary, findings = _parse_findings_input(str(call.inputs.get("findings_json") or ""))
+    summary_text = summary_input or parsed_summary
+
+    cfg, filtered, inline_cnt, demoted_cnt, resolved_ids, review_id, html_url = await _execute_github_review_post(
+        call, owner, name, pull_num, commit, event, summary_text, diff_text, findings,
+    )
+    att_event_id, diff_sha256 = await _record_github_attestation(
+        call, repo=clean_repo, pull_num=pull_num, commit=commit, diff_text=diff_text, cfg=cfg,
+        filtered=filtered, summary=summary_text, inline_count=inline_cnt,
+        demoted_count=demoted_cnt, resolved_ids=resolved_ids, review_id=review_id, html_url=html_url,
+    )
     return {
-        "review_id": int(data.get("id") or 0),
-        "event": event,
-        "inline_count": len(api_comments),
-        "demoted_count": len(demoted),
-        "resolved_stale_count": resolved_stale_count,
-        "commit": commit,
-        "html_url": str(data.get("html_url") or ""),
+        "review_id": review_id, "event": event, "inline_count": inline_cnt,
+        "demoted_count": demoted_cnt, "resolved_stale_count": len(resolved_ids),
+        "commit": commit, "html_url": html_url,
+        "attestation_event_id": att_event_id, "diff_sha256": diff_sha256,
     }
 
 
@@ -560,6 +631,7 @@ POST_REVIEW = Check(
             "review_id": "number", "event": "text", "inline_count": "number",
             "demoted_count": "number", "resolved_stale_count": "number",
             "commit": "text", "html_url": "text",
+            "attestation_event_id": "text", "diff_sha256": "text",
         },
         changes=True,
     ),

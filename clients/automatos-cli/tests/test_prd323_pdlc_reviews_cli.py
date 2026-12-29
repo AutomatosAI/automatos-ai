@@ -303,3 +303,37 @@ def test_version_is_0_6_0() -> None:
     assert __version__ == "0.6.0"
     res = CliRunner().invoke(cli, ["--version"])
     assert res.exit_code == 0 and "0.6.0" in res.output
+
+
+def test_review_cli_gitlab_targets_and_attestation(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg)
+    seen: List[Tuple[str, str, Dict[str, List[str]], Any]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode()) if req.content else None
+        seen.append((req.method, req.url.path, parse_qs(req.url.query.decode()), body))
+        if req.url.path == "/api/v1/pdlc/reviews/start":
+            return httpx.Response(201, json={"run_id": RUN_ID, "forge": "gitlab", "repo": "acme/sub/pay", "pull": 12, "state": "running"})
+        if req.url.path == f"/api/v1/pdlc/reviews/runs/{RUN_ID}/attestation":
+            return httpx.Response(200, json={
+                "event_id": "evt-123", "verified": True, "signature_status": "intact", "key_id": "k1",
+                "attestation": {
+                    "forge": "gitlab", "repo": "acme/sub/pay", "pull": 12, "commit": HEAD_SHA,
+                    "diff_sha256": "d" * 64, "config_digest": "c" * 64, "attestation_sha256": "a" * 64,
+                    "resolved_stale_count": 2,
+                },
+            })
+        if req.url.path == "/api/v1/pdlc/reviews/config":
+            return httpx.Response(200, json={"forge": "gitlab", "repo": "acme/sub/pay", "source": "repo", "config": {"enabled": True}})
+        return httpx.Response(404)
+
+    tr = httpx.MockTransport(handler)
+    r_mr = _invoke(["pdlc", "review", "https://gitlab.com/acme/sub/pay/-/merge_requests/12"], transport=tr, config_path=cfg)
+    assert r_mr.exit_code == 0 and seen[-1][3]["forge"] == "gitlab"
+    r_short = _invoke(["pdlc", "review", "acme/sub/pay!12"], transport=tr, config_path=cfg)
+    assert r_short.exit_code == 0 and seen[-1][3] == {"repo": "acme/sub/pay", "pull": 12, "forge": "gitlab"}
+    r_cfg = _invoke(["pdlc", "review-config", "acme/sub/pay", "--forge", "gitlab"], transport=tr, config_path=cfg)
+    assert r_cfg.exit_code == 0 and seen[-1][2] == {"repo": ["acme/sub/pay"], "forge": ["gitlab"]}
+    r_att = _invoke(["pdlc", "review-attestation", RUN_ID], transport=tr, config_path=cfg, mode=OutputMode.TABLE)
+    assert r_att.exit_code == 0 and "evt-123" in r_att.output and "intact" in r_att.output

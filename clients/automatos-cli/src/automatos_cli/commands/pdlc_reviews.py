@@ -20,7 +20,11 @@ from automatos_cli.output import OutputMode, emit_data
 TERMINAL_STATES = frozenset({"finished", "failed", "stopped", "cancelled"})
 FAILED_TERMINAL_STATES = frozenset({"failed", "stopped", "cancelled"})
 _PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)/?$")
+_MR_URL_RE = re.compile(
+    r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){1,5})/-/merge_requests/([1-9][0-9]*)/?$"
+)
 _PR_SHORT_RE = re.compile(r"^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([1-9][0-9]*)$")
+_MR_SHORT_RE = re.compile(r"^([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){1,5})!([1-9][0-9]*)$")
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -51,18 +55,36 @@ def _review_start_options(fn: F) -> F:
     return wrapped
 
 
-def parse_review_target(target: str) -> Dict[str, Any]:
-    """Parse ``https://github.com/owner/repo/pull/N`` or ``owner/repo#N`` into a start payload."""
+def _validate_gitlab_project(project: str) -> str:
+    cleaned = (project or "").strip().strip("/")
+    parts = cleaned.split("/")
+    if len(parts) < 2 or len(parts) > 6 or any(p in ("", ".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", p) for p in parts):
+        raise ConfigError(f"Invalid GitLab project path '{project}': expected group/project.")
+    return "/".join(parts)
+
+
+def parse_review_target(target: str, *, forge: Optional[str] = None) -> Dict[str, Any]:
+    """Parse a GitHub PR URL/slug or GitLab MR URL/slug into a review start payload."""
     cleaned = (target or "").strip()
     url_match = _PR_URL_RE.fullmatch(cleaned)
     if url_match:
         validate_repo_slug(f"{url_match.group(1)}/{url_match.group(2)}")
         return {"pr_url": cleaned}
+    mr_url_match = _MR_URL_RE.fullmatch(cleaned)
+    if mr_url_match:
+        _validate_gitlab_project(mr_url_match.group(1))
+        return {"pr_url": cleaned, "forge": "gitlab"}
+    mr_short_match = _MR_SHORT_RE.fullmatch(cleaned)
+    if mr_short_match:
+        return {"repo": _validate_gitlab_project(mr_short_match.group(1)), "pull": int(mr_short_match.group(2)), "forge": "gitlab"}
     short_match = _PR_SHORT_RE.fullmatch(cleaned)
     if short_match:
-        return {"repo": validate_repo_slug(short_match.group(1)), "pull": int(short_match.group(2))}
+        payload: Dict[str, Any] = {"repo": validate_repo_slug(short_match.group(1)), "pull": int(short_match.group(2))}
+        if forge and forge.strip().lower() == "gitlab":
+            payload["forge"] = "gitlab"
+        return payload
     raise ConfigError(
-        f"Invalid PR target '{target}': expected https://github.com/owner/repo/pull/<n> or owner/repo#<n>."
+        f"Invalid review target '{target}': expected GitHub PR URL (owner/repo#N) or GitLab MR URL (group/project!N)."
     )
 
 
@@ -111,12 +133,13 @@ def _emit_review_detail(ctx: AppContext, data: Any) -> None:
     if ctx.output_mode != OutputMode.TABLE:
         emit_data(data, ctx.output_mode)
         return
+    pull_glyph = "!" if str(data.get("forge") or "").lower() == "gitlab" else "#"
     summary_rows = [
         ("run_id", data.get("run_id")),
         ("state", data.get("state")),
         ("outcome", data.get("outcome") or "-"),
         ("repo", data.get("repo") or "-"),
-        ("pull", f"#{data['pull']}" if data.get("pull") is not None else "-"),
+        ("pull", f"{pull_glyph}{data['pull']}" if data.get("pull") is not None else "-"),
         ("commit", data.get("commit") or "-"),
         ("branch", data.get("branch") or "-"),
         ("blocking", data.get("blocking")),
@@ -145,9 +168,11 @@ def _emit_review_detail(ctx: AppContext, data: Any) -> None:
         emit_data(findings, OutputMode.TABLE, table_headers=("SEVERITY", "LOCATION", "SIDE", "TITLE"), table_rows=finding_rows)
 
 
-@click.command("review", help="Start a Sovereign PR Review Bot run for a pull request.")
+@click.command("review", help="Start a Sovereign PR/MR Review Bot run for a GitHub PR or GitLab MR.")
 @_review_start_options
 @click.argument("target")
+@click.option("--forge", type=click.Choice(["github", "gitlab"], case_sensitive=False), default=None,
+              help="Explicit forge override (auto-detected from URL/syntax when omitted).")
 @click.option("--wait", is_flag=True, help="Poll until the review run reaches a terminal state.")
 @click.option("--timeout", "wait_timeout", type=click.FloatRange(min=0.05), default=180.0, show_default=True,
               help="Seconds to wait when --wait is set.")
@@ -157,6 +182,7 @@ def _emit_review_detail(ctx: AppContext, data: Any) -> None:
 def review_start(
     ctx: AppContext,
     target: str,
+    forge: Optional[str],
     wait: bool,
     wait_timeout: float,
     poll_interval: float,
@@ -165,7 +191,7 @@ def review_start(
         raise click.BadParameter("must be a finite number.", param_hint="--timeout")
     if not math.isfinite(poll_interval):
         raise click.BadParameter("must be a finite number.", param_hint="--poll-interval")
-    payload = parse_review_target(target)
+    payload = parse_review_target(target, forge=forge)
     with human_client(ctx) as client:
         data = client.request_json("POST", "/api/v1/pdlc/reviews/start", json_body=payload)
         if wait and isinstance(data, dict) and data.get("run_id"):
@@ -186,7 +212,7 @@ def review_start(
 def review_runs(ctx: AppContext, repo: Optional[str], limit: int) -> None:
     params: Dict[str, Any] = {"limit": limit}
     if repo is not None:
-        params["repo"] = validate_repo_slug(repo)
+        params["repo"] = _validate_gitlab_project(repo)
     with human_client(ctx) as client:
         data = client.request_json("GET", "/api/v1/pdlc/reviews/runs", params=params)
     raw_items = data.get("runs") if isinstance(data, dict) else None
@@ -198,7 +224,11 @@ def review_runs(ctx: AppContext, repo: Optional[str], limit: int) -> None:
             r.get("run_id"),
             r.get("state") or "-",
             r.get("repo") or "-",
-            f"#{r['pull']}" if r.get("pull") is not None else "-",
+            (
+                f"{'!' if str(r.get('forge') or '').lower() == 'gitlab' else '#'}{r['pull']}"
+                if r.get("pull") is not None
+                else "-"
+            ),
             r.get("blocking"),
             r.get("inline_count", 0),
             r.get("demoted_count", 0),
@@ -225,25 +255,61 @@ def review_show(ctx: AppContext, run_id: str) -> None:
     _emit_review_detail(ctx, data)
 
 
+@click.command("review-attestation", help="Show and verify the PRD-313 Evidence Plane attestation for a review run.")
+@common_options
+@click.argument("run_id")
+@click.pass_obj
+def review_attestation(ctx: AppContext, run_id: str) -> None:
+    clean_id = validate_uuid(run_id, "run_id")
+    with human_client(ctx) as client:
+        data = client.request_json("GET", f"/api/v1/pdlc/reviews/runs/{clean_id}/attestation")
+    if not isinstance(data, dict) or ctx.output_mode != OutputMode.TABLE:
+        emit_data(data, ctx.output_mode)
+        return
+    att = data.get("attestation") if isinstance(data.get("attestation"), dict) else {}
+    rows = [
+        ("event_id", data.get("event_id") or "-"),
+        ("verified", data.get("verified")),
+        ("signature_status", data.get("signature_status") or "-"),
+        ("key_id", data.get("key_id") or "-"),
+        ("forge", att.get("forge") or "-"),
+        ("repo", att.get("repo") or "-"),
+        ("pull", att.get("pull")),
+        ("commit", att.get("commit") or "-"),
+        ("diff_sha256", att.get("diff_sha256") or "-"),
+        ("config_digest", att.get("config_digest") or "-"),
+        ("attestation_sha256", att.get("attestation_sha256") or "-"),
+        ("resolved_stale_count", att.get("resolved_stale_count", 0)),
+    ]
+    emit_data(data, OutputMode.TABLE, table_headers=("FIELD", "VALUE"), table_rows=rows)
+
+
 @click.command("review-config", help="Load and display the validated .automatos-review.yaml for a repository.")
 @common_options
 @click.argument("repo")
+@click.option("--forge", type=click.Choice(["github", "gitlab"], case_sensitive=False), default="github", show_default=True,
+              help="Forge hosting the repository.")
 @click.pass_obj
-def review_config(ctx: AppContext, repo: str) -> None:
-    clean_repo = validate_repo_slug(repo)
+def review_config(ctx: AppContext, repo: str, forge: str) -> None:
+    clean_forge = forge.lower()
+    clean_repo = _validate_gitlab_project(repo) if clean_forge == "gitlab" else validate_repo_slug(repo)
+    params: Dict[str, Any] = {"repo": clean_repo}
+    if clean_forge != "github":
+        params["forge"] = clean_forge
     with human_client(ctx) as client:
-        data = client.request_json("GET", "/api/v1/pdlc/reviews/config", params={"repo": clean_repo})
+        data = client.request_json("GET", "/api/v1/pdlc/reviews/config", params=params)
     if not isinstance(data, dict) or ctx.output_mode != OutputMode.TABLE:
         emit_data(data, ctx.output_mode)
         return
     cfg = data.get("config") if isinstance(data.get("config"), dict) else {}
-    rows = [("repo", data.get("repo")), ("source", data.get("source"))]
+    rows = [("forge", data.get("forge") or clean_forge), ("repo", data.get("repo")), ("source", data.get("source"))]
     rows.extend((k, v) for k, v in cfg.items())
     emit_data(data, OutputMode.TABLE, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
 __all__ = [
     "parse_review_target",
+    "review_attestation",
     "review_config",
     "review_runs",
     "review_show",

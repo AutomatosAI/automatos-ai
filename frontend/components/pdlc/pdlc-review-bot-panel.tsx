@@ -14,9 +14,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  getPdlcReviewAttestation,
   getPdlcReviewRun,
   listPdlcReviewRuns,
   startPdlcReview,
+  type PdlcReviewAttestationResponse,
   type PdlcReviewFinding,
   type PdlcReviewMetrics,
   type PdlcReviewRunDetail,
@@ -152,18 +154,18 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
       className="rounded-xl border border-border bg-card p-4 space-y-3"
     >
       <div className="space-y-1">
-        <h3 className="text-base font-semibold text-foreground">Run ad-hoc PR review</h3>
+        <h3 className="text-base font-semibold text-foreground">Run ad-hoc PR / MR review</h3>
         <p className="text-xs text-muted-foreground">
-          Trigger an automated multi-lens review against any accessible GitHub pull request.
+          Trigger an automated multi-lens review against any accessible GitHub pull request or GitLab merge request.
         </p>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1 space-y-1">
-          <Label htmlFor="pdlc-review-pr-url">GitHub PR URL</Label>
+          <Label htmlFor="pdlc-review-pr-url">GitHub PR or GitLab MR URL</Label>
           <Input
             id="pdlc-review-pr-url"
             type="url"
-            placeholder="https://github.com/owner/repo/pull/4"
+            placeholder="https://github.com/owner/repo/pull/4 or https://gitlab.com/group/project/-/merge_requests/12"
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
             disabled={starting}
@@ -207,6 +209,73 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
   )
 }
 
+function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string | null }) {
+  const [att, setAtt] = useState<PdlcReviewAttestationResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setAtt(null)
+    setError(null)
+    if (!eventId) {
+      setLoading(false)
+      return
+    }
+    let active = true
+    setLoading(true)
+    getPdlcReviewAttestation(runId)
+      .then((res) => {
+        if (active) setAtt(res)
+      })
+      .catch((err) => {
+        if (active) setError(extractReviewApiError(err, 'Could not load Evidence Plane attestation.'))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [runId, eventId])
+
+  if (!eventId) return null
+  return (
+    <div
+      data-testid={`pdlc-review-attestation-${runId}`}
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/60 px-3.5 py-2 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+        <span className="font-medium text-foreground">PRD-313 Evidence Attestation</span>
+        {loading && <span className="text-muted-foreground">Verifying...</span>}
+        {att && (
+          <StatusBadge
+            status={
+              att.verified
+                ? 'success'
+                : att.digest_valid && att.signature_status === 'not_signed'
+                  ? 'warning'
+                  : 'error'
+            }
+          >
+            {att.verified
+              ? `Verified (${att.signature_status})`
+              : att.digest_valid && att.signature_status === 'not_signed'
+                ? 'Unsigned — digest intact'
+                : `Check failed (${att.signature_status})`}
+          </StatusBadge>
+        )}
+        {error && <span className="text-destructive">{error}</span>}
+      </div>
+      <span className="font-mono text-[11px] text-muted-foreground">
+        event={eventId.slice(0, 8)}
+        {att?.attestation.diff_sha256 ? ` · diff=${att.attestation.diff_sha256.slice(0, 12)}` : ''}
+        {att?.attestation.attestation_sha256 ? ` · sha=${att.attestation.attestation_sha256.slice(0, 12)}` : ''}
+      </span>
+    </div>
+  )
+}
+
 function FindingsDrawer({
   detail,
   loading,
@@ -241,8 +310,11 @@ function FindingsDrawer({
   if (!detail) return null
   if (detail.findings.length === 0) {
     return (
-      <div className="border-t border-border bg-muted/20 p-4 text-xs text-muted-foreground">
-        No structured findings recorded for this review run.
+      <div className="border-t border-border bg-muted/20">
+        <AttestationBanner runId={detail.run_id} eventId={detail.attestation_event_id} />
+        <p className="p-4 text-xs text-muted-foreground">
+          No structured findings recorded for this review run.
+        </p>
       </div>
     )
   }
@@ -251,6 +323,7 @@ function FindingsDrawer({
       data-testid={`pdlc-review-findings-${detail.run_id}`}
       className="divide-y divide-border border-t border-border bg-muted/20"
     >
+      <AttestationBanner runId={detail.run_id} eventId={detail.attestation_event_id} />
       {detail.findings.map((finding: PdlcReviewFinding) => (
         <div key={finding.fingerprint || `${finding.path}:${finding.line}:${finding.title}`} className="p-3.5 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -292,7 +365,8 @@ function ReviewRunRow({
   const safeCheckUrl = safeHttpsUrl(run.check_url)
   const shortSha = run.commit ? run.commit.slice(0, 7) : '—'
   const branchLabel = run.branch || '—'
-  const runLabel = run.repo ? (run.pull !== null ? `${run.repo}#${run.pull}` : run.repo) : run.run_id
+  const pullGlyph = run.forge === 'gitlab' ? '!' : '#'
+  const runLabel = run.repo ? (run.pull !== null ? `${run.repo}${pullGlyph}${run.pull}` : run.repo) : run.run_id
   const timestamp = formatUtcTimestamp(run.ended_at ?? run.started_at)
 
   return (
@@ -313,10 +387,12 @@ function ReviewRunRow({
               )}
               <span className="font-mono">{runLabel}</span>
             </button>
+            {run.forge === 'gitlab' && <StatusBadge status="info">GitLab</StatusBadge>}
             <StatusBadge status={stateBadgeVariant(run.state, run.outcome)}>
               {run.outcome || run.state}
             </StatusBadge>
             {run.blocking && <StatusBadge status="error">Blocking</StatusBadge>}
+            {run.attestation_event_id && <StatusBadge status="success">Attested</StatusBadge>}
           </div>
           <p className="text-xs font-mono text-muted-foreground">
             {shortSha} · {branchLabel} · {run.inline_count} inline · {run.demoted_count} demoted ·{' '}

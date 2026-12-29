@@ -66,6 +66,8 @@ RUNNING_MESSAGE = "Running app checks in sandbox"
 _SECRET_PATTERNS = (
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{16,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\b(?:glpat|glptt|gldt|glrt)-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"(?i)(private-token\s*:\s*)[^\s\"']+"),
     re.compile(r"\bgtok_[A-Za-z0-9_-]{8,}\b"),
     re.compile(r"\bdckr_pat_[A-Za-z0-9._-]{8,}\b"),
     re.compile(r"\bcfut_[A-Za-z0-9._-]{8,}\b"),

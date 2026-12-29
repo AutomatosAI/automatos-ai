@@ -412,8 +412,18 @@ class SmartIntentClassifier:
 
     @staticmethod
     def _pr_review_tool_hints(query_lower: str) -> tuple[str, ...]:
-        if any(p in query_lower for p in ("pr review", "pull request review", "review bot", "automatos-review")):
-            return ("platform_list_pr_reviews", "platform_validate_pr_review_config")
+        if any(
+            p in query_lower
+            for p in (
+                "pr review", "pull request review", "merge request review",
+                "gitlab review", "review bot", "automatos-review", "review attestation",
+            )
+        ):
+            return (
+                "platform_list_pr_reviews",
+                "platform_validate_pr_review_config",
+                "platform_get_pr_review_attestation",
+            )
         return ()
 
     def _get_platform_tool_hints(self, query_lower: str) -> List[str]:
