@@ -728,6 +728,8 @@ NOT_AGENT_POSTING_PATHS = {
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"): "cloud file download",
     ("api/workspace_github.py", "list_github_repos"): "lists the workspace's GitHub repos",
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"): "no callers",
+    ("services/workflow_engine/checks/composio_actions.py", "_invoke_client"):
+        "deterministic PRD-324 workflow check (no LLM agent; statically approval-gated + Track D scope_tier)",
 }
 
 

@@ -788,6 +788,7 @@ VIA_CLIENT = {
     ("api/workspace_github.py", "list_github_repos"),
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"),
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"),
+    ("services/workflow_engine/checks/composio_actions.py", "_invoke_client"),
 }
 
 
