@@ -6,7 +6,7 @@
  * this computer is requesting access, requires a freshly stepped-up Enterprise session, and
  * posts to `POST /api/v1/auth/cli/authorize` only after explicit Continue.
  */
-import { Suspense, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,11 @@ import { enterpriseWorkspaceHeaders, withSession } from '@/lib/enterprise/sessio
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/
 const STATE_RE = /^[A-Za-z0-9._~-]{16,128}$/
 
+const CLI_CANCELLED_MESSAGE = 'CLI sign-in cancelled. You may close this tab.'
+const REDIRECT_SIGN_IN_MESSAGE = 'Redirecting to sign in…'
+const REDIRECT_STEP_UP_MESSAGE = 'Redirecting to confirm your identity…'
+const REDIRECT_CALLBACK_MESSAGE = 'Authorized. Returning to Automatos CLI…'
+
 interface ParsedCliRequest {
   readonly codeChallenge: string
   readonly codeChallengeMethod: 'S256'
@@ -23,6 +28,14 @@ interface ParsedCliRequest {
   readonly port: number
   readonly state: string
 }
+
+type CliSignInState =
+  | { readonly kind: 'waiting'; readonly error: string | null }
+  | { readonly kind: 'submitting' }
+  | { readonly kind: 'redirecting'; readonly message: string }
+  | { readonly kind: 'cancelled'; readonly message: string }
+
+const INITIAL_STATE: CliSignInState = { kind: 'waiting', error: null }
 
 function parseCliRequest(params: URLSearchParams | null): ParsedCliRequest | null {
   if (!params) return null
@@ -51,16 +64,52 @@ function redirectToSignIn(stepUp: boolean) {
   window.location.assign(`${apiBaseUrl()}/api/v1/auth/oidc/start?${qs.toString()}`)
 }
 
+async function resolveAuthorizeOutcome(
+  resp: Response,
+  redirectUri: string,
+): Promise<{ readonly next: CliSignInState; readonly redirect?: () => void }> {
+  if (resp.status === 401) {
+    return { next: { kind: 'redirecting', message: REDIRECT_SIGN_IN_MESSAGE }, redirect: () => redirectToSignIn(false) }
+  }
+  if (resp.status === 403) {
+    const body = (await resp.json().catch(() => ({}))) as { code?: string; detail?: { code?: string } }
+    const code = body?.code ?? body?.detail?.code
+    if (code === 'step_up_required') {
+      return { next: { kind: 'redirecting', message: REDIRECT_STEP_UP_MESSAGE }, redirect: () => redirectToSignIn(true) }
+    }
+    return { next: { kind: 'waiting', error: 'You do not have permission to authorize CLI sign-in.' } }
+  }
+  if (!resp.ok) {
+    return { next: { kind: 'waiting', error: 'Could not authorize CLI sign-in. Start again from your terminal.' } }
+  }
+  const data = (await resp.json().catch(() => null)) as { redirect_url?: string } | null
+  const redirectUrl = data?.redirect_url
+  if (!redirectUrl || !redirectUrl.startsWith(`${redirectUri}?`)) {
+    return { next: { kind: 'waiting', error: 'Unexpected callback response from server.' } }
+  }
+  return { next: { kind: 'redirecting', message: REDIRECT_CALLBACK_MESSAGE }, redirect: () => window.location.assign(redirectUrl) }
+}
+
+function continueButtonLabel(kind: Exclude<CliSignInState['kind'], 'cancelled'>): string {
+  if (kind === 'submitting') return 'Authorizing…'
+  if (kind === 'redirecting') return 'Redirecting…'
+  return 'Continue'
+}
+
 function CliSignInCard() {
   const params = useSearchParams()
   const req = parseCliRequest(params)
-  const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState<{ readonly text: string; readonly alert: boolean } | null>(null)
+  const [state, setState] = useState<CliSignInState>(INITIAL_STATE)
+  const phaseRef = useRef<CliSignInState['kind']>(INITIAL_STATE.kind)
+
+  const transition = (next: CliSignInState) => {
+    phaseRef.current = next.kind
+    setState(next)
+  }
 
   const handleContinue = async () => {
-    if (!req) return
-    setBusy(true)
-    setStatus(null)
+    if (!req || phaseRef.current !== 'waiting') return
+    transition({ kind: 'submitting' })
     try {
       const resp = await fetch(
         `${apiBaseUrl()}/api/v1/auth/cli/authorize`,
@@ -75,37 +124,20 @@ function CliSignInCard() {
           }),
         }),
       )
-      if (resp.status === 401) {
-        redirectToSignIn(false)
-        return
-      }
-      if (resp.status === 403) {
-        const body = await resp.json().catch(() => ({}))
-        const code = (body as { code?: string; detail?: { code?: string } })?.code ?? (body as { detail?: { code?: string } })?.detail?.code
-        if (code === 'step_up_required') {
-          redirectToSignIn(true)
-          return
-        }
-        setStatus({ text: 'You do not have permission to authorize CLI sign-in.', alert: true })
-        return
-      }
-      if (!resp.ok) {
-        setStatus({ text: 'Could not authorize CLI sign-in. Start again from your terminal.', alert: true })
-        return
-      }
-      const data = (await resp.json()) as { redirect_url?: string }
-      if (!data.redirect_url || !data.redirect_url.startsWith(`${req.redirectUri}?`)) {
-        setStatus({ text: 'Unexpected callback response from server.', alert: true })
-        return
-      }
-      setStatus({ text: 'Authorized. Returning to Automatos CLI…', alert: false })
-      window.location.assign(data.redirect_url)
+      const outcome = await resolveAuthorizeOutcome(resp, req.redirectUri)
+      transition(outcome.next)
+      outcome.redirect?.()
     } catch {
-      setStatus({ text: 'Could not reach the Automatos server. Try again.', alert: true })
-    } finally {
-      setBusy(false)
+      transition({ kind: 'waiting', error: 'Could not reach the Automatos server. Try again.' })
     }
   }
+
+  const handleCancel = () => {
+    if (!req || phaseRef.current !== 'waiting') return
+    transition({ kind: 'cancelled', message: CLI_CANCELLED_MESSAGE })
+  }
+
+  const isBusy = state.kind === 'submitting' || state.kind === 'redirecting'
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
@@ -115,6 +147,8 @@ function CliSignInCard() {
           <p role="alert" className="text-sm text-destructive">
             This CLI sign-in link is missing required PKCE or loopback callback parameters. Run <code className="font-mono">automatos auth login --user</code> again.
           </p>
+        ) : state.kind === 'cancelled' ? (
+          <p role="status" className="text-sm">{state.message}</p>
         ) : (
           <>
             <p className="text-sm">
@@ -122,16 +156,17 @@ function CliSignInCard() {
               <code className="font-mono">127.0.0.1:{req.port}</code> on this computer.
             </p>
             <p className="text-sm font-medium">Continue only if you started this sign-in from your terminal.</p>
-            {status && (
-              <p role={status.alert ? 'alert' : 'status'} className={status.alert ? 'text-sm text-destructive' : 'text-sm'}>
-                {status.text}
-              </p>
+            {state.kind === 'waiting' && state.error && (
+              <p role="alert" className="text-sm text-destructive">{state.error}</p>
+            )}
+            {state.kind === 'redirecting' && (
+              <p role="status" className="text-sm">{state.message}</p>
             )}
             <div className="flex gap-3">
-              <Button className="flex-1" disabled={busy} onClick={() => void handleContinue()}>
-                {busy ? 'Authorizing…' : 'Continue'}
+              <Button type="button" className="flex-1" disabled={isBusy} onClick={() => void handleContinue()}>
+                {continueButtonLabel(state.kind)}
               </Button>
-              <Button className="flex-1" variant="outline" disabled={busy} onClick={() => setStatus({ text: 'CLI sign-in cancelled. You may close this tab.', alert: false })}>
+              <Button type="button" className="flex-1" variant="outline" disabled={isBusy} onClick={handleCancel}>
                 Cancel
               </Button>
             </div>
