@@ -20,6 +20,7 @@ from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import confirm, repeat, store, words
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
+from services.workflow_engine.checks.composio_actions import validate_step_account_policy
 from services.workflow_engine.format import BadWorkflow, parse
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import TIME, as_time, fit
@@ -73,6 +74,9 @@ def start(
         raise CannotStart(f"This workflow has to be saved again first, because what a file needs has changed since. {problem}") from problem
     if confirm.waits(saved, body, checks):
         raise CannotStart(NOT_YET.format(version=saved.version))
+    for step in repeat.iter_all_steps(body):
+        if err := validate_step_account_policy(db, workspace_id, step):
+            raise CannotStart(err)
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)
     policy_info = get_approval_policy(db, workspace_id)

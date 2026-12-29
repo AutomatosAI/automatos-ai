@@ -159,6 +159,14 @@ def load_files(
     return {"good": good, "saved": good and not body.dry_run, "files": results}
 
 
+@router.get("/triggers", dependencies=[READ])
+def list_workflow_triggers(
+    ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
+):
+    """Trigger summary rows for all active workflows in this workspace."""
+    return {"triggers": by_itself.list_triggers(db, ctx.workspace_id)}
+
+
 @router.get("/{definition_id}", dependencies=[READ])
 def read_workflow(
     definition_id: UUID, version: Optional[int] = Query(None, ge=1), ctx: RequestContext = Depends(get_request_context_hybrid),

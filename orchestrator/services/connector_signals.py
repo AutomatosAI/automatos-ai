@@ -204,6 +204,15 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
         actionable = is_actionable_signal(signal)
         ticket_id = create_triage_ticket_for_signal(db, row.workspace_id, signal) if actionable else None
         triggers_allowed = allows_autonomous_webhook_triggers()
+        if triggers_allowed:
+            _maybe_enqueue_workflow_event(
+                db,
+                row.workspace_id,
+                provider=row.provider,
+                signal=signal,
+                delivery_id=row.delivery_id,
+                raw_payload=row.payload_json if isinstance(row.payload_json, Mapping) else {},
+            )
         row.signal_json = signal
         row.status = STATUS_PROCESSED
         row.error_message = None
@@ -227,6 +236,41 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
             row.error_message = str(exc)[:500]
             db.commit()
         raise
+
+
+def _maybe_enqueue_workflow_event(
+    db: Any,
+    workspace_id: Any,
+    *,
+    provider: str,
+    signal: Mapping[str, Any],
+    delivery_id: str,
+    raw_payload: Mapping[str, Any],
+) -> None:
+    """PRD-324 W3: additive outbox enqueue for connector events (gated on ``allows_autonomous_webhook_triggers``)."""
+    if not allows_autonomous_webhook_triggers():
+        return
+    try:
+        from services.workflow_engine.event_bridge import SOURCE_CONNECTOR, WorkflowEvent, enqueue_event
+
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        sig_payload = signal.get("payload") if isinstance(signal.get("payload"), Mapping) else {}
+        ck_raw = sig_payload.get("pull_number") or raw_payload.get("correlation_key") or raw_payload.get("id")
+        corr = str(ck_raw).strip()[:200] if ck_raw is not None and str(ck_raw).strip() else None
+        merged = {**raw_payload, "signal": dict(signal)}
+        with db.begin_nested():
+            enqueue_event(db, WorkflowEvent(
+                workspace_id=ws_uuid,
+                source=SOURCE_CONNECTOR,
+                connection_key=(provider or "").strip().lower() or None,
+                event_type=str(signal.get("kind") or "event"),
+                delivery_id=f"{provider}:{delivery_id}"[:255],
+                correlation_key=corr,
+                severity=str(signal.get("severity") or "") or None,
+                payload=merged,
+            ))
+    except Exception:  # noqa: BLE001 — additive emitter must never break Board ticket triage
+        logger.debug("[event-bridge] failed to enqueue connector event %s", signal.get("kind"), exc_info=True)
 
 
 def _run_job_sync(job: Any) -> Dict[str, Any]:

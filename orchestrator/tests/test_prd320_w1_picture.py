@@ -206,7 +206,10 @@ def test_every_card_is_below_what_it_waits_for_and_no_two_share_a_place(outside_
 
 def test_the_examples_are_offered_with_the_agents_they_need():
     offered = {one["name"]: one for one in examples.offered()}
-    assert set(offered) == {"change-to-live", "new-starter", "release-window"} == {path.stem for path in EXAMPLES}
+    assert set(offered) == {
+        "change-to-live", "new-starter", "release-window",
+        "order-fulfilment-webhook", "alert-triage-and-fix-loop",
+    } == {path.stem for path in EXAMPLES}
     assert offered["change-to-live"]["agents"] == ["Reviewer"] and offered["change-to-live"]["source"].startswith("# From a pull")
 
 

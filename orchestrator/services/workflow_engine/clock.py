@@ -20,7 +20,7 @@ from config import config
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import RunState, TaskState
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
-from services.workflow_engine import due, move, notices, webhook_deliveries
+from services.workflow_engine import due, event_bridge, move, notices, signals, webhook_deliveries
 from services.workflow_engine.calls import make
 from services.workflow_engine.moving import Claim
 
@@ -54,9 +54,10 @@ class WorkflowClock:
         logger.info("[workflows] runs are moved every %ds", config.WORKFLOW_TICK_SECONDS)
 
     async def tick(self) -> int:
-        """Start what is due, then start moving each run that has something to look at. Returns how many."""
+        """Start what is due, drain events, sweep claimed signals, and move runs."""
         await self._start_what_is_due()
         await self._maybe_purge_deliveries()
+        await self._drain_events_and_signals()
         try:
             due = await asyncio.to_thread(self._with_session, runs_to_look_at)
         except Exception:  # noqa: BLE001 -- the next tick looks again
@@ -86,6 +87,14 @@ class WorkflowClock:
         deleted = webhook_deliveries.purge_expired_deliveries(db)
         db.commit()
         return deleted
+
+    async def _drain_events_and_signals(self) -> None:
+        try:
+            await asyncio.to_thread(self._with_session, event_bridge.drain_outbox)
+            await asyncio.to_thread(self._with_session, signals.sweep_claimed_waiters)
+            await asyncio.to_thread(self._with_session, _purge_outbox)
+        except Exception:  # noqa: BLE001 — next tick retries
+            logger.exception("[workflows] event outbox drain or signal sweep failed")
 
     async def _start_what_is_due(self) -> None:
         try:
@@ -175,6 +184,13 @@ def get_workflow_clock() -> WorkflowClock:
     if _clock is None:
         _clock = WorkflowClock()
     return _clock
+
+
+def _purge_outbox(db: Session) -> int:
+    count = event_bridge.purge_processed_outbox(db)
+    if count:
+        db.commit()
+    return count
 
 
 assert (RunState.RUNNING.value, RunState.PAUSED.value) == OPEN_STATES  # _NOT_THE_SAME compares the two words

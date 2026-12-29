@@ -214,6 +214,7 @@ class EditionCapabilities:
     partner_writes: bool
     core_pr_merge: bool
     allows_autonomous_webhook_triggers: bool
+    allows_internal_alert_triggers: bool
     allows_coding_sandboxes: bool
     allowed_sandbox_drivers: FrozenSet[str]
     allows_byo_sandboxes: bool
@@ -266,6 +267,7 @@ _LOCAL = EditionCapabilities(
     partner_writes=True,
     core_pr_merge=True,
     allows_autonomous_webhook_triggers=True,
+    allows_internal_alert_triggers=True,
     allows_coding_sandboxes=True,
     allowed_sandbox_drivers=frozenset({"docker_local"}),
     allows_byo_sandboxes=True,
@@ -318,6 +320,7 @@ _SAAS = EditionCapabilities(
     partner_writes=True,
     core_pr_merge=True,
     allows_autonomous_webhook_triggers=True,
+    allows_internal_alert_triggers=True,
     allows_coding_sandboxes=False,
     allowed_sandbox_drivers=frozenset(),
     allows_byo_sandboxes=True,
@@ -374,6 +377,7 @@ _ENTERPRISE = EditionCapabilities(
     partner_writes=False,
     core_pr_merge=False,
     allows_autonomous_webhook_triggers=False,
+    allows_internal_alert_triggers=True,
     allows_coding_sandboxes=False,
     allowed_sandbox_drivers=frozenset({"k8s_sandbox_runner", "agentcore"}),
     allows_byo_sandboxes=False,
@@ -452,6 +456,15 @@ def _switch_text(value: Any) -> str:
 def is_switched_on(value: Any) -> bool:
     """True only for a plain on form (``SWITCH_ON``); off for anything else, a malformed value included."""
     return _switch_text(value) in SWITCH_ON
+
+
+def _default_true_switch(value: Any) -> bool:
+    """True unless explicitly set to a plain off form (e.g. ``False``, ``"false"``, ``"0"``)."""
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return value
+    return _switch_text(value) not in SWITCH_OFF
 
 
 def is_switch_form(value: Any) -> bool:
@@ -577,11 +590,13 @@ def current() -> EditionCapabilities:
     partner_writes = bool(getattr(config, "ENTERPRISE_PARTNER_WRITES_ENABLED", False))
     core_pr_merge = bool(getattr(config, "ENTERPRISE_CORE_PR_MERGE_ENABLED", False))
     coding_sandboxes = bool(getattr(config, "ENTERPRISE_CODING_SANDBOXES_ENABLED", False))
+    internal_alerts = _default_true_switch(getattr(config, "ENTERPRISE_INTERNAL_ALERT_TRIGGERS_ENABLED", True))
     return replace(
         locked,
         partner_writes=partner_writes,
         core_pr_merge=core_pr_merge,
         allows_coding_sandboxes=coding_sandboxes,
+        allows_internal_alert_triggers=internal_alerts,
     )
 
 

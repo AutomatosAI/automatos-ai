@@ -1,0 +1,58 @@
+# Triage an infrastructure alert, normalize labels, draft a bounded fix loop, approve remediation, and notify.
+name: alert-triage-and-fix-loop
+title: Alert triage and fix loop
+about: Alert ${service} (${fingerprint})
+facts:
+  service: text
+  summary: text
+  fingerprint: text
+  alert_payload: json
+starts:
+  by: alert
+  severity: [critical, high]
+  with:
+    service: "${alert.labels.service}"
+    summary: "${alert.annotations.summary}"
+    fingerprint: "${alert.fingerprint}"
+    alert_payload: "${alert}"
+steps:
+  - id: normalize
+    title: Normalize alert metadata
+    transform:
+      sets:
+        service_key: "lower(trim(service))"
+        brief: "concat('[', upper(coalesce(alert_payload.severity, 'high')), '] ', service, ': ', summary)"
+    gives:
+      service_key: text
+      brief: text
+
+  - id: diagnose-loop
+    title: Investigate and propose fix (up to 3 attempts)
+    after: [normalize]
+    repeat:
+      max_attempts: 3
+      on_exhausted: continue
+      body:
+        - id: investigate
+          title: Investigate root cause
+          agent: Engineer
+          does: |
+            Attempt ${attempt} of ${max_attempts} for ${normalize.brief}.
+            Previous error: ${previous_error}
+            Identify root cause and draft a minimal remediation plan.
+          gives:
+            plan: text
+            needs_action: yes/no
+
+  - id: approve-fix
+    title: Approve remediation
+    after: [diagnose-loop]
+    approval:
+      - from: [role:admin]
+        requester_may_approve: false
+
+  - id: report-ops
+    title: Notify incident channel
+    after: [approve-fix]
+    tell: [role:admin]
+    says: "Incident ${normalize.service_key} (${fingerprint}) triaged after ${diagnose-loop.attempts} attempt(s). Last error: ${diagnose-loop.last_error}"

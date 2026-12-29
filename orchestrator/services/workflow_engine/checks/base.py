@@ -41,6 +41,8 @@ class Call:
     step: str
     inputs: Mapping[str, Any]
     acts_for: Optional[int] = None
+    account: Optional[str] = None
+    declared_gives: Optional[Mapping[str, Any]] = None
 
 
 Answer = Mapping[str, Any]
@@ -113,7 +115,8 @@ class Check:
 
     def in_words(self, given: Mapping[str, str]) -> str:
         """What one call with these inputs does. A file that was saved before the check asked for one of them can still be read."""
-        return self.says.format_map({**dict.fromkeys(self.spec.takes, NOT_GIVEN), **given})
+        defaults = {**dict.fromkeys(self.spec.takes, NOT_GIVEN), **dict.fromkeys(self.spec.optional_takes, NOT_GIVEN)}
+        return self.says.format_map({**defaults, **given})
 
     def has_what_it_needs(self, inputs: Mapping[str, Any]) -> None:
         """Raises ``CheckFailed`` for the call of such a file."""

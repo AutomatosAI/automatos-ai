@@ -9,7 +9,7 @@ export interface Part {
 }
 
 export type LineSort = 'who' | 'does' | 'with' | 'gives' | 'when' | 'yes' | 'rule' | 'acts' | 'danger'
-export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait' | 'tell' | 'transform' | 'repeat'
+export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait' | 'wait_for_signal' | 'tell' | 'transform' | 'repeat'
 
 export interface Place {
   row: number
@@ -29,6 +29,10 @@ export interface PictureCard {
   state?: ChangeState
   /** What a changed card said before. */
   was?: { title: string; after: string[]; lines: PictureLine[] } | null
+  /** Connected account alias for external tool checks (PRD-324 US-304). */
+  account?: string | null
+  /** Track D governance scope tier for external tool checks (PRD-324 US-304). */
+  scope_tier?: 'read_only' | 'write_approved' | string | null
 }
 
 export interface PictureLine {
@@ -193,7 +197,7 @@ export interface Workflow {
   }
 }
 
-export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook'
+export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook' | 'event' | 'alert'
 
 export type WebhookSignatureProfile = 'standard_webhooks' | 'shopify_hmac' | 'github_hmac' | 'stripe_v1' | 'bearer_secret'
 
@@ -224,6 +228,12 @@ export interface ByItself {
   grace_expires_at?: string | null
   /** How many days redacted webhook delivery receipts are retained for replay. */
   replay_retention_days?: number
+  /** Connected event or alert source name (PRD-324 US-304). */
+  source?: string | null
+  /** Subscribed event type for event triggers (PRD-324 US-304). */
+  event_type?: string | null
+  /** Severity filters for alert triggers (PRD-324 US-304). */
+  severity?: string[] | null
 }
 
 export interface TurnOnOptions {

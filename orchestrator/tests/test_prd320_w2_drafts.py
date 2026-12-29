@@ -168,7 +168,8 @@ def every_edit():
 
 @pytest.mark.parametrize("source, one", every_edit())
 def test_an_edit_changes_that_value_and_no_other_letter(source, one):
-    new = change(source, tuple(one["path"]), OTHER[one["kind"]])
+    target = (not one["value"]) if one["kind"] == "boolean" else OTHER[one["kind"]]
+    new = change(source, tuple(one["path"]), target)
     start = next(n for n, (a, b) in enumerate(zip(source, new)) if a != b)
     end = next(n for n, (a, b) in enumerate(zip(reversed(source), reversed(new))) if a != b)
     was = source[start:len(source) - end]
@@ -176,7 +177,7 @@ def test_an_edit_changes_that_value_and_no_other_letter(source, one):
     at = parse(new, CATALOGUE).body
     for key in one["path"]:
         at = at[key]
-    assert at == OTHER[one["kind"]]
+    assert at == target
 
 
 ODD = """name: live  # its name

@@ -21,7 +21,7 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from modules.coordination.limit_pause import pause_at_limit
 from services.budgets.holds import limit_reached
-from services.workflow_engine import agents, approvals, each, ends, journal, notices, outside, reads, repeat, store, tell, words, work
+from services.workflow_engine import agents, approvals, each, ends, journal, notices, outside, reads, repeat, signals, store, tell, words, work
 from services.workflow_engine.calls import Outcome
 from services.workflow_engine.format import BadWorkflow, kinds, rules, transform
 from services.workflow_engine.format.errors import WrongType
@@ -289,7 +289,8 @@ def _repeat(moving: Moving, step: Step) -> None:
 
 
 _GO: Dict[str, Callable[[Moving, Step], None]] = {
-    "wait": _wait, "approval": approvals.go, "check": outside.go, "people": work.go, "agent": agents.go,
+    "wait": _wait, "wait_for_signal": signals.enter_wait_for_signal, "approval": approvals.go,
+    "check": outside.go, "people": work.go, "agent": agents.go,
     "tell": tell.go, "transform": _transform, "repeat": _repeat}
 
 

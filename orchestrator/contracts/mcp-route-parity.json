@@ -20,6 +20,8 @@
     {"match": "POST /api/v1/changes/{change_id}/draft", "reason": "a-modules-own-key"},
     {"match": "POST /api/v1/changes/{change_id}/report", "reason": "a-modules-own-key"},
     {"match": "POST /api/workflow-calls/{start_id}", "reason": "inbound"},
+    {"match": "POST /api/workflow-signals/{endpoint_id}", "reason": "inbound"},
+    {"match": "/api/workflow-signals/**", "reason": "a-person-only"},
     {"match": "/api/workflow-definitions", "reason": "a-person-only"},
     {"match": "/api/workflow-definitions/**", "reason": "a-person-only"},
     {"match": "/api/workflow-drafts", "reason": "a-person-only"},

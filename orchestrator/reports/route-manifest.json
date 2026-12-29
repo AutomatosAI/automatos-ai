@@ -1,5 +1,5 @@
 {
-  "route_count": 1308,
+  "route_count": 1313,
   "routes": [
     {
       "method": "GET",
@@ -4531,6 +4531,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/workflow-definitions/triggers"
+    },
+    {
+      "method": "GET",
       "path": "/api/workflow-definitions/{definition_id}"
     },
     {
@@ -4744,6 +4748,22 @@
     {
       "method": "POST",
       "path": "/api/workflow-runs/{run_id}/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-signals/endpoints"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-signals/send"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-signals/waiters"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-signals/{endpoint_id}"
     },
     {
       "method": "GET",

@@ -44,6 +44,7 @@ TRUTH_TABLE = {
         "partner_writes": True,
         "core_pr_merge": True,
         "allows_autonomous_webhook_triggers": True,
+        "allows_internal_alert_triggers": True,
         "allows_coding_sandboxes": True,
         "allowed_sandbox_drivers": frozenset({"docker_local"}),
         "allows_byo_sandboxes": True,
@@ -95,6 +96,7 @@ TRUTH_TABLE = {
         "partner_writes": True,
         "core_pr_merge": True,
         "allows_autonomous_webhook_triggers": True,
+        "allows_internal_alert_triggers": True,
         "allows_coding_sandboxes": False,
         "allowed_sandbox_drivers": frozenset(),
         "allows_byo_sandboxes": True,
@@ -146,6 +148,7 @@ TRUTH_TABLE = {
         "partner_writes": False,                        # PRD-295 D7: off until ENTERPRISE_PARTNER_WRITES_ENABLED=true
         "core_pr_merge": False,                         # PRD-295 S2.3: off until ENTERPRISE_CORE_PR_MERGE_ENABLED=true
         "allows_autonomous_webhook_triggers": False,    # PRD-295 S2.4: enterprise signals stay ticket-only
+        "allows_internal_alert_triggers": True,         # PRD-324 §9 Q2: in-cluster Alertmanager enabled by default
         "allows_coding_sandboxes": False,               # PRD-296 S2.1: off until ENTERPRISE_CODING_SANDBOXES_ENABLED=true
         "allowed_sandbox_drivers": frozenset({"k8s_sandbox_runner", "agentcore"}),  # PRD-296: enterprise runners
         "allows_byo_sandboxes": False,
@@ -208,6 +211,7 @@ NON_ENTERPRISE_TRUE = (
     "partner_writes",
     "core_pr_merge",
     "allows_autonomous_webhook_triggers",
+    "allows_internal_alert_triggers",
     "optional_setup_in_attention",
     "allows_public_package_registries",
     "allows_byo_sandboxes",

@@ -102,10 +102,14 @@ CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(cre
 ALTER TABLE infrastructure_alerts ADD COLUMN IF NOT EXISTS workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created
     ON infrastructure_alerts(workspace_id, status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_infra_alerts_workspace_fp_starts
+    ON infrastructure_alerts(workspace_id, fingerprint, starts_at) WHERE workspace_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_infra_alerts_global_fp_starts
+    ON infrastructure_alerts(fingerprint, starts_at) WHERE workspace_id IS NULL;
 """
 
 # ─────────────────────────────────────────────
-# Upsert query (dedup by fingerprint + starts_at)
+# Upsert query (dedup by fingerprint + starts_at, partial index for NULL workspace_id)
 # ─────────────────────────────────────────────
 UPSERT_SQL = """
 INSERT INTO infrastructure_alerts
@@ -114,7 +118,7 @@ INSERT INTO infrastructure_alerts
 VALUES
     (:fingerprint, :alertname, :severity, :status, :service, :instance,
      :labels, :annotations, :starts_at, :ends_at, :generator_url, :receiver, :raw_payload)
-ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
+ON CONFLICT (fingerprint, starts_at) WHERE workspace_id IS NULL DO UPDATE SET
     status = EXCLUDED.status,
     ends_at = EXCLUDED.ends_at,
     annotations = EXCLUDED.annotations,
@@ -124,7 +128,6 @@ ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
-WHERE infrastructure_alerts.workspace_id IS NULL
 RETURNING id;
 """
 
@@ -183,7 +186,7 @@ VALUES
      CAST(:labels AS jsonb), CAST(:annotations AS jsonb), :starts_at, :ends_at,
      :generator_url, :receiver, CAST(:raw_payload AS jsonb),
      CASE WHEN :status = 'resolved' THEN NOW() ELSE NULL END)
-ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
+ON CONFLICT (workspace_id, fingerprint, starts_at) WHERE workspace_id IS NOT NULL DO UPDATE SET
     status = EXCLUDED.status,
     ends_at = EXCLUDED.ends_at,
     annotations = COALESCE(infrastructure_alerts.annotations, CAST('{}' AS jsonb)) || EXCLUDED.annotations,
@@ -193,9 +196,43 @@ ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
-WHERE infrastructure_alerts.workspace_id = EXCLUDED.workspace_id
 RETURNING id;
 """
+
+
+def _workspace_alert_params(
+    *,
+    workspace_id,
+    fingerprint: str,
+    alertname: str,
+    severity: str,
+    status: str,
+    starts_utc: datetime,
+    ends_utc: Optional[datetime],
+    service: Optional[str],
+    instance: Optional[str],
+    labels: Optional[dict],
+    annotations: Optional[dict],
+    generator_url: Optional[str],
+    receiver: Optional[str],
+    raw_payload: Optional[dict],
+) -> dict:
+    return {
+        "workspace_id": str(workspace_id),
+        "fingerprint": str(fingerprint)[:64],
+        "alertname": str(alertname)[:255],
+        "severity": str(severity or "warning")[:32],
+        "status": str(status)[:32],
+        "service": str(service)[:255] if service else None,
+        "instance": str(instance)[:255] if instance else None,
+        "labels": json.dumps(labels or {}, default=str),
+        "annotations": json.dumps(annotations or {}, default=str),
+        "starts_at": starts_utc,
+        "ends_at": ends_utc,
+        "generator_url": generator_url,
+        "receiver": receiver,
+        "raw_payload": json.dumps(raw_payload or {}, default=str),
+    }
 
 
 def upsert_workspace_alert(
@@ -216,46 +253,70 @@ def upsert_workspace_alert(
     receiver: Optional[str] = "dashboard-threshold",
     raw_payload: Optional[dict] = None,
 ) -> Optional[int]:
-    """Internal workspace-scoped alert upsert (PRD-308 §5.4). Never uses HTTP loopback.
-
-    Requires a non-null ``starts_at`` so PostgreSQL ``UNIQUE(fingerprint, starts_at)`` updates the
-    exact firing row in place on resolve (``COUNT(*) == 1``) and never leaks across workspaces.
-    An update merges ``annotations`` into the row's (a key given wins), so what was written on the
-    row while it fired, such as its handoff's board task and room (``telemetry.alert_owed``), stays
-    on it once it resolves.
-    """
+    """Internal workspace-scoped alert upsert (PRD-308 §5.4). Never uses HTTP loopback."""
     if workspace_id is None:
         raise ValueError("workspace_id is required for workspace-scoped alert upsert")
     if starts_at is None:
-        raise ValueError("starts_at must be non-null to satisfy UNIQUE(fingerprint, starts_at)")
+        raise ValueError("starts_at must be non-null to satisfy UNIQUE(workspace_id, fingerprint, starts_at)")
 
     from datetime import timezone as _tz
     from sqlalchemy import text
 
     starts_utc = starts_at if starts_at.tzinfo is not None else starts_at.replace(tzinfo=_tz.utc)
-    ends_utc = (
-        ends_at if ends_at is None or ends_at.tzinfo is not None else ends_at.replace(tzinfo=_tz.utc)
+    ends_utc = ends_at if ends_at is None or ends_at.tzinfo is not None else ends_at.replace(tzinfo=_tz.utc)
+    params = _workspace_alert_params(
+        workspace_id=workspace_id, fingerprint=fingerprint, alertname=alertname, severity=severity,
+        status=status, starts_utc=starts_utc, ends_utc=ends_utc, service=service, instance=instance,
+        labels=labels, annotations=annotations, generator_url=generator_url, receiver=receiver,
+        raw_payload=raw_payload,
     )
-    row = db.execute(
-        text(WORKSPACE_UPSERT_SQL),
-        {
-            "workspace_id": str(workspace_id),
-            "fingerprint": str(fingerprint)[:64],
-            "alertname": str(alertname)[:255],
-            "severity": str(severity or "warning")[:32],
-            "status": str(status)[:32],
-            "service": str(service)[:255] if service else None,
-            "instance": str(instance)[:255] if instance else None,
-            "labels": json.dumps(labels or {}, default=str),
-            "annotations": json.dumps(annotations or {}, default=str),
-            "starts_at": starts_utc,
-            "ends_at": ends_utc,
-            "generator_url": generator_url,
-            "receiver": receiver,
-            "raw_payload": json.dumps(raw_payload or {}, default=str),
-        },
-    ).fetchone()
-    return int(row[0]) if row is not None else None
+    row = db.execute(text(WORKSPACE_UPSERT_SQL), params).fetchone()
+    alert_id = int(row[0]) if row is not None else None
+    if alert_id is not None and str(status).lower() == "firing":
+        _maybe_enqueue_workspace_alert_event(
+            db, workspace_id=workspace_id, fingerprint=params["fingerprint"], alertname=params["alertname"],
+            severity=params["severity"], starts_utc=starts_utc, labels=labels or {}, annotations=annotations or {},
+        )
+    return alert_id
+
+
+def _maybe_enqueue_workspace_alert_event(
+    db,
+    *,
+    workspace_id,
+    fingerprint: str,
+    alertname: str,
+    severity: str,
+    starts_utc: datetime,
+    labels: dict,
+    annotations: dict,
+) -> None:
+    """PRD-324 W3: enqueue ONLY workspace-scoped alerts (never global NULL-workspace alerts)."""
+    try:
+        from uuid import UUID
+        from services.workflow_engine.event_bridge import SOURCE_ALERT, WorkflowEvent, enqueue_event
+
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        payload = {
+            "fingerprint": fingerprint,
+            "alertname": alertname,
+            "severity": severity,
+            "labels": {**labels, "alertname": alertname, "severity": severity},
+            "annotations": dict(annotations),
+        }
+        with db.begin_nested():
+            enqueue_event(db, WorkflowEvent(
+                workspace_id=ws_uuid,
+                source=SOURCE_ALERT,
+                connection_key="alertmanager",
+                event_type=f"alert.{alertname}",
+                delivery_id=f"{fingerprint}:{starts_utc.isoformat()}",
+                correlation_key=fingerprint,
+                severity=severity,
+                payload=payload,
+            ))
+    except Exception:  # noqa: BLE001 — additive emitter must never break alert ingest
+        logger.debug("[event-bridge] failed to enqueue workspace alert %s", fingerprint, exc_info=True)
 
 
 def require_ingest_token(authorization: Optional[str]) -> None:

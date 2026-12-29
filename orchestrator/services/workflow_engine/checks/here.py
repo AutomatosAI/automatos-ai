@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from services.workflow_engine.checks.base import Call, CannotTell, Check, CheckFailed, Ticket
 from services.workflow_engine.checks.catalogue import CATALOGUE
+from services.workflow_engine.checks.composio_actions import is_composio_check_name, resolve_composio_check
 from services.workflow_engine.checks.packs import offered
 from services.workflow_engine.format import kinds
 from services.workflow_engine.format.spec import CheckSpec
@@ -57,6 +58,8 @@ class _Here(Mapping[str, Check]):
 
     def __getitem__(self, name: str) -> Check:
         found = CATALOGUE.get(name) or self._packs().get(name)
+        if found is None and is_composio_check_name(name):
+            found = resolve_composio_check(self._db, self._workspace_id, name)
         if found is None and self._to_read:
             return gone(name)
         if found is None:

@@ -136,11 +136,37 @@ def request_for(event: TriggerEvent, db: Session) -> Union[RequestEnvelope, Unro
     return _subscribed_request(event, db)
 
 
+def _maybe_enqueue_workflow_event(db: Session, workspace_id: UUID, event: TriggerEvent) -> None:
+    """PRD-324 W3: additive outbox enqueue for subscribed ``by: event`` or ``wait_for_signal`` workflows."""
+    if not editions.current().allows_autonomous_webhook_triggers:
+        return
+    try:
+        from services.workflow_engine.event_bridge import SOURCE_COMPOSIO, WorkflowEvent, enqueue_event
+
+        app_key = event.trigger_name.split("_", 1)[0].lower() if "_" in event.trigger_name else None
+        raw_ck = event.data.get("correlation_key") or event.data.get("order_id") or event.data.get("id")
+        corr = str(raw_ck).strip()[:200] if raw_ck is not None and str(raw_ck).strip() else None
+        did = event.event_id or str(event.payload.get("id") or f"{event.trigger_name}:{hash(json.dumps(event.data, sort_keys=True, default=str))}")
+        with db.begin_nested():
+            enqueue_event(db, WorkflowEvent(
+                workspace_id=workspace_id,
+                source=SOURCE_COMPOSIO,
+                connection_key=app_key,
+                event_type=event.trigger_name,
+                delivery_id=str(did)[:255],
+                correlation_key=corr,
+                payload=event.data,
+            ))
+    except Exception:  # noqa: BLE001 — additive emitter must never break legacy Composio routing
+        logger.debug("[event-bridge] failed to enqueue Composio event %s", event.trigger_name, exc_info=True)
+
+
 def _subscribed_request(event: TriggerEvent, db: Session) -> Union[RequestEnvelope, Unrouted]:
     """The request for the agent or Playbook the event's workspace subscribed to this trigger."""
     entity = db.query(ComposioEntity).filter(ComposioEntity.composio_entity_id == event.entity_id).first()
     if not event.entity_id or entity is None:
         return Unrouted(NO_WORKSPACE, UNKNOWN_WORKSPACE)
+    _maybe_enqueue_workflow_event(db, entity.workspace_id, event)
     subscription = subscription_row(db, entity.id, event.trigger_name)
     if subscription is None or not subscription.is_active:
         return Unrouted(entity.workspace_id, NOT_SUBSCRIBED)
