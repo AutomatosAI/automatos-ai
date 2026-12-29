@@ -27,12 +27,12 @@ vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
   return { ...actual, PlacementSlot: () => null, usePlacementBase: () => 'classic' }
 })
 
+import type { PdlcApp } from '@/lib/api/pdlc'
 import type {
-  PdlcApp,
   PdlcReviewBotConfig,
   PdlcReviewRunDetail,
   PdlcReviewRunsResponse,
-} from '@/lib/api/pdlc'
+} from '@/lib/api/pdlc-reviews'
 import { PdlcAppsView } from '../pdlc-apps-view'
 import { PdlcReviewBotPanel } from '../pdlc-review-bot-panel'
 
