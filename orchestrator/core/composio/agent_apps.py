@@ -121,7 +121,7 @@ def _inheritable_by_app(
         .filter(
             ComposioEntity.workspace_id == workspace_id,
             func.upper(ComposioConnection.app_name).in_(normalized),
-            func.lower(ComposioConnection.status) == "active",
+            func.lower(ComposioConnection.status).in_(("active", "connected")),
         )
         .all()
     )
@@ -136,11 +136,11 @@ def _inheritable_by_app(
     for app in normalized:
         app_rows = by_app.get(app)
         if not app_rows:
-            result[app] = True
+            result[app] = False if alias_norm is not None else True
             continue
         if alias_norm is not None:
             matched = [is_inh for r_alias, is_inh in app_rows if r_alias == alias_norm]
-            result[app] = all(matched) if matched else True
+            result[app] = all(matched) if matched else False
         else:
             result[app] = any(is_inh for _, is_inh in app_rows)
     return result

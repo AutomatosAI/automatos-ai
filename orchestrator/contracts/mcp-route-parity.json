@@ -676,6 +676,7 @@
     {"match": "GET /api/tools/{app_name}/triggers", "reason": "apps"},
     {"match": "GET /api/v1/approval-grants/{grant_id}/view", "reason": "a-person-only"},
     {"match": "GET /api/v1/connections", "reason": "a-person-only"},
+    {"match": "GET /api/v1/connections/agent/{agent_id}", "reason": "a-person-only"},
     {"match": "GET /api/v1/fleet", "action": "platform_fleet_status"},
     {"match": "POST /api/v1/gdpr/erase", "reason": "platform-admin"},
     {"match": "POST /api/v1/gdpr/erase-subject", "reason": "platform-admin"},

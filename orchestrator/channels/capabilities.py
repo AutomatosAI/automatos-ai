@@ -12,7 +12,9 @@ from typing import Any, Mapping, Optional, Tuple
 
 DEFAULT_CHANNEL_DOMAIN = "email_and_messaging"
 DEFAULT_CHANNEL_CAPABILITIES: Tuple[str, ...] = ("channel", "notifications")
-_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
+# Strict ASCII digit patterns (never \d, which accepts Unicode digits).
+_E164_RE = re.compile(r"^\+[1-9][0-9]{6,14}$")
+_DISCORD_CHANNEL_ID_RE = re.compile(r"^[0-9]{1,25}$")
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class ChannelCapability:
     default_target_keys: Tuple[str, ...] = ()
     supports_notifications: bool = True
     requires_e164_target: bool = False
+    requires_discord_channel_id: bool = False
 
 
 CHANNEL_CAPABILITIES: Mapping[str, ChannelCapability] = {
@@ -43,6 +46,7 @@ CHANNEL_CAPABILITIES: Mapping[str, ChannelCapability] = {
         platform="discord",
         label="Discord",
         default_target_keys=("default_channel_id", "default_target"),
+        requires_discord_channel_id=True,
     ),
     "whatsapp": ChannelCapability(
         platform="whatsapp",
@@ -59,8 +63,21 @@ CHANNEL_CAPABILITIES: Mapping[str, ChannelCapability] = {
 
 
 def is_valid_e164(value: Any) -> bool:
-    """Return True when ``value`` is a valid E.164 phone number (e.g. ``+14155551234``)."""
+    """Return True when ``value`` is a valid ASCII E.164 phone number (e.g. ``+14155551234``)."""
     return isinstance(value, str) and bool(_E164_RE.fullmatch(value.strip()))
+
+
+def is_valid_discord_channel_id(value: Any) -> bool:
+    """Return True when ``value`` is a valid ASCII-digit Discord channel ID (1-25 digits)."""
+    return isinstance(value, str) and bool(_DISCORD_CHANNEL_ID_RE.fullmatch(value.strip()))
+
+
+def _target_valid(cap: ChannelCapability, value: str) -> bool:
+    if cap.requires_e164_target:
+        return is_valid_e164(value)
+    if cap.requires_discord_channel_id:
+        return is_valid_discord_channel_id(value)
+    return True
 
 
 def get_channel_capability(platform: Optional[str]) -> Optional[ChannelCapability]:
@@ -83,7 +100,7 @@ def has_default_target(
     config: Optional[Mapping[str, Any]],
     metadata: Optional[Mapping[str, Any]] = None,
 ) -> bool:
-    """Return True when ``config`` (or ``metadata``) provides a usable default target."""
+    """Return True when ``config`` (or ``metadata``) provides a valid default target."""
     cap = get_channel_capability(platform)
     if cap is None:
         return False
@@ -91,12 +108,12 @@ def has_default_target(
     for key in cap.default_target_keys:
         val = cfg.get(key)
         if isinstance(val, str) and val.strip():
-            return is_valid_e164(val) if cap.requires_e164_target else True
+            return _target_valid(cap, val)
     meta = metadata if isinstance(metadata, Mapping) else {}
     for key in ("default_target", "default_chat_id"):
         val = meta.get(key)
         if isinstance(val, str) and val.strip():
-            return is_valid_e164(val) if cap.requires_e164_target else True
+            return _target_valid(cap, val)
     return False
 
 
@@ -107,6 +124,7 @@ __all__ = [
     "ChannelCapability",
     "get_channel_capability",
     "has_default_target",
+    "is_valid_discord_channel_id",
     "is_valid_e164",
     "notification_platforms",
 ]

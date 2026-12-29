@@ -1,5 +1,5 @@
 {
-  "route_count": 1296,
+  "route_count": 1297,
   "routes": [
     {
       "method": "GET",
@@ -3752,6 +3752,10 @@
     {
       "method": "GET",
       "path": "/api/v1/connections"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/connections/agent/{agent_id}"
     },
     {
       "method": "GET",

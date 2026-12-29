@@ -22,6 +22,8 @@ from typing import Any, Mapping, Optional
 
 import httpx
 
+from channels.capabilities import is_valid_discord_channel_id
+
 from . import register_driver
 from .base import (
     ChannelDriver,
@@ -91,6 +93,12 @@ class DiscordDriver(ChannelDriver):
             return SendResult(
                 ok=False, latency_ms=0,
                 error="discord send requires a channel id (no default configured)",
+                retryable=False,
+            )
+        if not is_valid_discord_channel_id(channel_id):
+            return SendResult(
+                ok=False, latency_ms=0,
+                error="discord channel id must be 1-25 ASCII digits",
                 retryable=False,
             )
         return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, channel_id))

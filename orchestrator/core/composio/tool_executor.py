@@ -406,6 +406,7 @@ class ComposioToolExecutor:
                     .filter(
                         AgentAppAssignment.agent_id == agent_id,
                         AgentAppAssignment.app_name == app_name,
+                        AgentAppAssignment.app_type == "EXTERNAL",
                         AgentAppAssignment.is_active == True,  # noqa: E712
                     )
                     .first()
@@ -418,7 +419,7 @@ class ComposioToolExecutor:
                     # agent whose apps are all switched off inherits nothing.
                     from core.composio.agent_apps import inherits_workspace_apps, switched_off
 
-                    if switched_off(self.db, agent_id, app_name):
+                    if switched_off(self.db, agent_id, app_name, workspace_id=workspace_id):
                         return {
                             "success": False,
                             "error": (
@@ -429,7 +430,7 @@ class ComposioToolExecutor:
                             "data": None,
                             "execution_time_ms": int((time.time() - start_time) * 1000),
                         }
-                    if not inherits_workspace_apps(self.db, agent_id):
+                    if not inherits_workspace_apps(self.db, agent_id, workspace_id=workspace_id):
                         return {
                             "success": False,
                             "error": f"'{app_name}' is not assigned to agent {agent_id}. Assign it to this agent before using it.",

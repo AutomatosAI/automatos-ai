@@ -43,11 +43,14 @@ def connected(monkeypatch):
 
 
 class _Query:
+    def __init__(self, first_value=None):
+        self._first_value = first_value
+
     def filter(self, *_a):
         return self
 
     def first(self):
-        return None                                      # no ACTIVE assignment for the app asked
+        return self._first_value
 
     def all(self):
         return []
@@ -57,8 +60,13 @@ class _Query:
 
 
 class _Db:
-    def query(self, *_a):
-        return _Query()
+    def __init__(self, workspace_id=None):
+        self._workspace_id = workspace_id
+
+    def query(self, *entities):
+        if len(entities) == 1 and getattr(entities[0], "key", None) == "workspace_id":
+            return _Query((self._workspace_id,))
+        return _Query(None)
 
 
 def test_the_rule(state):
@@ -75,8 +83,9 @@ def _execute(monkeypatch, agent_id, app):
     from core.composio.tool_executor import ComposioToolExecutor
 
     monkeypatch.setattr(EntityManager, "get_connected_apps", lambda self, ws: set())   # stop at the next gate
-    ex = ComposioToolExecutor(db=_Db())
-    return asyncio.run(ex.execute(f"{app}_DO_THING", {}, agent_id=agent_id, workspace_id=uuid4(), app_name=app))
+    ws = uuid4()
+    ex = ComposioToolExecutor(db=_Db(workspace_id=ws))
+    return asyncio.run(ex.execute(f"{app}_DO_THING", {}, agent_id=agent_id, workspace_id=ws, app_name=app))
 
 
 def test_an_app_switched_off_for_the_agent_is_refused_with_that_reason(state, monkeypatch):

@@ -1,9 +1,10 @@
 """IDEA-070 Wave 2 — OKF v0.3 bundle detector, YAML 1.2 parser, and data-source projection.
 
 Implements strict YAML 1.2 Core Schema boolean resolution (preventing PyYAML 1.1's
-"Norway Problem" where ``NO``, ``yes``, ``on``, ``off`` coerce to booleans), UTC-aware
-trust-tier evaluation, auxiliary-file skipping, ``x-*`` vendor extension preservation,
-and lexical + symlink-jailed ``superseded_by`` path resolution.
+"Norway Problem" where ``NO``, ``yes``, ``on``, ``off`` coerce to booleans), bounded
+no-alias YAML loading (billion-laughs DoS protection), file/frontmatter/bundle caps,
+UTC-aware trust-tier evaluation, auxiliary-file skipping, ``x-*`` vendor extension
+preservation, and lexical + symlink-jailed ``superseded_by`` path resolution.
 """
 from __future__ import annotations
 
@@ -20,6 +21,12 @@ import yaml
 AUXILIARY_FILES: frozenset[str] = frozenset({"README.md", "AGENTS.md", "SKILL.md"})
 INDEX_FILE = "index.md"
 LOG_FILE = "log.md"
+MAX_FILE_BYTES = 512 * 1024
+MAX_FRONTMATTER_BYTES = 64 * 1024
+MAX_BUNDLE_FILES = 1000
+MAX_BUNDLE_DEPTH = 16
+MAX_YAML_NODES = 10_000
+
 _BOOL_TAG = "tag:yaml.org,2002:bool"
 _YAML12_BOOL_RE = re.compile(r"^(?:true|false)$")
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -30,7 +37,22 @@ TRUST_UNVERIFIED = "unverified"
 
 
 class _Yaml12CoreLoader(yaml.SafeLoader):
-    """YAML SafeLoader enforcing YAML 1.2 Core Schema booleans (``true``/``false`` only)."""
+    """SafeLoader enforcing YAML 1.2 booleans, rejecting anchors/aliases, and capping nodes."""
+
+    def __init__(self, stream: Any) -> None:
+        super().__init__(stream)
+        self._node_count = 0
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("YAML aliases are not allowed in OKF frontmatter.")
+        event = self.peek_event()
+        if getattr(event, "anchor", None):
+            raise yaml.YAMLError("YAML anchors are not allowed in OKF frontmatter.")
+        self._node_count += 1
+        if self._node_count > MAX_YAML_NODES:
+            raise yaml.YAMLError(f"YAML frontmatter exceeds maximum node count ({MAX_YAML_NODES}).")
+        return super().compose_node(parent, index)
 
 
 def _build_yaml12_resolvers() -> Dict[Optional[str], List[Tuple[str, Any]]]:
@@ -83,8 +105,7 @@ def normalize_okf_version(raw: Any) -> Optional[str]:
     if isinstance(raw, (int, float)):
         return str(raw).strip() or None
     if isinstance(raw, str):
-        cleaned = raw.strip()
-        return cleaned or None
+        return raw.strip() or None
     return None
 
 
@@ -128,8 +149,16 @@ def evaluate_trust_tier(frontmatter: Mapping[str, Any]) -> Tuple[str, Optional[d
     return TRUST_VERIFIED, verified_at, generated_at
 
 
+def _safe_load_yaml12(raw_yaml: str) -> Any:
+    loader = _Yaml12CoreLoader(raw_yaml)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
 def parse_okf_frontmatter(text: str) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """Parse leading YAML frontmatter with YAML 1.2 booleans.
+    """Parse leading YAML frontmatter with YAML 1.2 booleans and alias/size guards.
 
     Returns ``(data_dict_or_None, had_frontmatter_fence)``.
     """
@@ -138,10 +167,12 @@ def parse_okf_frontmatter(text: str) -> Tuple[Optional[Dict[str, Any]], bool]:
     match = _FRONTMATTER_RE.match(text)
     if not match:
         return None, True
+    fm_text = match.group(1)
+    if len(fm_text.encode("utf-8")) > MAX_FRONTMATTER_BYTES:
+        return None, True
     try:
-        # _Yaml12CoreLoader subclasses yaml.SafeLoader (only restricts bool resolvers).
-        loaded = yaml.load(match.group(1), Loader=_Yaml12CoreLoader)  # noqa: S506
-    except yaml.YAMLError:
+        loaded = _safe_load_yaml12(fm_text)
+    except (yaml.YAMLError, RecursionError, ValueError):
         return None, True
     if not isinstance(loaded, dict):
         return None, True
@@ -163,11 +194,9 @@ def resolve_bundle_path(bundle_root: Path | str, raw_ref: Any) -> Optional[Path]
     if not isinstance(raw_ref, str):
         return None
     cleaned = raw_ref.strip()
-    if not cleaned or "\x00" in cleaned:
+    if not cleaned or "\x00" in cleaned or "\\" in cleaned:
         return None
     if cleaned.startswith("/") or PurePosixPath(cleaned).is_absolute() or Path(cleaned).is_absolute():
-        return None
-    if "\\" in cleaned:
         return None
     normalized = os.path.normpath(cleaned)
     parts = PurePosixPath(normalized.replace(os.sep, "/")).parts
@@ -180,11 +209,34 @@ def resolve_bundle_path(bundle_root: Path | str, raw_ref: Any) -> Optional[Path]
     return resolved
 
 
-def _read_markdown(path: Path) -> Optional[str]:
+def _read_markdown(path: Path) -> Tuple[Optional[str], Optional[str]]:
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return None, "file_too_large"
+        with path.open("rb") as fh:
+            raw = fh.read(MAX_FILE_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    if len(raw) > MAX_FILE_BYTES:
+        return None, "file_too_large"
+    try:
+        return raw.decode("utf-8"), None
+    except UnicodeDecodeError:
+        return None, "unreadable"
+
+
+def _resolve_superseded(
+    root_resolved: Path, frontmatter: Mapping[str, Any], rel_path: str, warnings: List[str]
+) -> Tuple[Optional[str], Optional[str], Optional[bool]]:
+    raw_sup = frontmatter.get("superseded_by")
+    sup_str = raw_sup.strip() if isinstance(raw_sup, str) and raw_sup.strip() else None
+    if sup_str is None:
+        return None, None, None
+    target = resolve_bundle_path(root_resolved, sup_str)
+    if target is None:
+        warnings.append(f"unsafe_superseded_by:{rel_path}")
+        return sup_str, None, False
+    return sup_str, target.relative_to(root_resolved).as_posix(), True
 
 
 def _parse_concept_file(
@@ -193,9 +245,9 @@ def _parse_concept_file(
     rel_path: str,
     warnings: List[str],
 ) -> Optional[OkfConcept]:
-    text = _read_markdown(file_path)
+    text, err = _read_markdown(file_path)
     if text is None:
-        warnings.append(f"unreadable:{rel_path}")
+        warnings.append(f"{err or 'unreadable'}:{rel_path}")
         return None
     frontmatter, had_fence = parse_okf_frontmatter(text)
     if frontmatter is None:
@@ -203,23 +255,9 @@ def _parse_concept_file(
             warnings.append(f"malformed_yaml:{rel_path}")
         return None
     trust_tier, verified_at, generated_at = evaluate_trust_tier(frontmatter)
-    raw_type = frontmatter.get("type") or frontmatter.get("kind") or "Concept"
-    concept_type = str(raw_type).strip() or "Concept"
-    raw_title = frontmatter.get("title") or frontmatter.get("name") or file_path.stem
-    title = str(raw_title).strip() or file_path.stem
-    deprecated = frontmatter.get("deprecated") is True
-    raw_sup = frontmatter.get("superseded_by")
-    sup_str = raw_sup.strip() if isinstance(raw_sup, str) and raw_sup.strip() else None
-    sup_resolved: Optional[str] = None
-    sup_valid: Optional[bool] = None
-    if sup_str is not None:
-        target = resolve_bundle_path(root_resolved, sup_str)
-        if target is None:
-            sup_valid = False
-            warnings.append(f"unsafe_superseded_by:{rel_path}")
-        else:
-            sup_valid = True
-            sup_resolved = target.relative_to(root_resolved).as_posix()
+    concept_type = str(frontmatter.get("type") or frontmatter.get("kind") or "Concept").strip() or "Concept"
+    title = str(frontmatter.get("title") or frontmatter.get("name") or file_path.stem).strip() or file_path.stem
+    sup_str, sup_resolved, sup_valid = _resolve_superseded(root_resolved, frontmatter, rel_path, warnings)
     vendor_ext = {k: v for k, v in frontmatter.items() if isinstance(k, str) and k.startswith("x-")}
     return OkfConcept(
         rel_path=rel_path,
@@ -228,7 +266,7 @@ def _parse_concept_file(
         trust_tier=trust_tier,
         verified_at=verified_at,
         generated_at=generated_at,
-        deprecated=deprecated,
+        deprecated=frontmatter.get("deprecated") is True,
         superseded_by=sup_str,
         superseded_by_resolved=sup_resolved,
         superseded_by_valid=sup_valid,
@@ -237,33 +275,49 @@ def _parse_concept_file(
     )
 
 
+def _record_dir_files(
+    root_resolved: Path, base: Path, filenames: List[str], found: List[Tuple[Path, str]], warnings: List[str]
+) -> bool:
+    for fname in sorted(filenames):
+        if not fname.endswith(".md"):
+            continue
+        if base == root_resolved and fname in (INDEX_FILE, LOG_FILE):
+            continue
+        if fname in AUXILIARY_FILES:
+            continue
+        if len(found) >= MAX_BUNDLE_FILES:
+            warnings.append("max_bundle_files_exceeded")
+            return False
+        candidate = base / fname
+        resolved = _is_within_root(root_resolved, candidate)
+        rel_hint = candidate.relative_to(root_resolved).as_posix()
+        if resolved is None or not resolved.is_file():
+            warnings.append(f"escaped_symlink:{rel_hint}")
+            continue
+        found.append((resolved, rel_hint))
+    return True
+
+
 def _iter_bundle_markdown(root_resolved: Path, warnings: List[str]) -> List[Tuple[Path, str]]:
     found: List[Tuple[Path, str]] = []
     for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         base = Path(dirpath)
-        for fname in sorted(filenames):
-            if not fname.endswith(".md"):
-                continue
-            if base == root_resolved and fname in (INDEX_FILE, LOG_FILE):
-                continue
-            if fname in AUXILIARY_FILES:
-                continue
-            candidate = base / fname
-            resolved = _is_within_root(root_resolved, candidate)
-            rel_hint = candidate.relative_to(root_resolved).as_posix()
-            if resolved is None or not resolved.is_file():
-                warnings.append(f"escaped_symlink:{rel_hint}")
-                continue
-            found.append((resolved, rel_hint))
+        depth = len(base.relative_to(root_resolved).parts)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        if depth >= MAX_BUNDLE_DEPTH and dirnames:
+            rel_dir = base.relative_to(root_resolved).as_posix()
+            warnings.append(f"max_depth_exceeded:{rel_dir}")
+            dirnames[:] = []
+        if not _record_dir_files(root_resolved, base, filenames, found, warnings):
+            break
     return found
 
 
 def parse_okf_bundle(bundle_root: Path | str) -> Optional[OkfBundle]:
     """Detect and parse an OKF v0.3 bundle at ``bundle_root``.
 
-    Returns ``None`` when ``index.md`` is missing, escapes the bundle jail, lacks
-    valid YAML frontmatter, or omits ``okf_version``.
+    Returns ``None`` when ``index.md`` is missing, escapes the bundle jail, exceeds
+    size limits, lacks valid YAML frontmatter, or omits ``okf_version``.
     """
     root_path = Path(bundle_root)
     if not root_path.exists() or not root_path.is_dir():
@@ -272,14 +326,12 @@ def parse_okf_bundle(bundle_root: Path | str) -> Optional[OkfBundle]:
     index_resolved = resolve_bundle_path(root_resolved, INDEX_FILE)
     if index_resolved is None:
         return None
-    index_text = _read_markdown(index_resolved)
+    index_text, _ = _read_markdown(index_resolved)
     if index_text is None:
         return None
     index_fm, _ = parse_okf_frontmatter(index_text)
-    if index_fm is None:
-        return None
-    version = normalize_okf_version(index_fm.get("okf_version"))
-    if version is None:
+    version = normalize_okf_version(index_fm.get("okf_version")) if index_fm is not None else None
+    if index_fm is None or version is None:
         return None
 
     log_present = resolve_bundle_path(root_resolved, LOG_FILE) is not None
@@ -327,6 +379,10 @@ def project_okf_data_source(bundle: OkfBundle, *, provider_label: str = "GitHub"
 
 __all__ = [
     "AUXILIARY_FILES",
+    "MAX_BUNDLE_DEPTH",
+    "MAX_BUNDLE_FILES",
+    "MAX_FILE_BYTES",
+    "MAX_FRONTMATTER_BYTES",
     "TRUST_DOWNGRADED_POST_EDIT",
     "TRUST_UNVERIFIED",
     "TRUST_VERIFIED",

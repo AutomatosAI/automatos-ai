@@ -109,10 +109,10 @@ class WhatsAppDriver(ChannelDriver):
                 error="whatsapp send requires a recipient phone number (E.164)",
                 retryable=False,
             )
-        if not explicit and not is_valid_e164(recipient):
+        if not is_valid_e164(recipient):
             return SendResult(
                 ok=False, latency_ms=0,
-                error="whatsapp default_recipient must be a valid E.164 phone number",
+                error="whatsapp recipient must be a valid ASCII E.164 phone number",
                 retryable=False,
             )
         return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, phone_id, token, recipient))

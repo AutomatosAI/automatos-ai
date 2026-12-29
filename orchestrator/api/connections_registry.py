@@ -76,23 +76,32 @@ async def get_workspace_connections(
 
 
 @router.get("/agent/{agent_id}", response_model=AgentConnectionsResponse, dependencies=_READ_DEPS)
-def get_agent_connections(
+async def get_agent_connections(
     agent_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> AgentConnectionsResponse:
     """List effective connections usable by ``agent_id`` in the caller's workspace (read-only, role-redacted)."""
-    owned = (
-        db.query(Agent.id)
-        .filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id)
-        .first()
-    )
-    if owned is None:
+    def _load() -> Optional[AgentConnectionsResponse]:
+        try:
+            owned = (
+                db.query(Agent.id)
+                .filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id)
+                .first()
+            )
+            if owned is None:
+                return None
+            connections = list_effective_agent_connections(db, ctx.workspace_id, agent_id)
+            return AgentConnectionsResponse(
+                workspace_id=str(ctx.workspace_id),
+                agent_id=agent_id,
+                total=len(connections),
+                connections=connections,
+            )
+        finally:
+            db.rollback()
+
+    result = await asyncio.to_thread(_load)
+    if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
-    connections = list_effective_agent_connections(db, ctx.workspace_id, agent_id)
-    return AgentConnectionsResponse(
-        workspace_id=str(ctx.workspace_id),
-        agent_id=agent_id,
-        total=len(connections),
-        connections=connections,
-    )
+    return result
