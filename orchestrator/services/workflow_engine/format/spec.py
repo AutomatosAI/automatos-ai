@@ -50,6 +50,21 @@ ROLES = ("owner", "admin", "editor", "viewer")  # each may do all that the next 
 ITEM = "item"
 RESERVED = ("about", ITEM)
 
+# Bounded ``repeat`` loop format constants (PRD-324 US-103); live here in ``format.spec``
+# so ``format.shape`` and ``format.meaning`` never import upward from ``services.workflow_engine.repeat``.
+REPEAT_MIN_ATTEMPTS = 1
+REPEAT_MAX_ATTEMPTS = 10
+REPEAT_MAX_BODY_STEPS = 15
+REPEAT_ON_EXHAUSTED_FAIL = "fail"
+REPEAT_ON_EXHAUSTED_CONTINUE = "continue"
+REPEAT_ON_EXHAUSTED = (REPEAT_ON_EXHAUSTED_FAIL, REPEAT_ON_EXHAUSTED_CONTINUE)
+REPEAT_LOOP_CONTEXT = ("attempt", "max_attempts", "previous_error")
+REPEAT_BUILTIN_GIVES: Mapping[str, Any] = {
+    "attempts": "number",
+    "succeeded": "yes/no",
+    "last_error": "text",
+}
+
 
 @dataclass(frozen=True)
 class CheckSpec:

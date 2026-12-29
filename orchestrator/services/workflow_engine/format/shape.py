@@ -8,10 +8,13 @@ from services.workflow_engine.format import kinds, rules, transform
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, rules_of, tickets_of
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    COMMON, FIELD_NAME, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
-    ROLES, SANDBOX, SECONDS, SOURCES, TOP, WAIT, Body, Step, is_composio_check_name,
+    COMMON, FIELD_NAME, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF,
+    REPEAT_MAX_ATTEMPTS as MAX_ATTEMPTS,
+    REPEAT_MAX_BODY_STEPS as MAX_BODY_STEPS,
+    REPEAT_MIN_ATTEMPTS as MIN_ATTEMPTS,
+    REPEAT_ON_EXHAUSTED as ON_EXHAUSTED,
+    RESERVED, ROLES, SANDBOX, SECONDS, SOURCES, TOP, WAIT, Body, Step, is_composio_check_name,
 )
-from services.workflow_engine.repeat import MAX_ATTEMPTS, MAX_BODY_STEPS, MIN_ATTEMPTS, ON_EXHAUSTED
 
 _EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
 

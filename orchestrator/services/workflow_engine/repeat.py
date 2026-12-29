@@ -8,9 +8,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
-from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format import rules
 from services.workflow_engine.format.graph import Graph
-from services.workflow_engine.format.spec import Step
+from services.workflow_engine.format.spec import (
+    REPEAT_BUILTIN_GIVES as BUILTIN_GIVES,
+    REPEAT_LOOP_CONTEXT as LOOP_CONTEXT,
+    REPEAT_MAX_ATTEMPTS as MAX_ATTEMPTS,
+    REPEAT_MAX_BODY_STEPS as MAX_BODY_STEPS,
+    REPEAT_MIN_ATTEMPTS as MIN_ATTEMPTS,
+    REPEAT_ON_EXHAUSTED as ON_EXHAUSTED,
+    REPEAT_ON_EXHAUSTED_CONTINUE as ON_EXHAUSTED_CONTINUE,
+    REPEAT_ON_EXHAUSTED_FAIL as ON_EXHAUSTED_FAIL,
+    Step,
+)
 from services.workflow_engine.format.values import look_up
 
 if TYPE_CHECKING:
@@ -19,18 +29,6 @@ if TYPE_CHECKING:
 COPY = "."
 ATTEMPT = "@"
 INNER_SEP = ":"
-MIN_ATTEMPTS = 1
-MAX_ATTEMPTS = 10
-MAX_BODY_STEPS = 15
-ON_EXHAUSTED_FAIL = "fail"
-ON_EXHAUSTED_CONTINUE = "continue"
-ON_EXHAUSTED = (ON_EXHAUSTED_FAIL, ON_EXHAUSTED_CONTINUE)
-LOOP_CONTEXT = ("attempt", "max_attempts", "previous_error")
-BUILTIN_GIVES: Mapping[str, Any] = {
-    "attempts": kinds.NUMBER,
-    "succeeded": kinds.YES_NO,
-    "last_error": kinds.TEXT,
-}
 
 Go = Callable[["Moving", Step], None]
 
