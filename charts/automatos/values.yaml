@@ -541,7 +541,7 @@ qdrant:
   # (orchestrator/tests/test_prd280_qdrant_image_pin.py holds the two equal). Required.
   image:
     repository: docker.io/qdrant/qdrant
-    digest: sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+    digest: sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23
     pullPolicy: ""
   # size, storageClass and accessModes can't change once the claim exists. The storage must
   # honour the pod's fsGroup (1000), as for the API's data volume.

@@ -203,7 +203,7 @@ services:
     # `docker compose up` and the fresh-clone smoke lane. Chainguard publishes a
     # maintained build; its free tier offers only `latest`, so the digest pins it
     # and Dependabot moves the digest weekly (.github/dependabot.yml, PRD-262).
-    image: cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
+    image: cgr.dev/chainguard/minio:latest@sha256:a983f12acfd924339915814eac52147034055aaf58d3f1374f1f51dd4a1bc8e9
     container_name: automatos_minio
     logging: *logging
     restart: unless-stopped
@@ -242,7 +242,7 @@ services:
   # empty, turn memory off. Writing a memory needs an embeddings key (self-hosting.md
   # §3). Prod is unchanged (hosted Qdrant via its own QDRANT_URL).
   qdrant:
-    image: qdrant/qdrant:latest@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+    image: qdrant/qdrant:latest@sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23
     container_name: automatos_qdrant
     logging: *logging
     restart: unless-stopped
