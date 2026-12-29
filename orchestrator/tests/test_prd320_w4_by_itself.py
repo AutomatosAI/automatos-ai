@@ -309,7 +309,10 @@ def test_the_route_takes_no_session_and_tells_a_stranger_nothing(itself, world):
 def test_the_secret_is_shown_once_kept_encrypted_and_gone_when_it_is_off(itself, world):
     itself.on(CALLED)
     kept = itself.row().secret_encrypted
-    assert itself.secret.startswith("whsec_") and itself.secret not in kept and "secret" not in json.dumps(itself.view(), default=str)
+    shown = itself.view()
+    assert itself.secret.startswith("whsec_") and itself.secret not in kept
+    assert itself.secret not in json.dumps(shown, default=str)
+    assert shown["secret_configured"] is True and not any(k == "secret" or k.endswith("_encrypted") for k in shown)
     call = itself.call()
     with world.sessions() as db:
         by_itself.turn_off(db, world.id, itself.id, by=world.people["admin"])
@@ -384,7 +387,7 @@ def test_an_edition_that_starts_no_work_from_outside_refuses_it_and_one_that_was
     monkeypatch.setattr(editions, "current", lambda: editions.CAPABILITIES["enterprise"])
     itself.ticket(status="review")
     if call:
-        with pytest.raises(calls_in.NotNow, match="starts no work"):
+        with pytest.raises(calls_in.ForbiddenInEdition, match="starts no work"):
             itself.receive(call)
     else:
         assert itself.look() == []

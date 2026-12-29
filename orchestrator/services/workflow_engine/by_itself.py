@@ -6,8 +6,6 @@ runs: when a later one starts at another time, that is when it starts. When a la
 are not those of the version it was turned on for, it has to be turned on again: nobody's name goes on what they never saw."""
 from __future__ import annotations
 
-import base64
-import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
@@ -15,12 +13,13 @@ from uuid import UUID
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from config import config
 from core import editions
 from core.credentials.encryption import get_encryption_service
 from core.models.core import BoardTask
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowStart, WorkflowVersion
 from core.workspaces.audit import AuditService
-from services.workflow_engine import confirm, people, store
+from services.workflow_engine import confirm, people, store, webhook_profiles
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.format import starting, times
 from services.workflow_engine.format.spec import Body
@@ -75,8 +74,39 @@ def forbidden(sort: str) -> bool:
     return sort in starting.OUTSIDE and not editions.current().allows_autonomous_webhook_triggers
 
 
-def turn_on(db: Session, workspace_id: UUID, definition_id: UUID, *, by: int) -> Tuple[WorkflowStart, Optional[str]]:
-    """The row, and for a signed call its secret, which is shown this once."""
+def _resolve_webhook_secret(
+    starts: Starts,
+    *,
+    supplied_secret: Optional[str],
+    signature_profile: Optional[str],
+) -> Tuple[str, str, Optional[str]]:
+    """Return ``(profile, secret_to_store, secret_to_show_once)``. Never echoes a supplied secret."""
+    profile = signature_profile or starts.get("profile") or webhook_profiles.STANDARD_WEBHOOKS
+    if profile not in webhook_profiles.ALL_PROFILES:
+        raise CannotTurnItOn(f"Unknown signature profile: {profile!r}.")
+    if supplied_secret is not None:
+        try:
+            webhook_profiles.validate_secret(profile, supplied_secret)
+        except ValueError as problem:
+            raise CannotTurnItOn(str(problem)) from problem
+        return profile, supplied_secret, None
+    generated = webhook_profiles.generate_secret(profile)
+    if generated is None:
+        minimum = webhook_profiles.min_secret_length(profile)
+        raise CannotTurnItOn(f"Supply a signing secret of at least {minimum} characters for {profile}.")
+    return profile, generated, generated
+
+
+def turn_on(
+    db: Session,
+    workspace_id: UUID,
+    definition_id: UUID,
+    *,
+    by: int,
+    secret: Optional[str] = None,
+    signature_profile: Optional[str] = None,
+) -> Tuple[WorkflowStart, Optional[str]]:
+    """The row, and for an auto-generated webhook secret, its value shown this once."""
     found, now = store.definition(db, workspace_id, definition_id, lock=True), datetime.now(timezone.utc)
     if (why := why_not(db, found, by)) is not None:
         raise CannotTurnItOn(why)
@@ -85,16 +115,92 @@ def turn_on(db: Session, workspace_id: UUID, definition_id: UUID, *, by: int) ->
         if what_stops_it(db, before, starts) is None:
             raise CannotTurnItOn("It is on already.")
         _off(db, found, before, by, now)
-    secret = _new_secret() if starts["by"] == starting.WEBHOOK else None
+    profile = webhook_profiles.STANDARD_WEBHOOKS
+    to_store: Optional[str] = None
+    shown_once: Optional[str] = None
+    if starts["by"] == starting.WEBHOOK:
+        profile, to_store, shown_once = _resolve_webhook_secret(
+            starts, supplied_secret=secret, signature_profile=signature_profile,
+        )
     before_it = {**seen(db, workspace_id, starts["column"]), LOST: _not_done(db, definition_id, now)} if starts["by"] == starting.TICKET else {}
     made = WorkflowStart(
         workspace_id=workspace_id, definition_id=definition_id, sort=starts["by"], version=runs.version, turned_on_by=by, turned_on_at=now, looked_at=now,
-        look_again_at=None if secret else now, seen=before_it,
-        secret_encrypted=get_encryption_service().encrypt(secret) if secret else None)
+        look_again_at=None if starts["by"] == starting.WEBHOOK else now, seen=before_it,
+        signature_profile=profile,
+        secret_encrypted=get_encryption_service().encrypt(to_store) if to_store else None)
     db.add(made)
     db.flush()
     _audit(db, found, made, "workflow_start:turned_on", by, starts)
-    return made, secret
+    return made, shown_once
+
+
+def _require_webhook_start(db: Session, workspace_id: UUID, definition_id: UUID) -> Tuple[WorkflowDefinition, WorkflowStart]:
+    found = store.definition(db, workspace_id, definition_id, lock=True)
+    row = on(db, definition_id, lock=True)
+    if row is None or row.sort != starting.WEBHOOK:
+        raise NotOn("No webhook trigger is turned on for this workflow.")
+    return found, row
+
+
+def set_webhook_secret(
+    db: Session,
+    workspace_id: UUID,
+    definition_id: UUID,
+    *,
+    by: int,
+    secret: str,
+    signature_profile: Optional[str] = None,
+) -> WorkflowStart:
+    """Replace the webhook signing secret with a user-supplied secret and clear any grace window."""
+    found, row = _require_webhook_start(db, workspace_id, definition_id)
+    profile = signature_profile or row.signature_profile or webhook_profiles.STANDARD_WEBHOOKS
+    try:
+        webhook_profiles.validate_secret(profile, secret)
+    except ValueError as problem:
+        raise CannotTurnItOn(str(problem)) from problem
+    row.signature_profile = profile
+    row.secret_encrypted = get_encryption_service().encrypt(secret)
+    row.previous_secret_encrypted = None
+    row.previous_secret_expires_at = None
+    db.flush()
+    AuditService(db).add(
+        found.workspace_id, by, "workflow_start:secret_set", resource_type="workflow", resource_id=found.id,
+        resource_name=found.title, details={"start": str(row.id), "signature_profile": profile},
+    )
+    return row
+
+
+def rotate_webhook_secret(
+    db: Session,
+    workspace_id: UUID,
+    definition_id: UUID,
+    *,
+    by: int,
+    secret: Optional[str] = None,
+    grace_minutes: int = 0,
+) -> Tuple[WorkflowStart, Optional[str]]:
+    """Rotate the webhook secret with an optional grace window (0..1440 min). Returns ``(row, shown_once)``."""
+    if not 0 <= int(grace_minutes) <= 1440:
+        raise CannotTurnItOn("grace_minutes must be between 0 and 1440.")
+    found, row = _require_webhook_start(db, workspace_id, definition_id)
+    profile = row.signature_profile or webhook_profiles.STANDARD_WEBHOOKS
+    _, to_store, shown_once = _resolve_webhook_secret(
+        {"profile": profile}, supplied_secret=secret, signature_profile=profile,
+    )
+    now = datetime.now(timezone.utc)
+    if grace_minutes > 0 and row.secret_encrypted:
+        row.previous_secret_encrypted = row.secret_encrypted
+        row.previous_secret_expires_at = now + timedelta(minutes=int(grace_minutes))
+    else:
+        row.previous_secret_encrypted = None
+        row.previous_secret_expires_at = None
+    row.secret_encrypted = get_encryption_service().encrypt(to_store)
+    db.flush()
+    AuditService(db).add(
+        found.workspace_id, by, "workflow_start:secret_rotated", resource_type="workflow", resource_id=found.id,
+        resource_name=found.title, details={"start": str(row.id), "signature_profile": profile, "grace_minutes": int(grace_minutes)},
+    )
+    return row, shown_once
 
 
 def why_not(db: Session, found: WorkflowDefinition, person: Optional[int]) -> Optional[str]:
@@ -130,7 +236,10 @@ def turn_off_with(db: Session, found: WorkflowDefinition, *, by: Optional[int]) 
 
 
 def _off(db: Session, found: WorkflowDefinition, row: WorkflowStart, by: Optional[int], now: datetime) -> WorkflowStart:
-    row.turned_off_at, row.turned_off_by, row.look_again_at, row.secret_encrypted = now, by, None, None
+    row.turned_off_at, row.turned_off_by, row.look_again_at = now, by, None
+    row.secret_encrypted = None
+    row.previous_secret_encrypted = None
+    row.previous_secret_expires_at = None
     db.flush()
     _audit(db, found, row, "workflow_start:turned_off", by, None)
     return row
@@ -147,11 +256,6 @@ def _may(db: Session, workspace_id: UUID, person: Optional[int], sort: str) -> b
     return person is not None and people.People(people.members_of(db, workspace_id), {}).may(person, needs)
 
 
-def _new_secret() -> str:
-    """As the open Standard Webhooks scheme writes one, so that any library for it can sign a call."""
-    return SECRET_PREFIX + base64.b64encode(secrets.token_bytes(SECRET_BYTES)).decode()
-
-
 def seen(db: Session, workspace_id: UUID, column: str) -> Dict[str, Any]:
     """The tickets that are in a column now. What a run put on the board is not work that came in: its own card, the card of a Mission's
     step, and a ticket that a workflow filed. Otherwise a workflow with an agent step would start itself for ever."""
@@ -163,12 +267,23 @@ def seen(db: Session, workspace_id: UUID, column: str) -> Dict[str, Any]:
 
 # --- for the screen ----------------------------------------------------------------------------------------------------------------
 
+def _replay_retention_days() -> int:
+    if not editions.current().allows_autonomous_webhook_triggers:
+        return 0
+    return max(0, int(config.WORKFLOW_WEBHOOK_REPLAY_DAYS))
+
+
 def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optional[Dict[str, Any]]:
     """What starts it by itself: whether that is on, since when and through whom, and why it started nothing. None when only a person does."""
     starts, row = starts_of(db, found)[1], on(db, found.id)
     if starts["by"] == starting.HAND and row is None:
         return None
     refused, problem, now = why_not(db, found, viewer), what_stops_it(db, row, starts) if row else None, datetime.now(timezone.utc)
+    is_webhook = starts["by"] == starting.WEBHOOK or (row is not None and row.sort == starting.WEBHOOK)
+    profile = (row.signature_profile if row and row.sort == starting.WEBHOOK else starts.get("profile")) if is_webhook else None
+    if is_webhook and not profile:
+        profile = webhook_profiles.STANDARD_WEBHOOKS
+    grace_at = row.previous_secret_expires_at if row and row.previous_secret_expires_at and row.previous_secret_expires_at > now else None
     return {
         "sort": starts["by"], "says": starting.in_words(starts), "on": row is not None and problem is None, "problem": problem,
         "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem else None,
@@ -176,6 +291,10 @@ def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optio
         "turned_on_by": people.name_of(db, row.turned_on_by) if row else None, "turned_on_at": row.turned_on_at if row else None,
         "next": times.following(starts["at"], starts["zone"], now).at if row and not problem and starts["by"] == starting.SCHEDULE else None,
         "address": f"/api/workflow-calls/{row.id}" if row and row.sort == starting.WEBHOOK else None,
+        "signature_profile": profile,
+        "secret_configured": bool(row and row.secret_encrypted) if is_webhook else False,
+        "grace_expires_at": grace_at.isoformat() if grace_at else None,
+        "replay_retention_days": _replay_retention_days(),
         "can_turn_on": refused is None and (row is None or problem is not None), "why_not": refused, "can_turn_off": row is not None,
     }
 

@@ -360,7 +360,9 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
                    ("POST", "/api/connectors/oauth/start"),
                    ("POST", "/api/connectors/oauth/callback"),
                    ("POST", "/api/connectors/oauth/firebase/start"),
-                   ("POST", "/api/v1/auth/cli/authorize")})
+                   ("POST", "/api/v1/auth/cli/authorize"),
+                   ("POST", "/api/workflow-definitions/{definition_id}/webhook/set-secret"),
+                   ("POST", "/api/workflow-definitions/{definition_id}/webhook/rotate-secret")})
     assert {_key(name) for name in live_app["step_up"]} == expected
 
 

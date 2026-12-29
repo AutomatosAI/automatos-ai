@@ -19,7 +19,7 @@ from core.models.core import BoardTask
 from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun, WorkflowStart
 from services.changes.behind import behind_ticket
 from services.ticket_numbers import ticket_number
-from services.workflow_engine import by_itself, people
+from services.workflow_engine import by_itself, people, webhook_profiles
 from services.workflow_engine.format import starting, times
 from services.workflow_engine.format.errors import MissingFact
 from services.workflow_engine.format.values import fill
@@ -153,12 +153,24 @@ def _start(one: _Look, knows: Mapping[str, Any], key: Optional[str], why: Dict[s
     return None
 
 
-def begin(db: Session, row: WorkflowStart, starts: by_itself.Starts, knows: Mapping[str, Any], key: Optional[str], why: Dict[str, Any]) -> WorkflowRun:
+def begin(
+    db: Session,
+    row: WorkflowStart,
+    starts: by_itself.Starts,
+    knows: Mapping[str, Any],
+    key: Optional[str],
+    why: Dict[str, Any],
+    *,
+    facts_schema: Optional[Mapping[str, Any]] = None,
+    redact_fields: Sequence[str] = (),
+) -> WorkflowRun:
     """Start one run in the name of whoever turned it on. Everything that is wrong is a ``CannotStart``."""
     try:
         facts = fill(starts.get("with", {}), knows)
     except MissingFact as problem:
         raise CannotStart(f"What came in is short of something: {problem}.") from problem
+    if facts_schema:
+        facts = webhook_profiles.scrub_json_facts(facts, facts_schema, redact_fields)
     return start(db, row.workspace_id, row.definition_id, facts, Starter(int(row.turned_on_by), str(row.turned_on_by)),
                  because=Because(row.id, key, {"by": row.sort, **why}))
 

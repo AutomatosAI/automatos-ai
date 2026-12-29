@@ -1424,6 +1424,16 @@
     "POST /api/workflow-definitions/{definition_id}/versions/{version}/let-run": [
       "workflow:version_confirmed"
     ],
+    "POST /api/workflow-definitions/{definition_id}/webhook/deliveries/{delivery_id}/replay": [
+      "workflow_webhook:delivery_replayed"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/webhook/rotate-secret": [
+      "workflow_start:secret_rotated"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/webhook/set-secret": [
+      "workflow_start:secret_set"
+    ],
+    "POST /api/workflow-definitions/{definition_id}/webhook/test": "reads",
     "POST /api/workflow-drafts": "first_step",
     "POST /api/workflow-drafts/{draft_id}/save": [
       "workflow:saved"

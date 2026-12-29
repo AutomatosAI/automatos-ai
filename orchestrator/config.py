@@ -1664,6 +1664,10 @@ class Config:
     WORKFLOW_STARTS_PER_HOUR: int = int(os.getenv("WORKFLOW_STARTS_PER_HOUR", "60"))
     # How long a draft is kept after it was saved, thrown away or replaced, or after it was made if nobody did any of these.
     WORKFLOW_DRAFTS_KEPT_DAYS: int = int(os.getenv("WORKFLOW_DRAFTS_KEPT_DAYS", "30"))
+    # PRD-324 §9 Q3: per-workspace post-auth webhook rate limit (requests per minute) on POST /api/workflow-calls/{start_id}.
+    WORKFLOW_CALLS_WORKSPACE_RPM: int = int(os.getenv("WORKFLOW_CALLS_WORKSPACE_RPM", "120"))
+    # PRD-324 §9 Q1: days to retain encrypted replay blobs for failed authenticated webhook deliveries on Local/SaaS (Enterprise defaults to 0).
+    WORKFLOW_WEBHOOK_REPLAY_DAYS: int = int(os.getenv("WORKFLOW_WEBHOOK_REPLAY_DAYS", "7"))
 
     # Archival: move terminal runs to archive after N days (PRD-82B US-009)
     COORDINATOR_ARCHIVE_AFTER_DAYS: int = int(os.getenv("COORDINATOR_ARCHIVE_AFTER_DAYS", "30"))

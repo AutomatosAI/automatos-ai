@@ -45,6 +45,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
     "platform_board_snapshot", "platform_board_summary",   # PRD-320: what a workflow asks is listed for whom it asks
     "platform_draft_workflow",                        # PRD-320: a draft is made for a person who may change workflows
+    "platform_list_workflow_deliveries",              # PRD-324: requires workspace:manage driving admin
     "platform_create_room",                           # PRD-312 US-312-02: driving human opens & owns the room
     "platform_check_site_setup",                      # PRD-322 US-304: gates inline setup cards to workspace admins
     "platform_bootstrap_site_pdlc",                   # PRD-322 US-304: admin-gated repo & PdlcApp bootstrap

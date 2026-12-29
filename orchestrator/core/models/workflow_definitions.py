@@ -101,8 +101,13 @@ class WorkflowStart(Base):
     look_again_at = Column(DateTime(timezone=True), nullable=True)
     # The column, and the tickets that were in it at the last look. One that is not among them has just come in.
     seen = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
-    # What a call from outside is signed with, encrypted.
+    # What a call from outside is signed with, encrypted, and its signature profile (PRD-324).
+    signature_profile = Column(String(32), nullable=False, default="standard_webhooks", server_default="standard_webhooks")
     secret_encrypted = Column(Text, nullable=True)
+    # Previous signing secret held during a zero-downtime grace window (cleared when grace_minutes == 0 or turned off).
+    previous_secret_encrypted = Column(Text, nullable=True)
+    previous_secret_expires_at = Column(DateTime(timezone=True), nullable=True)
+    event_filter = Column(JSONB(none_as_null=True), nullable=True)
     # Why it started nothing the last time, in words.
     problem = Column(Text, nullable=True)
     problem_at = Column(DateTime(timezone=True), nullable=True)
@@ -208,4 +213,46 @@ class WorkflowRun(Base):
         Index("uq_workflow_runs_mission", "mission_id", unique=True),
         Index("uq_workflow_runs_start_key", "definition_id", "start_key", unique=True, postgresql_where=text("start_key IS NOT NULL")),
         Index("ix_workflow_runs_start", "start_id", started_at.desc(), postgresql_where=text("start_id IS NOT NULL")),
+    )
+
+
+class WorkflowWebhookDelivery(Base):
+    """PRD-324 Wave 2: audit receipt (and optional short-lived encrypted replay payload) for an inbound webhook call.
+
+    Unauthenticated rejections (``outcome == 'rejected_auth'``) NEVER persist request bodies, signature headers,
+    ``delivery_key``, or ``payload_sha256``. Authenticated receipts scrub ``payload_preview`` with both
+    ``secret_scrubber`` and per-workflow ``redact_fields``; ``replay_payload_encrypted`` stores only
+    ``secret_scrubber``-scrubbed bodies for ``rejected_payload`` / ``failed_start`` when retention > 0 days.
+    """
+
+    __tablename__ = "workflow_webhook_deliveries"
+
+    id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id = Column(PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    definition_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_definitions.id", ondelete="CASCADE"), nullable=False)
+    start_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_starts.id", ondelete="SET NULL"), nullable=True)
+    received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    signature_profile = Column(String(32), nullable=False, default="standard_webhooks", server_default="standard_webhooks")
+    delivery_key = Column(Text, nullable=True)
+    payload_sha256 = Column(String(64), nullable=True)
+    outcome = Column(String(32), nullable=False)
+    http_status = Column(Integer, nullable=False)
+    run_id = Column(PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True)
+    error = Column(Text, nullable=True)
+    payload_preview = Column(JSONB(none_as_null=True), nullable=True)
+    replay_payload_encrypted = Column(Text, nullable=True)
+    replayed_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index("ix_workflow_webhook_deliveries_ws_def_received", "workspace_id", "definition_id", received_at.desc()),
+        Index(
+            "ix_workflow_webhook_deliveries_dedup",
+            "workspace_id",
+            "start_id",
+            "payload_sha256",
+            received_at.desc(),
+            postgresql_where=text("payload_sha256 IS NOT NULL"),
+        ),
+        Index("ix_workflow_webhook_deliveries_expires", "expires_at"),
     )

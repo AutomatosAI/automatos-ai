@@ -16,7 +16,7 @@ from core.models.workflow_definitions import WorkflowDefinition
 from modules.policy.roles import workspace_has_permission
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.execution.workflow_card import CARD_KEY, DRAFT, START
-from services.workflow_engine import drafts, store, views
+from services.workflow_engine import drafts, store, views, webhook_deliveries
 from services.workflow_engine.checks import checks_here, checks_to_read
 from services.workflow_engine.compare import compare
 from services.workflow_engine.format import BadWorkflow, WrongType, parse
@@ -68,6 +68,27 @@ async def try_workflow(db: Session, workspace_id: UUID, params: Params) -> Answe
 
 async def offer_workflow_start(db: Session, workspace_id: UUID, params: Params) -> Answer:
     return await _said(_offer, db, workspace_id, params)
+
+
+async def list_workflow_deliveries(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    return await _said(_deliveries, db, workspace_id, params)
+
+
+def _who_may_manage(db: Session, workspace_id: UUID, params: Params) -> int:
+    person = params.get("_driving_user_id")
+    role = role_of_user(db, workspace_id, person, params.get("_driving_super_admin") is True)
+    if person is None or role is None or not workspace_has_permission(role, "workspace:manage"):
+        raise Refused("Only an owner or admin can inspect webhook deliveries. Ask a workspace admin.")
+    return int(person)
+
+
+async def _deliveries(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    _who_may_manage(db, workspace_id, params)
+    workflow = _which(db, workspace_id, params.get("workflow_id"))
+    limit = max(1, min(int(params.get("limit") or 20), webhook_deliveries.MAX_LIST_LIMIT))
+    outcome = str(params["outcome"]).strip() if params.get("outcome") else None
+    rows = webhook_deliveries.list_deliveries(db, workspace_id, workflow.id, limit=limit, outcome=outcome)
+    return {"workflow_id": str(workflow.id), "title": workflow.title, "deliveries": rows}
 
 
 async def _said(work: Callable[[Session, UUID, Params], Awaitable[Answer]], db: Session, workspace_id: UUID, params: Params) -> Answer:
@@ -207,4 +228,5 @@ async def _offer(db: Session, workspace_id: UUID, params: Params) -> Answer:
 WORKFLOW_HANDLERS = {
     "platform_list_workflows": list_workflows, "platform_read_workflow": read_workflow, "platform_draft_workflow": draft_workflow,
     "platform_try_workflow": try_workflow, "platform_offer_workflow_start": offer_workflow_start,
+    "platform_list_workflow_deliveries": list_workflow_deliveries,
 }

@@ -137,7 +137,7 @@ from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3:
 from .dashboards import Dashboard, DashboardFeedValue, TelemetryCredentialServer, TelemetryDatasource  # noqa: F401  # PRD-300/308: dashboards, feed values, telemetry datasources
 from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, WorkspaceBudgetSpend  # noqa: F401  # PRD-307 W1: spending limits
 from .change_proposals import ApproverKey, ChangeExecutor, ChangeProposal  # noqa: F401  # PRD-316: signed changes
-from .workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion  # noqa: F401  # PRD-320: workflows
+from .workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion, WorkflowWebhookDelivery  # noqa: F401  # PRD-320/324: workflows
 from .pdlc_apps import PdlcApp  # noqa: F401  # PRD-321: PDLC apps
 from .pdlc_approvals import PdlcApprovalSetting, UserGithubLink  # noqa: F401  # PRD-321 W1B: PDLC approval policy & GitHub links
 from .pdlc_releases import PdlcIncidentLink, PdlcRelease  # noqa: F401  # PRD-321 W3: PDLC releases & incident links

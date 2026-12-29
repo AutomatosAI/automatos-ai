@@ -1,5 +1,5 @@
 {
-  "route_count": 1303,
+  "route_count": 1308,
   "routes": [
     {
       "method": "GET",
@@ -4560,6 +4560,26 @@
     {
       "method": "POST",
       "path": "/api/workflow-definitions/{definition_id}/versions/{version}/let-run"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-definitions/{definition_id}/webhook/deliveries"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/webhook/deliveries/{delivery_id}/replay"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/webhook/rotate-secret"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/webhook/set-secret"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workflow-definitions/{definition_id}/webhook/test"
     },
     {
       "method": "GET",

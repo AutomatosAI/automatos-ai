@@ -15,7 +15,7 @@ from core.database.database import get_db
 from services.workflow_engine import calls_in
 
 ROUTE = "/api/workflow-calls"
-MAX_BYTES = 256 * 1024
+MAX_BYTES = 1_000_000
 router = APIRouter(prefix=ROUTE, tags=["workflows"])
 
 
@@ -28,14 +28,17 @@ async def start_a_run_from_outside(
     body = await request.body()
     if len(body) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="The body is too large.")
-    call = calls_in.Call(webhook_id, webhook_timestamp, webhook_signature, body)
+    call = calls_in.Call(webhook_id, webhook_timestamp, webhook_signature, body, headers=dict(request.headers))
     run, is_new = await run_in_threadpool(_receive, db, start_id, call)
     response.status_code = 202 if is_new else 200
     return {"run": run, "started": is_new}
 
 
 def _receive(db: Session, start_id: UUID, call: calls_in.Call) -> tuple[str, bool]:
-    with said_plainly():
-        run, is_new = calls_in.receive(db, start_id, call)
-        db.commit()
+    try:
+        with said_plainly():
+            run, is_new = calls_in.receive(db, start_id, call)
+            db.commit()
+    except calls_in.TooManyCalls as problem:
+        raise HTTPException(status_code=429, detail=str(problem), headers={"Retry-After": str(problem.retry_after)}) from problem
     return str(run.id), is_new
