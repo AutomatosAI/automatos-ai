@@ -102,3 +102,17 @@ actions:
     source: example
   - text: get the PR review attestation digest
     source: example
+  platform_get_living_spec:
+  - text: show living spec 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: check the REQ and AC traceability for this living spec
+    source: example
+  - text: get the blind verifier checklist from my living spec
+    source: example
+  platform_preview_context_packet:
+  - text: preview a context packet for orchestrator/services/pdlc/risk.py
+    source: example
+  - text: check the token budget and manifest for this context packet
+    source: example
+  - text: show what files fit inside a 12000 token context packet
+    source: example

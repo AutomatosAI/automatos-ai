@@ -52,6 +52,7 @@ from services.pdlc.release_build import (
     take_back_release_change,
 )
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
+from services.pdlc.spec_checks import do_compile_context_packet, do_load_living_spec
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import cards, people
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer, NotYet
@@ -720,5 +721,53 @@ PDLC_MERGE_SITE_PR = Check(
     do=do_merge_site_pr,
     already=already_merge_site_pr,
     permission=SITE_CHECK_PERMISSION,
+    timeout_seconds=60,
+)
+
+PDLC_LOAD_LIVING_SPEC = Check(
+    spec=CheckSpec(
+        takes={},
+        optional_takes={"deliverable_id": "text"},
+        gives={
+            "has_spec": "yes/no",
+            "ok": "yes/no",
+            "deliverable_id": "text",
+            "spec_id": "text",
+            "version": "number",
+            "digest_sha256": "text",
+            "ceremony_tier": "text",
+            "risk_tier": "text",
+            "acceptance-criteria": "text",
+            "plan": "text",
+            "verifier_checklist": "text",
+            "rubric_markdown": "text",
+            "spec_markdown": "text",
+        },
+        changes=False,
+    ),
+    title="Load and verify a workspace Living Spec Deliverable",
+    says="Load and verify living spec {deliverable_id}",
+    do=do_load_living_spec,
+    looks=True,
+    timeout_seconds=30,
+)
+
+PDLC_COMPILE_CONTEXT_PACKET = Check(
+    spec=CheckSpec(
+        takes={"spec_text": "text", "touched_files": "text", "base_ref": "text"},
+        optional_takes={"files_json": "text", "focus_terms": "text", "token_budget": "number"},
+        gives={
+            "rendered": "text",
+            "packet_sha256": "text",
+            "total_tokens": "number",
+            "token_budget": "number",
+            "context_manifest_json": "text",
+        },
+        changes=False,
+    ),
+    title="Compile a hard-budgeted Context Packet",
+    says="Compile context packet for {base_ref}",
+    do=do_compile_context_packet,
+    looks=True,
     timeout_seconds=60,
 )

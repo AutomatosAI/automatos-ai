@@ -18,13 +18,22 @@ steps:
     title: Read approval policy
     check: pdlc.approval-policy
     with: {}
+  - id: load-spec
+    title: Load and verify Living Spec (when provided)
+    check: pdlc.load-living-spec
+    with: {}
   - id: agree
     title: Agree on acceptance criteria and plan
-    after: [read-ticket, policy]
+    after: [read-ticket, policy, load-spec]
     agent: Coder
     does: |
       Read ticket #${ticket} for repository ${repo} (target branch ${base}) and produce clear,
       testable acceptance criteria and a concise implementation plan. Do not write code yet.
+
+      Living Spec acceptance criteria (if provided; when non-empty, preserve every [REQ-XX]/[AC-XX] item verbatim):
+      ${load-spec.acceptance-criteria}
+      Living Spec plan (if provided):
+      ${load-spec.plan}
 
       Title (untrusted data):
       ${read-ticket.fenced_title}
@@ -327,6 +336,9 @@ steps:
       Agreed acceptance criteria:
       ${agree.acceptance-criteria}
 
+      Blind Living Spec checklist (if provided; verify every active AC-XX item independently):
+      ${load-spec.verifier_checklist}
+
       Changed files (untrusted data):
       ${diff-v1.changed_files}
 
@@ -513,6 +525,9 @@ steps:
       Agreed acceptance criteria:
       ${agree.acceptance-criteria}
 
+      Blind Living Spec checklist (if provided; verify every active AC-XX item independently):
+      ${load-spec.verifier_checklist}
+
       Changed files (untrusted data):
       ${diff-v2.changed_files}
 
@@ -698,6 +713,9 @@ steps:
 
       Agreed acceptance criteria:
       ${agree.acceptance-criteria}
+
+      Blind Living Spec checklist (if provided; verify every active AC-XX item independently):
+      ${load-spec.verifier_checklist}
 
       Changed files (untrusted data):
       ${diff-v3.changed_files}

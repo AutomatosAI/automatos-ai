@@ -192,9 +192,61 @@ async def _attempted(write: Awaitable[Optional[str]], target: str, card: Mapping
         return WRITE_FAILED
 
 
+def _is_living_spec_interview(card: Mapping[str, Any]) -> bool:
+    return (
+        card.get("target_task_id") is not None
+        or card.get("source_type") == "pdlc"
+        or card.get("pdlc") is True
+    )
+
+
+def _read_ticket_spec_meta(db: Session, workspace_id: uuid.UUID, card: Mapping[str, Any]) -> Dict[str, Any]:
+    task_id = card.get("target_task_id")
+    meta = {
+        "ticket_id": int(task_id) if task_id is not None else 1,
+        "title": str(card.get("title") or "PDLC Interview"),
+        "repo": str(card.get("repo") or "workspace/local"),
+        "base_branch": str(card.get("base_branch") or "main"),
+        "ticket_number": None,
+    }
+    if task_id is not None:
+        task = db.query(BoardTask).filter(BoardTask.id == task_id, BoardTask.workspace_id == workspace_id).first()
+        if task is not None:
+            meta["title"] = str(task.title or meta["title"])
+            if task.workspace_seq is not None:
+                meta["ticket_number"] = f"#{int(task.workspace_seq):04d}"
+    return meta
+
+
+async def _write_living_spec(
+    db: Session, ctx: RequestContext, submitted: Submitted, message_id: uuid.UUID,
+) -> tuple[Optional[str], Optional[str]]:
+    """Compile and register a GDPR-safe Living Spec for ticket-linked or PDLC interviews.
+
+    Holds NO DB lock while writing the file to workspace storage. Returns ``(deliverable_id, skip_reason)``.
+    """
+    card = submitted.card
+    allowed = await asyncio.to_thread(workspace_permission_granted, db, ctx, WRITE_DELIVERABLES)
+    if not allowed:
+        await asyncio.to_thread(db.rollback)
+        return None, NO_PERMISSION
+    meta = await asyncio.to_thread(_read_ticket_spec_meta, db, ctx.workspace_id, card)
+    await asyncio.to_thread(db.rollback)  # release read transaction before file I/O
+    spec = interviews.compile_interview_living_spec(card, message_id=message_id, **meta)
+    path = await interviews.save_living_spec_for_interview(ctx.workspace_id, spec)
+    if path is None:
+        return None, WRITE_FAILED
+    source_type = "pdlc" if card.get("source_type") == "pdlc" or card.get("pdlc") is True else "chat"
+    deliverable_id = await asyncio.to_thread(
+        interviews.register_living_spec, db, ctx.workspace_id, spec, path,
+        user_id=submitted.user_id, source_type=source_type, target_task_id=card.get("target_task_id"),
+    )
+    return (deliverable_id, None) if deliverable_id else (None, WRITE_FAILED)
+
+
 async def _linked_writes(db: Session, ctx: RequestContext, submitted: Submitted,
                          message_id: uuid.UUID) -> Dict[str, Any]:
-    """What was written to the card's linked ticket and Deliverable, and why one was not."""
+    """What was written to the card's linked ticket, Deliverable, and Living Spec, and why one was not."""
     card = submitted.card
     outcomes: Dict[str, Optional[str]] = {}
     if card.get("target_task_id") is not None:
@@ -203,10 +255,19 @@ async def _linked_writes(db: Session, ctx: RequestContext, submitted: Submitted,
     if card.get("target_deliverable_id") is not None:
         outcomes = {**outcomes, "deliverable": await _attempted(
             _write_to_the_deliverable(db, ctx, submitted, message_id), "Deliverable", card)}
-    return {
+    result: Dict[str, Any] = {
         "linked_writes": [target for target, why in outcomes.items() if why is None],
         "linked_write_skipped": next((why for why in outcomes.values() if why is not None), None),
     }
+    if _is_living_spec_interview(card):
+        try:
+            spec_id, skip = await _write_living_spec(db, ctx, submitted, message_id)
+        except Exception:
+            logger.exception("[interviews] living spec compile/register failed for %s", card["card_id"])
+            spec_id, skip = None, WRITE_FAILED
+        result["living_spec_deliverable_id"] = spec_id
+        result["living_spec_skipped"] = skip
+    return result
 
 
 # --------------------------------------------------------------------------- the route

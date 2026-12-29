@@ -28,6 +28,7 @@ import {
   SignedBuildProvenanceCard,
 } from './pdlc-release-proof-cards'
 import { ContainerBuildCard, MergeStatusCard, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
+import { PdlcSpecManifestPanel } from './pdlc-spec-manifest-panel'
 
 const RISK_STYLE: Record<PdlcRiskTier, { label: string; status: StatusVariant }> = {
   sensitive: { label: 'Sensitive risk', status: 'error' },
@@ -434,6 +435,7 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
               )}
               <TestProofCard proof={proof} />
               <AlertRulesProofCard proof={proof} />
+              <PdlcSpecManifestPanel proof={proof} />
             </>
           )}
           <AuditTrailCard proof={proof} />

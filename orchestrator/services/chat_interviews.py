@@ -27,6 +27,12 @@ from modules.tools.execution.grill_me_answers import checked_answers, decision_l
 from modules.tools.execution.grill_me_card import GRILL_ME_CARD_PART
 from services.board_consent import actor_from_user_id
 from services.deliverable_service import DeliverableService
+from services.pdlc.living_spec import (
+    TicketContext,
+    compile_living_spec,
+    register_living_spec_deliverable,
+    write_living_spec_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -117,5 +123,59 @@ def register_decision_log(db: Session, workspace_id: Any, card: Mapping[str, Any
     return made.get("success") is True
 
 
-__all__ = ["AlreadySubmitted", "InterviewNotFound", "card_on", "hold_room", "lock_interview", "register_decision_log",
-           "reply_in_workspace", "write_decision_file"]
+def compile_interview_living_spec(
+    card: Mapping[str, Any],
+    *,
+    message_id: uuid.UUID,
+    ticket_id: int,
+    title: str,
+    repo: str,
+    base_branch: str = "main",
+    ticket_number: Optional[str] = None,
+) -> Any:
+    """Compile a locked PRD-306 interview card into a GDPR-safe ``living_spec@1`` artifact."""
+    ticket = TicketContext(
+        ticket_id=int(ticket_id),
+        title=title or str(card.get("title") or f"Ticket #{ticket_id}"),
+        repo=repo or "workspace/local",
+        base_branch=base_branch or "main",
+        ticket_number=ticket_number,
+    )
+    return compile_living_spec(card, ticket, source_message_id=str(message_id))
+
+
+async def save_living_spec_for_interview(workspace_id: Any, spec: Any) -> Optional[str]:
+    """Write the rendered GDPR-safe Living Spec file to workspace storage (no DB lock held)."""
+    return await write_living_spec_file(workspace_id, spec)
+
+
+def register_living_spec(
+    db: Session,
+    workspace_id: Any,
+    spec: Any,
+    path: str,
+    *,
+    user_id: int,
+    source_type: str = "chat",
+    target_task_id: Optional[int] = None,
+) -> Optional[str]:
+    """Register the written Living Spec via ``DeliverableService``; return deliverable ID or None."""
+    return register_living_spec_deliverable(
+        db, workspace_id, spec, path,
+        user_id=user_id, source_type=source_type, target_task_id=target_task_id,
+    )
+
+
+__all__ = [
+    "AlreadySubmitted",
+    "InterviewNotFound",
+    "card_on",
+    "compile_interview_living_spec",
+    "hold_room",
+    "lock_interview",
+    "register_decision_log",
+    "register_living_spec",
+    "reply_in_workspace",
+    "save_living_spec_for_interview",
+    "write_decision_file",
+]

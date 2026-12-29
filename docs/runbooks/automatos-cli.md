@@ -157,6 +157,13 @@ automatos pdlc review-runs --quiet
 automatos pdlc review-show <run_id> --json
 automatos pdlc review-config owner/repo --json
 
+# Living Specs & Progressive-Disclosure Context Packets (PRD-325)
+automatos pdlc spec compile --message-id <uuid> --card-id <card_id> --app-id <app_id> --ticket-id 42 --commit-to-repo --json
+automatos pdlc spec show <deliverable_id> --json
+automatos pdlc spec amend <deliverable_id> --reason "Clarify timeout handling" --risk-tier standard --add-req "Timeout after 30s" --add-ac "Returns 504 on timeout" --json
+automatos pdlc spec l0-bypass --ticket-id 42 --summary "Fix typo in error message" --files-count 1 --lines-count 4 --json
+automatos pdlc context-packet preview --app-id <app_id> --touched-files "src/a.py,src/b.py" --spec-id <spec_id> --budget-tokens 12000 --json
+
 # End the human session when done
 automatos auth logout --user
 ```

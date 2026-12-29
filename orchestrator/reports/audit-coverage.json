@@ -1269,6 +1269,7 @@
     "POST /api/v1/pdlc/changes/{run_id}/release": [
       "pdlc_release:started"
     ],
+    "POST /api/v1/pdlc/context-packets/preview": "reads",
     "POST /api/v1/pdlc/releases/{release_id}/incidents": [
       "pdlc_release:incident_linked"
     ],
@@ -1279,6 +1280,15 @@
       "workflow_run:started"
     ],
     "POST /api/v1/pdlc/reviews/validate-config": "reads",
+    "POST /api/v1/pdlc/specs/compile": [
+      "living_spec:compiled"
+    ],
+    "POST /api/v1/pdlc/specs/l0-bypass": [
+      "living_spec:compiled"
+    ],
+    "POST /api/v1/pdlc/specs/{deliverable_id}/amend": [
+      "living_spec:amended"
+    ],
     "POST /api/v1/reports": [
       "report:created"
     ],

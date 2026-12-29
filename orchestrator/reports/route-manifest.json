@@ -1,5 +1,5 @@
 {
-  "route_count": 1313,
+  "route_count": 1318,
   "routes": [
     {
       "method": "GET",
@@ -4026,6 +4026,10 @@
       "path": "/api/v1/pdlc/changes/{run_id}/release"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/pdlc/context-packets/preview"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v1/pdlc/github-link"
     },
@@ -4084,6 +4088,22 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/reviews/validate-config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/specs/compile"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/specs/l0-bypass"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/specs/{deliverable_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/specs/{deliverable_id}/amend"
     },
     {
       "method": "POST",

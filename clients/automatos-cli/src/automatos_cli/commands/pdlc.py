@@ -24,6 +24,7 @@ from automatos_cli.commands.pdlc_reviews import (
     review_show,
     review_start,
 )
+from automatos_cli.commands.pdlc_specs import context_packet_group, spec_group
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
 from automatos_cli.output import emit_data
@@ -327,5 +328,7 @@ pdlc_group.add_command(review_runs, name="review-runs")
 pdlc_group.add_command(review_show, name="review-show")
 pdlc_group.add_command(review_attestation, name="review-attestation")
 pdlc_group.add_command(review_config, name="review-config")
+pdlc_group.add_command(spec_group, name="spec")
+pdlc_group.add_command(context_packet_group, name="context-packet")
 
 __all__ = ["pdlc_group"]

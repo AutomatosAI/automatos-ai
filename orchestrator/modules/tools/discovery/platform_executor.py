@@ -225,6 +225,7 @@ from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
 from modules.tools.discovery.handlers_workflows import WORKFLOW_HANDLERS  # PRD-320
 from modules.tools.discovery.handlers_pr_reviews import PR_REVIEW_HANDLERS  # PRD-323 W2
+from modules.tools.discovery.handlers_pdlc_specs import PDLC_SPEC_HANDLERS  # PRD-325 W1
 from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
 from modules.tools.discovery.route_action_handlers import ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
@@ -1550,6 +1551,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_cancel_watch": cancel_watch,
     **WORKFLOW_HANDLERS,  # PRD-320
     **PR_REVIEW_HANDLERS,  # PRD-323 W2
+    **PDLC_SPEC_HANDLERS,  # PRD-325 W1
     # PRD-228: live floor read-model in one call
     "platform_fleet_status": fleet_status,
     "platform_suggest_next_step": suggest_next_step,  # PRD-268 US-C03b: a check-in's one write
