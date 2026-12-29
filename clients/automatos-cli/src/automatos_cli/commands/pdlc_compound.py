@@ -31,15 +31,36 @@ def _format_list(value: Any) -> str:
     return ", ".join(str(item) for item in value)
 
 
+def _pick_nli_relation(verdicts: List[Any]) -> str:
+    relations = [
+        str(v.get("relation") or "").strip().lower()
+        for v in verdicts
+        if isinstance(v, dict) and v.get("relation")
+    ]
+    if "contradicts" in relations:
+        return "contradicts"
+    if "entails" in relations:
+        return "entails"
+    return relations[0] if relations else "evaluated"
+
+
+def _format_stage_b2(nli: Any) -> Optional[str]:
+    if not nli:
+        return None
+    if isinstance(nli, str):
+        return nli.strip() or None
+    if not isinstance(nli, dict):
+        return str(nli)
+    status = str(nli.get("status") or "").strip().lower()
+    if status == "evaluated" and isinstance(nli.get("verdicts"), list):
+        return _pick_nli_relation(nli["verdicts"])
+    return status or "present"
+
+
 def _format_stage_b(item: Dict[str, Any]) -> str:
     b1 = item.get("stage_b1_decision") or "-"
-    nli = item.get("stage_b2_nli")
-    if isinstance(nli, dict):
-        label = nli.get("label") or nli.get("verdict") or nli.get("decision") or "present"
-        return f"B1:{b1} B2:{label}"
-    if nli:
-        return f"B1:{b1} B2:{nli}"
-    return f"B1:{b1}"
+    b2 = _format_stage_b2(item.get("stage_b2_nli"))
+    return f"B1:{b1} B2:{b2}" if b2 else f"B1:{b1}"
 
 
 def _short_sha(value: Any) -> str:

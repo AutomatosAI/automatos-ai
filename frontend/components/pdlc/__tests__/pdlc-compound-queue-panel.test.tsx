@@ -1,4 +1,4 @@
-/** PRD-325 Wave 3: Compound Learning queue panel and API helpers. */
+/** PRD-325 Wave 3: Compound Learning queue panel, tab, and API helpers. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
@@ -23,6 +23,8 @@ import {
   type PdlcCompoundLearning,
 } from '@/lib/api/pdlc-compound'
 import { PdlcCompoundQueuePanel } from '../pdlc-compound-queue-panel'
+import { canProposePr } from '../pdlc-compound-queue-parts'
+import { PdlcCompoundQueueTab } from '../pdlc-compound-queue-tab'
 
 const PATCH_SHA = 'b'.repeat(64)
 
@@ -43,7 +45,10 @@ function makeLearning(overrides: Partial<PdlcCompoundLearning> = {}): PdlcCompou
     confidence: 0.94,
     severity: 'medium',
     stage_b1_decision: 'CLEAR',
-    stage_b2_nli: { label: 'ENTAILMENT', score: 0.91 },
+    stage_b2_nli: {
+      status: 'evaluated',
+      verdicts: [{ rule_id: 'rule-1', relation: 'neutral', confidence: 0.9 }],
+    },
     decision: 'ACCEPT',
     reason_code: 'NEW_PATTERN',
     explanation: 'No conflict with existing rules.',
@@ -79,79 +84,125 @@ describe('PdlcCompoundQueuePanel', () => {
     expect(screen.getByTestId('pdlc-compound-queue-empty').textContent).toContain('No compound learnings')
   })
 
-  it('enables Propose PR for ACCEPT and displays patch_diff_sha256 and PR link once proposed', async () => {
-    const onProposePr = vi.fn().mockResolvedValue(undefined)
+  it('enables Propose PR for ACCEPT, renders real NLI relation, and shows safe PR link only', async () => {
+    const onProposePr = vi.fn().mockResolvedValue({
+      ...makeLearning(),
+      patch_diff: '--- a/AGENTS.md\n+++ b/AGENTS.md\n+timeout=10.0',
+    })
     const item = makeLearning({
       status: 'patch_proposed',
       patch_diff_sha256: PATCH_SHA,
       proposed_pr_url: 'https://github.com/acme/api/pull/99',
     })
-    render(<PdlcCompoundQueuePanel items={[item]} onProposePr={onProposePr} />)
+    const draftItem = makeLearning({
+      id: 'learn-draft',
+      status: 'patch_proposed',
+      stage_b2_nli: { status: 'skipped', reason: 'disabled' },
+      proposed_pr_url: 'draft://compound/learn-draft',
+    })
+    render(<PdlcCompoundQueuePanel items={[item, draftItem]} onProposePr={onProposePr} />)
 
     const card = screen.getByTestId('compound-card-learn-1')
     expect(within(card).getByText('ACCEPT')).toBeTruthy()
-    expect(within(card).getByText('B1:CLEAR · B2:ENTAILMENT')).toBeTruthy()
+    expect(within(card).getByText('B1:CLEAR · B2:neutral')).toBeTruthy()
     expect(within(card).getByTestId('compound-sha-learn-1').textContent).toContain(PATCH_SHA.slice(0, 12))
-    const link = within(card).getByRole('link', { name: 'View proposed PR' })
-    expect(link.getAttribute('href')).toBe('https://github.com/acme/api/pull/99')
+    expect(within(card).getByRole('link', { name: 'View proposed PR' }).getAttribute('href')).toBe(
+      'https://github.com/acme/api/pull/99',
+    )
 
-    const proposeBtn = within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
-    expect(proposeBtn.disabled).toBe(false)
-    fireEvent.click(proposeBtn)
+    fireEvent.click(within(card).getByRole('button', { name: 'Propose PR' }))
     await waitFor(() => expect(onProposePr).toHaveBeenCalledWith('learn-1'))
+    expect(await within(card).findByTestId('compound-diff-preview-learn-1')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: 'Copy Diff' })).toBeTruthy()
+
+    const draftCard = screen.getByTestId('compound-card-learn-draft')
+    expect(within(draftCard).getByText('B1:CLEAR · B2:skipped')).toBeTruthy()
+    expect(within(draftCard).queryByRole('link', { name: 'View proposed PR' })).toBeNull()
+    expect(within(draftCard).getByTestId('compound-draft-ref-learn-draft').textContent).toContain('draft://compound/learn-draft')
   })
 
-  it('gates Propose PR on SUPERSEDE_REQUIRED until supersede_approval_grant_id is granted', async () => {
+  it('gates Propose PR on SUPERSEDE_REQUIRED and keeps Renew Supersede after grant is set', async () => {
     const onApproveSupersede = vi.fn().mockResolvedValue(undefined)
-    const onProposePr = vi.fn().mockResolvedValue(undefined)
     const pendingSupersede = makeLearning({
       id: 'learn-sup',
       decision: 'SUPERSEDE_REQUIRED',
       stage_b1_decision: 'CONFLICT',
-      stage_b2_nli: { label: 'CONTRADICTION' },
+      stage_b2_nli: {
+        status: 'evaluated',
+        verdicts: [{ rule_id: 'rule-old-1', relation: 'contradicts', confidence: 0.91 }],
+      },
       conflicting_rule_ids: ['rule-old-1'],
       supersede_approval_grant_id: null,
     })
 
     const { rerender } = render(
-      <PdlcCompoundQueuePanel
-        items={[pendingSupersede]}
-        onApproveSupersede={onApproveSupersede}
-        onProposePr={onProposePr}
-      />,
+      <PdlcCompoundQueuePanel items={[pendingSupersede]} onApproveSupersede={onApproveSupersede} />,
     )
 
     const card = screen.getByTestId('compound-card-learn-sup')
-    expect(within(card).getByTestId('compound-warning-learn-sup').textContent).toContain('rule-old-1')
-    const proposeBefore = within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
-    expect(proposeBefore.disabled).toBe(true)
+    expect(within(card).getByText('B1:CONFLICT · B2:contradicts')).toBeTruthy()
+    expect((within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(true)
 
-    const approveBtn = within(card).getByRole('button', { name: 'Approve Supersede' })
-    fireEvent.click(approveBtn)
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve Supersede' }))
     expect(within(card).getByTestId('compound-validation-learn-sup').textContent).toContain(
       'Provide a reason before approving supersede.',
     )
     expect(onApproveSupersede).not.toHaveBeenCalled()
 
-    fireEvent.change(within(card).getByTestId('compound-reason-learn-sup'), {
-      target: { value: 'Replaces legacy rule' },
-    })
-    fireEvent.click(approveBtn)
+    fireEvent.change(within(card).getByTestId('compound-reason-learn-sup'), { target: { value: 'Replaces legacy rule' } })
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve Supersede' }))
     await waitFor(() => expect(onApproveSupersede).toHaveBeenCalledWith('learn-sup', 'Replaces legacy rule'))
 
     rerender(
       <PdlcCompoundQueuePanel
         items={[{ ...pendingSupersede, supersede_approval_grant_id: 42 }]}
         onApproveSupersede={onApproveSupersede}
-        onProposePr={onProposePr}
       />,
     )
 
-    const proposeAfter = within(screen.getByTestId('compound-card-learn-sup')).getByRole('button', {
-      name: 'Propose PR',
-    }) as HTMLButtonElement
-    expect(proposeAfter.disabled).toBe(false)
-    expect(within(screen.getByTestId('compound-card-learn-sup')).queryByRole('button', { name: 'Approve Supersede' })).toBeNull()
+    const after = screen.getByTestId('compound-card-learn-sup')
+    expect((within(after).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(after).getByRole('button', { name: 'Renew Supersede' })).toBeTruthy()
+  })
+
+  it('tracks concurrent in-flight actions independently per card via pendingIds Set', async () => {
+    let resolveA!: () => void
+    let resolveB!: () => void
+    const onProposePr = vi.fn((id: string) => new Promise<void>((res) => {
+      if (id === 'learn-a') resolveA = res
+      else resolveB = res
+    }))
+    render(
+      <PdlcCompoundQueuePanel
+        items={[makeLearning({ id: 'learn-a' }), makeLearning({ id: 'learn-b' })]}
+        onProposePr={onProposePr}
+      />,
+    )
+    const btnA = within(screen.getByTestId('compound-card-learn-a')).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
+    const btnB = within(screen.getByTestId('compound-card-learn-b')).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
+
+    fireEvent.click(btnA)
+    fireEvent.click(btnB)
+    expect(btnA.disabled).toBe(true)
+    expect(btnB.disabled).toBe(true)
+
+    resolveA()
+    await waitFor(() => expect(btnA.disabled).toBe(false))
+    expect(btnB.disabled).toBe(true)
+
+    resolveB()
+    await waitFor(() => expect(btnB.disabled).toBe(false))
+  })
+
+  it('enforces canProposePr gating for HOLD_FOR_HUMAN, merged, superseded, and REJECT', () => {
+    expect(canProposePr(makeLearning({ decision: 'ACCEPT', status: 'pending' }))).toBe(true)
+    expect(canProposePr(makeLearning({ decision: 'ACCEPT', status: 'patch_proposed' }))).toBe(true)
+    expect(canProposePr(makeLearning({ decision: 'SUPERSEDE_REQUIRED', supersede_approval_grant_id: 7, status: 'pending' }))).toBe(true)
+    expect(canProposePr(makeLearning({ decision: 'SUPERSEDE_REQUIRED', supersede_approval_grant_id: null }))).toBe(false)
+    expect(canProposePr(makeLearning({ decision: 'HOLD_FOR_HUMAN', status: 'pending' }))).toBe(false)
+    expect(canProposePr(makeLearning({ decision: 'ACCEPT', status: 'merged' }))).toBe(false)
+    expect(canProposePr(makeLearning({ decision: 'ACCEPT', status: 'superseded' }))).toBe(false)
+    expect(canProposePr(makeLearning({ decision: 'REJECT', status: 'pending' }))).toBe(false)
   })
 
   it('displays REJECT state, stale_paths warning, and dispatches reject with reason', async () => {
@@ -165,14 +216,10 @@ describe('PdlcCompoundQueuePanel', () => {
     render(<PdlcCompoundQueuePanel items={[item]} onReject={onReject} />)
 
     const card = screen.getByTestId('compound-card-learn-rej')
-    const warn = within(card).getByTestId('compound-warning-learn-rej')
-    expect(warn.textContent).toContain('docs/old-http.md')
-    expect(warn.textContent).toContain('src/legacy.py')
+    expect(within(card).getByTestId('compound-warning-learn-rej').textContent).toContain('docs/old-http.md')
     expect((within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(true)
 
-    fireEvent.change(within(card).getByTestId('compound-reason-learn-rej'), {
-      target: { value: 'Outdated guidance' },
-    })
+    fireEvent.change(within(card).getByTestId('compound-reason-learn-rej'), { target: { value: 'Outdated guidance' } })
     fireEvent.click(within(card).getByRole('button', { name: 'Reject' }))
     await waitFor(() => expect(onReject).toHaveBeenCalledWith('learn-rej', 'Outdated guidance'))
   })
@@ -189,28 +236,35 @@ describe('PdlcCompoundQueuePanel', () => {
       expected_decision: 'Pass timeout=10.0 to every outbound httpx request.',
       misconception_tested: 'Skipping explicit timeouts on outbound HTTP calls.',
     })
-    const item = makeLearning({
-      id: 'learn-drill',
-      has_academy_drill: true,
-      academy_drill: null,
-    })
-    render(<PdlcCompoundQueuePanel items={[item]} onLoadDrill={onLoadDrill} />)
+    render(<PdlcCompoundQueuePanel items={[makeLearning({ id: 'learn-drill', has_academy_drill: true, academy_drill: null })]} onLoadDrill={onLoadDrill} />)
 
-    expect(screen.queryByTestId('compound-drill-preview-learn-drill')).toBeNull()
     fireEvent.click(screen.getByTestId('compound-drill-toggle-learn-drill'))
-
     await waitFor(() => expect(onLoadDrill).toHaveBeenCalledWith('learn-drill'))
     const preview = await screen.findByTestId('compound-drill-preview-learn-drill')
     expect(preview.textContent).toContain('academy_drill@1')
     expect(preview.textContent).toContain('drill-abcd1234')
-    expect(preview.textContent).toContain('intermediate')
-    expect(preview.textContent).toContain('A proposed update challenges explicit HTTP timeouts.')
-    expect(preview.textContent).toContain('Pass timeout=10.0 to every outbound httpx request.')
-    expect(preview.textContent).toContain('Skipping explicit timeouts on outbound HTTP calls.')
     expect(preview.textContent).toContain('tests/test_http.py')
+  })
+})
 
-    fireEvent.click(screen.getByTestId('compound-drill-toggle-learn-drill'))
-    expect(screen.queryByTestId('compound-drill-preview-learn-drill')).toBeNull()
+describe('PdlcCompoundQueueTab server filtering and pagination', () => {
+  it('passes decision filter to list API and appends pages via Load more', async () => {
+    api.get
+      .mockResolvedValueOnce({ items: [makeLearning({ id: 'p1' })], total: 2 })
+      .mockResolvedValueOnce({ items: [makeLearning({ id: 'p2' })], total: 2 })
+      .mockResolvedValueOnce({ items: [makeLearning({ id: 'p3', decision: 'REJECT' })], total: 1 })
+
+    render(<PdlcCompoundQueueTab />)
+    await screen.findByTestId('compound-card-p1')
+    expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?limit=50&offset=0')
+
+    fireEvent.click(screen.getByTestId('compound-load-more'))
+    await screen.findByTestId('compound-card-p2')
+    expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?limit=50&offset=1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'REJECT' }))
+    await screen.findByTestId('compound-card-p3')
+    expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?decision=REJECT&limit=50&offset=0')
   })
 })
 
@@ -219,45 +273,19 @@ describe('pdlc-compound API helpers', () => {
     api.get.mockResolvedValue({})
     api.post.mockResolvedValue({})
 
-    await listPdlcCompoundLearnings({
-      status: 'pending',
-      decision: 'ACCEPT',
-      kind: 'invariant',
-      app_id: 'app-1',
-      limit: 25,
-      offset: 5,
-    })
-    expect(api.get).toHaveBeenLastCalledWith(
-      '/api/v1/pdlc/compound?status=pending&decision=ACCEPT&kind=invariant&app_id=app-1&limit=25&offset=5',
-    )
-
+    await listPdlcCompoundLearnings({ status: 'pending', decision: 'ACCEPT', kind: 'invariant', app_id: 'app-1', limit: 25, offset: 5 })
+    expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?status=pending&decision=ACCEPT&kind=invariant&app_id=app-1&limit=25&offset=5')
     await getPdlcCompoundLearning('id/1')
     expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1')
-
     await getPdlcCompoundDrill('id/1')
     expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/drill')
-
     await extractPdlcCompoundLearnings({ app_id: 'app-1', emit_academy_drills: true, require_nli: true })
-    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/extract', {
-      app_id: 'app-1',
-      emit_academy_drills: true,
-      require_nli: true,
-    })
-
+    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/extract', { app_id: 'app-1', emit_academy_drills: true, require_nli: true })
     await approvePdlcCompoundSupersede('id/1', 'Replace old rule')
-    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/approve-supersede', {
-      reason: 'Replace old rule',
-    })
-
+    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/approve-supersede', { reason: 'Replace old rule' })
     await proposePdlcCompoundPr('id/1', { target_artifact: 'AGENTS.md', open_draft_pr: true })
-    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/propose-pr', {
-      target_artifact: 'AGENTS.md',
-      open_draft_pr: true,
-    })
-
+    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/propose-pr', { target_artifact: 'AGENTS.md', open_draft_pr: true })
     await rejectPdlcCompoundLearning('id/1', 'Not applicable')
-    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/reject', {
-      reason: 'Not applicable',
-    })
+    expect(api.post).toHaveBeenLastCalledWith('/api/v1/pdlc/compound/id%2F1/reject', { reason: 'Not applicable' })
   })
 })

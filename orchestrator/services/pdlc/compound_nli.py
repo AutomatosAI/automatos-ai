@@ -10,9 +10,11 @@ Provides a deterministic lexical/path overlap top-K retriever and an injectable
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from modules.tools.untrusted_output import fence_external_tool_output
 from services.pdlc.app_check import redact_secrets
@@ -21,6 +23,8 @@ DECISION_ACCEPT = "ACCEPT"
 DECISION_SUPERSEDE_REQUIRED = "SUPERSEDE_REQUIRED"
 DECISION_REJECT = "REJECT"
 DECISION_HOLD_FOR_HUMAN = "HOLD_FOR_HUMAN"
+
+_VALID_RELATIONS = frozenset({"entails", "contradicts", "neutral"})
 
 _ENTAIL_CONFIDENCE_FLOOR = 0.70
 _STOPWORDS = frozenset({
@@ -114,12 +118,80 @@ def select_top_k_rules(
     return [item[2] for item in scored[:k]]
 
 
-class WorkspaceLlmNliEvaluator:
-    """Concrete Stage B2 NLI adapter backed by an optional workspace LLM callable.
+def _parse_single_verdict(item: Any) -> NliVerdict:
+    if isinstance(item, NliVerdict):
+        rel = str(item.relation or "").strip().lower()
+        conf = float(item.confidence)
+        if rel not in _VALID_RELATIONS or not (0.0 <= conf <= 1.0) or not item.conflicting_rule_id:
+            raise ValueError("Invalid NliVerdict fields.")
+        return NliVerdict(relation=rel, confidence=conf, rationale=str(item.rationale or ""), conflicting_rule_id=str(item.conflicting_rule_id))
+    if not isinstance(item, dict):
+        raise ValueError("NLI verdict entry must be an object.")
+    raw_rel = item.get("relation")
+    raw_conf = item.get("confidence")
+    raw_rid = item.get("rule_id") or item.get("conflicting_rule_id")
+    if not isinstance(raw_rel, str) or raw_rel.strip().lower() not in _VALID_RELATIONS:
+        raise ValueError(f"Invalid NLI relation: {raw_rel!r}.")
+    if isinstance(raw_conf, bool) or not isinstance(raw_conf, (int, float)) or not (0.0 <= float(raw_conf) <= 1.0):
+        raise ValueError(f"Invalid NLI confidence: {raw_conf!r}.")
+    if not isinstance(raw_rid, str) or not raw_rid.strip():
+        raise ValueError("Missing rule_id in NLI verdict.")
+    return NliVerdict(
+        relation=raw_rel.strip().lower(),
+        confidence=float(raw_conf),
+        rationale=str(item.get("rationale") or ""),
+        conflicting_rule_id=raw_rid.strip(),
+    )
 
-    Raises ``RuntimeError`` when no LLM callable is configured so ``require_nli=True``
-    fails closed to ``HOLD_FOR_HUMAN``.
-    """
+
+def _validate_verdict_coverage(verdicts: Sequence[NliVerdict], selected: Sequence[CorpusRuleRef]) -> None:
+    expected = {r.rule_id for r in selected}
+    seen = {str(v.conflicting_rule_id or "") for v in verdicts}
+    if not seen.issubset(expected):
+        raise ValueError("NLI verdict referenced an unknown rule_id.")
+    if expected - seen:
+        raise ValueError("NLI response did not cover all selected rules.")
+
+
+def build_workspace_nli_callable(workspace_id: Any) -> Optional[Callable[..., Any]]:
+    """Build a workspace-scoped LLM NLI callable using ``LLMManager``, or ``None`` if unconfigured."""
+    try:
+        from core.llm.manager import LLMManager, get_provider_and_model_from_settings
+
+        provider, model = get_provider_and_model_from_settings()
+        if not provider:
+            return None
+        manager = LLMManager()
+    except (ImportError, RuntimeError, ValueError, TypeError, AttributeError):
+        return None
+
+    def _call(*, candidate_title: str, candidate_statement: str, rules: Sequence[Dict[str, str]]) -> Any:
+        prompt = (
+            "Classify each rule against the candidate learning as strict JSON array of "
+            "{rule_id, relation (entails|contradicts|neutral), confidence (0..1), rationale}. "
+            f"Candidate title: {candidate_title}\nCandidate: {candidate_statement}\n"
+            f"Rules: {json.dumps(list(rules), ensure_ascii=True)}"
+        )
+        coro = manager.generate_response(prompt=prompt, model=model, max_tokens=600, temperature=0.0, workspace_id=workspace_id)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            raw_text = asyncio.run(coro)
+        else:
+            if loop.is_running():
+                raise RuntimeError("Sync NLI callable cannot run inside an active event loop.")
+            raw_text = loop.run_until_complete(coro)
+        text = str(raw_text or "").strip()
+        start, end = text.find("["), text.rfind("]")
+        if start < 0 or end <= start:
+            raise ValueError("NLI LLM response did not contain a JSON array.")
+        return json.loads(text[start : end + 1])
+
+    return _call
+
+
+class WorkspaceLlmNliEvaluator:
+    """Concrete Stage B2 NLI adapter backed by an optional workspace LLM callable."""
 
     def __init__(self, llm_call: Optional[Any] = None) -> None:
         self._llm_call = llm_call
@@ -142,19 +214,10 @@ class WorkspaceLlmNliEvaluator:
             candidate_statement=candidate_statement,
             rules=[{"rule_id": r.rule_id, "source_path": r.source_path, "text": r.text} for r in rules],
         )
-        verdicts: List[NliVerdict] = []
-        for item in raw or ():
-            if isinstance(item, NliVerdict):
-                verdicts.append(item)
-            elif isinstance(item, dict):
-                verdicts.append(
-                    NliVerdict(
-                        relation=str(item.get("relation") or "neutral"),
-                        confidence=float(item.get("confidence") or 0.0),
-                        rationale=str(item.get("rationale") or ""),
-                        conflicting_rule_id=item.get("conflicting_rule_id"),
-                    )
-                )
+        if not isinstance(raw, list):
+            raise ValueError("NLI evaluator must return a list of verdicts.")
+        verdicts = [_parse_single_verdict(item) for item in raw]
+        _validate_verdict_coverage(verdicts, rules)
         return verdicts
 
 
@@ -275,7 +338,13 @@ def run_stage_b2_nli(
     fenced_title, fenced_cand, fenced_rules = _fence_for_nli(candidate_title, candidate_statement, selected)
     try:
         verdicts = list(nli_evaluator.evaluate(candidate_statement=fenced_cand, candidate_title=fenced_title, rules=fenced_rules))
-    except (RuntimeError, ValueError, TypeError, TimeoutError, OSError, KeyError) as exc:
+        _validate_verdict_coverage(verdicts, selected)
+    except (ValueError, TypeError, KeyError) as exc:
+        meta = {"status": "invalid_response", "error": str(exc)[:200], "top_k_rule_ids": [r.rule_id for r in selected]}
+        if require_nli:
+            return (DECISION_HOLD_FOR_HUMAN, "nli_invalid_response", "Stage B2 NLI returned invalid/incomplete output; holding for human.", [], None, meta)
+        return (DECISION_ACCEPT, "accepted_verified", "Passed Stage B1; Stage B2 NLI returned invalid output and degraded safely.", [], None, meta)
+    except (RuntimeError, TimeoutError, OSError) as exc:
         meta = {"status": "error", "error": str(exc)[:200], "top_k_rule_ids": [r.rule_id for r in selected]}
         if require_nli:
             return (DECISION_HOLD_FOR_HUMAN, "nli_error", "Stage B2 NLI failed while require_nli=True; holding for human.", [], None, meta)
@@ -292,6 +361,7 @@ __all__ = [
     "NliEvaluator",
     "NliVerdict",
     "WorkspaceLlmNliEvaluator",
+    "build_workspace_nli_callable",
     "run_stage_b2_nli",
     "select_top_k_rules",
     "tokenize_rule_text",

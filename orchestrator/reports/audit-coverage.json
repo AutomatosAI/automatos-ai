@@ -1278,6 +1278,9 @@
     "POST /api/v1/pdlc/compound/{learning_id}/propose-pr": [
       "compound_learning:patch_proposed"
     ],
+    "POST /api/v1/pdlc/compound/{learning_id}/reconcile": [
+      "compound_learning:merged"
+    ],
     "POST /api/v1/pdlc/compound/{learning_id}/reject": [
       "compound_learning:rejected"
     ],

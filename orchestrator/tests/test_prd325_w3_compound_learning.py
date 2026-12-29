@@ -56,7 +56,7 @@ from services.pdlc.compound_gate import (
     evaluate_learning_proposal,
     load_corpus_rules,
 )
-from services.pdlc.compound_nli import NliVerdict
+from services.pdlc.compound_nli import NliVerdict, WorkspaceLlmNliEvaluator
 from services.pdlc.compound_patch import (
     MAX_PATCH_DIFF_BYTES,
     CompoundPatchError,
@@ -330,7 +330,15 @@ def test_stage_b2_nli_upgrades_and_fail_closed():
     class _ContradictEval:
         def evaluate(self, *, candidate_statement, candidate_title, rules):
             assert "UNTRUSTED" in candidate_title.upper() or "```" in candidate_title
-            return [NliVerdict(relation="contradicts", confidence=0.92, rationale="Conflicts semantically.", conflicting_rule_id=rules[0].rule_id)]
+            return [
+                NliVerdict(
+                    relation="contradicts" if idx == 0 else "neutral",
+                    confidence=0.92 if idx == 0 else 0.80,
+                    rationale="Conflicts semantically." if idx == 0 else "Unrelated.",
+                    conflicting_rule_id=r.rule_id,
+                )
+                for idx, r in enumerate(rules)
+            ]
 
     sup = evaluate_learning_proposal(proposal, provider, rules, nli_evaluator=_ContradictEval(), require_nli=True)
     assert sup.stage_b1_decision == DECISION_ACCEPT
@@ -339,7 +347,15 @@ def test_stage_b2_nli_upgrades_and_fail_closed():
 
     class _EntailEval:
         def evaluate(self, *, candidate_statement, candidate_title, rules):
-            return [NliVerdict(relation="entails", confidence=0.95, rationale="Already covered.", conflicting_rule_id=rules[0].rule_id)]
+            return [
+                NliVerdict(
+                    relation="entails" if idx == 0 else "neutral",
+                    confidence=0.95 if idx == 0 else 0.80,
+                    rationale="Already covered." if idx == 0 else "Unrelated.",
+                    conflicting_rule_id=r.rule_id,
+                )
+                for idx, r in enumerate(rules)
+            ]
 
     dup = evaluate_learning_proposal(proposal, provider, rules, nli_evaluator=_EntailEval(), require_nli=True)
     assert dup.decision == DECISION_REJECT and dup.reason_code == "duplicate_entailed"
@@ -348,6 +364,35 @@ def test_stage_b2_nli_upgrades_and_fail_closed():
     bad = _sample_proposal(severity="nit")
     vetoed = evaluate_learning_proposal(bad, provider, rules, nli_evaluator=_ContradictEval(), require_nli=True)
     assert vetoed.stage_b1_decision == DECISION_REJECT and vetoed.decision == DECISION_REJECT
+
+    # Malformed / incomplete Stage B2 NLI output returns invalid_response -> HOLD_FOR_HUMAN when require_nli=True.
+    bad_nli = WorkspaceLlmNliEvaluator(lambda **_kw: [{"rule_id": rules[0].rule_id, "relation": "maybe", "confidence": 0.9}])
+    inv = evaluate_learning_proposal(proposal, provider, rules, nli_evaluator=bad_nli, require_nli=True)
+    assert inv.decision == DECISION_HOLD_FOR_HUMAN and inv.reason_code == "nli_invalid_response"
+
+    # Multi-bound identical rule (<= 50 lines AND <= 4 nesting depth) is duplicate, NEVER contradiction.
+    multi_provider = InMemoryBaseRefProvider(
+        {"CLAUDE.md": "- Functions must stay at most 50 code lines and nesting depth at most 4.\n", "orchestrator/services/pdlc/risk.py": "def s(): pass\n"},
+        base_ref="main",
+    )
+    multi_rules = load_corpus_rules(multi_provider)
+    multi_prop = _sample_proposal(
+        statement="Functions must stay at most 50 code lines and nesting depth at most 4.",
+        provenance=Provenance("pr_review", "acme/repo#42", "1c1c743af0123456", ("orchestrator/services/pdlc/risk.py",), "bot"),
+    )
+    multi_res = evaluate_learning_proposal(multi_prop, multi_provider, multi_rules, nli_enabled=False)
+    assert multi_res.decision == DECISION_REJECT and multi_res.reason_code == "duplicate_verbatim"
+
+    # WorkspacePromptVersion with valid prompt_sha256 passes Stage B1 provenance without commit_sha.
+    pv_provider = InMemoryBaseRefProvider({}, base_ref="main")
+    pv_prop = LearningProposal(
+        kind="invariant", title="Prompt note",
+        statement="Always keep triage summaries concise with bullet points for incidents.",
+        target_artifact="workspace_memory/triage-bot.md",
+        provenance=Provenance("prompt_version", f"workspace_prompt_version:{uuid.uuid4()}", "", ("workspace_memory/triage-bot.md",), "user:1", prompt_sha256="a" * 64),
+        evidence_summary="Workspace prompt version rationale verified.", confidence=0.8, severity="major",
+    )
+    assert evaluate_learning_proposal(pv_prop, pv_provider, (), nli_enabled=False).decision == DECISION_ACCEPT
 
 
 def test_blind_eval_fixture_zero_contradiction_false_accepts():
@@ -443,6 +488,8 @@ def test_patch_diff_limits_and_supersede_lock(pg_schema):
 
         diff, sha = build_compound_patch_diff(row, existing_content="# Rules\n", dco_signoff="Dev <dev@example.com>")
         assert "AGENTS.md" in diff and len(sha) == 64 and "Signed-off-by:" in diff
+        no_nl_diff, _ = build_compound_patch_diff(row, existing_content="# Rules without newline")
+        assert "\\ No newline at end of file" in no_nl_diff
         row.statement = "x" * (MAX_PATCH_DIFF_BYTES + 100)
         with pytest.raises(CompoundPatchError):
             build_compound_patch_diff(row, existing_content="")
@@ -543,7 +590,7 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
             auth_type="clerk",
         )
 
-    from api.pdlc_compound import EDITOR_CREATE, VIEWER
+    from api.pdlc_compound import EDITOR_CREATE, VIEWER, WORKSPACE_MANAGE
 
     app = FastAPI()
     app.include_router(compound_router)
@@ -552,6 +599,7 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
     app.dependency_overrides[require_a_person] = lambda: active_ctx["user_id"]
     app.dependency_overrides[VIEWER.dependency] = lambda: None
     app.dependency_overrides[EDITOR_CREATE.dependency] = lambda: None
+    app.dependency_overrides[WORKSPACE_MANAGE.dependency] = lambda: None
 
     with patch("api.pdlc_compound.the_person", side_effect=lambda _db, _ctx: active_ctx["user_id"]):
         client = TestClient(app)
@@ -579,9 +627,14 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
         assert client.post("/api/v1/pdlc/compound/extract", json={
             "app_id": str(app_id), "files": {"AGENTS.md": "spoofed"},
         }).status_code == 422
-        with patch("api.pdlc_compound.fetch_github_base_files", return_value=InMemoryBaseRefProvider({}, base_ref="main")) as mock_fetch:
+        with patch("api.pdlc_compound.fetch_protected_base_snapshot", return_value=InMemoryBaseRefProvider({}, base_ref="main")) as mock_fetch:
             fetched = client.post("/api/v1/pdlc/compound/extract", json={"app_id": str(app_id), "source_type": "prompt_version"})
             assert fetched.status_code == 200 and mock_fetch.await_count == 1
+
+        # compound_learning.enabled: false in .automatos/app.yaml refuses extraction with 403.
+        disabled_provider = InMemoryBaseRefProvider({".automatos/app.yaml": "version: 1\ncompound_learning:\n  enabled: false\n"}, base_ref="main")
+        with patch("api.pdlc_compound.fetch_protected_base_snapshot", return_value=disabled_provider):
+            assert client.post("/api/v1/pdlc/compound/extract", json={"app_id": str(app_id), "source_type": "prompt_version"}).status_code == 403
 
         # Tenant-scoped WorkspacePromptVersion extraction never leaks ws_b rows into ws_a.
         with engine.begin() as conn:
@@ -596,13 +649,27 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
             conn.execute(text(f"SET LOCAL search_path TO {schema}"))
             conn.execute(text("DELETE FROM pdlc_compound_learnings WHERE workspace_id = :a"), {"a": ws_a})
 
-        payload = {
+        # Caller-supplied files without app_id require dry_run=True (422 otherwise).
+        assert client.post("/api/v1/pdlc/compound/extract", json={
             "base_ref": "main",
-            "files": {
-                ".automatos/app.yaml": "version: 1\ncompound_learning:\n  allow_capability_specs: false\n  emit_academy_drills: true\n",
-                "AGENTS.md": "- Always set lock_timeout before acquiring ACCESS EXCLUSIVE locks.\n",
-                "orchestrator/services/pdlc/risk.py": "def score(): return 'routine'\n",
-            },
+            "files": {"AGENTS.md": "- rule\n"},
+            "proposals": [{
+                "kind": "invariant", "title": "Non-dry-run",
+                "statement": "Always normalize backslash separators in orchestrator/services/pdlc/risk.py.",
+                "source_type": "manual", "source_ref": "m:1", "commit_sha": "1c1c743af0123456",
+                "touched_paths": ["orchestrator/services/pdlc/risk.py"], "evidence_summary": "test evidence.",
+            }],
+        }).status_code == 422
+
+        # Persisted extraction runs through connected app_id's protected base ref snapshot.
+        snapshot_files = {
+            ".automatos/app.yaml": "version: 1\ncompound_learning:\n  enabled: true\n  allow_capability_specs: false\n  emit_academy_drills: true\n",
+            "AGENTS.md": "- Always set lock_timeout before acquiring ACCESS EXCLUSIVE locks.\n",
+            "orchestrator/services/pdlc/risk.py": "def score(): return 'routine'\n",
+        }
+        payload = {
+            "app_id": str(app_id),
+            "base_ref": "main",
             "allow_capability_specs": True,
             "emit_academy_drills": True,
             "proposals": [
@@ -648,7 +715,8 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
                 },
             ],
         }
-        res = client.post("/api/v1/pdlc/compound/extract", json=payload)
+        with patch("api.pdlc_compound.fetch_protected_base_snapshot", return_value=InMemoryBaseRefProvider(snapshot_files, base_ref="main")):
+            res = client.post("/api/v1/pdlc/compound/extract", json=payload)
         assert res.status_code == 200, res.text
         items = res.json()["items"]
         assert res.json()["created_count"] == 3 and res.json()["total"] == 3
@@ -677,12 +745,22 @@ def test_rest_api_all_7_routes_and_workspace_isolation(pg_schema):
         app_sup = client.post(f"/api/v1/pdlc/compound/{sup['id']}/approve-supersede", json={"reason": "approved"})
         assert app_sup.status_code == 200 and app_sup.json()["id"] == sup["id"] and "approval_grant" in app_sup.json()
         assert client.post(f"/api/v1/pdlc/compound/{sup['id']}/propose-pr", json={"target_artifact": "CLAUDE.md"}).status_code == 422
-        prop_sup = client.post(f"/api/v1/pdlc/compound/{sup['id']}/propose-pr", json={"repository": "acme/repo", "open_draft_pr": True})
+        # open_draft_pr=True creates a real HTTPS PR URL (never draft:// placeholder), and reconcile marks merged.
+        with (
+            patch("api.pdlc_compound.fetch_single_base_file", return_value=("# Existing\n", "abc123")),
+            patch("api.pdlc_compound.open_compound_draft_pr", return_value="https://github.com/acme/repo/pull/999"),
+        ):
+            prop_sup = client.post(f"/api/v1/pdlc/compound/{sup['id']}/propose-pr", json={"repository": "acme/repo", "open_draft_pr": True})
         assert prop_sup.status_code == 200
         body_pr = prop_sup.json()
         assert body_pr["status"] == COMPOUND_STATUS_PATCH_PROPOSED
+        assert body_pr["proposed_pr_url"] == "https://github.com/acme/repo/pull/999"
         assert body_pr["learning"]["status"] == COMPOUND_STATUS_PATCH_PROPOSED
         assert body_pr["patch_diff"] == body_pr["diff"] and body_pr["branch_name"] == body_pr["branch"]
+
+        with patch("api.pdlc_compound.check_pr_merged", return_value=(True, "deadbeef1234")):
+            rec = client.post(f"/api/v1/pdlc/compound/{sup['id']}/reconcile")
+        assert rec.status_code == 200 and rec.json()["merged"] is True and rec.json()["status"] == COMPOUND_STATUS_MERGED
 
         # Reject endpoint and verify rejected status blocks propose-pr (409).
         rej = client.post(f"/api/v1/pdlc/compound/{acc['id']}/reject", json={"reason": "duplicate manual decision"})

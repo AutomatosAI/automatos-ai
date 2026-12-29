@@ -48,15 +48,19 @@ class Provenance:
     commit_sha: str
     touched_paths: Tuple[str, ...]
     actor: str = "system"
+    prompt_sha256: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        data: Dict[str, Any] = {
             "source_type": self.source_type,
             "source_ref": self.source_ref,
             "commit_sha": self.commit_sha,
             "touched_paths": list(self.touched_paths),
             "actor": self.actor,
         }
+        if self.prompt_sha256:
+            data["prompt_sha256"] = self.prompt_sha256
+        return data
 
 
 @dataclass(frozen=True)
@@ -137,9 +141,7 @@ def _step_payload(run: WorkflowRun, step_id: str) -> Mapping[str, Any]:
     return {}
 
 
-def _is_pr_confirmed_merged(run: WorkflowRun, pr_merged: Optional[bool]) -> bool:
-    if pr_merged is not None:
-        return bool(pr_merged)
+def _merge_step_succeeded(run: WorkflowRun) -> bool:
     record = run.record if isinstance(run.record, Mapping) else {}
     steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
     merge_step = steps.get("merge")
@@ -150,9 +152,51 @@ def _is_pr_confirmed_merged(run: WorkflowRun, pr_merged: Optional[bool]) -> bool
         if val is True or (isinstance(val, str) and val.strip().lower() in _MERGED_TOKENS):
             return True
     gave = merge_step.get("gave")
-    if isinstance(gave, Mapping):
-        return gave.get("merged") is True or str(gave.get("status") or "").lower() in _MERGED_TOKENS
+    return isinstance(gave, Mapping) and (gave.get("merged") is True or str(gave.get("status") or "").lower() in _MERGED_TOKENS)
+
+
+def _sibling_run_merged(
+    db: Optional[Session],
+    workspace_id: Optional[UUID],
+    attestation: Optional[Mapping[str, Any]],
+) -> bool:
+    if db is None or workspace_id is None or not isinstance(attestation, Mapping):
+        return False
+    repo = str(attestation.get("repo") or "").strip().lower()
+    pull = attestation.get("pull")
+    commit = str(attestation.get("commit") or "").strip().lower()
+    if not repo or pull in (None, "") or not commit:
+        return False
+    siblings = (
+        db.query(WorkflowRun)
+        .filter(WorkflowRun.workspace_id == workspace_id)
+        .order_by(WorkflowRun.started_at.desc())
+        .limit(50)
+        .all()
+    )
+    for sib in siblings:
+        facts = sib.facts if isinstance(sib.facts, Mapping) else {}
+        s_repo = str(facts.get("repo") or facts.get("repository") or "").strip().lower()
+        s_pull = facts.get("pull") or facts.get("pull_number")
+        s_commit = str(facts.get("commit") or facts.get("head_sha") or "").strip().lower()
+        if s_repo == repo and str(s_pull) == str(pull) and s_commit == commit and _merge_step_succeeded(sib):
+            return True
     return False
+
+
+def _is_pr_confirmed_merged(
+    run: WorkflowRun,
+    pr_merged: Optional[bool],
+    *,
+    db: Optional[Session] = None,
+    workspace_id: Optional[UUID] = None,
+    attestation: Optional[Mapping[str, Any]] = None,
+) -> bool:
+    if pr_merged is not None:
+        return bool(pr_merged)
+    if _merge_step_succeeded(run):
+        return True
+    return _sibling_run_merged(db, workspace_id, attestation)
 
 
 def _parse_findings_json(raw: Any) -> List[Mapping[str, Any]]:
@@ -241,10 +285,10 @@ def extract_from_pr_review(
     severities: Sequence[str] = ("blocker", "major"),
 ) -> List[LearningProposal]:
     """Extract typed learnings from a merged PR review joined with a verified PRD-313 attestation."""
-    if not _is_pr_confirmed_merged(run, pr_merged):
-        return []
     attestation = _find_verified_attestation(db, workspace_id, run.id)
     if attestation is None:
+        return []
+    if not _is_pr_confirmed_merged(run, pr_merged, db=db, workspace_id=workspace_id, attestation=attestation):
         return []
     review_gave = _step_payload(run, "review")
     findings = _parse_findings_json(review_gave.get("findings-json") or review_gave.get("findings_json"))

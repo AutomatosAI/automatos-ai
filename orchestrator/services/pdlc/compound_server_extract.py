@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
-from typing import List, Optional
+from typing import List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -45,6 +46,27 @@ def _extract_pr_reviews(
     return out
 
 
+def _extract_paths_from_run(db: Session, workspace_id: UUID, run_id: Optional[UUID]) -> Tuple[str, ...]:
+    if run_id is None:
+        return ()
+    run = db.query(WorkflowRun).filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id).first()
+    if run is None or not isinstance(run.record, Mapping):
+        return ()
+    steps = run.record.get("steps")
+    if not isinstance(steps, Mapping):
+        return ()
+    paths: List[str] = []
+    for key in ("risk", "diff-r1", "diff-r2", "diff-r3", "change-r1"):
+        step = steps.get(key)
+        gave = step.get("gave") if isinstance(step, Mapping) and isinstance(step.get("gave"), Mapping) else step
+        if not isinstance(gave, Mapping):
+            continue
+        raw = gave.get("changed_files") or gave.get("changed-files") or gave.get("files")
+        if isinstance(raw, list):
+            paths.extend(str(p).strip() for p in raw if str(p).strip())
+    return tuple(dict.fromkeys(paths))
+
+
 def _extract_incidents(
     db: Session,
     workspace_id: UUID,
@@ -56,7 +78,8 @@ def _extract_incidents(
     links = query.order_by(PdlcIncidentLink.created_at.desc()).limit(_MAX_SCAN).all()
     out: List[LearningProposal] = []
     for link in links:
-        prop = extract_from_incident_link(db, workspace_id, link)
+        touched = _extract_paths_from_run(db, workspace_id, link.source_run_id)
+        prop = extract_from_incident_link(db, workspace_id, link, touched_paths=touched)
         if prop is not None:
             out.append(prop)
     return out
@@ -73,6 +96,7 @@ def _proposal_from_workspace_prompt(ver: WorkspacePromptVersion) -> Optional[Lea
     statement, stmt_sec = sanitize_statement(raw_text)
     title, title_sec = sanitize_statement(f"Prompt note ({slug} v{ver.version_number})", max_chars=MAX_TITLE_CHARS)
     ev_summary, ev_sec = sanitize_statement(f"WorkspacePromptVersion v{ver.version_number} for {ver.target_kind}:{ver.target_id}.")
+    prompt_sha = hashlib.sha256(f"{ver.id}|{ver.version_number}|{ver.content or ''}".encode("utf-8")).hexdigest()
     return LearningProposal(
         kind=COMPOUND_KIND_INVARIANT,
         title=title,
@@ -84,6 +108,7 @@ def _proposal_from_workspace_prompt(ver: WorkspacePromptVersion) -> Optional[Lea
             commit_sha="",
             touched_paths=(target,),
             actor=f"user:{ver.created_by}" if ver.created_by else "system",
+            prompt_sha256=prompt_sha,
         ),
         evidence_summary=ev_summary,
         confidence=0.75,

@@ -29,6 +29,8 @@ from services.pdlc.compound_nli import (
 
 DEFAULT_CORPUS_PATHS: Tuple[str, ...] = ("AGENTS.md", "CLAUDE.md")
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_HEX_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_PROMPT_REF_PREFIXES = ("workspace_prompt_version:", "system_prompt_version:")
 _REPO_PATH_RE = re.compile(r"(?<![A-Za-z0-9_/.-])(?:orchestrator|frontend|clients|docs|scripts)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+")
 _WORKSPACE_MEM_RE = re.compile(r"^workspace_memory/[a-z0-9][a-z0-9._-]{0,80}\.md$")
 _CAP_SPEC_RE = re.compile(r"^docs/specs/capabilities/[a-z0-9][a-z0-9._-]{0,80}\.md$")
@@ -182,9 +184,16 @@ def _check_target(proposal: LearningProposal, *, allow_capability_specs: bool) -
 
 def _check_provenance(proposal: LearningProposal) -> Optional[GateDecision]:
     prov = proposal.provenance
-    if not str(prov.source_ref or "").strip():
+    src_ref = str(prov.source_ref or "").strip()
+    if not src_ref:
         return _reject("missing_provenance", "Missing provenance source_ref.")
-    if not _HEX_SHA_RE.fullmatch(str(prov.commit_sha or "").strip()):
+    has_commit = bool(_HEX_SHA_RE.fullmatch(str(prov.commit_sha or "").strip()))
+    has_prompt_digest = (
+        prov.source_type == "prompt_version"
+        and src_ref.startswith(_PROMPT_REF_PREFIXES)
+        and bool(_HEX_SHA256_RE.fullmatch(str(prov.prompt_sha256 or "").strip()))
+    )
+    if not has_commit and not has_prompt_digest:
         return _reject("unverified_provenance", "Missing or invalid 7-40 hex commit_sha.")
     if not prov.touched_paths:
         return _reject("missing_provenance", "Provenance touched_paths must be non-empty.")
@@ -293,7 +302,7 @@ def _parse_unit_nums(text: str, pattern: re.Pattern[str]) -> List[Tuple[float, s
 
 
 def _unit_compatible(u1: str, u2: str) -> bool:
-    return u1 == u2 or not u1 or not u2
+    return bool(u1) and u1 == u2
 
 
 def _has_cap_loosening(c_vals: List[Tuple[float, str]], r_max: List[Tuple[float, str]]) -> bool:
@@ -301,7 +310,7 @@ def _has_cap_loosening(c_vals: List[Tuple[float, str]], r_max: List[Tuple[float,
 
 
 def _check_numeric_conflict(cand: str, rule: str, shared: Set[str]) -> bool:
-    if not shared:
+    if not shared or " ".join(cand.lower().split()) == " ".join(rule.lower().split()):
         return False
     c_max, c_min = _parse_unit_nums(cand, _BOUND_MAX_RE), _parse_unit_nums(cand, _BOUND_MIN_RE)
     r_max, r_min = _parse_unit_nums(rule, _BOUND_MAX_RE), _parse_unit_nums(rule, _BOUND_MIN_RE)
@@ -309,10 +318,10 @@ def _check_numeric_conflict(cand: str, rule: str, shared: Set[str]) -> bool:
         return True
     if any(_unit_compatible(cu, ru) and cv > rv for cv, cu in c_min for rv, ru in r_max):
         return True
-    if len(shared) >= 2 or (shared and _has_cap_loosening(_parse_unit_nums(cand, _BARE_UNIT_NUM_RE), r_max)):
-        if _has_cap_loosening(c_max, r_max) or _has_cap_loosening(_parse_unit_nums(cand, _BARE_UNIT_NUM_RE), r_max):
-            return True
-    return False
+    c_bare = _parse_unit_nums(cand, _BARE_UNIT_NUM_RE)
+    if len(shared) >= 2 and _has_cap_loosening(c_max, r_max):
+        return True
+    return bool(shared) and _has_cap_loosening(c_bare, r_max)
 
 
 def _check_antonym_conflict(cand: str, rule: str, shared: Set[str]) -> bool:
@@ -342,6 +351,8 @@ def _clause_polarity_conflict(cand: str, rule: str) -> Optional[str]:
 
 
 def _pair_contradiction(cand: str, rule: str, shared: Set[str]) -> Optional[str]:
+    if " ".join(cand.lower().split()) == " ".join(rule.lower().split()):
+        return None
     if _check_ordering_conflict(cand, rule):
         return "contradiction_ordering"
     if _check_numeric_conflict(cand, rule, shared):

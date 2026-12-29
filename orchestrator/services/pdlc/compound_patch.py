@@ -21,7 +21,13 @@ from sqlalchemy.orm import Session
 
 from core import editions
 from core.models.approval_grants import ApprovalGrant, SUBJECT_COMPOUND_LEARNING
-from core.models.pdlc_compound import ACTIVE_INJECTION_STATUSES, PdlcCompoundLearning
+from core.models.pdlc_compound import (
+    ACTIVE_INJECTION_STATUSES,
+    COMPOUND_STATUS_MERGED,
+    COMPOUND_STATUS_PATCH_PROPOSED,
+    COMPOUND_STATUS_SUPERSEDED,
+    PdlcCompoundLearning,
+)
 from core.services.approval_grants import DEFAULT_TTL_SECONDS, create_grant, grant_grant, is_authorising
 from services.pdlc.compound_nli import DECISION_SUPERSEDE_REQUIRED
 from services.pdlc.context_packet import CompoundLearningRef
@@ -79,6 +85,21 @@ def _format_rule_entry(learning: PdlcCompoundLearning, dco_signoff: Optional[str
     return f"{bullet}\n"
 
 
+def _format_unified_diff(target: str, before: str, after: str) -> str:
+    raw_lines = list(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile=f"a/{target}",
+            tofile=f"b/{target}",
+        )
+    )
+    fixed: List[str] = []
+    for line in raw_lines:
+        fixed.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    return "".join(fixed)
+
+
 def build_compound_patch_diff(
     learning: PdlcCompoundLearning,
     *,
@@ -97,19 +118,23 @@ def build_compound_patch_diff(
     sep = "" if (not before or before.endswith("\n")) else "\n"
     entry = _format_rule_entry(learning, dco_signoff=dco_signoff)
     after = f"{before}{sep}{entry}"
-    diff_lines = list(
-        difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=f"a/{target}",
-            tofile=f"b/{target}",
-        )
-    )
-    diff_text = "".join(diff_lines)
+    diff_text = _format_unified_diff(target, before, after)
     if len(diff_text.encode("utf-8")) > MAX_PATCH_DIFF_BYTES:
         raise CompoundPatchError(f"Generated patch diff exceeds {MAX_PATCH_DIFF_BYTES} bytes cap.")
     digest = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
     return diff_text, digest
+
+
+def build_compound_target_content(
+    learning: PdlcCompoundLearning,
+    *,
+    existing_content: str = "",
+    dco_signoff: Optional[str] = None,
+) -> str:
+    """Return the updated file content obtained by appending ``learning`` to ``existing_content``."""
+    before = existing_content or ""
+    sep = "" if (not before or before.endswith("\n")) else "\n"
+    return f"{before}{sep}{_format_rule_entry(learning, dco_signoff=dco_signoff)}"
 
 
 def _parse_actor_user_id(actor_ref: Optional[str]) -> Optional[int]:
@@ -203,6 +228,51 @@ def check_supersede_authorization(
     return grant
 
 
+def mark_superseded_learnings(db: Session, workspace_id: UUID, learning: PdlcCompoundLearning) -> List[str]:
+    """Mark conflicting ``learning:<uuid>`` rows in ``workspace_id`` as ``superseded``."""
+    old_ids: List[UUID] = []
+    for raw in learning.conflicting_rule_ids or []:
+        text = str(raw or "").strip()
+        if not text.startswith("learning:"):
+            continue
+        try:
+            old_ids.append(UUID(text.split(":", 1)[1]))
+        except (ValueError, TypeError):
+            continue
+    if not old_ids:
+        return []
+    rows = (
+        db.query(PdlcCompoundLearning)
+        .filter(
+            PdlcCompoundLearning.workspace_id == workspace_id,
+            PdlcCompoundLearning.id.in_(old_ids),
+            PdlcCompoundLearning.id != learning.id,
+        )
+        .all()
+    )
+    superseded: List[str] = []
+    for old in rows:
+        old.status = COMPOUND_STATUS_SUPERSEDED
+        superseded.append(str(old.id))
+    return superseded
+
+
+def reconcile_learning_pr_merge(
+    db: Session,
+    workspace_id: UUID,
+    learning: PdlcCompoundLearning,
+    *,
+    is_merged: bool,
+) -> List[str]:
+    """Transition ``patch_proposed -> merged`` once GitHub confirms merge, superseding old rules."""
+    if not is_merged or learning.status != COMPOUND_STATUS_PATCH_PROPOSED:
+        return []
+    learning.status = COMPOUND_STATUS_MERGED
+    if learning.decision == DECISION_SUPERSEDE_REQUIRED:
+        return mark_superseded_learnings(db, workspace_id, learning)
+    return []
+
+
 def proposed_branch_name(learning: PdlcCompoundLearning) -> str:
     return f"chore/compound-learning-{str(learning.id).replace('-', '')[:8]}"
 
@@ -250,9 +320,12 @@ __all__ = [
     "SupersedeForbiddenError",
     "approve_supersede_grant",
     "build_compound_patch_diff",
+    "build_compound_target_content",
     "check_supersede_authorization",
     "is_workspace_memory_target",
     "load_approved_compound_learnings",
+    "mark_superseded_learnings",
     "proposed_branch_name",
+    "reconcile_learning_pr_merge",
     "validate_target_artifact",
 ]

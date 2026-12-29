@@ -1,5 +1,5 @@
 {
-  "route_count": 1326,
+  "route_count": 1327,
   "routes": [
     {
       "method": "GET",
@@ -4052,6 +4052,10 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/compound/{learning_id}/propose-pr"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/{learning_id}/reconcile"
     },
     {
       "method": "POST",

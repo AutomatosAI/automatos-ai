@@ -73,7 +73,10 @@ def _sample_learning(**overrides: Any) -> Dict[str, Any]:
         "confidence": 0.92,
         "severity": "medium",
         "stage_b1_decision": "CONFLICT",
-        "stage_b2_nli": {"label": "CONTRADICTION", "score": 0.89},
+        "stage_b2_nli": {
+            "status": "evaluated",
+            "verdicts": [{"rule_id": "rule-legacy-1", "relation": "neutral", "confidence": 0.9}],
+        },
         "decision": "SUPERSEDE_REQUIRED",
         "reason_code": "CONFLICTS_EXISTING_RULE",
         "explanation": "Conflicts with legacy default-timeout rule.",
@@ -171,7 +174,7 @@ def test_compound_list_show_extract_json_and_table(tmp_path: Path) -> None:
 
     res_show_tbl = _invoke(["pdlc", "compound", "show", LEARNING_ID], transport=tr, config_path=cfg, mode=OutputMode.TABLE)
     assert res_show_tbl.exit_code == 0, res_show_tbl.output
-    assert "B1:CONFLICT B2:CONTRADICTION" in res_show_tbl.stdout
+    assert "B1:CONFLICT B2:neutral" in res_show_tbl.stdout
     assert "docs/old-http.md" in res_show_tbl.stdout
 
     res_extract = _invoke(
@@ -325,3 +328,33 @@ def test_compound_refuses_server_key_on_all_subcommands(tmp_path: Path) -> None:
         assert res.exit_code == int(ExitCode.AUTH_OR_USAGE), f"{argv} exited {res.exit_code}"
         assert "ak_srv_" in res.output
     assert calls == []
+
+
+def test_compound_show_formats_stage_b2_nli_statuses_and_relations(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg)
+    cases = [
+        ({"status": "skipped", "reason": "disabled"}, "B1:ACCEPT B2:skipped"),
+        ({"status": "unavailable", "require_nli": True}, "B1:ACCEPT B2:unavailable"),
+        ({"status": "invalid_response"}, "B1:ACCEPT B2:invalid_response"),
+        (
+            {
+                "status": "evaluated",
+                "verdicts": [
+                    {"rule_id": "r1", "relation": "neutral", "confidence": 0.5},
+                    {"rule_id": "r2", "relation": "contradicts", "confidence": 0.92},
+                ],
+            },
+            "B1:ACCEPT B2:contradicts",
+        ),
+        (
+            {"status": "evaluated", "verdicts": [{"rule_id": "r1", "relation": "entails", "confidence": 0.95}]},
+            "B1:ACCEPT B2:entails",
+        ),
+    ]
+    for nli_payload, expected in cases:
+        item = _sample_learning(stage_b1_decision="ACCEPT", stage_b2_nli=nli_payload)
+        tr = httpx.MockTransport(lambda _r, body=item: httpx.Response(200, json=body))
+        res = _invoke(["pdlc", "compound", "show", LEARNING_ID], transport=tr, config_path=cfg, mode=OutputMode.TABLE)
+        assert res.exit_code == 0, res.output
+        assert expected in res.stdout, f"Expected '{expected}' in:\n{res.stdout}"
