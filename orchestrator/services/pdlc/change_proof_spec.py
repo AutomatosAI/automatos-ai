@@ -199,8 +199,8 @@ def extract_agreement_with_spec_fallback(
     spec_ans: Mapping[str, Any],
 ) -> Dict[str, Any]:
     """Keep ``${agree.acceptance-criteria}`` / ``${agree.plan}`` populated when spec-backed."""
-    has_agree = bool(agree_ans.get("acceptance-criteria") or agree_ans.get("plan"))
-    if has_agree or not spec_ans:
+    has_spec_content = bool(spec_ans.get("has_spec") or spec_ans.get("acceptance-criteria") or spec_ans.get("plan"))
+    if agree_ans or not has_spec_content:
         return {
             "state": agree_entry.get("state"),
             "clear": agree_ans.get("clear"),

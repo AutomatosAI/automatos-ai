@@ -453,6 +453,12 @@ def test_change_proof_spec_and_manifest_projection():
 
     agree = extract_agreement_with_spec_fallback({}, {}, {"state": "done"}, {"ok": True, "acceptance-criteria": "AC-01", "plan": "REQ-01"})
     assert agree["acceptance_criteria"] == "AC-01" and agree["plan"] == "REQ-01"
+    # Unclear agree step must never be overwritten by an empty load-spec step.
+    unclear = extract_agreement_with_spec_fallback(
+        {"state": "done"}, {"clear": False, "cannot-do": False, "question": "Clarify?", "acceptance-criteria": "", "plan": ""},
+        {"state": "done"}, {"has_spec": False, "ok": True, "acceptance-criteria": "", "plan": ""},
+    )
+    assert unclear["clear"] is False and unclear["question"] == "Clarify?"
 
 
 @pytest.mark.asyncio
