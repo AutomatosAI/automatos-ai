@@ -8,6 +8,7 @@ and rulesets to verify both the branch-scoped check name and the Automatos App I
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import quote
@@ -28,6 +29,8 @@ from services.sandbox.protocol import SandboxError, validate_commit_sha
 
 CHECK_NAME_TEMPLATE = "automatos/approved ({branch})"
 COMMIT_CHECK_PERMISSION = "workspace:manage"
+ALLOWED_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "failure", "cancelled"})
+_CHECK_NAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _TRANSPORT_OVERRIDE: Optional[httpx.AsyncBaseTransport] = None
 
 
@@ -43,6 +46,25 @@ def commit_check_name(branch: str) -> str:
     """Return the branch-scoped GitHub check name ``automatos/approved (<branch>)``."""
     clean_branch = validate_branch_name(branch, field="branch")
     return CHECK_NAME_TEMPLATE.format(branch=clean_branch)
+
+
+def _resolve_check_name(branch: str, check_name: Optional[str]) -> str:
+    if check_name is None:
+        return commit_check_name(branch)
+    clean = str(check_name).strip()
+    if not clean or len(clean) > 120 or _CHECK_NAME_CTRL_RE.search(clean):
+        raise GithubCheckFailedError("check_name must be 1..120 characters with no control characters.")
+    if clean.lower().startswith("automatos/approved"):
+        raise GithubCheckFailedError("Explicit check_name cannot start with reserved prefix 'automatos/approved'.")
+    return clean
+
+
+def _validate_conclusion(conclusion: str) -> str:
+    clean = str(conclusion or "").strip().lower()
+    if clean not in ALLOWED_CHECK_CONCLUSIONS:
+        allowed = ", ".join(sorted(ALLOWED_CHECK_CONCLUSIONS))
+        raise GithubCheckFailedError(f"Check run conclusion '{clean}' must be one of: {allowed}.")
+    return clean
 
 
 def _validate_target(repo: str, commit: str, branch: str) -> Tuple[str, str, str, str, str]:
@@ -98,7 +120,12 @@ async def _mint_token(
 
 
 def _matches_our_approved_run(
-    run: Mapping[str, Any], *, our_app_id: int, expected_name: str, commit: str,
+    run: Mapping[str, Any],
+    *,
+    our_app_id: int,
+    expected_name: str,
+    commit: str,
+    conclusions: frozenset[str] = frozenset({"success"}),
 ) -> bool:
     app_info = run.get("app") if isinstance(run.get("app"), Mapping) else {}
     run_app_id = app_info.get("id")
@@ -108,7 +135,7 @@ def _matches_our_approved_run(
         return False
     if str(run.get("head_sha") or "").lower() != commit.lower():
         return False
-    return run.get("status") == "completed" and run.get("conclusion") == "success"
+    return run.get("status") == "completed" and str(run.get("conclusion") or "").lower() in conclusions
 
 
 async def _find_all_our_commit_checks(
@@ -117,11 +144,13 @@ async def _find_all_our_commit_checks(
     commit: str,
     branch: str,
     *,
+    check_name: Optional[str] = None,
+    conclusions: frozenset[str] = frozenset({"success"}),
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> List[Dict[str, Any]]:
-    """Return all completed/success check runs owned by OUR GitHub App for ``(commit, branch)``."""
+    """Return all completed check runs owned by OUR GitHub App for ``(commit, check_name)``."""
     clean_repo, owner, name, clean_commit, clean_branch = _validate_target(repo, commit, branch)
-    expected_name = commit_check_name(clean_branch)
+    expected_name = _resolve_check_name(clean_branch, check_name)
     token, base, our_app_id = await _mint_token(
         workspace_id, clean_repo, {"checks": "read"}, transport=transport,
     )
@@ -138,13 +167,14 @@ async def _find_all_our_commit_checks(
     for item in runs:
         if isinstance(item, Mapping) and _matches_our_approved_run(
             item, our_app_id=our_app_id, expected_name=expected_name, commit=clean_commit,
+            conclusions=conclusions,
         ):
             matches.append({
                 "check_run_id": int(item["id"]),
                 "name": expected_name,
                 "commit": clean_commit,
                 "branch": clean_branch,
-                "conclusion": "success",
+                "conclusion": str(item.get("conclusion") or "success").lower(),
                 "html_url": str(item.get("html_url") or ""),
             })
     return matches
@@ -156,11 +186,47 @@ async def find_our_commit_check(
     commit: str,
     branch: str,
     *,
+    check_name: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return existing completed/success check run owned by OUR GitHub App, or None."""
-    matches = await _find_all_our_commit_checks(workspace_id, repo, commit, branch, transport=transport)
+    matches = await _find_all_our_commit_checks(
+        workspace_id, repo, commit, branch, check_name=check_name, transport=transport,
+    )
     return matches[0] if matches else None
+
+
+def _build_check_run_body(
+    *,
+    expected_name: str,
+    clean_commit: str,
+    clean_branch: str,
+    clean_conclusion: str,
+    approvers: str,
+    run_id: UUID,
+    title: Optional[str],
+    summary: Optional[str],
+) -> Dict[str, Any]:
+    from services.pdlc.app_check import redact_secrets
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    approver_list = redact_secrets((approvers or "").strip() or "workspace approvers")
+    out_title = redact_secrets((title or "").strip() or f"Approved for {clean_branch}")
+    out_summary = redact_secrets((summary or "").strip() or (
+        f"Approved in Automatos by: {approver_list}\n"
+        f"Workflow run: {run_id}\n"
+        f"Commit: {clean_commit}\n"
+        f"Target branch: {clean_branch}"
+    ))
+    return {
+        "name": expected_name,
+        "head_sha": clean_commit,
+        "status": "completed",
+        "conclusion": clean_conclusion,
+        "completed_at": now_iso,
+        "external_id": str(run_id),
+        "output": {"title": out_title, "summary": out_summary},
+    }
 
 
 async def post_commit_check(
@@ -171,33 +237,29 @@ async def post_commit_check(
     approvers: str,
     *,
     run_id: UUID,
+    check_name: Optional[str] = None,
+    conclusion: str = "success",
+    title: Optional[str] = None,
+    summary: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Dict[str, Any]:
-    """Post a completed/success branch-scoped GitHub check run ``automatos/approved (<branch>)``."""
+    """Post a completed GitHub check run (defaults to ``automatos/approved (<branch>)`` / ``success``)."""
     clean_repo, owner, name, clean_commit, clean_branch = _validate_target(repo, commit, branch)
-    expected_name = commit_check_name(clean_branch)
+    expected_name = _resolve_check_name(clean_branch, check_name)
+    clean_conclusion = _validate_conclusion(conclusion)
     token, base, _ = await _mint_token(
         workspace_id, clean_repo, {"checks": "write"}, transport=transport,
     )
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    approver_list = (approvers or "").strip() or "workspace approvers"
-    body = {
-        "name": expected_name,
-        "head_sha": clean_commit,
-        "status": "completed",
-        "conclusion": "success",
-        "completed_at": now_iso,
-        "external_id": str(run_id),
-        "output": {
-            "title": f"Approved for {clean_branch}",
-            "summary": (
-                f"Approved in Automatos by: {approver_list}\n"
-                f"Workflow run: {run_id}\n"
-                f"Commit: {clean_commit}\n"
-                f"Target branch: {clean_branch}"
-            ),
-        },
-    }
+    body = _build_check_run_body(
+        expected_name=expected_name,
+        clean_commit=clean_commit,
+        clean_branch=clean_branch,
+        clean_conclusion=clean_conclusion,
+        approvers=approvers,
+        run_id=run_id,
+        title=title,
+        summary=summary,
+    )
     url = f"{base}/repos/{owner}/{name}/check-runs"
     resp = await _github_request("POST", url, token, json_body=body, transport=transport or _TRANSPORT_OVERRIDE)
     if not 200 <= resp.status_code < 300:
@@ -208,7 +270,7 @@ async def post_commit_check(
         "name": expected_name,
         "commit": clean_commit,
         "branch": clean_branch,
-        "conclusion": "success",
+        "conclusion": clean_conclusion,
         "html_url": str(data.get("html_url") or ""),
     }
 
@@ -220,10 +282,19 @@ async def withdraw_commit_check(
     branch: str,
     *,
     reason: str = "",
+    check_name: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> bool:
-    """Cancel ALL existing ``automatos/approved (<branch>)`` check runs owned by our GitHub App."""
-    matches = await _find_all_our_commit_checks(workspace_id, repo, commit, branch, transport=transport)
+    """Cancel ALL existing matching check runs owned by our GitHub App."""
+    target_conclusions = (
+        frozenset({"success", "neutral", "failure"})
+        if check_name is not None
+        else frozenset({"success"})
+    )
+    matches = await _find_all_our_commit_checks(
+        workspace_id, repo, commit, branch,
+        check_name=check_name, conclusions=target_conclusions, transport=transport,
+    )
     if not matches:
         return False
     clean_repo, owner, name, _, clean_branch = _validate_target(repo, commit, branch)
