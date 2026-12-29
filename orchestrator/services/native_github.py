@@ -25,6 +25,12 @@ logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 15.0
 _ATTESTATION_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_GRAPHQL_NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=-]{4,128}$")
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_REVIEW_EVENTS = frozenset({"COMMENT", "APPROVE", "REQUEST_CHANGES"})
+_REVIEW_SIDES = frozenset({"RIGHT", "LEFT"})
+_MAX_REVIEW_COMMENTS = 25
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # What reads a repository's files: the path of each, and the input that is in it.
 _READS: Mapping[str, Tuple[str, str]] = {
     "GITHUB_GET_A_BRANCH": ("branches/{}", "branch"), "GITHUB_GET_A_TREE": ("git/trees/{}?recursive=1", "tree_sha"),
@@ -56,6 +62,28 @@ _MARK_PR_READY_MUTATION = (
     "mutation MarkPullRequestReadyForReview($id: ID!) { "
     "markPullRequestReadyForReview(input: {pullRequestId: $id}) { "
     "pullRequest { id isDraft } } }"
+)
+_LIST_PR_THREADS_BY_PR_QUERY = (
+    "query ListPrReviewThreads($owner: String!, $repo: String!, $number: Int!, $first: Int!, $after: String) { "
+    "viewer { login __typename } "
+    "repository(owner: $owner, name: $repo) { "
+    "pullRequest(number: $number) { "
+    "reviewThreads(first: $first, after: $after) { "
+    "pageInfo { hasNextPage endCursor } "
+    "nodes { id isResolved path line comments(first: 1) { nodes { author { login __typename } body } } } } } } }"
+)
+_LIST_PR_THREADS_BY_NODE_QUERY = (
+    "query ListPrReviewThreadsByNode($id: ID!, $first: Int!, $after: String) { "
+    "viewer { login __typename } "
+    "node(id: $id) { ... on PullRequest { "
+    "reviewThreads(first: $first, after: $after) { "
+    "pageInfo { hasNextPage endCursor } "
+    "nodes { id isResolved path line comments(first: 1) { nodes { author { login __typename } body } } } } } } }"
+)
+_RESOLVE_PR_THREAD_MUTATION = (
+    "mutation ResolveReviewThread($threadId: ID!) { "
+    "resolveReviewThread(input: {threadId: $threadId}) { "
+    "thread { id isResolved } } }"
 )
 
 
@@ -419,6 +447,135 @@ class NativeGitHubExecutor:
             return "POST", f"/orgs/{org}/repos", {"administration": "write"}, body
         return None, "", {}, None
 
+    @staticmethod
+    def _validate_positive_int(raw: Any, field: str, *, max_val: Optional[int] = None) -> int:
+        if isinstance(raw, bool):
+            raise GitHubAppError(f"{field} must be a positive integer.")
+        try:
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise GitHubAppError(f"{field} must be a positive integer.") from exc
+        if value < 1:
+            raise GitHubAppError(f"{field} must be a positive integer.")
+        if max_val is not None:
+            return min(value, max_val)
+        return value
+
+    @staticmethod
+    def _validate_review_owner_repo(owner: str, repo: str) -> Tuple[str, str]:
+        from services.git_proxy.grants import GitGrantError, validate_repo_slug
+
+        try:
+            clean = validate_repo_slug(f"{owner}/{repo}")
+        except GitGrantError as exc:
+            raise GitHubAppError(str(exc)) from exc
+        clean_owner, clean_repo = clean.split("/", 1)
+        return clean_owner, clean_repo
+
+    @staticmethod
+    def _validate_review_comments(raw_comments: Any) -> List[Dict[str, Any]]:
+        if raw_comments is None:
+            return []
+        if not isinstance(raw_comments, list):
+            raise GitHubAppError("Review comments must be a list.")
+        if len(raw_comments) > _MAX_REVIEW_COMMENTS:
+            raise GitHubAppError(f"Review comments exceed maximum of {_MAX_REVIEW_COMMENTS}.")
+        validated: List[Dict[str, Any]] = []
+        for item in raw_comments:
+            if not isinstance(item, Mapping):
+                raise GitHubAppError("Each review comment must be an object.")
+            path = str(item.get("path") or "").strip()
+            if not path or _CTRL_RE.search(path) or path.startswith("/") or ".." in path.split("/"):
+                raise GitHubAppError(f"Invalid review comment path '{path}'.")
+            raw_line = item.get("line")
+            if isinstance(raw_line, bool) or not isinstance(raw_line, int) or raw_line < 1:
+                raise GitHubAppError(f"Review comment line must be a positive integer for '{path}'.")
+            side = str(item.get("side") or "RIGHT").strip().upper()
+            if side not in _REVIEW_SIDES:
+                raise GitHubAppError(f"Review comment side '{side}' must be RIGHT or LEFT.")
+            body_text = str(item.get("body") or "").strip()
+            if not body_text:
+                raise GitHubAppError(f"Review comment body cannot be empty for '{path}:{raw_line}'.")
+            validated.append({"path": path, "line": raw_line, "side": side, "body": body_text})
+        return validated
+
+    @classmethod
+    def _plan_create_pr_review(
+        cls, params: Mapping[str, Any], owner: str, repo: str,
+    ) -> Tuple[str, str, Dict[str, str], Dict[str, Any]]:
+        clean_owner, clean_repo = cls._validate_review_owner_repo(owner, repo)
+        num = cls._validate_positive_int(params.get("pull_number"), "pull_number")
+        event = str(params.get("event") or "COMMENT").strip().upper()
+        if event not in _REVIEW_EVENTS:
+            raise GitHubAppError(f"Review event '{event}' must be COMMENT, APPROVE, or REQUEST_CHANGES.")
+        body: Dict[str, Any] = {"event": event}
+        if params.get("commit_id") is not None:
+            commit_id = str(params["commit_id"]).strip()
+            if not _SHA_RE.match(commit_id):
+                raise GitHubAppError("commit_id must be a 40-character hex SHA.")
+            body["commit_id"] = commit_id
+        if params.get("body") is not None:
+            body["body"] = str(params["body"])
+        comments = cls._validate_review_comments(params.get("comments"))
+        if comments:
+            body["comments"] = comments
+        return "POST", f"/repos/{clean_owner}/{clean_repo}/pulls/{num}/reviews", {"pull_requests": "write"}, body
+
+    @classmethod
+    def _plan_list_pr_threads(
+        cls, params: Mapping[str, Any], owner: str, repo: str,
+    ) -> Tuple[str, str, Dict[str, str], Dict[str, Any]]:
+        first = cls._validate_positive_int(params.get("first") if params.get("first") is not None else 50, "first", max_val=100)
+        after = str(params["after"]).strip() if params.get("after") else None
+        pr_id = str(params.get("pull_request_id") or "").strip()
+        if pr_id:
+            if not _GRAPHQL_NODE_ID_RE.match(pr_id):
+                raise GitHubAppError("Invalid pull_request_id for listing PR review threads.")
+            variables: Dict[str, Any] = {"id": pr_id, "first": first, "after": after}
+            return "POST", "/graphql", {"pull_requests": "read"}, {
+                "query": _LIST_PR_THREADS_BY_NODE_QUERY,
+                "variables": variables,
+            }
+        clean_owner, clean_repo = cls._validate_review_owner_repo(owner, repo)
+        num = cls._validate_positive_int(params.get("pull_number"), "pull_number")
+        variables = {"owner": clean_owner, "repo": clean_repo, "number": num, "first": first, "after": after}
+        return "POST", "/graphql", {"pull_requests": "read"}, {
+            "query": _LIST_PR_THREADS_BY_PR_QUERY,
+            "variables": variables,
+        }
+
+    @staticmethod
+    def _plan_resolve_pr_thread(params: Mapping[str, Any]) -> Tuple[str, str, Dict[str, str], Dict[str, Any]]:
+        thread_id = str(params.get("thread_id") or "").strip()
+        if not _GRAPHQL_NODE_ID_RE.match(thread_id):
+            raise GitHubAppError("thread_id must be a valid GitHub GraphQL node ID.")
+        return "POST", "/graphql", {"pull_requests": "write"}, {
+            "query": _RESOLVE_PR_THREAD_MUTATION,
+            "variables": {"threadId": thread_id},
+        }
+
+    @classmethod
+    def _plan_review_or_thread_action(
+        cls, action: str, params: Mapping[str, Any], owner: str, repo: str,
+    ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
+        if action == "GITHUB_LIST_PR_REVIEWS":
+            clean_owner, clean_repo = cls._validate_review_owner_repo(owner, repo)
+            num = cls._validate_positive_int(params.get("pull_number"), "pull_number")
+            per_page = cls._validate_positive_int(
+                params.get("per_page") if params.get("per_page") is not None else 50, "per_page", max_val=100,
+            )
+            page = cls._validate_positive_int(
+                params.get("page") if params.get("page") is not None else 1, "page",
+            )
+            return "GET", f"/repos/{clean_owner}/{clean_repo}/pulls/{num}/reviews?per_page={per_page}&page={page}", {"pull_requests": "read"}, None
+        if action == "GITHUB_CREATE_PR_REVIEW":
+            return cls._plan_create_pr_review(params, owner, repo)
+        if action == "GITHUB_LIST_PR_REVIEW_THREADS":
+            return cls._plan_list_pr_threads(params, owner, repo)
+        if action == "GITHUB_RESOLVE_PR_REVIEW_THREAD":
+            return cls._plan_resolve_pr_thread(params)
+        return None, "", {}, None
+
     def _plan_write_or_pr_action(
         self, action: str, params: Mapping[str, Any], owner: str, repo: str
     ) -> Tuple[Optional[str], str, Dict[str, str], Optional[Dict[str, Any]]]:
@@ -429,6 +586,9 @@ class NativeGitHubExecutor:
             return self._plan_list_prs(params, owner, repo)
         if action in ("GITHUB_CREATE_A_PULL_REQUEST", "GITHUB_UPDATE_A_PULL_REQUEST"):
             return self._plan_create_or_update_pr(action, params, owner, repo)
+        review_planned = self._plan_review_or_thread_action(action, params, owner, repo)
+        if review_planned[0] is not None:
+            return review_planned
         if action == "GITHUB_MARK_PR_READY_FOR_REVIEW":
             pr_id = str(params.get("pull_request_id") or params.get("node_id") or "").strip()
             if not pr_id:

@@ -29,13 +29,21 @@ logger = logging.getLogger(__name__)
 SIGNAL_SCHEMA = "automatos-signal/v1"
 PROCESS_WEBHOOK_JOB_KIND = "connectors.process_webhook"
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_BOT_MENTION_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])@(?:automatos|auto)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
+    re.IGNORECASE,
+)
 
 # Actionable GitHub signal kinds that warrant filing a human-triaged Board Ticket.
 ACTIONABLE_GITHUB_KINDS = frozenset({
     "github.issues.opened",
     "github.issues.reopened",
+    "github.issue_comment.created",
     "github.pull_request.opened",
     "github.pull_request.reopened",
+    "github.pull_request.synchronize",
+    "github.pull_request.ready_for_review",
+    "github.pull_request.review_requested",
     "github.check_suite.completed",
     "github.workflow_run.completed",
 })
@@ -59,6 +67,20 @@ def map_to_signal(
     action = str(payload.get("action") or "").strip()
 
     subject, severity, summary = _extract_subject_and_severity(prov, ev, action, repo, payload)
+    signal_payload: Dict[str, Any] = {
+        "repository": repo,
+        "action": action or None,
+        "summary": summary,
+        "delivery_id": delivery_id,
+    }
+    if prov == "github" and ev == "issue_comment":
+        issue = payload.get("issue") if isinstance(payload.get("issue"), Mapping) else {}
+        comment = payload.get("comment") if isinstance(payload.get("comment"), Mapping) else {}
+        user = comment.get("user") if isinstance(comment.get("user"), Mapping) else {}
+        raw_comment_body = str(comment.get("body") or "")
+        signal_payload["is_pull_request"] = isinstance(issue.get("pull_request"), Mapping)
+        signal_payload["comment_author_type"] = str(user.get("type") or "").strip()
+        signal_payload["mentions_bot"] = bool(_BOT_MENTION_RE.search(raw_comment_body))
     return {
         "schema": SIGNAL_SCHEMA,
         "source": prov,
@@ -66,12 +88,7 @@ def map_to_signal(
         "subject": _clean_title(subject),
         "severity": severity,
         "dedup_key": f"{prov}:{delivery_id}",
-        "payload": {
-            "repository": repo,
-            "action": action or None,
-            "summary": summary,
-            "delivery_id": delivery_id,
-        },
+        "payload": signal_payload,
     }
 
 
@@ -87,11 +104,21 @@ def _extract_subject_and_severity(
         num = issue.get("number")
         title = _clean_title(str(issue.get("title") or ""))[:180]
         return f"{repo or 'github'}#{num}: {title}", "info", str(issue.get("body") or "")[:1500]
+    if prov == "github" and ev == "issue_comment" and isinstance(payload.get("comment"), Mapping):
+        issue = payload.get("issue") if isinstance(payload.get("issue"), Mapping) else {}
+        comment = payload["comment"]
+        num = issue.get("number")
+        author = str((comment.get("user") or {}).get("login") or "unknown") if isinstance(comment.get("user"), Mapping) else "unknown"
+        return f"{repo or 'github'}#{num} comment by {author}", "info", str(comment.get("body") or "")[:1500]
     if prov == "github" and ev == "pull_request" and isinstance(payload.get("pull_request"), Mapping):
         pr = payload["pull_request"]
         num = pr.get("number")
         title = _clean_title(str(pr.get("title") or ""))[:180]
-        return f"{repo or 'github'} PR #{num}: {title}", "info", str(pr.get("body") or "")[:1500]
+        suffix = ""
+        if action == "review_requested" and isinstance(payload.get("requested_reviewer"), Mapping):
+            reviewer = _clean_title(str(payload["requested_reviewer"].get("login") or ""))
+            suffix = f" (review requested: {reviewer})" if reviewer else ""
+        return f"{repo or 'github'} PR #{num}: {title}{suffix}", "info", str(pr.get("body") or "")[:1500]
     if prov == "github" and ev in ("check_suite", "workflow_run"):
         obj = payload.get(ev) if isinstance(payload.get(ev), Mapping) else {}
         concl = str(obj.get("conclusion") or "unknown").lower()
@@ -110,6 +137,13 @@ def is_actionable_signal(signal: Mapping[str, Any]) -> bool:
             return False
         if kind in ("github.check_suite.completed", "github.workflow_run.completed"):
             return str(signal.get("severity") or "") == "high"
+        if kind == "github.issue_comment.created":
+            meta = signal.get("payload") if isinstance(signal.get("payload"), Mapping) else {}
+            if str(meta.get("comment_author_type") or "").lower() == "bot":
+                return False
+            if meta.get("is_pull_request") is not True:
+                return False
+            return bool(meta.get("mentions_bot"))
     return True
 
 
