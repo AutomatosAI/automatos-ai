@@ -17,7 +17,7 @@ from core.workspaces.audit import AuditService
 from services.orchestration_board_bridge import create_mission_board_task
 from services.orchestration_state import emit_event, transition_run
 from services.pdlc.approvals import get_approval_policy
-from services.workflow_engine import confirm, store, words
+from services.workflow_engine import confirm, repeat, store, words
 from services.workflow_engine.agents import ACTIVE, cannot_take_a_step
 from services.workflow_engine.checks import checks_here
 from services.workflow_engine.format import BadWorkflow, parse
@@ -123,8 +123,8 @@ def _facts(body: Body, given: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _agents(db: Session, workspace_id: UUID, body: Body) -> Dict[str, int]:
-    """The agent of each agent step. A name has to mean exactly one active agent of this workspace."""
-    named = {step["id"]: step["agent"] for step in body["steps"] if "agent" in step}
+    """The agent of each agent step (including ``repeat.body``). A name has to mean exactly one active agent here."""
+    named = {step["id"]: step["agent"] for step in repeat.iter_all_steps(body) if "agent" in step}
     if not named:
         return {}
     here: Dict[str, List[Agent]] = {}
@@ -155,7 +155,7 @@ def _the_one(name: str, found: List[Agent]) -> int:
 
 def _agents_at_once(body: Body) -> int:
     """How many agents this workflow could have at work together. A step for each thing in a list has several."""
-    return sum(step.get("at_once", AT_ONCE) if "for_each" in step else 1 for step in body["steps"] if "agent" in step)
+    return sum(step.get("at_once", AT_ONCE) if "for_each" in step else 1 for step in repeat.iter_all_steps(body) if "agent" in step)
 
 
 def _mission(db: Session, run: WorkflowRun, version: WorkflowVersion, agents: int, by: Starter) -> OrchestrationRun:

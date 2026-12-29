@@ -16,16 +16,17 @@ from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.core import Agent
 from core.models.workflow_definitions import DRAFT_OPEN, OPEN_STATES, PAUSED, WorkflowDefinition, WorkflowDraft, WorkflowRun, WorkflowVersion
 from services.pdlc.approvals import get_approval_policy
-from services.workflow_engine import approvals, by_itself, by_ticket, cards, changed, confirm, control, drafts, journal, people, standing, store, words
+from services.workflow_engine import approvals, by_itself, by_ticket, cards, changed, confirm, control, drafts, journal, people, repeat, standing, store, words
 from services.workflow_engine.answers import said_yes
 from services.workflow_engine.approval_independence import solo_workspace_warnings
+from services.workflow_engine.format import Graph, MissingFact, rules, transform
 from services.workflow_engine.format.asks import asks as approval_asks
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.compare import compare, follow
 from services.workflow_engine.format.edit import editable
 from services.workflow_engine.format.graph import signed
 from services.workflow_engine.format.spec import ROLES, Body, Catalogue, Step
-from services.workflow_engine.format.values import in_text
+from services.workflow_engine.format.values import in_text, look_up
 from services.workflow_engine.moving import COPY, Moving
 from services.workflow_engine.origin import kept_elsewhere, module_is_off
 from services.workflow_engine.people import People
@@ -183,13 +184,58 @@ def draft(db: Session, workspace_id: UUID, draft_id: UUID) -> View:
     }
 
 
+def _simulate_transforms(body: Body, given: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """Run deterministic ``transform`` steps during what-if simulation when their inputs are known."""
+    graph = Graph(body)
+    known: Dict[str, Any] = {k: v for k, v in given.items() if "." not in k}
+    effective: Dict[str, Any] = dict(given)
+    transformed: Dict[str, Dict[str, Any]] = {}
+    skipped: set[str] = set()
+    for one in graph.order:
+        step = graph.steps[one]
+        after = step.get("after", [])
+        if after and all(dep in skipped for dep in after):
+            skipped.add(one)
+            continue
+        if "when" in step:
+            try:
+                if not rules.holds(step["when"], lambda p: look_up(p, {**effective, **known})):
+                    skipped.add(one)
+                    continue
+            except (MissingFact, KeyError, ValueError, TypeError):
+                continue
+        if "transform" not in step:
+            continue
+        try:
+            outputs = transform.evaluate_step(step["transform"], step["gives"], known)
+        except (transform.TransformError, transform.TransformCompileError, ValueError, TypeError):
+            continue
+        known[one] = outputs
+        transformed[one] = outputs
+        for k, v in outputs.items():
+            effective[f"{one}.{k}"] = v
+    return effective, transformed
+
+
 def path(body: Body, checks: Catalogue, given: Mapping[str, Any]) -> View:
-    """The way that a case takes. Each question has the values that are worth trying, and the one that was taken."""
+    """The way that a case takes. Deterministic ``transform`` steps execute and feed downstream ``when:`` rules."""
     say = Say(body, checks)
-    questions, case, ran = follow(body, checks, given)
-    return {"ran": [step["id"] for step in body["steps"] if step["id"] in ran],
-            "questions": [{"path": one.path, "label": say.name(one.path), "values": [{"value": value, "says": in_text(value)} for value in one.values],
-                           "taken": case[one.path]} for one in questions]}
+    effective, transformed = _simulate_transforms(body, given)
+    questions, case, ran = follow(body, checks, effective)
+    return {
+        "ran": [step["id"] for step in body["steps"] if step["id"] in ran],
+        "skipped": [step["id"] for step in body["steps"] if step["id"] not in ran],
+        "transformed": transformed,
+        "questions": [
+            {
+                "path": one.path,
+                "label": say.name(one.path),
+                "values": [{"value": value, "says": in_text(value)} for value in one.values],
+                "taken": case[one.path],
+            }
+            for one in questions
+        ],
+    }
 
 
 # --- runs -------------------------------------------------------------------------------------------------------------------
@@ -232,7 +278,7 @@ class _Run:
     def __init__(self, moving: Moving, reader: Optional[int]) -> None:
         self.moving, self.run, self.reader, self.db = moving, moving.run, reader, moving.db
         self.is_open = self.run.state in OPEN_STATES
-        self.cards = cards.cards_of(self.db, self.run, moving.graph.order)
+        self.cards = cards.cards_of(self.db, self.run, moving.all_steps())
         self.names = people.names(self.db, self._everyone())
         self.agents = dict(self.db.query(Agent.id, Agent.name).filter(Agent.id.in_(list(self.run.agents.values()))).all())
 
@@ -274,9 +320,40 @@ class _Run:
 
     def _step(self, one: str) -> View:
         entry = self.moving.entry(one)
+        step = self.moving.step(one)
         return {**{name: entry[name] for name in _ENTRY if name in entry}, "by": self._by(one, entry), "found": self._found(one),
-                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(self.moving.step(one)),
-                "items": self._items(one, entry) if "items" in entry else None}
+                "approvals": [self._yes(yes) for yes in entry.get("approvals", [])], "tickets": self._tickets(step),
+                "items": self._items(one, entry) if "items" in entry else None,
+                "repeat": self._repeat(one, step, entry) if "repeat" in step else None}
+
+    def _repeat(self, one: str, step: Step, entry: Mapping[str, Any]) -> View:
+        """Live attempt counter and collapsible per-attempt history for a bounded ``repeat`` step."""
+        rep = step["repeat"]
+        max_attempts = int(entry.get("max_attempts") or rep["max_attempts"])
+        current = int(entry.get("attempt") or 0)
+        by_num: Dict[int, Dict[str, Any]] = {
+            int(item["attempt"]): {"attempt": int(item["attempt"]), "state": item.get("state"), "error": item.get("error") or None, "steps": {}}
+            for item in (entry.get("attempts") or ())
+            if isinstance(item, Mapping) and "attempt" in item
+        }
+        for key in repeat.attempt_entries(self.run, one):
+            parsed = repeat.parse_attempt_key(key)
+            if parsed is None or COPY in key:
+                continue
+            _, att_num, inner_id = parsed
+            bucket = by_num.setdefault(att_num, {"attempt": att_num, "state": journal.WORKING, "error": None, "steps": {}})
+            inner_entry = self.moving.entry(key)
+            bucket["steps"][inner_id] = {
+                "title": self.moving.step(key)["title"],
+                **{name: inner_entry[name] for name in _ENTRY if name in inner_entry},
+                "by": self._by(key, inner_entry),
+                "found": self._found(key),
+            }
+        return {
+            "attempt": current,
+            "max_attempts": max_attempts,
+            "attempts": [by_num[num] for num in sorted(by_num)],
+        }
 
     def _items(self, one: str, entry: Mapping[str, Any]) -> View:
         """How far a step is that is done once for each thing in a list. Those that failed or wait come first, and say why."""
@@ -303,8 +380,9 @@ class _Run:
 
     def _by(self, one: str, entry: Mapping[str, Any]) -> Optional[str]:
         """Who or what did the step."""
-        if one in self.run.agents:
-            return self.agents.get(self.run.agents[one], "an agent that is no longer here")
+        akey = repeat.agent_key(one)
+        if akey in self.run.agents:
+            return self.agents.get(self.run.agents[akey], "an agent that is no longer here")
         return self._name(entry.get("said_by") or entry.get("acts_for"))
 
     def _found(self, one: str) -> List[View]:
@@ -388,6 +466,7 @@ class _Run:
     def _before(self, one: str) -> List[View]:
         """What the steps before it found, to read before answering."""
         graph = self.moving.graph
-        found = [(other, self._of_each(other) or self._found(other)) for other in graph.order if other in graph.before(one)]
+        outer = repeat.outer_id(one)
+        found = [(other, self._of_each(other) or self._found(other)) for other in graph.order if other in graph.before(outer)]
         return [{"step": graph.steps[other]["title"], "by": self._by(other, self.moving.entry(other)), "found": lines}
                 for other, lines in found if lines]

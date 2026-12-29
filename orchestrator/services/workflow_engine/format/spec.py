@@ -18,22 +18,26 @@ MAX_ITEMS = 500  # that one step goes through
 AT_ONCE, MOST_AT_ONCE = 5, 20
 
 NAME = re.compile(rf"[a-z][a-z0-9-]{{0,{MAX_NAME - 1}}}")
+FIELD_NAME = re.compile(rf"[a-z][a-z0-9_-]{{0,{MAX_NAME - 1}}}")
 REF = re.compile(r"\$\{([\w-]+(?:\.[\w-]+)*)\}")
 LENGTH = re.compile(r"(\d{1,6})([smhd])")
 SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 TOP = ("name", "title", "about", "facts", "starts", "steps")
-KINDS = ("agent", "people", "check", "approval", "wait", "tell")
+KINDS = ("agent", "people", "check", "approval", "wait", "tell", "transform", "repeat")
 COMMON = ("id", "title", "after", "when")
 EACH = ("for_each", "at_once")
 # Which fields go with which kind of step. Anything else on that step is a mistake, not something to ignore.
 GOES_WITH = {"agent": ("does", "gives", "sandbox", "without_approval", *EACH, "may_fail"),
              "people": ("does", "gives", "changes", "without_approval"),
              "check": ("with", "until", "give_up_after", "expect", "undoes", "may_fail", "without_approval", *EACH), "approval": ("valid_for", "sensitivity"),
-             "wait": (), "tell": ("says",)}
+             "wait": (), "tell": ("says",),
+             "transform": ("gives",),
+             "repeat": ("gives", "may_fail")}
 SANDBOX = ("app", "branch", "write")
 FLAGS = ("changes", "without_approval", "may_fail")
-NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",)}
+NEEDS = {"agent": ("does",), "people": ("does",), "check": (), "approval": (), "wait": (), "tell": ("says",),
+         "transform": (), "repeat": ()}
 # What one line of an approval can be, and what goes with each.
 SOURCES = {"from": ("count", "requester_may_approve"), "one_from_each": ("requester_may_approve",),
            "ticket": ("with", "approved_when", "refused_when"), "standing_rule": ()}

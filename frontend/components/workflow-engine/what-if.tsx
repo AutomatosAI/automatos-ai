@@ -32,6 +32,33 @@ function Questions({ way, onPick }: { way: CasePath; onPick: (path: string, valu
   )
 }
 
+function TransformPreviews({ way, picture }: { way: CasePath; picture: Picture }) {
+  const previews = way.transformed ?? way.transforms ?? way.outputs
+  if (!previews) return null
+  const entries = Object.entries(previews)
+  if (entries.length === 0) return null
+  const titles = Object.fromEntries(picture.cards.map((card) => [card.id, card.title]))
+  return (
+    <div aria-label="Transform preview" className="space-y-2 border-t border-border pt-3">
+      <p className="text-sm font-medium text-foreground">Transform preview</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {entries.map(([stepId, values]) => (
+          <div key={stepId} className="space-y-1 rounded-md border border-border bg-muted/40 p-2.5">
+            <p className="text-xs font-medium text-foreground">{titles[stepId] ?? stepId}</p>
+            <pre
+              tabIndex={0}
+              aria-label={`${titles[stepId] ?? stepId} output`}
+              className="max-h-40 overflow-auto font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {JSON.stringify(values, null, 2)}
+            </pre>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export interface PictureWithCasesProps {
   source: string
   picture: Picture
@@ -65,6 +92,7 @@ export function PictureWithCases({ source, picture, look, under, beside }: Pictu
               {cards.length === ran.size ? 'Then every step runs.' : `Then these are skipped: ${cards.filter((card) => !ran.has(card.id)).map((card) => `“${card.title}”`).join(', ')}.`}
             </p>
           )}
+          {way.data && <TransformPreviews way={way.data} picture={picture} />}
         </section>
       )}
       <WorkflowMap picture={picture} look={ran ? (card) => (card.state === 'gone' ? look?.(card) : ran.has(card.id) ? RUNS : SKIPPED) : look} under={under} />

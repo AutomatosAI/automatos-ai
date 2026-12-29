@@ -54,6 +54,8 @@ def _different(values: List[Any]) -> List[Any]:
 
 def _around(named: List[Any], *, timed: bool) -> List[Any]:
     """Each value that a rule names, one between each two of them, and one on either side of them all."""
+    if not named:
+        return ["2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00"] if timed else [0, 1]
     found = sorted({kinds.as_time(one) for one in named} if timed else set(named))
     aside: Any = timedelta(hours=1) if timed else 1
     between = [one + (other - one) / 2 for one, other in zip(found, found[1:])]
@@ -81,11 +83,13 @@ class Paths:
             if "when" not in step or steps is not None and one not in steps:
                 continue
             for _, rule in rules.comparisons(step["when"]):
+                word = rules.word_of(rule)
                 asked = Question(rule["fact"], kind_at(self.body, self.graph, self.catalogue, rule["fact"]))
-                want = rule[rules.word_of(rule)]
-                if rules.word_of(rule) != "empty":
-                    found.setdefault(asked.key, asked).named.extend(want if isinstance(want, list) else [want])
-                found.setdefault(asked.key, asked)
+                want = rule[word]
+                entry = found.setdefault(asked.key, asked)
+                if word in ("empty", "is_type", "matches"):
+                    continue
+                entry.named.extend(want if isinstance(want, list) else [want])
         return found
 
     def ran(self, look_up: Callable[[str], Any], steps: Optional[Collection[str]] = None) -> Set[str]:

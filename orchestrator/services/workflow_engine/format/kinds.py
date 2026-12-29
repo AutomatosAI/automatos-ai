@@ -1,17 +1,20 @@
 """The kinds of value a fact or an answer can be: text, number, yes/no, time, one_of, list_of, or named parts of these."""
 from __future__ import annotations
 
+import json
 import math
 from datetime import datetime
 from typing import Any, Callable, Dict, Mapping, Sequence
 
 from services.workflow_engine.format.errors import Path, WrongType
 
-TEXT, NUMBER, YES_NO, TIME = "text", "number", "yes/no", "time"
-PLAIN = (TEXT, NUMBER, YES_NO, TIME)
+TEXT, NUMBER, YES_NO, TIME, JSON = "text", "number", "yes/no", "time", "json"
+PLAIN = (TEXT, NUMBER, YES_NO, TIME, JSON)
 ORDERED = (NUMBER, TIME)
 ONE_OF, LIST_OF = "one_of", "list_of"
 _SPECIAL = {ONE_OF, LIST_OF}
+MAX_JSON_DEPTH = 24
+MAX_JSON_BYTES = 1_000_000
 
 
 def check_kind(kind: Any, where: str, path: Path = ()) -> None:
@@ -62,11 +65,44 @@ def _is_time(value: Any) -> bool:
         return False
 
 
+def _is_finite_num(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _is_json(value: Any, depth: int = 0) -> bool:
+    if depth > MAX_JSON_DEPTH:
+        return False
+    if value is None or isinstance(value, (bool, str)):
+        return True
+    if isinstance(value, (int, float)):
+        return _is_finite_num(value)
+    if isinstance(value, list):
+        return all(_is_json(item, depth + 1) for item in value)
+    if isinstance(value, Mapping):
+        return all(isinstance(k, str) and _is_json(v, depth + 1) for k, v in value.items())
+    return False
+
+
+def _is_bounded_json(value: Any) -> bool:
+    if not _is_json(value):
+        return False
+    try:
+        return len(json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8")) <= MAX_JSON_BYTES
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 _IS: Dict[str, Callable[[Any], bool]] = {
     TEXT: lambda v: isinstance(v, str),
     YES_NO: lambda v: isinstance(v, bool),
-    NUMBER: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v),
+    NUMBER: _is_finite_num,
     TIME: _is_time,
+    JSON: _is_bounded_json,
 }
 
 

@@ -15,12 +15,12 @@ from core.models.orchestration import OrchestrationTask
 from core.models.orchestration_enums import ActorType, TaskState, TaskType
 from services.orchestration_board_bridge import create_task_board_task
 from services.orchestration_state import transition_task
-from services.workflow_engine import approvals, changed, journal, words
+from services.workflow_engine import approvals, changed, journal, repeat, words
 from services.workflow_engine.format.errors import WrongType
 from services.workflow_engine.format.kinds import LIST_OF, NUMBER, ONE_OF, TEXT, TIME, YES_NO, fit
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.marks import ACTOR, STEP_KEY
-from services.workflow_engine.moving import COPY, Moving
+from services.workflow_engine.moving import Moving
 
 ACTIVE = "active"
 # How often an agent is asked again when its answer does not have the parts the file asks for.
@@ -70,12 +70,12 @@ def cannot_take_a_step(agent: Optional[Agent], name: str) -> Optional[str]:
 
 
 def _named(step: Step) -> str:
-    """The step in the file. ``step`` may be one of its copies."""
-    return step["id"].partition(COPY)[0]
+    """The outer step in the file. ``step`` may be a ``for_each`` copy or a ``repeat`` inner step."""
+    return repeat.outer_id(step["id"])
 
 
 def agent_of(moving: Moving, step: Step) -> int:
-    return moving.run.agents[_named(step)]
+    return moving.run.agents[repeat.agent_key(step["id"])]
 
 
 def _why_not(moving: Moving, step: Step) -> Optional[str]:

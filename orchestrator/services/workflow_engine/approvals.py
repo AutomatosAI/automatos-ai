@@ -12,7 +12,7 @@ from config import config
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.services.approval_grants import is_authorising
 from modules.policy.roles import workspace_has_permission
-from services.workflow_engine import again, by_ticket, cards, journal, people, standing, words
+from services.workflow_engine import again, by_ticket, cards, journal, people, repeat, standing, words
 from services.workflow_engine.approval_independence import (
     APPROVAL_MODE_HITL,
     APPROVAL_MODE_INDEPENDENT,
@@ -285,23 +285,40 @@ def _resting_on(moving: Moving, approval: str) -> List[str]:
             if approval in graph.before(one) and moving.changes(graph.steps[one]) and "undoes" not in graph.steps[one]]
 
 
+def _repeat_outer_refs(moving: Moving, step: Step) -> Dict[str, Any]:
+    outer_refs: Dict[str, Any] = {}
+    inner_ids = {one["id"] for one in step["repeat"]["body"]}
+    for inner in step["repeat"]["body"]:
+        if not moving.changes(inner):
+            continue
+        vals = (inner.get("with") or {}).values() if "check" in inner else (inner.get("does", ""), inner.get("sandbox") or {})
+        for val in vals:
+            for _, path in references(val):
+                root = path.split(".")[0]
+                if root not in inner_ids and root not in repeat.LOOP_CONTEXT:
+                    outer_refs[path] = moving.filled(f"${{{path}}}")
+    return outer_refs
+
+
 def what(moving: Moving, step: Step) -> Dict[str, Any]:
     """One change, in words and in its inputs. What a person does is given in the file's own words. What the file fills in is only
     named there and stands beside it as an input, because it may be the words of an agent or of a pull request."""
+    if "repeat" in step:
+        return {"step": step["id"], "says": step["title"], "inputs": _repeat_outer_refs(moving, step)}
     if "check" not in step:
         used = dict.fromkeys(
             path
             for _, path in (*references(step["does"]), *references(step.get("sandbox") or {}))
         )
         does = REF.sub(lambda found: f"[{words.path_in_words(found.group(1))}]", step["does"])
-        inputs = {path: moving.filled(f"${{{path}}}") for path in used}
+        inputs = {path: moving.filled(f"${{{path}}}", step["id"]) for path in used}
         if isinstance(step.get("sandbox"), Mapping):
             sbx = step["sandbox"]
-            inputs["sandbox.app"] = moving.filled(sbx["app"])
+            inputs["sandbox.app"] = moving.filled(sbx["app"], step["id"])
             if sbx.get("branch"):
-                inputs["sandbox.branch"] = moving.filled(sbx["branch"])
+                inputs["sandbox.branch"] = moving.filled(sbx["branch"], step["id"])
         return {"step": step["id"], "says": step["title"], "does": does, "inputs": inputs}
-    inputs = moving.filled(step.get("with", {}))
+    inputs = moving.filled(step.get("with", {}), step["id"])
     says = moving.checks[step["check"]].in_words({name: in_text(value) for name, value in inputs.items()})
     return {"step": step["id"], "says": says, "inputs": inputs}
 
@@ -350,7 +367,9 @@ def _others_say_yes(moving: Moving, step: Step, resting: List[str]) -> bool:
 
 def _same_as_approved(moving: Moving, approval: Step, step: Step) -> None:
     """By its inputs. The words around them are ours, and a later release may say the same thing in another way."""
-    now = _which(what(moving, step))
+    parsed = repeat.parse_attempt_key(step["id"])
+    target = moving.step(parsed[0]) if parsed is not None else step
+    now = _which(what(moving, target))
     for card in _counted(moving, approval):
         if now not in map(_which, card.details["covers"]):
             raise StepFailed("What it would do is not what was approved")
@@ -405,8 +424,9 @@ def _stands(moving: Moving, step: Step) -> bool:
 
 def _behind(moving: Moving, step_id: str, kind: str) -> List[str]:
     graph = moving.graph
+    outer = repeat.outer_id(step_id)
     ran = [one for one in graph.order if moving.state(one) != journal.OFF]
-    return graph.resting_on(step_id, kind, ran, [one for one in ran if moving.changes(graph.steps[one]) and moving.state(one) == journal.DONE])
+    return graph.resting_on(outer, kind, ran, [one for one in ran if moving.changes(graph.steps[one]) and moving.state(one) == journal.DONE])
 
 
 # --- whose permission it is (rule 7) ----------------------------------------------------------------------------------

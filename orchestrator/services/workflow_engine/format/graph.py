@@ -95,4 +95,6 @@ def sandbox_writes(step: Step) -> bool:
 
 def changes(step: Step, catalogue: Catalogue) -> bool:
     """Whether this step changes something outside the workspace."""
+    if "repeat" in step:
+        return any(changes(inner, catalogue) for inner in step["repeat"].get("body", ()))
     return bool(step.get("changes")) or sandbox_writes(step) or ("check" in step and catalogue[step["check"]].changes)

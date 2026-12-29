@@ -129,7 +129,12 @@ def _highest_tier(candidates: Collection[str]) -> str:
     return best
 
 
-def _step_own_tier(step: Mapping[str, Any], *, filled_with: Optional[Mapping[str, Any]] = None) -> str:
+def _step_own_tier(
+    step: Mapping[str, Any],
+    *,
+    filled_with: Optional[Mapping[str, Any]] = None,
+    filled_inputs: Optional[InputResolver] = None,
+) -> str:
     """Infer a step's tier monotonically from explicit tag, check/inputs, id, title, does, and sandbox."""
     candidates: List[str] = []
     explicit = step.get("sensitivity")
@@ -148,6 +153,12 @@ def _step_own_tier(step: Mapping[str, Any], *, filled_with: Optional[Mapping[str
     for text in texts:
         if (tier := _text_tier(text)) is not None:
             candidates.append(tier)
+    rep = step.get("repeat")
+    if isinstance(rep, Mapping):
+        for inner in rep.get("body", ()):
+            if isinstance(inner, Mapping):
+                inner_with = filled_inputs(inner) if filled_inputs is not None else None
+                candidates.append(_step_own_tier(inner, filled_with=inner_with, filled_inputs=filled_inputs))
     return _highest_tier(candidates)
 
 
@@ -185,11 +196,11 @@ def classify_step_sensitivity(
 ) -> str:
     """Monotonically classify an approval step: explicit tags may elevate a tier, never downgrade an inferred tier."""
     own_with = filled_inputs(step) if filled_inputs is not None else None
-    candidates: List[str] = [_step_own_tier(step, filled_with=own_with)]
+    candidates: List[str] = [_step_own_tier(step, filled_with=own_with, filled_inputs=filled_inputs)]
     if body is not None and isinstance(step.get("id"), str):
         for downstream in _covered_steps(body, step["id"], checks):
             down_with = filled_inputs(downstream) if filled_inputs is not None else None
-            candidates.append(_step_own_tier(downstream, filled_with=down_with))
+            candidates.append(_step_own_tier(downstream, filled_with=down_with, filled_inputs=filled_inputs))
     return _highest_tier(candidates)
 
 

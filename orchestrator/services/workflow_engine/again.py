@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Set
 
-from services.workflow_engine import each, journal, reads, words
+from services.workflow_engine import each, journal, reads, repeat, words
 from services.workflow_engine.calls import ANSWERED, FAILED, NO_ANSWER
 from services.workflow_engine.format import kinds, rules
 from services.workflow_engine.format.meaning import references
@@ -61,12 +61,25 @@ def kept(moving: Moving, step: Step, windows: List[str]) -> Iterator[Mapping[str
 
 # --- what to read ------------------------------------------------------------------------------------------------------------
 
+def _inner_ruled_steps(moving: Moving, step: Step) -> List[str]:
+    """Attempt keys of ``step`` and its preceding inner steps in ``repeat.body`` that have ``when`` rules."""
+    parsed = repeat.parse_attempt_key(step["id"])
+    if parsed is None:
+        return []
+    rep_id, attempt, inner_id = parsed
+    ig = repeat.body_graph(moving.graph.steps[rep_id])
+    keys = [repeat.attempt_key(rep_id, attempt, other) for other in ig.order if other in ig.before(inner_id) or other == inner_id]
+    return [key for key in keys if "when" in moving.step(key) and "rule" in moving.entry(key)]
+
+
 def _sources(moving: Moving, step: Step, windows: List[str]) -> List[str]:
     """The checks that can be asked again and whose answer a window behind the change, or a rule on the way to it, uses."""
     graph = moving.graph
-    before = graph.before(step["id"])
-    ruled = {rule["fact"].split(".")[0] for one in (*before, step["id"]) if "when" in moving.step(one) and "rule" in moving.entry(one)
-             for _, rule in rules.comparisons(moving.step(one)["when"])}
+    outer = repeat.outer_id(step["id"])
+    before = graph.before(outer)
+    ruled_steps = [*(one for one in (*before, outer) if "when" in moving.step(one) and "rule" in moving.entry(one)),
+                   *_inner_ruled_steps(moving, step)]
+    ruled = {rule["fact"].split(".")[0] for one in ruled_steps for _, rule in rules.comparisons(moving.step(one)["when"])}
     wanted = {name.split(".")[0] for one in windows for _, name in references(moving.step(one)["wait"])} | (
         ruled - _seen_before_a_change(moving, before))
     return [one for one in graph.order if one in wanted and one in graph.steps and _can_be_asked(moving, moving.step(one))]
@@ -118,14 +131,16 @@ def _together(moving: Moving, one: str, found: List[reads.Reading]) -> reads.Rea
 # --- what it says ----------------------------------------------------------------------------------------------------------------
 
 def _judge(moving: Moving, step: Step, windows: List[str], gave: Mapping[str, Mapping[str, Any]]) -> Now:
-    before, known = moving.graph.before(step["id"]), moving.facts()
+    outer = repeat.outer_id(step["id"])
+    before, known = moving.graph.before(outer), moving.facts(step["id"])
     for one in windows:
         now = _window(moving, one, {**known, **gave})
         if now is not None:
             return now
     seen = _seen_before_a_change(moving, before)
     facts: Dict[str, Any] = {**known, **{one: value for one, value in gave.items() if one not in seen}}
-    for one in (*[other for other in moving.graph.order if other in before], step["id"]):
+    to_check = [*[other for other in moving.graph.order if other in before], outer, *_inner_ruled_steps(moving, step)]
+    for one in to_check:
         changed = _another_way(moving, one, facts)
         if changed is not None:
             return Now(late=changed)

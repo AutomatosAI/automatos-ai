@@ -23,6 +23,7 @@ from automatos_cli.commands.options import common_options
 from automatos_cli.commands.pdlc import pdlc_group
 from automatos_cli.commands.tasks import tasks_group
 from automatos_cli.commands.work import agents_group, missions_group, playbooks_group
+from automatos_cli.commands.workflows import workflows_group
 from automatos_cli.config import ENV_API_KEY, redact_secret
 from automatos_cli.context import AppContext
 from automatos_cli.errors import CliError
@@ -105,6 +106,7 @@ cli.add_command(credentials_group, name="credentials")
 cli.add_command(datasources_group, name="datasources")
 cli.add_command(alerts_group, name="alerts")
 cli.add_command(pdlc_group, name="pdlc")
+cli.add_command(workflows_group, name="workflows")
 cli.add_command(agent_guide_cmd, name="agent-guide")
 
 

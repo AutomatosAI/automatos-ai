@@ -19,6 +19,7 @@ from services.workflow_engine.calls import ANSWERED, CANNOT_TELL, FAILED, NO_ANS
 from services.workflow_engine.checks.base import Call, Check
 from services.workflow_engine.checks.here import GONE
 from services.workflow_engine.format import rules
+from services.workflow_engine.format.safe_regex import RegexLimitError
 from services.workflow_engine.format.spec import ROLES, Step
 from services.workflow_engine.format.values import look_up, seconds
 from services.workflow_engine.moving import LATE, Claim, Moving, StepFailed
@@ -72,12 +73,15 @@ def _still_wanted(moving: Moving, step: Step, check: Check) -> None:
 
 def settle(moving: Moving) -> None:
     """The run has ended. Find out what became of each change that was sent and never answered for, and make none."""
-    for step_id in moving.graph.order:
+    for step_id in moving.all_steps():
         entry = moving.entry(step_id)
         if entry.get("unsettled") and entry.get("state") not in journal.OVER:
+            step = moving.step(step_id)
+            if "check" not in step:
+                continue
             due = journal.moment((entry.get("call") or {}).get("until") or entry.get("again_at"))
             if due is None or moving.now >= due:
-                _claim(moving, moving.step(step_id), moving.checks[moving.step(step_id)["check"]], entry, only_ask=True)
+                _claim(moving, step, moving.checks[step["check"]], entry, only_ask=True)
 
 
 def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *, only_ask: bool = False) -> None:
@@ -153,13 +157,17 @@ def _after_the_end(moving: Moving, step: Step, claim: Claim, outcome: Outcome) -
 
 
 def _answered(moving: Moving, step: Step, check: Check, gave: Mapping[str, Any]) -> None:
-    if "until" in step and not rules.holds(step["until"], lambda path: look_up(path, gave)):
-        moving.write(step["id"], so_far=dict(gave), error=None, tries=None)
-        _ask_later(moving, step, "; ".join(rules.seen(step["until"], lambda path: look_up(path, gave))))
-        return
-    if "expect" in step and not rules.holds(step["expect"], lambda path: look_up(path, gave)):
-        moving.write(step["id"], answer=dict(gave), so_far=None)
-        moving.fails(step["id"], f"This is not as it has to be. {'; '.join(rules.seen(step['expect'], lambda path: look_up(path, gave)))}")
+    try:
+        if "until" in step and not rules.holds(step["until"], lambda path: look_up(path, gave)):
+            moving.write(step["id"], so_far=dict(gave), error=None, tries=None)
+            _ask_later(moving, step, "; ".join(rules.seen(step["until"], lambda path: look_up(path, gave))))
+            return
+        if "expect" in step and not rules.holds(step["expect"], lambda path: look_up(path, gave)):
+            moving.write(step["id"], answer=dict(gave), so_far=None)
+            moving.fails(step["id"], f"This is not as it has to be. {'; '.join(rules.seen(step['expect'], lambda path: look_up(path, gave)))}")
+            return
+    except RegexLimitError as problem:
+        moving.fails(step["id"], str(problem))
         return
     if check.spec.changes:
         changed.made(moving, step, by=moving.entry(step["id"]).get("acts_for"), gave=dict(gave))

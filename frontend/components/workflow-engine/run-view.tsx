@@ -10,7 +10,7 @@ import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { useTakeBack, useWorkflowRun } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
 import { workflowHref } from '@/lib/workflow-links'
-import type { RunStep, WorkflowRun } from '@/types/workflows'
+import type { CardKind, RepeatAttempt, RunStep, Value, WorkflowRun } from '@/types/workflows'
 import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
@@ -35,9 +35,124 @@ function Approvals({ step, run }: { step: RunStep; run: string }) {
   )
 }
 
+function repeatMetaOf(step: RunStep): { attempt?: number; maxAttempts?: number; attempts: RepeatAttempt[] } {
+  const src = step.repeat ?? step
+  const attempts = Array.isArray(src.attempts)
+    ? src.attempts
+    : Array.isArray(step.attempts)
+      ? step.attempts
+      : Array.isArray(step.answer?.attempts)
+        ? step.answer?.attempts ?? []
+        : []
+  const maxAttempts = typeof src.max_attempts === 'number'
+    ? src.max_attempts
+    : typeof step.max_attempts === 'number'
+      ? step.max_attempts
+      : typeof step.answer?.max_attempts === 'number'
+        ? step.answer.max_attempts
+        : undefined
+  const attempt = typeof src.attempt === 'number'
+    ? src.attempt
+    : typeof step.attempt === 'number'
+      ? step.attempt
+      : typeof step.answer?.attempt === 'number'
+        ? step.answer.attempt
+        : attempts.length > 0
+          ? attempts[attempts.length - 1].attempt
+          : undefined
+  return { attempt, maxAttempts, attempts }
+}
+
+function normalizeAttemptSteps(steps: RepeatAttempt['steps']): Array<{ id?: string; step?: string; title?: string; state?: string | null; error?: string | null }> {
+  if (!steps) return []
+  if (Array.isArray(steps)) return steps
+  return Object.entries(steps).map(([id, inner]) => ({ id, ...inner }))
+}
+
+/** Live attempt progress badge and collapsible attempt history for bounded `repeat` steps. */
+function RepeatHistory({ step }: { step: RunStep }) {
+  if (step.state === 'off') return null
+  const { attempt, maxAttempts, attempts } = repeatMetaOf(step)
+  if ((attempt === undefined || attempt === 0) && attempts.length === 0) return null
+  const progressLabel = attempt !== undefined && maxAttempts !== undefined
+    ? `Attempt ${attempt} / ${maxAttempts}`
+    : attempt !== undefined
+      ? `Attempt ${attempt}`
+      : `${attempts.length} attempt${attempts.length === 1 ? '' : 's'}`
+  const hasError = Boolean(step.error) || step.state === 'failed' || attempts.some((entry) => Boolean(entry.error) || entry.state === 'failed')
+  return (
+    <div className="space-y-1">
+      <span className="inline-flex items-center rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-foreground">
+        {progressLabel}
+      </span>
+      {attempts.length > 0 && (
+        <details open={hasError && step.state === 'failed'}>
+          <summary className="cursor-pointer text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Attempt history ({attempts.length})
+          </summary>
+          <ul
+            tabIndex={0}
+            aria-label="Attempt history"
+            className="mt-1 max-h-60 space-y-1 overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {attempts.map((entry, idx) => (
+              <li key={`${entry.attempt}-${idx}`} className="rounded-md bg-muted/50 px-2 py-1 text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-foreground">
+                  <span className="font-medium">Attempt {entry.attempt}</span>
+                  <span>{entry.state}</span>
+                </div>
+                {entry.error && <p className="mt-0.5 break-words text-destructive">{entry.error}</p>}
+                {(() => {
+                  const innerSteps = normalizeAttemptSteps(entry.steps)
+                  if (innerSteps.length === 0) return null
+                  return (
+                    <ul className="mt-1 space-y-0.5 pl-3">
+                      {innerSteps.map((inner, innerIdx) => (
+                        <li key={inner.id ?? inner.step ?? innerIdx} className="break-words">
+                          <span className="text-foreground">{inner.title ?? inner.id ?? inner.step ?? `Step ${innerIdx + 1}`}</span>
+                          {inner.state && `: ${inner.state}`}
+                          {inner.error && ` — ${inner.error}`}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                })()}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
+function TransformOutput({ step }: { step: RunStep }) {
+  const entries: Value[] = step.found.length > 0
+    ? step.found
+    : step.outputs
+      ? Object.entries(step.outputs).map(([label, value]) => ({ label, value }))
+      : []
+  if (entries.length === 0) return null
+  const preview = step.outputs ?? Object.fromEntries(entries.map((entry) => [entry.label, entry.value]))
+  return (
+    <div className="space-y-1">
+      <p className="text-[11px] font-medium text-muted-foreground">Transform output</p>
+      <pre
+        tabIndex={0}
+        aria-label="Transform output"
+        className="max-h-48 overflow-auto rounded-md bg-muted/60 p-2 font-mono text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {JSON.stringify(preview, null, 2)}
+      </pre>
+    </div>
+  )
+}
+
 /** The foot of a step's card in a run: who did it, what it found, and what it waits for. */
-function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
+function StepFoot({ step, run, kind }: { step: RunStep | undefined; run: string; kind?: CardKind }) {
   if (!step?.state) return null
+  const isTransform = kind === 'transform'
+  const isRepeat = kind === 'repeat' || Boolean(step.repeat) || step.attempt !== undefined || (step.attempts?.length ?? 0) > 0 || (step.answer?.attempts?.length ?? 0) > 0
   return (
     <div className="mt-2 space-y-1.5 border-t border-border pt-2 text-xs empty:hidden">
       {step.why && <p className="font-medium text-foreground">{step.why}{step.since && `, since ${formatRelative(step.since)}`}</p>}
@@ -45,7 +160,8 @@ function StepFoot({ step, run }: { step: RunStep | undefined; run: string }) {
       {step.stuck && <p className="font-medium text-foreground">{NOBODY_CAN}</p>}
       {step.error && <p className="break-words text-foreground">Its last error: {step.error}</p>}
       {step.by && step.state === 'done' && <p className="text-muted-foreground">Done by {step.by}{step.ended && `, ${sayTime(step.ended)}`}</p>}
-      <Values values={step.found} />
+      {isRepeat && <RepeatHistory step={step} />}
+      {isTransform ? <TransformOutput step={step} /> : <Values values={step.found} />}
       <Items items={step.items} />
       <Tickets tickets={step.tickets} />
       <Approvals step={step} run={run} />
@@ -103,7 +219,7 @@ export function RunView({ id }: { id: string }) {
       <Head run={run} />
       <p role="status" className="sr-only">{saved}</p>
       {mineFirst.map((card) => <RunCardPanel key={card.id} run={id} card={card} tickets={run.steps[card.step]?.tickets} title={titles[card.step]} people={run.people} onSaved={setSaved} />)}
-      <WorkflowMap picture={run.picture} look={(card) => STATES[run.steps[card.id]?.state ?? 'ahead']} under={(card) => <StepFoot step={run.steps[card.id]} run={id} />} />
+      <WorkflowMap picture={run.picture} look={(card) => STATES[run.steps[card.id]?.state ?? 'ahead']} under={(card) => <StepFoot step={run.steps[card.id]} run={id} kind={card.kind} />} />
     </div>
   )
 }

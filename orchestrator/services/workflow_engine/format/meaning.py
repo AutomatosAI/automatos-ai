@@ -2,13 +2,20 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Any, Dict, Iterator, List, Mapping, Tuple
+from typing import Any, Dict, FrozenSet, Iterator, List, Mapping, Optional, Tuple
 
-from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format import kinds, rules, transform
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, tickets_of
 from services.workflow_engine.format.errors import Fault, Path, WrongType
 from services.workflow_engine.format.graph import Graph, changes, signed
 from services.workflow_engine.format.spec import ITEM, REF, RESERVED, Body, Catalogue, Step
+from services.workflow_engine.repeat import BUILTIN_GIVES, LOOP_CONTEXT, ON_EXHAUSTED_CONTINUE, ON_EXHAUSTED_FAIL
+
+_LOOP_KINDS: Mapping[str, Any] = {
+    "attempt": kinds.NUMBER,
+    "max_attempts": kinds.NUMBER,
+    "previous_error": kinds.TEXT,
+}
 
 
 def references(value: Any, path: Path = ()) -> Iterator[Tuple[Path, str]]:
@@ -24,9 +31,16 @@ def references(value: Any, path: Path = ()) -> Iterator[Tuple[Path, str]]:
             yield path, name
 
 
-def used_by(step: Step) -> List[Tuple[Path, str]]:
+def used_by(step: Step, known_names: FrozenSet[str] = frozenset()) -> List[Tuple[Path, str]]:
     """Each fact or earlier answer a step uses, in its words, its inputs and its rule."""
-    found = list(references(step))
+    if "transform" in step:
+        found = list(transform.references(step["transform"], known_names))
+    elif "repeat" in step:
+        found = []
+        for idx, inner in enumerate(step["repeat"].get("body", ())):
+            found += [((*path_prefix, *p), name) for path_prefix in (("repeat", "body", idx),) for p, name in used_by(inner, known_names)]
+    else:
+        found = list(references(step))
     if "when" in step:
         found += [((*path, "fact"), one["fact"]) for path, one in rules.comparisons(step["when"])]
     return found
@@ -35,12 +49,31 @@ def used_by(step: Step) -> List[Tuple[Path, str]]:
 FAILED = {"failed": kinds.YES_NO, "error": kinds.TEXT}
 
 
+def _repeat_export_kinds(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
+    exports = step["repeat"].get("export") or {}
+    if not exports:
+        return {}
+    inner_by_id = {one["id"]: one for one in step["repeat"].get("body", ())}
+    out: Dict[str, Any] = {}
+    for name, spec in exports.items():
+        ref = spec["from"] if isinstance(spec, Mapping) else spec
+        first, *rest = ref.split(".")
+        if first in inner_by_id:
+            out[name] = kinds.part_of(gives(inner_by_id[first], catalogue), rest, f"step {step['id']} export {name}")
+    return out
+
+
 def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
     """What a step leaves for the steps after it, and the kind of each part. After a check that may fail, the only thing
     that is sure to be there is whether it did. One that is done for each thing in a list gives the answers of all that were done."""
     if "for_each" in step:
         one = {word: value for word, value in step.items() if word not in ("for_each", "may_fail")}
         return {"answers": {kinds.LIST_OF: {ITEM: kinds.TEXT, **gives(one, catalogue)}}, "done": kinds.NUMBER, "not-done": kinds.NUMBER, **FAILED}
+    if "repeat" in step:
+        base = {**BUILTIN_GIVES, **_repeat_export_kinds(step, catalogue)}
+        return {**base, **FAILED} if step.get("may_fail") else base
+    if "transform" in step:
+        return dict(step["gives"])
     if step.get("may_fail"):
         return dict(FAILED)
     if "check" in step:
@@ -82,12 +115,15 @@ def kind_of_item(body: Body, graph: Graph, catalogue: Catalogue, step: Step, whe
 def check_meaning(body: Body, catalogue: Catalogue) -> None:
     """Raise a ``Fault`` at the first thing that could never be right in a run."""
     ids = {step["id"] for step in body["steps"]}
+    seen_inner: set = set()
     for number, step in enumerate(body["steps"]):
         for spot, one in enumerate(step.get("after", [])):
             if one not in ids:
                 raise Fault(f"step {step['id']} comes after {one}, and there is no such step", ("steps", number, "after", spot))
         if "check" in step and step["check"] not in catalogue:
             raise Fault(f"step {step['id']}: there is no check called {step['check']}", ("steps", number, "check"))
+        if "repeat" in step:
+            _check_repeat_ids(body, step, ids, seen_inner, catalogue, ("steps", number, "repeat"))
     graph = Graph(body)
     for path, name in references(body["about"], ("about",)):
         if name not in body["facts"]:
@@ -96,15 +132,53 @@ def check_meaning(body: Body, catalogue: Catalogue) -> None:
         _Step(body, graph, catalogue, step, ("steps", number)).check()
 
 
+def _check_repeat_ids(body: Body, step: Step, outer_ids: set, seen_inner: set, catalogue: Catalogue, path: Path) -> None:
+    inner_body = step["repeat"]["body"]
+    inner_ids = {one["id"] for one in inner_body}
+    for idx, inner in enumerate(inner_body):
+        iid = inner["id"]
+        ipath = (*path, "body", idx)
+        if iid in body["facts"] or iid in RESERVED or iid in LOOP_CONTEXT or iid in outer_ids or iid in seen_inner:
+            raise Fault(f"step {step['id']}: inner step id {iid} collides with an existing name", (*ipath, "id"))
+        seen_inner.add(iid)
+        for spot, dep in enumerate(inner.get("after", [])):
+            if dep not in inner_ids:
+                raise Fault(f"step {iid} comes after {dep}, and there is no such step in repeat body", (*ipath, "after", spot))
+        if "check" in inner and inner["check"] not in catalogue:
+            raise Fault(f"step {iid}: there is no check called {inner['check']}", (*ipath, "check"))
+    Graph({"steps": inner_body})
+
+
 class _Step:
     """The checks on one step, with what is known when it runs."""
 
-    def __init__(self, body: Body, graph: Graph, catalogue: Catalogue, step: Step, path: Path) -> None:
+    def __init__(
+        self,
+        body: Body,
+        graph: Graph,
+        catalogue: Catalogue,
+        step: Step,
+        path: Path,
+        *,
+        outer_step: Optional[Step] = None,
+        inner_graph: Optional[Graph] = None,
+    ) -> None:
         self.body, self.graph, self.catalogue, self.step, self.path = body, graph, catalogue, step, path
+        self.outer_step = outer_step
+        self.inner_graph = inner_graph
         self.where = f"step {step['id']}"
+        self._known_names: FrozenSet[str] = frozenset(
+            {*body["facts"], *graph.steps, *(inner_graph.steps if inner_graph else ()), *RESERVED, *LOOP_CONTEXT}
+        )
 
     def check(self) -> None:
-        for path, name in used_by(self.step):
+        if "repeat" in self.step:
+            self._check_repeat()
+            return
+        if "transform" in self.step:
+            self._check_transform()
+            return
+        for path, name in used_by(self.step, self._known_names):
             self._known(name, (*self.path, *path))
         if "for_each" in self.step:
             self._each()
@@ -123,15 +197,115 @@ class _Step:
             self._for_changes()
         self._approved_first()
 
+    def _check_transform_ref(self, name: str, path: Path) -> None:
+        parts = name.split(".")
+        first = parts[0]
+        if first in self.body["facts"] or first in self.graph.steps or (self.inner_graph is not None and first in self.inner_graph.steps):
+            for idx in range(1, len(parts)):
+                prefix = ".".join(parts[:idx])
+                try:
+                    pk = self._kind_at(prefix, path)
+                except WrongType:
+                    continue
+                if pk == kinds.JSON:
+                    self._known(prefix, path)
+                    return
+        self._known(name, path)
+
+    def _check_transform(self) -> None:
+        self._check_when()
+        for path, name in transform.references(self.step["transform"], self._known_names):
+            self._check_transform_ref(name, (*self.path, *path))
+        transform.check_step(
+            self.step["transform"],
+            self.step["gives"],
+            lambda name, p: self._kind_at(name, p),
+            self.where,
+            (*self.path, "transform"),
+            self._known_names,
+        )
+
+    def _check_repeat(self) -> None:
+        rep, rep_path = self.step["repeat"], (*self.path, "repeat")
+        self._check_when()
+        ig = Graph({"steps": rep["body"]})
+        for idx, inner in enumerate(rep["body"]):
+            _Step(self.body, self.graph, self.catalogue, inner, (*rep_path, "body", idx),
+                  outer_step=self.step, inner_graph=ig).check()
+        if "until" in rep:
+            self._check_repeat_until(rep["until"], ig, (*rep_path, "until"))
+        if "export" in rep:
+            self._check_repeat_export(rep, ig, (*rep_path, "export"))
+        if "gives" in self.step:
+            self._check_repeat_gives()
+
+    def _check_when(self) -> None:
+        if "when" not in self.step:
+            return
+        for path, one in rules.comparisons(self.step["when"], f"{self.where} when", (*self.path, "when")):
+            self._known(one["fact"], path)
+        rules.check(self.step["when"], lambda name, _path: self._kind_at(name, _path), self.where, (*self.path, "when"))
+
+    def _check_repeat_gives(self) -> None:
+        expected = {**BUILTIN_GIVES, **_repeat_export_kinds(self.step, self.catalogue)}
+        if self.step.get("may_fail"):
+            expected = {**expected, **FAILED}
+        if set(self.step["gives"]) != set(expected):
+            raise Fault(f"{self.where}: gives must match {', '.join(expected)}", (*self.path, "gives"))
+        for k, v in self.step["gives"].items():
+            if v != expected[k]:
+                raise WrongType(f"{self.where}: gives {k} should be {kinds.said(expected[k])}, not {kinds.said(v)}", (*self.path, "gives", k))
+
+    def _check_repeat_until(self, rule: Dict[str, Any], ig: Graph, path: Path) -> None:
+        def lookup(name: str, p: Path) -> Any:
+            first, *rest = name.split(".")
+            if first in _LOOP_KINDS:
+                return kinds.part_of(_LOOP_KINDS[first], rest, f"{self.where} until", p)
+            if first in ig.steps:
+                if not rest:
+                    raise WrongType(f"{self.where} until: say which part of {first} you mean", p)
+                if ig.may_be_skipped(first):
+                    raise Fault(f"{self.where} until uses {name}, and {first} may have been skipped", p)
+                return kinds.part_of(gives(ig.steps[first], self.catalogue), rest, f"{self.where} until", p)
+            self._known(name, p)
+            return self._kind_at(name, p)
+
+        rules.check(rule, lookup, f"{self.where} until", path)
+
+    def _check_repeat_export(self, rep: Mapping[str, Any], ig: Graph, path: Path) -> None:
+        needs_default = rep.get("on_exhausted", ON_EXHAUSTED_FAIL) == ON_EXHAUSTED_CONTINUE or bool(self.step.get("may_fail"))
+        for name, spec in rep["export"].items():
+            ref = spec["from"] if isinstance(spec, Mapping) else spec
+            has_default = isinstance(spec, Mapping) and "default" in spec
+            first, *rest = ref.split(".")
+            if first not in ig.steps or not rest:
+                raise Fault(f"{self.where}: export {name} must reference an inner step output", (*path, name))
+            if ig.may_be_skipped(first):
+                raise Fault(f"{self.where}: export {name} uses {ref}, and {first} may have been skipped", (*path, name))
+            kind = kinds.part_of(gives(ig.steps[first], self.catalogue), rest, f"{self.where} export {name}", (*path, name))
+            if needs_default and not has_default:
+                raise Fault(f"{self.where}: export {name} requires default when on_exhausted is continue or may_fail is true", (*path, name))
+            if has_default:
+                kinds.fit(spec["default"], kind, f"{self.where}: export {name} default", (*path, name, "default"))
+
+    def _known_step_ref(self, graph: Graph, owner_id: str, first: str, name: str, path: Path) -> None:
+        if first not in graph.before(owner_id):
+            raise Fault(f"{self.where} uses {name}, and {first} does not come before it", path)
+        if not graph.surely_ran(owner_id, first):
+            raise Fault(f"{self.where} uses {name}, and {first} may have been skipped", path)
+
     def _known(self, name: str, path: Path) -> None:
         first = name.split(".")[0]
         if first == ITEM and "for_each" not in self.step:
             raise Fault(f"{self.where} uses {name}, and only a step with for_each has one", path)
-        if first in self.graph.steps:
-            if first not in self.graph.before(self.step["id"]):
-                raise Fault(f"{self.where} uses {name}, and {first} does not come before it", path)
-            if not self.graph.surely_ran(self.step["id"], first):
-                raise Fault(f"{self.where} uses {name}, and {first} may have been skipped", path)
+        if first in _LOOP_KINDS:
+            if self.outer_step is None:
+                raise Fault(f"{self.where} uses {name}, which is only available inside repeat", path)
+        elif self.inner_graph is not None and first in self.inner_graph.steps:
+            self._known_step_ref(self.inner_graph, self.step["id"], first, name, path)
+        elif first in self.graph.steps:
+            owner_id = self.outer_step["id"] if self.outer_step is not None else self.step["id"]
+            self._known_step_ref(self.graph, owner_id, first, name, path)
         elif first not in RESERVED and first not in self.body["facts"]:
             raise Fault(f"{self.where} uses {name}, and nothing gives it", path)
         self._kind_at(name, path)
@@ -140,6 +314,13 @@ class _Step:
         first, *rest = name.split(".")
         if first == ITEM:
             return kinds.part_of(self._item(), rest, self.where, path)
+        if self.inner_graph is not None and first in _LOOP_KINDS:
+            return kinds.part_of(_LOOP_KINDS[first], rest, self.where, path)
+        if self.inner_graph is not None and first in self.inner_graph.steps:
+            kind: Any = gives(self.inner_graph.steps[first], self.catalogue)
+            if not rest:
+                raise WrongType(f"{self.where}: say which part of {first} you mean: {', '.join(kind)}", path)
+            return kinds.part_of(kind, rest, self.where, path)
         return kind_at(self.body, self.graph, self.catalogue, name, self.where, path)
 
     def _item(self) -> Any:
@@ -264,15 +445,19 @@ class _Step:
         people_sign = signed(self.step, self.catalogue)
         if people_sign and self.step.get("without_approval"):
             raise Fault(f"{self.where}: people sign this change itself, so without_approval says nothing here. Take it away", self.path)
-        if not self.graph.approved()[self.step["id"]]:
+        owner_id = self.outer_step["id"] if self.outer_step is not None else self.step["id"]
+        if not self.graph.approved()[owner_id]:
             if not people_sign and not self.step.get("without_approval"):
                 raise Fault(f"{self.where} changes something, and a run can reach it with no approval. Put an approval before it, or "
                             "say without_approval: true", self.path)
             return
-        behind = self.graph.before(self.step["id"])
+        behind = self.graph.before(owner_id)
         for approval in (one for one in behind if "approval" in self.graph.steps[one]):
-            for path, name in used_by(self.step):
+            for path, name in used_by(self.step, self._known_names):
                 first = name.split(".")[0]
+                if self.inner_graph is not None and first in self.inner_graph.steps:
+                    raise Fault(f"{self.where} uses {name}, which is not known yet when {approval} is asked. People have to see "
+                                "what they approve", (*self.path, *path))
                 if first in self.graph.steps and first not in self.graph.before(approval):
                     raise Fault(f"{self.where} uses {name}, which is not known yet when {approval} is asked. People have to see "
                                 "what they approve", (*self.path, *path))
