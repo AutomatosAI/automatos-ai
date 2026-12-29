@@ -2,36 +2,58 @@
 
 Governance boundaries:
 - Strictly disabled on enterprise workspaces (``allows_autonomous_webhook_triggers()`` is False).
-- Strictly opt-in: NEVER auto-creates ``review-pull-request`` from untrusted webhooks; the workflow
-  must already be installed and confirmed/runnable in the workspace.
-- Fetches authoritative head commit & base branch from GitHub, rejects closed/merged PRs, and
-  deduplicates existing ``running``/``finished`` runs for the same ``(repo, pull, commit)``.
+- Strictly authorized:
+  - ``github.issue_comment.created`` requires ``author_association`` in OWNER/MEMBER/COLLABORATOR.
+  - ``github.pull_request.review_requested`` requires a bot requested reviewer.
+- Strictly opt-in:
+  - NEVER auto-creates ``review-pull-request`` from untrusted webhooks; the workflow must already
+    be installed and runnable in the workspace.
+  - Requires ``.automatos-review.yaml`` on the PR's **protected base ref** with ``enabled: true``
+    and the matching trigger name (``mention`` or ``reviewer_assigned``).
+- Rejects closed, merged, draft, and fork PRs.
+- Verifies actor attribution (``confirmed_by`` or ``saved_by``) is still an active workspace member
+  with ``playbooks:execute`` permission — never falls back to a hardcoded user ID.
+- Uses a PostgreSQL transaction-scoped advisory lock + SQL JSONB deduplication across
+  ``(running, paused, finished)`` states for ``(repo, pull, commit)``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 from typing import Any, Mapping, Optional, Tuple
 from uuid import UUID
 
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from core.models.workflow_definitions import FINISHED, RUNNING, WorkflowDefinition, WorkflowRun
+from core.database.database import SessionLocal
+from core.models.workflow_definitions import FINISHED, PAUSED, RUNNING, WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.pr_review_runner import REVIEW_PR_WORKFLOW_NAME
 from services.sandbox.protocol import SandboxError, validate_commit_sha
-from services.workflow_engine import start, store
-from services.workflow_engine.checks import checks_to_read, github
+from services.workflow_engine import people, start, store
+from services.workflow_engine.checks import checks_to_read, github as gh_checks
+from services.workflow_engine.checks.base import CheckFailed
+from services.workflow_engine.checks.github_review import (
+    GET_FILE_CONTENT_ACTION,
+    GET_PULL_REQUEST_ACTION,
+    REVIEW_CONFIG_PATH,
+    _decode_review_config_payload,
+)
 
 logger = logging.getLogger(__name__)
 
-PR_REVIEW_TRIGGER_KINDS = frozenset({
-    "github.issue_comment.created",
-    "github.pull_request.review_requested",
-})
+TRIGGER_KIND_TO_NAME: Mapping[str, str] = {
+    "github.issue_comment.created": "mention",
+    "github.pull_request.review_requested": "reviewer_assigned",
+}
+PR_REVIEW_TRIGGER_KINDS = frozenset(TRIGGER_KIND_TO_NAME)
+_ALLOWED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _WEBHOOK_CREATOR_LABEL = "github_webhook"
-_DEDUP_STATES = (RUNNING, FINISHED)
+_DEDUP_STATES = (RUNNING, PAUSED, FINISHED)
 
 
 def _signal_meta(signal: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -42,10 +64,20 @@ def _signal_meta(signal: Mapping[str, Any]) -> Mapping[str, Any]:
     return meta if isinstance(meta, Mapping) else {}
 
 
+def _is_authorized_trigger_actor(kind: str, meta: Mapping[str, Any]) -> bool:
+    if kind == "github.issue_comment.created":
+        assoc = str(meta.get("author_association") or "").strip().upper()
+        return assoc in _ALLOWED_AUTHOR_ASSOCIATIONS
+    if kind == "github.pull_request.review_requested":
+        rr_type = str(meta.get("requested_reviewer_type") or "").strip().lower()
+        rr_login = str(meta.get("requested_reviewer_login") or "").strip().lower()
+        return rr_type == "bot" or rr_login.endswith("[bot]")
+    return False
+
+
 def _extract_repo_and_pull(meta: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
-    raw_repo = str(meta.get("repository") or "").strip()
     try:
-        clean_repo = validate_repo_slug(raw_repo)
+        clean_repo = validate_repo_slug(str(meta.get("repository") or "").strip())
     except GitGrantError:
         return None
     raw_pull = meta.get("pull_number")
@@ -55,14 +87,28 @@ def _extract_repo_and_pull(meta: Mapping[str, Any]) -> Optional[Tuple[str, int]]
         pull_num = int(raw_pull)
     except (TypeError, ValueError):
         return None
-    if pull_num < 1:
+    return (clean_repo, pull_num) if pull_num >= 1 else None
+
+
+def _resolve_authorized_starter(db: Session, workspace_id: UUID, runnable: Any) -> Optional[int]:
+    candidate = getattr(runnable, "confirmed_by", None) or getattr(runnable, "saved_by", None)
+    if isinstance(candidate, bool) or candidate is None:
         return None
-    return clean_repo, pull_num
+    try:
+        person_id = int(candidate)
+    except (TypeError, ValueError):
+        return None
+    if person_id < 1:
+        return None
+    members = people.members_of(db, workspace_id, person_id)
+    if not people.People(members, {}).may(person_id, "playbooks:execute"):
+        return None
+    return person_id
 
 
 def _find_runnable_review_workflow(
     db: Session, workspace_id: UUID,
-) -> Optional[Tuple[WorkflowDefinition, Any]]:
+) -> Optional[Tuple[UUID, int]]:
     wf = (
         db.query(WorkflowDefinition)
         .filter(
@@ -74,72 +120,114 @@ def _find_runnable_review_workflow(
     )
     if wf is None:
         return None
-    checks = checks_to_read(db, workspace_id)
-    runnable = store.may_run(db, wf, checks)
-    return (wf, runnable) if runnable is not None else None
+    runnable = store.may_run(db, wf, checks_to_read(db, workspace_id))
+    if runnable is None:
+        return None
+    starter_person = _resolve_authorized_starter(db, workspace_id, runnable)
+    return (wf.id, starter_person) if starter_person is not None else None
 
 
-async def _fetch_open_pr_target(
-    workspace_id: UUID, repo: str, pull_num: int,
-) -> Optional[Tuple[str, str]]:
-    owner, name = repo.split("/", 1)
-    async with github.reading(workspace_id) as ask:
-        pull_data = await ask(
-            "GITHUB_GET_A_PULL_REQUEST",
-            {"owner": owner, "repo": name, "pull_number": pull_num},
-        )
-    if str(pull_data.get("state") or "").strip().lower() != "open" or pull_data.get("merged") is True:
+def _parse_open_same_repo_pr(pull_data: Mapping[str, Any]) -> Optional[Tuple[str, str, str]]:
+    if (
+        str(pull_data.get("state") or "").strip().lower() != "open"
+        or pull_data.get("merged") is True
+        or pull_data.get("draft") is True
+    ):
         return None
     head = pull_data.get("head") if isinstance(pull_data.get("head"), Mapping) else {}
     base = pull_data.get("base") if isinstance(pull_data.get("base"), Mapping) else {}
+    head_repo = head.get("repo") if isinstance(head.get("repo"), Mapping) else {}
+    base_repo = base.get("repo") if isinstance(base.get("repo"), Mapping) else {}
+    head_full = str(head_repo.get("full_name") or "").strip().lower()
+    base_full = str(base_repo.get("full_name") or "").strip().lower()
+    if not head_full or not base_full or head_full != base_full:
+        return None
     try:
         commit = validate_commit_sha(str(head.get("sha") or "").strip())
         branch = validate_branch_name(str(base.get("ref") or "").strip(), field="branch")
     except (SandboxError, AppYamlError):
         return None
+    base_sha = str(base.get("sha") or "").strip()
+    protected_ref = base_sha if base_sha else branch
+    return commit, branch, protected_ref
+
+
+async def _fetch_opted_in_pr_target(
+    workspace_id: UUID, repo: str, pull_num: int, trigger_name: str,
+) -> Optional[Tuple[str, str]]:
+    owner, name = repo.split("/", 1)
+    async with gh_checks._executor(workspace_id) as executor:
+        pr_res = await executor.execute(
+            action=GET_PULL_REQUEST_ACTION,
+            params={"owner": owner, "repo": name, "pull_number": pull_num},
+            agent_id=0, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
+        )
+        if not isinstance(pr_res, Mapping) or not pr_res.get("success"):
+            return None
+        pr_data = pr_res.get("data") if isinstance(pr_res.get("data"), Mapping) else {}
+        parsed_pr = _parse_open_same_repo_pr(pr_data)
+        if parsed_pr is None:
+            return None
+        commit, branch, protected_ref = parsed_pr
+
+        # Load `.automatos-review.yaml` strictly from the PR's protected base ref (never PR head).
+        cfg_res = await executor.execute(
+            action=GET_FILE_CONTENT_ACTION,
+            params={"owner": owner, "repo": name, "path": REVIEW_CONFIG_PATH, "ref": protected_ref},
+            agent_id=0, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
+        )
+        if not isinstance(cfg_res, Mapping) or not cfg_res.get("success"):
+            return None
+    try:
+        cfg = _decode_review_config_payload(cfg_res.get("data"))
+    except CheckFailed:
+        return None
+    if not cfg.enabled or trigger_name not in cfg.triggers:
+        return None
     return commit, branch
+
+
+def _acquire_pr_review_lock(
+    db: Session, workspace_id: UUID, repo: str, pull_num: int, commit: str,
+) -> None:
+    if db.bind is None or db.bind.dialect.name != "postgresql":
+        return
+    digest = hashlib.sha256(
+        f"pr-review:{workspace_id}:{repo.lower()}:{pull_num}:{commit.lower()}".encode("utf-8")
+    ).digest()
+    lock_key = int.from_bytes(digest[:8], "big", signed=True)
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
 
 
 def _find_existing_review_run(
     db: Session, workspace_id: UUID, definition_id: UUID, repo: str, pull_num: int, commit: str,
 ) -> Optional[WorkflowRun]:
-    repo_low = repo.lower()
-    commit_low = commit.lower()
-    rows = (
+    return (
         db.query(WorkflowRun)
         .filter(
             WorkflowRun.workspace_id == workspace_id,
             WorkflowRun.definition_id == definition_id,
             WorkflowRun.state.in_(_DEDUP_STATES),
+            func.lower(WorkflowRun.facts["repo"].astext) == repo.lower(),
+            WorkflowRun.facts["pull"].astext == str(pull_num),
+            func.lower(WorkflowRun.facts["commit"].astext) == commit.lower(),
         )
         .order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc())
-        .all()
+        .first()
     )
-    for row in rows:
-        facts = row.facts if isinstance(row.facts, Mapping) else {}
-        if (
-            str(facts.get("repo") or "").strip().lower() == repo_low
-            and _safe_pull_match(facts.get("pull"), pull_num)
-            and str(facts.get("commit") or "").strip().lower() == commit_low
-        ):
-            return row
-    return None
 
 
-def _safe_pull_match(raw_pull: Any, expected: int) -> bool:
-    if isinstance(raw_pull, bool) or raw_pull is None:
-        return False
+def _lookup_workflow_short(workspace_id: UUID) -> Optional[Tuple[UUID, int]]:
+    db = SessionLocal()
     try:
-        return int(raw_pull) == expected
-    except (TypeError, ValueError):
-        return False
+        return _find_runnable_review_workflow(db, workspace_id)
+    finally:
+        db.close()
 
 
-def _start_triggered_run(
+def _dedup_and_start(
     db: Session,
     workspace_id: UUID,
-    wf: WorkflowDefinition,
-    runnable: Any,
     *,
     repo: str,
     pull_num: int,
@@ -147,18 +235,21 @@ def _start_triggered_run(
     branch: str,
     kind: str,
     delivery_id: Optional[str],
-) -> UUID:
-    starter_person = int(
-        getattr(wf, "created_by", None)
-        or getattr(runnable, "saved_by", None)
-        or getattr(runnable, "confirmed_by", None)
-        or 1
-    )
+) -> Optional[UUID]:
+    _acquire_pr_review_lock(db, workspace_id, repo, pull_num, commit)
+    # Re-verify workflow & starter authorization inside the lock/transaction.
+    found = _find_runnable_review_workflow(db, workspace_id)
+    if found is None:
+        return None
+    wf_id, starter_person = found
+    existing = _find_existing_review_run(db, workspace_id, wf_id, repo, pull_num, commit)
+    if existing is not None:
+        return existing.id
     facts = {"repo": repo, "pull": pull_num, "commit": commit, "branch": branch}
     run = start.start(
         db,
         workspace_id,
-        wf.id,
+        wf_id,
         facts,
         start.Starter(person=starter_person, created_by=_WEBHOOK_CREATOR_LABEL),
     )
@@ -174,42 +265,79 @@ def _start_triggered_run(
     return run.id
 
 
-async def maybe_route_pr_review_signal(
-    db: Session, workspace_id: UUID, signal: Mapping[str, Any],
+def _dedup_and_start_short(
+    workspace_id: UUID,
+    *,
+    repo: str,
+    pull_num: int,
+    commit: str,
+    branch: str,
+    kind: str,
+    delivery_id: Optional[str],
 ) -> Optional[UUID]:
-    """Optionally start a ``review-pull-request`` run from an actionable GitHub signal."""
+    db = SessionLocal()
+    try:
+        run_id = _dedup_and_start(
+            db, workspace_id,
+            repo=repo, pull_num=pull_num, commit=commit, branch=branch,
+            kind=kind, delivery_id=delivery_id,
+        )
+        db.commit()
+        return run_id
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+async def maybe_route_pr_review_signal(
+    db: Optional[Session], workspace_id: UUID, signal: Mapping[str, Any],
+) -> Optional[UUID]:
+    """Optionally start a ``review-pull-request`` run from an authorized, opted-in GitHub signal.
+
+    Pass ``db=None`` from async worker handlers so no DB session/transaction is held across
+    outbound GitHub HTTP requests.
+    """
     from services.connector_signals import allows_autonomous_webhook_triggers, is_actionable_signal
 
     if not allows_autonomous_webhook_triggers():
         return None
     kind = str(signal.get("kind") or "").strip().lower()
-    if kind not in PR_REVIEW_TRIGGER_KINDS or not is_actionable_signal(signal):
+    trigger_name = TRIGGER_KIND_TO_NAME.get(kind)
+    if trigger_name is None or not is_actionable_signal(signal):
         return None
-
-    ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
-    found = _find_runnable_review_workflow(db, ws_uuid)
-    if found is None:
-        return None
-    wf, runnable = found
-
     meta = _signal_meta(signal)
+    if not _is_authorized_trigger_actor(kind, meta):
+        return None
     target = _extract_repo_and_pull(meta)
     if target is None:
         return None
     clean_repo, pull_num = target
+    ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
 
-    pr_state = await _fetch_open_pr_target(ws_uuid, clean_repo, pull_num)
+    found = (
+        _find_runnable_review_workflow(db, ws_uuid)
+        if db is not None
+        else await asyncio.to_thread(_lookup_workflow_short, ws_uuid)
+    )
+    if found is None:
+        return None
+
+    pr_state = await _fetch_opted_in_pr_target(ws_uuid, clean_repo, pull_num, trigger_name)
     if pr_state is None:
         return None
     commit, branch = pr_state
-
-    existing = _find_existing_review_run(db, ws_uuid, wf.id, clean_repo, pull_num, commit)
-    if existing is not None:
-        return existing.id
-
     delivery_id = str(meta.get("delivery_id") or "").strip() or None
-    return _start_triggered_run(
-        db, ws_uuid, wf, runnable,
+
+    if db is not None:
+        return _dedup_and_start(
+            db, ws_uuid,
+            repo=clean_repo, pull_num=pull_num, commit=commit, branch=branch,
+            kind=kind, delivery_id=delivery_id,
+        )
+    return await asyncio.to_thread(
+        _dedup_and_start_short, ws_uuid,
         repo=clean_repo, pull_num=pull_num, commit=commit, branch=branch,
         kind=kind, delivery_id=delivery_id,
     )

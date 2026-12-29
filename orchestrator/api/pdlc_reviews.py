@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
@@ -28,6 +29,7 @@ from services.pdlc.prove_pr import (
     PullRequestMetadata,
     WorkflowConfirmationRequiredError,
     fetch_pr_metadata,
+    is_pdlc_enabled,
     parse_github_pr_address,
 )
 from services.workflow_engine.checks import github as gh_checks
@@ -206,6 +208,15 @@ async def get_review_run_detail(
     return await asyncio.to_thread(_get_run_sync, request, ctx.workspace_id, run_id)
 
 
+def _check_pdlc_enabled_sync(request: Request, workspace_id: UUID) -> None:
+    with _open_route_db(request) as db:
+        if not is_pdlc_enabled(db, workspace_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="PDLC is not enabled for this workspace. Enable the PDLC module or coding sandboxes first.",
+            )
+
+
 @router.post("/start", status_code=status.HTTP_201_CREATED, dependencies=[EXECUTOR])
 async def start_review(
     request: Request,
@@ -215,6 +226,7 @@ async def start_review(
 ) -> Dict[str, Any]:
     """Resolve authoritative PR metadata from GitHub and start a ``review-pull-request`` run."""
     repo, pull = _resolve_repo_and_pull(body)
+    await asyncio.to_thread(_check_pdlc_enabled_sync, request, ctx.workspace_id)
     try:
         meta = await fetch_pr_metadata(ctx.workspace_id, repo, pull)
     except ProvePrError as exc:
@@ -246,10 +258,17 @@ async def validate_review_config(body: ValidateReviewConfigRequest) -> Dict[str,
     has_cfg = body.config is not None
     if has_yaml == has_cfg:
         raise HTTPException(status_code=422, detail="Provide exactly one of 'yaml' or 'config'.")
-    raw_yaml = body.yaml if has_yaml else yaml.safe_dump(body.config, sort_keys=False, allow_unicode=True)
+    if has_cfg:
+        try:
+            encoded = json.dumps(body.config).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid config payload: {exc}") from None
+        if len(encoded) > 64 * 1024:
+            raise HTTPException(status_code=422, detail="Config payload exceeds maximum allowed size (64 KB).")
     try:
+        raw_yaml = body.yaml if has_yaml else yaml.safe_dump(body.config, sort_keys=False, allow_unicode=True)
         cfg = parse_review_config(raw_yaml or "")
-    except ReviewConfigError as exc:
+    except (ReviewConfigError, yaml.YAMLError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     cfg_dict, cfg_yaml = serialize_review_config(cfg)
     return {"valid": True, "config": cfg_dict, "yaml": cfg_yaml}

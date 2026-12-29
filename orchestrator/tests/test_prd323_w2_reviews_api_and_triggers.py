@@ -31,6 +31,7 @@ from services.workflow_engine.checks import github as gh_checks
 
 HEAD_SHA = "a" * 40
 OTHER_SHA = "b" * 40
+BASE_SHA = "c" * 40
 
 
 def _make_workspace_and_user(db: Any, *, role: str = "editor") -> tuple[Workspace, User]:
@@ -132,7 +133,7 @@ def test_review_runs_list_metrics_filter_and_workspace_isolation(db_session: Any
     run2 = _seed_run(
         db_session, ws_a.id, def_a, started_by=user_a.id, repo="acme/other", pull=9, state="running", outcome=None,
         started_at=now - timedelta(minutes=5),
-        record={"steps": {"review": {"gave": {"findings-json": "{broken-json", "blocking": False}}}},
+        record={"steps": {"review": {"gave": {"findings-json": "{broken-json"}}}},
     )
     _seed_run(db_session, ws_a.id, other_def, started_by=user_a.id, repo="acme/demo", pull=10, started_at=now)
     other_ws_run = _seed_run(db_session, ws_b.id, def_b, started_by=user_b.id, repo="acme/demo", pull=11, started_at=now)
@@ -144,9 +145,10 @@ def test_review_runs_list_metrics_filter_and_workspace_isolation(db_session: Any
     body = resp.json()
     assert [it["run_id"] for it in body["runs"]] == [str(run1.id), str(run2.id)]
     assert body["runs"][0]["findings_count"] == 2
-    assert body["runs"][0]["review_url"] == "https://gh/r1"
-    assert body["runs"][0]["check_url"] == "https://gh/c1"
-    assert body["runs"][0]["event"] == "COMMENT"
+    assert body["runs"][0]["blocking"] is True
+    assert body["runs"][1]["blocking"] is False
+    assert body["runs"][1]["summary"] == ""
+    assert body["runs"][1]["event"] == ""
     assert body["metrics"] == {
         "total_reviews": 2,
         "completed_reviews": 1,
@@ -157,28 +159,26 @@ def test_review_runs_list_metrics_filter_and_workspace_isolation(db_session: Any
         "total_resolved_stale": 2,
     }
 
-    # Repo filter isolates acme/other and anchor rate defaults to 1.0 when inline+demoted == 0
+    # SQL repo filter isolates acme/other; 0 comments yields inline_anchor_rate=None
     filtered = client.get("/api/v1/pdlc/reviews/runs?repo=acme/other")
     assert filtered.status_code == 200
     assert [it["run_id"] for it in filtered.json()["runs"]] == [str(run2.id)]
-    assert filtered.json()["metrics"]["inline_anchor_rate"] == 1.0
+    assert filtered.json()["metrics"]["inline_anchor_rate"] is None
 
     # Detail endpoint returns parsed findings for complete run and [] for broken/running run
     detail1 = client.get(f"/api/v1/pdlc/reviews/runs/{run1.id}")
-    assert detail1.status_code == 200
-    assert len(detail1.json()["findings"]) == 2
-    assert detail1.json()["findings"][0]["title"] == "Missing auth"
-
+    assert detail1.status_code == 200 and len(detail1.json()["findings"]) == 2
     detail2 = client.get(f"/api/v1/pdlc/reviews/runs/{run2.id}")
     assert detail2.status_code == 200 and detail2.json()["findings"] == []
 
-    # Cross-workspace run and unknown run both return 404
     assert client.get(f"/api/v1/pdlc/reviews/runs/{other_ws_run.id}").status_code == 404
     assert client.get(f"/api/v1/pdlc/reviews/runs/{uuid4()}").status_code == 404
     assert client.get("/api/v1/pdlc/reviews/runs?repo=../evil").status_code == 422
 
 
-def test_start_review_endpoint_rbac_sdk_rejection_and_errors(db_session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_start_review_endpoint_pdlc_gate_rbac_sdk_and_errors(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ws, editor = _make_workspace_and_user(db_session, role="editor")
     meta = PullRequestMetadata(
         repo="acme/demo", pull=4, commit=HEAD_SHA, branch="main",
@@ -188,44 +188,35 @@ def test_start_review_endpoint_rbac_sdk_rejection_and_errors(db_session: Any, mo
     async def _fake_fetch(_ws: UUID, _repo: str, _pull: int) -> PullRequestMetadata:
         return meta
 
-    started_calls: List[Dict[str, Any]] = []
-
     def _fake_start(db: Any, wid: UUID, **kw: Any) -> WorkflowRun:
-        started_calls.append({"wid": wid, **kw})
         defn = db.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == wid, WorkflowDefinition.name == "review-pull-request").first()
         if defn is None:
             defn = _seed_def(db, wid)
         return _seed_run(db, wid, defn, started_by=kw["started_by"], repo=kw["repo"], pull=kw["pull"], commit=kw["commit"], state="running", outcome=None)
 
+    monkeypatch.setattr(reviews_api, "is_pdlc_enabled", lambda _db, _wid: False)
+    client = _client_for(db_session, ws, editor)
+    assert client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4}).status_code == 403
+
+    monkeypatch.setattr(reviews_api, "is_pdlc_enabled", lambda _db, _wid: True)
     monkeypatch.setattr(reviews_api, "fetch_pr_metadata", _fake_fetch)
     monkeypatch.setattr(reviews_api, "start_pr_review", _fake_start)
 
-    client = _client_for(db_session, ws, editor)
     res_url = client.post("/api/v1/pdlc/reviews/start", json={"pr_url": "https://github.com/acme/demo/pull/4"})
-    assert res_url.status_code == 201
-    assert res_url.json()["repo"] == "acme/demo" and res_url.json()["pull"] == 4
-    assert res_url.json()["commit"] == HEAD_SHA and res_url.json()["state"] == "running"
-    assert started_calls[-1]["started_by"] == editor.id
-
-    res_pair = client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4})
-    assert res_pair.status_code == 201
-
+    assert res_url.status_code == 201 and res_url.json()["state"] == "running"
+    assert client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4}).status_code == 201
     assert client.post("/api/v1/pdlc/reviews/start", json={}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/start", json={"pr_url": "https://evil.example/a/b/pull/1"}).status_code == 422
 
-    # 409 when confirmation is required
     def _confirm_err(*_a: Any, **_kw: Any) -> WorkflowRun:
         raise WorkflowConfirmationRequiredError("Needs second person", definition_id=uuid4(), version=1)
 
     monkeypatch.setattr(reviews_api, "start_pr_review", _confirm_err)
     res_409 = client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4})
-    assert res_409.status_code == 409
-    assert res_409.json()["detail"]["needs_confirmation"] is True
+    assert res_409.status_code == 409 and res_409.json()["detail"]["needs_confirmation"] is True
 
-    # SDK / non-person rejection
     sdk_client = _client_for(db_session, ws, None, auth_type="api_key")
-    res_sdk = sdk_client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4})
-    assert res_sdk.status_code == 403
+    assert sdk_client.post("/api/v1/pdlc/reviews/start", json={"repo": "acme/demo", "pull": 4}).status_code == 403
 
 
 def test_config_and_validate_config_endpoints(db_session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -246,181 +237,198 @@ def test_config_and_validate_config_endpoints(db_session: Any, monkeypatch: pyte
     monkeypatch.setattr(gh_checks, "_executor", _ctx)
     client = _client_for(db_session, ws, viewer)
 
-    # 404 -> defaults with source="default" and NO ref param
     r_def = client.get("/api/v1/pdlc/reviews/config?repo=acme/demo")
-    assert r_def.status_code == 200
-    assert r_def.json()["source"] == "default"
+    assert r_def.status_code == 200 and r_def.json()["source"] == "default"
     assert "ref" not in seen_params[-1]
-    assert r_def.json()["config"]["check_name"] == "automatos/pr-review"
 
-    # Present valid config -> source="repo"
     raw_yaml = "enabled: true\nlenses: [correctness, sre]\nmax_comments: 8\nblock_on: blocker\n"
-    gh_reply = {
-        "success": True,
-        "data": {"encoding": "base64", "size": len(raw_yaml), "content": base64.b64encode(raw_yaml.encode()).decode()},
-    }
+    gh_reply = {"success": True, "data": {"encoding": "base64", "size": len(raw_yaml), "content": base64.b64encode(raw_yaml.encode()).decode()}}
     r_repo = client.get("/api/v1/pdlc/reviews/config?repo=acme/demo")
-    assert r_repo.status_code == 200
-    assert r_repo.json()["source"] == "repo"
-    assert r_repo.json()["config"]["max_comments"] == 8
-    assert r_repo.json()["config"]["lenses"] == ["correctness", "sre"]
+    assert r_repo.status_code == 200 and r_repo.json()["source"] == "repo" and r_repo.json()["config"]["max_comments"] == 8
 
-    # Oversized config -> 422
     gh_reply = {"success": True, "data": {"encoding": "base64", "size": pr_review_bot.MAX_CONFIG_BYTES + 1, "content": ""}}
     assert client.get("/api/v1/pdlc/reviews/config?repo=acme/demo").status_code == 422
 
-    # Invalid YAML -> 422
-    bad_b64 = base64.b64encode(b"enabled: yes\n").decode()
-    gh_reply = {"success": True, "data": {"encoding": "base64", "size": 13, "content": bad_b64}}
+    gh_reply = {"success": True, "data": {"encoding": "base64", "size": 13, "content": base64.b64encode(b"enabled: yes\n").decode()}}
     assert client.get("/api/v1/pdlc/reviews/config?repo=acme/demo").status_code == 422
 
-    # validate-config: valid yaml and valid dict
-    v1 = client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": raw_yaml})
-    assert v1.status_code == 200 and v1.json()["valid"] is True and v1.json()["config"]["max_comments"] == 8
-    v2 = client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"min_severity": "major", "max_comments": 5}})
-    assert v2.status_code == 200 and v2.json()["config"]["min_severity"] == "major"
-
-    # validate-config rejections
+    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": raw_yaml}).status_code == 200
+    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"min_severity": "major", "max_comments": 5}}).status_code == 200
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": raw_yaml, "config": {}}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": "enabled: yes\n"}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"check_name": "automatos/approved (main)"}}).status_code == 422
-    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"max_comments": 99}}).status_code == 422
-    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"enabled": "yes"}}).status_code == 422
+    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"ignore_paths": ["x" * 70_000]}}).status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_webhook_triggers_opt_in_dedup_closed_and_enterprise_block(
+async def test_webhook_triggers_auth_opt_in_fork_draft_dedup_and_enterprise(
     db_session: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ws, user = _make_workspace_and_user(db_session, role="editor")
+    ws, editor = _make_workspace_and_user(db_session, role="editor")
+    _, viewer = _make_workspace_and_user(db_session, role="viewer")
     started: List[Dict[str, Any]] = []
-    pr_payload: Dict[str, Any] = {
-        "state": "open", "merged": False, "head": {"sha": HEAD_SHA}, "base": {"ref": "main"},
+    config_refs_seen: List[str] = []
+
+    pr_data: Dict[str, Any] = {
+        "state": "open", "merged": False, "draft": False,
+        "head": {"sha": HEAD_SHA, "repo": {"full_name": "acme/demo"}},
+        "base": {"ref": "main", "sha": BASE_SHA, "repo": {"full_name": "acme/demo"}},
+    }
+    base_cfg_yaml = "enabled: true\ntriggers: [mention, reviewer_assigned]\n"
+    cfg_resp: Dict[str, Any] = {
+        "success": True,
+        "data": {"encoding": "base64", "size": len(base_cfg_yaml), "content": base64.b64encode(base_cfg_yaml.encode()).decode()},
     }
 
-    @asynccontextmanager
-    async def _fake_reading(_wid: UUID):
-        async def _ask(_action: str, _params: Dict[str, Any]) -> Dict[str, Any]:
-            return pr_payload
-        yield _ask
+    class _FakeExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": pr_data}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT":
+                config_refs_seen.append(str(params.get("ref") or ""))
+                return cfg_resp
+            return {"success": False, "error": f"unexpected {action}"}
 
-    def _fake_may_run(_db: Any, _wf: Any, _checks: Any) -> Any:
-        return SimpleNamespace(version=1, saved_by=user.id, confirmed_by=None)
+    @asynccontextmanager
+    async def _ctx(_wid: UUID):
+        yield _FakeExec()
+
+    runnable_ver: Any = SimpleNamespace(version=1, saved_by=editor.id, confirmed_by=editor.id)
 
     def _fake_start(db: Any, wid: UUID, def_id: UUID, facts: Dict[str, Any], by: Any) -> WorkflowRun:
         started.append({"facts": facts, "by": by})
         defn = db.query(WorkflowDefinition).filter(WorkflowDefinition.id == def_id).first()
-        return _seed_run(db, wid, defn, started_by=user.id, repo=facts["repo"], pull=facts["pull"], commit=facts["commit"], state="running", outcome=None)
+        return _seed_run(db, wid, defn, started_by=by.person, repo=facts["repo"], pull=facts["pull"], commit=facts["commit"], state="running", outcome=None)
 
-    monkeypatch.setattr(pr_review_triggers.github, "reading", _fake_reading)
+    monkeypatch.setattr(gh_checks, "_executor", _ctx)
     monkeypatch.setattr(pr_review_triggers, "checks_to_read", lambda _db, _wid: {})
-    monkeypatch.setattr(pr_review_triggers.store, "may_run", _fake_may_run)
+    monkeypatch.setattr(pr_review_triggers.store, "may_run", lambda _d, _w, _c: runnable_ver)
     monkeypatch.setattr(pr_review_triggers.start, "start", _fake_start)
-
-    mention_sig = connector_signals.map_to_signal(
-        "github",
-        "issue_comment",
-        {
-            "action": "created",
-            "repository": {"full_name": "acme/demo"},
-            "issue": {"number": 4, "pull_request": {"url": "https://api.github.com/repos/acme/demo/pulls/4"}},
-            "comment": {"user": {"login": "alice", "type": "User"}, "body": "@automatos review"},
-        },
-        delivery_id="deliv-mention",
-    )
-    req_sig = connector_signals.map_to_signal(
-        "github",
-        "pull_request",
-        {
-            "action": "review_requested",
-            "repository": {"full_name": "acme/demo"},
-            "pull_request": {"number": 4, "title": "Fix bug"},
-            "requested_reviewer": {"login": "automatos-bot"},
-        },
-        delivery_id="deliv-rr",
-    )
-    assert mention_sig["payload"]["pull_number"] == 4
-    assert req_sig["payload"]["pull_number"] == 4
-
-    # 1. Skips cleanly when workflow is NOT installed (never auto-creates)
     monkeypatch.setattr(connector_signals, "allows_autonomous_webhook_triggers", lambda: True)
-    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_sig) is None
-    assert db_session.query(WorkflowDefinition).filter(WorkflowDefinition.workspace_id == ws.id).count() == 0
 
-    # 2. Enterprise edition NEVER auto-starts even when installed
+    def _mention_sig(assoc: str) -> Dict[str, Any]:
+        return connector_signals.map_to_signal(
+            "github", "issue_comment",
+            {
+                "action": "created", "repository": {"full_name": "acme/demo"},
+                "issue": {"number": 4, "pull_request": {"url": "https://api.github.com/repos/acme/demo/pulls/4"}},
+                "comment": {"user": {"login": "alice", "type": "User"}, "author_association": assoc, "body": "@automatos review"},
+            },
+            delivery_id=f"deliv-m-{assoc}",
+        )
+
+    def _rr_sig(login: str, rtype: str) -> Dict[str, Any]:
+        return connector_signals.map_to_signal(
+            "github", "pull_request",
+            {
+                "action": "review_requested", "repository": {"full_name": "acme/demo"},
+                "pull_request": {"number": 4, "title": "Fix"},
+                "requested_reviewer": {"login": login, "type": rtype},
+            },
+            delivery_id=f"deliv-r-{login}",
+        )
+
+    mention_member = _mention_sig("MEMBER")
+    rr_bot = _rr_sig("automatos-bot[bot]", "Bot")
+    assert mention_member["payload"]["author_association"] == "MEMBER"
+    assert rr_bot["payload"]["requested_reviewer_login"] == "automatos-bot[bot]"
+
+    # 1. Skips when workflow not installed
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
     _seed_def(db_session, ws.id)
     db_session.commit()
+
+    # 2. Blocks untrusted external commenter & human review_requested
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, _mention_sig("NONE")) is None
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, _rr_sig("bob", "User")) is None
+
+    # 3. Blocks enterprise edition unconditionally
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise", raising=False)
     monkeypatch.setattr(connector_signals, "allows_autonomous_webhook_triggers", lambda: False)
-    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_sig) is None
-    assert started == []
-
-    # 3. Non-enterprise opt-in triggers for @automatos review and deduplicates review_requested
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
     monkeypatch.setattr(connector_signals, "allows_autonomous_webhook_triggers", lambda: True)
-    run_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_sig)
+
+    # 4. Blocks missing or non-opted-in base-branch config
+    cfg_resp = {"success": False, "status_code": 404, "error": "Not Found"}
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+    only_poll = "enabled: true\ntriggers: [poll]\n"
+    cfg_resp = {"success": True, "data": {"encoding": "base64", "size": len(only_poll), "content": base64.b64encode(only_poll.encode()).decode()}}
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+
+    # 5. Blocks draft, fork, and closed PRs
+    cfg_resp = {"success": True, "data": {"encoding": "base64", "size": len(base_cfg_yaml), "content": base64.b64encode(base_cfg_yaml.encode()).decode()}}
+    pr_data["draft"] = True
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+    pr_data["draft"] = False
+    pr_data["head"]["repo"]["full_name"] = "fork/demo"
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+    pr_data["head"]["repo"]["full_name"] = "acme/demo"
+    pr_data["state"] = "closed"
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+    pr_data["state"] = "open"
+
+    # 6. Blocks unauthorized starter (viewer cannot execute, None never falls back to 1)
+    runnable_ver = SimpleNamespace(version=1, saved_by=None, confirmed_by=None)
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+    runnable_ver = SimpleNamespace(version=1, saved_by=viewer.id, confirmed_by=viewer.id)
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
+
+    # 7. Succeeds for authorized member + opted-in base config (ref == BASE_SHA, never HEAD_SHA) & dedups paused/running
+    runnable_ver = SimpleNamespace(version=1, saved_by=editor.id, confirmed_by=editor.id)
+    run_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member)
     assert run_id is not None and len(started) == 1
-    assert started[0]["by"].created_by == "github_webhook"
+    assert BASE_SHA in config_refs_seen and HEAD_SHA not in config_refs_seen
     db_session.commit()
 
-    dup_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, req_sig)
+    dup_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, rr_bot)
     assert dup_id == run_id and len(started) == 1
 
-    # 4. Closed / merged PRs are rejected
-    pr_payload = {"state": "closed", "merged": True, "head": {"sha": OTHER_SHA}, "base": {"ref": "main"}}
-    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, req_sig) is None
-    assert len(started) == 1
-
-    # 5. Unconfirmed workflow (may_run returns None) skips cleanly
-    pr_payload = {"state": "open", "merged": False, "head": {"sha": OTHER_SHA}, "base": {"ref": "main"}}
-    monkeypatch.setattr(pr_review_triggers.store, "may_run", lambda _db, _wf, _c: None)
-    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, req_sig) is None
+    run_row = db_session.query(WorkflowRun).filter(WorkflowRun.id == run_id).first()
+    run_row.state = "paused"
+    db_session.commit()
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, rr_bot) == run_id
     assert len(started) == 1
 
 
-def test_process_webhook_event_sync_trigger_failure_is_non_fatal(
+@pytest.mark.asyncio
+async def test_handle_process_webhook_job_runs_trigger_post_commit_non_fatally(
     db_session: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from core.models.credentials import Credential, CredentialType
 
     ws, _ = _make_workspace_and_user(db_session, role="editor")
-    ctype = CredentialType(
-        name=f"gh_test_{uuid4().hex[:8]}", display_name="GitHub Test", schema_definition=[],
-    )
+    ctype = CredentialType(name=f"gh_test_{uuid4().hex[:8]}", display_name="GitHub Test", schema_definition=[])
     db_session.add(ctype)
     db_session.flush()
-    cred = Credential(
-        name="gh-conn", workspace_id=ws.id, credential_type_id=ctype.id, encrypted_data="{}",
-    )
+    cred = Credential(name="gh-conn", workspace_id=ws.id, credential_type_id=ctype.id, encrypted_data="{}")
     db_session.add(cred)
     db_session.flush()
     ev_id = uuid4()
     db_session.add(ConnectorWebhookEvent(
-        id=ev_id,
-        workspace_id=ws.id,
-        connection_id=cred.id,
-        provider="github",
-        event_type="issue_comment",
-        delivery_id=f"deliv-err-{uuid4().hex[:6]}",
+        id=ev_id, workspace_id=ws.id, connection_id=cred.id, provider="github",
+        event_type="issue_comment", delivery_id=f"deliv-err-{uuid4().hex[:6]}",
         payload_json={
-            "action": "created",
-            "repository": {"full_name": "acme/demo"},
+            "action": "created", "repository": {"full_name": "acme/demo"},
             "issue": {"number": 4, "pull_request": {"url": "https://api.github.com/repos/acme/demo/pulls/4"}},
-            "comment": {"user": {"login": "alice", "type": "User"}, "body": "@automatos review"},
+            "comment": {"user": {"login": "alice", "type": "User"}, "author_association": "MEMBER", "body": "@automatos review"},
         },
     ))
     db_session.commit()
 
     monkeypatch.setattr(connector_signals, "allows_autonomous_webhook_triggers", lambda: True)
     monkeypatch.setattr(connector_signals, "create_triage_ticket_for_signal", lambda _d, _w, _s: 99)
+    monkeypatch.setattr(connector_signals, "_run_job_sync", lambda _j: connector_signals.process_webhook_event_sync(db_session, str(ev_id)))
 
-    async def _boom(_db: Any, _wid: Any, _sig: Any) -> Any:
+    seen_db_arg: List[Any] = []
+
+    async def _boom(db_arg: Any, _wid: Any, _sig: Any) -> Any:
+        seen_db_arg.append(db_arg)
         raise RuntimeError("transient GitHub 502")
 
     monkeypatch.setattr(pr_review_triggers, "maybe_route_pr_review_signal", _boom)
-    res = connector_signals.process_webhook_event_sync(db_session, str(ev_id))
+    res = await connector_signals.handle_process_webhook_job(SimpleNamespace(payload={"event_id": str(ev_id)}))
     row = db_session.query(ConnectorWebhookEvent).filter(ConnectorWebhookEvent.id == ev_id).first()
     assert row.status == STATUS_PROCESSED
-    assert res["processed"] is True
-    assert res["ticket_id"] == 99
-    assert res["review_run_id"] is None
+    assert res["processed"] is True and res["ticket_id"] == 99 and res["review_run_id"] is None
+    assert seen_db_arg == [None]

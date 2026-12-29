@@ -19,22 +19,30 @@ import {
   type PdlcReviewSeverity,
 } from '@/lib/api/pdlc'
 
+const TRIGGER_OPTIONS: ReadonlyArray<{ id: string; label: string; description: string }> = [
+  { id: 'webhook', label: 'Webhook', description: 'Run automatically on PR webhook events.' },
+  { id: 'reviewer_assigned', label: 'Reviewer assigned', description: 'Run when the bot is requested as reviewer.' },
+  { id: 'mention', label: 'Mention', description: 'Run when mentioned in a PR comment.' },
+  { id: 'poll', label: 'Poll', description: 'Run via periodic repository polling.' },
+]
+
 const LENS_OPTIONS: ReadonlyArray<{ id: string; label: string; description: string }> = [
+  { id: 'correctness', label: 'Correctness', description: 'Edge cases, state bugs, and contract mismatches.' },
   { id: 'appsec', label: 'AppSec', description: 'Auth, injection, secrets, and supply-chain checks.' },
   { id: 'sre', label: 'SRE', description: 'Timeouts, retries, alerts, and operational resilience.' },
-  { id: 'correctness', label: 'Correctness', description: 'Edge cases, state bugs, and contract mismatches.' },
+  { id: 'performance', label: 'Performance', description: 'Hot paths, N+1 queries, and memory regressions.' },
 ]
 
 const DEFAULT_CONFIG: PdlcReviewBotConfig = {
   enabled: true,
-  triggers: ['opened', 'synchronize', 'reopened'],
-  lenses: ['appsec', 'sre', 'correctness'],
+  triggers: ['webhook'],
+  lenses: ['correctness', 'appsec'],
   min_severity: 'minor',
-  block_on: 'blocker',
+  block_on: 'none',
   ignore_paths: [],
-  max_comments: 10,
+  max_comments: 15,
   auto_resolve: true,
-  check_name: 'automatos/review',
+  check_name: 'automatos/pr-review',
 }
 
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -68,7 +76,10 @@ export interface PdlcReviewConfigEditorProps {
 /** Interactive `.automatos-review.yaml` posture configurator with repo loading and server-side validation. */
 export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProps) {
   const uniqueRepos = Array.from(new Set(apps.map((a) => a.repository).filter(Boolean)))
-  const [repo, setRepo] = useState(uniqueRepos[0] ?? '')
+  const firstRepo = uniqueRepos[0] ?? ''
+  const [repo, setRepo] = useState(firstRepo)
+  const repoDirtyRef = useRef(false)
+  const mountedRef = useRef(true)
   const [config, setConfig] = useState<PdlcReviewBotConfig>(DEFAULT_CONFIG)
   const [ignorePathsText, setIgnorePathsText] = useState('')
   const [yamlPreview, setYamlPreview] = useState('')
@@ -81,13 +92,29 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
       }
     }
   }, [])
+
+  useEffect(() => {
+    if (!repoDirtyRef.current && firstRepo) {
+      setRepo(firstRepo)
+    }
+  }, [firstRepo])
+
+  const toggleTrigger = (trigger: string) => {
+    setConfig((prev) => {
+      const exists = prev.triggers.includes(trigger)
+      const next = exists ? prev.triggers.filter((t) => t !== trigger) : [...prev.triggers, trigger]
+      return { ...prev, triggers: next }
+    })
+  }
 
   const toggleLens = (lens: string) => {
     setConfig((prev) => {
@@ -108,6 +135,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
     setStatusMsg(null)
     try {
       const res = await getPdlcReviewConfig(cleanRepo)
+      if (!mountedRef.current) return
       setConfig(res.config)
       setIgnorePathsText(res.config.ignore_paths.join('\n'))
       setYamlPreview(res.yaml)
@@ -118,9 +146,11 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
           : `No .automatos-review.yaml found in ${res.repo} — loaded defaults.`,
       )
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err, 'Could not load review config from repository.'))
+      if (mountedRef.current) {
+        setErrorMsg(extractErrorMessage(err, 'Could not load review config from repository.'))
+      }
     } finally {
-      setLoadingRepo(false)
+      if (mountedRef.current) setLoadingRepo(false)
     }
   }
 
@@ -141,6 +171,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
     setStatusMsg(null)
     try {
       const res = await validatePdlcReviewConfig({ config: payload })
+      if (!mountedRef.current) return
       if (!res.valid) {
         setErrorMsg('Review config did not pass validation.')
         return
@@ -150,9 +181,11 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
       setYamlPreview(res.yaml)
       setStatusMsg('Configuration is valid and ready to commit as .automatos-review.yaml.')
     } catch (err) {
-      setErrorMsg(extractErrorMessage(err, 'Could not validate review configuration.'))
+      if (mountedRef.current) {
+        setErrorMsg(extractErrorMessage(err, 'Could not validate review configuration.'))
+      }
     } finally {
-      setValidating(false)
+      if (mountedRef.current) setValidating(false)
     }
   }
 
@@ -204,7 +237,10 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
             list="pdlc-review-repo-suggestions"
             placeholder="owner/repo"
             value={repo}
-            onChange={(e) => setRepo(e.target.value)}
+            onChange={(e) => {
+              repoDirtyRef.current = true
+              setRepo(e.target.value)
+            }}
             disabled={loadingRepo}
             className="font-mono text-sm"
           />
@@ -230,8 +266,36 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
 
       <form onSubmit={(e) => void handleValidate(e)} className="space-y-4 border-t border-border pt-4">
         <div className="space-y-2">
+          <Label>Triggers</Label>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {TRIGGER_OPTIONS.map((trigger) => {
+              const checked = config.triggers.includes(trigger.id)
+              const checkboxId = `pdlc-review-trigger-${trigger.id}`
+              return (
+                <label
+                  key={trigger.id}
+                  htmlFor={checkboxId}
+                  className="flex items-start gap-2.5 rounded-lg border border-border p-3 cursor-pointer hover:bg-accent/40 transition-colors"
+                >
+                  <Checkbox
+                    id={checkboxId}
+                    checked={checked}
+                    onCheckedChange={() => toggleTrigger(trigger.id)}
+                    className="mt-0.5"
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block text-sm font-medium text-foreground">{trigger.label}</span>
+                    <span className="block text-xs text-muted-foreground">{trigger.description}</span>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2">
           <Label>Review lenses</Label>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {LENS_OPTIONS.map((lens) => {
               const checked = config.lenses.includes(lens.id)
               const checkboxId = `pdlc-review-lens-${lens.id}`
@@ -268,6 +332,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
                 setConfig((prev) => ({ ...prev, min_severity: e.target.value as PdlcReviewSeverity }))
               }
             >
+              <option value="nit">nit</option>
               <option value="minor">minor</option>
               <option value="major">major</option>
               <option value="blocker">blocker</option>

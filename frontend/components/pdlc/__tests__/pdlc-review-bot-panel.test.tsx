@@ -390,4 +390,114 @@ describe('PdlcReviewBotPanel', () => {
     expect(await screen.findByTestId('pdlc-review-metrics-strip')).toBeTruthy()
     expect(api.get).toHaveBeenCalledWith('/api/v1/pdlc/reviews/runs?limit=25')
   })
+
+  it('validates initial default config without loading a repo and supports triggers, performance lens, and nit severity', async () => {
+    api.get.mockResolvedValueOnce(SAMPLE_RUNS_RESPONSE)
+    api.post.mockResolvedValueOnce({
+      valid: true,
+      config: {
+        enabled: true,
+        triggers: ['webhook'],
+        lenses: ['correctness', 'appsec'],
+        min_severity: 'minor',
+        block_on: 'none',
+        ignore_paths: [],
+        max_comments: 15,
+        auto_resolve: true,
+        check_name: 'automatos/pr-review',
+      },
+      yaml: 'enabled: true\ntriggers:\n  - webhook\nblock_on: none\ncheck_name: automatos/pr-review\n',
+    })
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    await screen.findByTestId('pdlc-review-config-editor')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/reviews/validate-config', {
+        config: {
+          enabled: true,
+          triggers: ['webhook'],
+          lenses: ['correctness', 'appsec'],
+          min_severity: 'minor',
+          block_on: 'none',
+          ignore_paths: [],
+          max_comments: 15,
+          auto_resolve: true,
+          check_name: 'automatos/pr-review',
+        },
+      })
+    })
+    expect(await screen.findByTestId('pdlc-review-yaml-preview')).toBeTruthy()
+
+    // Ensure new options exist and can be toggled/selected
+    expect(screen.getByLabelText(/Reviewer assigned/i)).toBeTruthy()
+    expect(screen.getByLabelText(/Mention/i)).toBeTruthy()
+    expect(screen.getByLabelText(/Poll/i)).toBeTruthy()
+    expect(screen.getByLabelText(/Performance/i)).toBeTruthy()
+    const severitySelect = screen.getByLabelText('Minimum severity') as HTMLSelectElement
+    fireEvent.change(severitySelect, { target: { value: 'nit' } })
+    expect(severitySelect.value).toBe('nit')
+  })
+
+  it('shows — for null inline_anchor_rate and nullable run metadata fields', async () => {
+    api.get.mockResolvedValueOnce({
+      runs: [
+        {
+          ...SAMPLE_RUNS_RESPONSE.runs[0],
+          run_id: 'rev-null',
+          repo: null,
+          pull: null,
+          commit: null,
+          branch: null,
+          review_url: null,
+          check_url: null,
+        },
+      ],
+      metrics: {
+        total_reviews: 0,
+        completed_reviews: 0,
+        blocking_reviews: 0,
+        total_inline_comments: 0,
+        total_demoted_comments: 0,
+        inline_anchor_rate: null,
+        total_resolved_stale: 0,
+      },
+    })
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+
+    const strip = await screen.findByTestId('pdlc-review-metrics-strip')
+    expect(strip.textContent).toContain('—')
+    expect(strip.textContent).not.toContain('100%')
+    expect(strip.textContent).not.toContain('0%')
+
+    const row = screen.getByRole('article', { name: 'Review rev-null' })
+    expect(row.textContent).toContain('— · —')
+  })
+
+  it('keeps configurator visible when initial runs load fails and syncs async apps repo unless dirty', async () => {
+    api.get.mockRejectedValueOnce(new Error('Reviews API unavailable'))
+
+    const { rerender } = render(<PdlcReviewBotPanel apps={[]} />)
+
+    expect(await screen.findByText('Reviews API unavailable')).toBeTruthy()
+    expect(screen.getByTestId('pdlc-review-config-editor')).toBeTruthy()
+    const repoInput = screen.getByLabelText('Repository (optional)') as HTMLInputElement
+    expect(repoInput.value).toBe('')
+
+    rerender(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    await waitFor(() => {
+      expect(repoInput.value).toBe('acme/checkout')
+    })
+
+    // Once user edits the repo field, subsequent apps updates must not overwrite it
+    fireEvent.change(repoInput, { target: { value: 'custom/repo' } })
+    rerender(
+      <PdlcReviewBotPanel
+        apps={[{ ...SAMPLE_APPS[0], id: 'app-2', repository: 'other/repo' }]}
+      />,
+    )
+    expect(repoInput.value).toBe('custom/repo')
+  })
 })

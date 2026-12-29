@@ -835,7 +835,7 @@ export function getPdlcIncidentContext(params: {
 // PRD-323 Wave 2 — PR Review Bot (`/api/v1/pdlc/reviews/*`)
 // ---------------------------------------------------------------------------
 
-export type PdlcReviewSeverity = 'minor' | 'major' | 'blocker'
+export type PdlcReviewSeverity = 'nit' | 'minor' | 'major' | 'blocker'
 export type PdlcReviewBlockOn = 'none' | 'blocker' | 'major'
 
 export interface PdlcReviewFinding {
@@ -852,10 +852,10 @@ export interface PdlcReviewRunSummary {
   readonly run_id: string
   readonly state: string
   readonly outcome: string | null
-  readonly repo: string
-  readonly pull: number
-  readonly commit: string
-  readonly branch: string
+  readonly repo: string | null
+  readonly pull: number | null
+  readonly commit: string | null
+  readonly branch: string | null
   readonly started_at: string | null
   readonly ended_at: string | null
   readonly summary: string
@@ -875,7 +875,7 @@ export interface PdlcReviewMetrics {
   readonly blocking_reviews: number
   readonly total_inline_comments: number
   readonly total_demoted_comments: number
-  readonly inline_anchor_rate: number
+  readonly inline_anchor_rate: number | null
   readonly total_resolved_stale: number
 }
 

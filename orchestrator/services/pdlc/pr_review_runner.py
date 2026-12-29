@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,13 +48,14 @@ def _create_review_workflow(
     db: Session, workspace_id: UUID, *, saved_by: int,
 ) -> Tuple[Optional[WorkflowDefinition], bool]:
     try:
-        saved = store.create(
-            db,
-            workspace_id,
-            review_pr_workflow_yaml(),
-            saved_by=saved_by,
-            note="Built-in Sovereign PR Review Bot workflow",
-        )
+        with db.begin_nested():
+            saved = store.create(
+                db,
+                workspace_id,
+                review_pr_workflow_yaml(),
+                saved_by=saved_by,
+                note="Built-in Sovereign PR Review Bot workflow",
+            )
     except store.NameTaken:
         existing = _review_workflow_definition(db, workspace_id)
         if existing is not None:
@@ -63,7 +65,6 @@ def _create_review_workflow(
             "Restore it on the Workflows page first."
         ) from None
     except IntegrityError:
-        db.rollback()
         return None, False
     return store.definition(db, workspace_id, saved.definition_id), True
 
@@ -212,7 +213,7 @@ def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> D
         "started_at": run.started_at.isoformat() if run.started_at else None,
         "ended_at": run.ended_at.isoformat() if run.ended_at else None,
         "summary": summary or "",
-        "blocking": _coerce_bool(review_ans.get("blocking")),
+        "blocking": _coerce_bool(review_ans.get("blocking")) is True,
         "inline_count": _coerce_int(post_ans.get("inline_count")),
         "demoted_count": _coerce_int(post_ans.get("demoted_count")),
         "resolved_stale_count": _coerce_int(post_ans.get("resolved_stale_count")),
@@ -227,7 +228,7 @@ def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> D
 
 
 def compute_review_metrics(items: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Aggregate PR review run metrics including inline anchor rate."""
+    """Aggregate PR review run metrics including inline anchor rate (None when no comments)."""
     total_inline = sum(_coerce_int(it.get("inline_count")) for it in items)
     total_demoted = sum(_coerce_int(it.get("demoted_count")) for it in items)
     denom = total_inline + total_demoted
@@ -237,7 +238,7 @@ def compute_review_metrics(items: Sequence[Mapping[str, Any]]) -> Dict[str, Any]
         "blocking_reviews": sum(1 for it in items if it.get("blocking") is True),
         "total_inline_comments": total_inline,
         "total_demoted_comments": total_demoted,
-        "inline_anchor_rate": round(total_inline / denom, 4) if denom > 0 else 1.0,
+        "inline_anchor_rate": round(total_inline / denom, 4) if denom > 0 else None,
         "total_resolved_stale": sum(_coerce_int(it.get("resolved_stale_count")) for it in items),
     }
 
@@ -259,18 +260,13 @@ def list_review_runs(
     defn_ids = _review_definition_ids(db, workspace_id)
     if not defn_ids:
         return {"runs": [], "metrics": compute_review_metrics(())}
-    query = (
-        db.query(WorkflowRun)
-        .filter(WorkflowRun.workspace_id == workspace_id, WorkflowRun.definition_id.in_(defn_ids))
-        .order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc())
+    query = db.query(WorkflowRun).filter(
+        WorkflowRun.workspace_id == workspace_id,
+        WorkflowRun.definition_id.in_(defn_ids),
     )
-    target_repo = repo.strip().lower() if repo else None
-    rows = query.limit(max(limit * 10, 500)).all() if target_repo else query.limit(limit).all()
-    if target_repo:
-        rows = [
-            r for r in rows
-            if isinstance(r.facts, Mapping) and str(r.facts.get("repo") or "").strip().lower() == target_repo
-        ][:limit]
+    if repo:
+        query = query.filter(func.lower(WorkflowRun.facts["repo"].astext) == repo.strip().lower())
+    rows = query.order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).limit(limit).all()
     runs = [project_review_run(r) for r in rows]
     return {"runs": runs, "metrics": compute_review_metrics(runs)}
 

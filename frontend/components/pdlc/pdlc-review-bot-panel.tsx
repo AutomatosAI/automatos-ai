@@ -78,7 +78,10 @@ function severityVariant(severity: string): StatusVariant {
 }
 
 function MetricsStrip({ metrics }: { metrics: PdlcReviewMetrics }) {
-  const anchorPct = Math.round(metrics.inline_anchor_rate * 100)
+  const anchorDisplay =
+    metrics.inline_anchor_rate === null
+      ? '—'
+      : `${Math.round(metrics.inline_anchor_rate * 100)}%`
   return (
     <section
       aria-label="PR review metrics"
@@ -98,7 +101,7 @@ function MetricsStrip({ metrics }: { metrics: PdlcReviewMetrics }) {
         <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
           Inline Anchor Rate
         </p>
-        <p className="text-2xl font-semibold text-foreground">{anchorPct}%</p>
+        <p className="text-2xl font-semibold text-foreground">{anchorDisplay}</p>
         <p className="text-xs text-muted-foreground">
           {metrics.total_inline_comments} inline · {metrics.total_demoted_comments} demoted
         </p>
@@ -206,12 +209,18 @@ function ReviewRunRow({
 }) {
   const safeReviewUrl = safeHttpsUrl(run.review_url)
   const safeCheckUrl = safeHttpsUrl(run.check_url)
-  const shortSha = run.commit ? run.commit.slice(0, 7) : 'pending'
+  const shortSha = run.commit ? run.commit.slice(0, 7) : '—'
+  const branchLabel = run.branch || '—'
+  const runLabel = run.repo
+    ? run.pull !== null
+      ? `${run.repo}#${run.pull}`
+      : run.repo
+    : run.run_id
   const timestamp = formatUtcTimestamp(run.ended_at ?? run.started_at)
 
   return (
     <article
-      aria-label={`Review ${run.repo}#${run.pull}`}
+      aria-label={`Review ${runLabel}`}
       className="bg-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 p-4">
@@ -228,9 +237,7 @@ function ReviewRunRow({
               ) : (
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               )}
-              <span className="font-mono">
-                {run.repo}#{run.pull}
-              </span>
+              <span className="font-mono">{runLabel}</span>
             </button>
             <StatusBadge status={stateBadgeVariant(run.state, run.outcome)}>
               {run.outcome || run.state}
@@ -239,7 +246,7 @@ function ReviewRunRow({
           </div>
 
           <p className="text-xs font-mono text-muted-foreground">
-            {shortSha} · {run.branch} · {run.inline_count} inline · {run.demoted_count} demoted ·{' '}
+            {shortSha} · {branchLabel} · {run.inline_count} inline · {run.demoted_count} demoted ·{' '}
             {run.resolved_stale_count} resolved · {run.findings_count} findings
             {timestamp ? ` · ${timestamp}` : ''}
           </p>
@@ -299,7 +306,7 @@ const EMPTY_METRICS: PdlcReviewMetrics = {
   blocking_reviews: 0,
   total_inline_comments: 0,
   total_demoted_comments: 0,
-  inline_anchor_rate: 0,
+  inline_anchor_rate: null,
   total_resolved_stale: 0,
 }
 
@@ -321,6 +328,14 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
 
   const loadGenRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const loadRuns = useCallback(async () => {
     const gen = ++loadGenRef.current
@@ -328,13 +343,13 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
     setError(null)
     try {
       const res = await listPdlcReviewRuns({ limit: 25 })
-      if (gen !== loadGenRef.current) return
+      if (!mountedRef.current || gen !== loadGenRef.current) return
       setRuns(res.runs)
       setMetrics(res.metrics)
     } catch (err) {
-      if (gen === loadGenRef.current) setError(err)
+      if (mountedRef.current && gen === loadGenRef.current) setError(err)
     } finally {
-      if (gen === loadGenRef.current) setLoading(false)
+      if (mountedRef.current && gen === loadGenRef.current) setLoading(false)
     }
   }, [])
 
@@ -351,14 +366,18 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
     })
     try {
       const detail = await getPdlcReviewRun(runId)
+      if (!mountedRef.current) return
       setDetailsById((prev) => ({ ...prev, [runId]: detail }))
     } catch (err) {
+      if (!mountedRef.current) return
       setDetailErrors((prev) => ({
         ...prev,
         [runId]: extractApiError(err, 'Could not load review findings.'),
       }))
     } finally {
-      setLoadingDetailId((cur) => (cur === runId ? null : cur))
+      if (mountedRef.current) {
+        setLoadingDetailId((cur) => (cur === runId ? null : cur))
+      }
     }
   }, [])
 
@@ -385,21 +404,17 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
     setStartResult(null)
     try {
       const started = await startPdlcReview({ pr_url: trimmed })
+      if (!mountedRef.current) return
       setStartResult(started)
       setPrUrl('')
       void loadRuns()
     } catch (err) {
-      setStartError(extractApiError(err, 'Could not start PR review.'))
+      if (mountedRef.current) {
+        setStartError(extractApiError(err, 'Could not start PR review.'))
+      }
     } finally {
-      setStarting(false)
+      if (mountedRef.current) setStarting(false)
     }
-  }
-
-  if (loading && runs.length === 0 && !error) {
-    return <LoadingState variant="list" label="Loading PR review bot" />
-  }
-  if (error && runs.length === 0) {
-    return <ErrorState error={error} onRetry={() => void loadRuns()} />
   }
 
   const safeStartedPrUrl = safeHttpsUrl(startResult?.pr_url)
@@ -482,39 +497,47 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
           </Button>
         </div>
 
-        {error ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-          >
-            <span>{extractApiError(error, 'Could not refresh PR review runs.')}</span>
-            <Button size="sm" variant="outline" onClick={() => void loadRuns()}>
-              Retry
-            </Button>
-          </div>
-        ) : null}
-
-        {runs.length === 0 ? (
-          <EmptyState
-            icon={ShieldCheck}
-            title="No PR reviews yet"
-            description="Paste a GitHub pull request URL above to run an automated review and inspect structured findings."
-          />
+        {error && runs.length === 0 ? (
+          <ErrorState error={error} onRetry={() => void loadRuns()} />
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-            {runs.map((run) => (
-              <ReviewRunRow
-                key={run.run_id}
-                run={run}
-                expanded={expandedRunId === run.run_id}
-                detail={detailsById[run.run_id]}
-                detailLoading={loadingDetailId === run.run_id}
-                detailError={detailErrors[run.run_id]}
-                onToggle={() => handleToggleRun(run.run_id)}
-                onRetryDetail={() => void fetchRunDetail(run.run_id)}
+          <>
+            {error ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+              >
+                <span>{extractApiError(error, 'Could not refresh PR review runs.')}</span>
+                <Button size="sm" variant="outline" onClick={() => void loadRuns()}>
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+
+            {loading && runs.length === 0 ? (
+              <LoadingState variant="list" label="Loading PR review bot" />
+            ) : runs.length === 0 ? (
+              <EmptyState
+                icon={ShieldCheck}
+                title="No PR reviews yet"
+                description="Paste a GitHub pull request URL above to run an automated review and inspect structured findings."
               />
-            ))}
-          </div>
+            ) : (
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+                {runs.map((run) => (
+                  <ReviewRunRow
+                    key={run.run_id}
+                    run={run}
+                    expanded={expandedRunId === run.run_id}
+                    detail={detailsById[run.run_id]}
+                    detailLoading={loadingDetailId === run.run_id}
+                    detailError={detailErrors[run.run_id]}
+                    onToggle={() => handleToggleRun(run.run_id)}
+                    onRetryDetail={() => void fetchRunDetail(run.run_id)}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </section>
 

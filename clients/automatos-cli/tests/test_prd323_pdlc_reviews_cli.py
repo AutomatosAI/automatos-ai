@@ -210,6 +210,9 @@ def test_review_runs_show_and_config_commands(tmp_path: Path) -> None:
     assert runs_tbl.exit_code == 0 and "acme/demo" in runs_tbl.stdout and "#4" in runs_tbl.stdout
     assert seen[-1][2] == {"repo": ["acme/demo"], "limit": ["10"]}
 
+    runs_q = _invoke(["pdlc", "review-runs", "--quiet"], transport=transport, config_path=cfg)
+    assert runs_q.exit_code == 0 and runs_q.stdout.strip() == RUN_ID
+
     show_json = _invoke(["pdlc", "review-show", RUN_ID, "--json"], transport=transport, config_path=cfg)
     assert show_json.exit_code == 0 and len(json.loads(show_json.stdout)["findings"]) == 1
 
