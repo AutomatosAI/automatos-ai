@@ -90,8 +90,7 @@ CREATE TABLE IF NOT EXISTS infrastructure_alerts (
     raw_payload JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    resolved_at TIMESTAMPTZ,
-    UNIQUE(fingerprint, starts_at)
+    resolved_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_fingerprint ON infrastructure_alerts(fingerprint);
@@ -197,7 +196,7 @@ ON CONFLICT (workspace_id, fingerprint, starts_at) WHERE workspace_id IS NOT NUL
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
-WHERE infrastructure_alerts.workspace_id IS NULL
+WHERE infrastructure_alerts.workspace_id = EXCLUDED.workspace_id
 RETURNING id;
 """
 
@@ -254,7 +253,7 @@ RETURNING id;
 
 
 def _execute_workspace_upsert(db, params: dict) -> Optional[int]:
-    """Update existing same-workspace row first so Stage 1's legacy UNIQUE(fingerprint, starts_at) never blocks resolve."""
+    """Update existing same-workspace row first (safe on pre-Stage-2 DBs with the legacy constraint)."""
     from sqlalchemy import text
     from sqlalchemy.exc import IntegrityError
 

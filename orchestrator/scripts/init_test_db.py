@@ -444,8 +444,7 @@ def init_db():
                 raw_payload JSONB,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                resolved_at TIMESTAMPTZ,
-                UNIQUE(fingerprint, starts_at)
+                resolved_at TIMESTAMPTZ
             )
         """))
         conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_fingerprint ON infrastructure_alerts(fingerprint)"))
