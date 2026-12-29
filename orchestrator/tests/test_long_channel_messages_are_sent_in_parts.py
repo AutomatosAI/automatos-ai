@@ -69,14 +69,16 @@ WHATSAPP = (whatsapp.WhatsAppDriver, {"phone_number_id": "1", "access_token": "p
             lambda body: body["text"]["body"])
 
 
-@pytest.mark.parametrize("platform, limit, length", [(DISCORD, 2000, 4500), (WHATSAPP, 4096, 9000)],
-                         ids=["discord", "whatsapp"])
-def test_a_long_answer_arrives_whole_on_discord_and_whatsapp(monkeypatch, platform, limit, length):
+@pytest.mark.parametrize("platform, target, limit, length", [
+    (DISCORD, "42", 2000, 4500),
+    (WHATSAPP, "+14155551234", 4096, 9000),
+], ids=["discord", "whatsapp"])
+def test_a_long_answer_arrives_whole_on_discord_and_whatsapp(monkeypatch, platform, target, limit, length):
     driver, config, text_of = platform
     sent = _platform(monkeypatch, [(200, {})] * 3)
     answer = "x" * length
 
-    result = asyncio.run(driver().send(workspace_id="w", config=config, target="42", text=answer))
+    result = asyncio.run(driver().send(workspace_id="w", config=config, target=target, text=answer))
 
     texts = [text_of(body) for body in sent]
     assert result.ok and "".join(texts) == answer

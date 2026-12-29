@@ -394,6 +394,7 @@ class ComposioToolExecutor:
         # - The action must be mapped in composio_actions_cache (no "discover" calls)
         # When skip_validation=True (admin/system calls like bug reports), skip all checks.
         # ------------------------------------------------------------------
+        used_inherited_app = False
         if not skip_validation:
             try:
                 from core.models.composio_cache import AgentAppAssignment, ComposioActionCache
@@ -405,6 +406,7 @@ class ComposioToolExecutor:
                     .filter(
                         AgentAppAssignment.agent_id == agent_id,
                         AgentAppAssignment.app_name == app_name,
+                        AgentAppAssignment.app_type == "EXTERNAL",
                         AgentAppAssignment.is_active == True,  # noqa: E712
                     )
                     .first()
@@ -417,7 +419,7 @@ class ComposioToolExecutor:
                     # agent whose apps are all switched off inherits nothing.
                     from core.composio.agent_apps import inherits_workspace_apps, switched_off
 
-                    if switched_off(self.db, agent_id, app_name):
+                    if switched_off(self.db, agent_id, app_name, workspace_id=workspace_id):
                         return {
                             "success": False,
                             "error": (
@@ -428,7 +430,7 @@ class ComposioToolExecutor:
                             "data": None,
                             "execution_time_ms": int((time.time() - start_time) * 1000),
                         }
-                    if not inherits_workspace_apps(self.db, agent_id):
+                    if not inherits_workspace_apps(self.db, agent_id, workspace_id=workspace_id):
                         return {
                             "success": False,
                             "error": f"'{app_name}' is not assigned to agent {agent_id}. Assign it to this agent before using it.",
@@ -436,6 +438,7 @@ class ComposioToolExecutor:
                             "data": None,
                             "execution_time_ms": int((time.time() - start_time) * 1000),
                         }
+                    used_inherited_app = True
                     logger.info(
                         "[ComposioToolExecutor] Agent %s has no app assignments — "
                         "inheriting workspace-connected apps for %s",
@@ -657,6 +660,9 @@ class ComposioToolExecutor:
             # strip any spoofed keys so they neither influence policy nor leak to Composio.
             params.pop("_approval_context", None)
             params.pop("_agent_context", None)
+        effective_agent_context = dict(agent_context) if isinstance(agent_context, dict) else {}
+        if used_inherited_app:
+            effective_agent_context["inherited"] = True
         connected_account_id, tier_refusal = self._resolve_and_authorize_connection(
             entity,
             workspace_id,
@@ -666,7 +672,7 @@ class ComposioToolExecutor:
             connection_alias=connection_alias,
             alias_from_llm=alias_from_llm,
             approval_context=approval_context,
-            agent_context=agent_context,
+            agent_context=effective_agent_context or None,
             way_through=way_through,
             start_time=start_time,
         )

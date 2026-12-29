@@ -57,6 +57,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from channels.capabilities import notification_platforms
 from core.services.notification_columns import fit_columns
 from core.services.notification_links import notice_url
 from core.services.notification_once import already_told, mark_told, target_of
@@ -174,7 +175,7 @@ _STATUS_ICON: dict[str, str] = {
     "failed": "❌",
 }
 
-EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+EXTERNAL_DESTINATIONS: frozenset[str] = notification_platforms()
 _IN_APP = "in_app"
 # PRD-293 US-113: the rows that leave Automatos; one whose send did not go out posts in the bell instead.
 _OUTSIDE_DESTINATIONS: frozenset[str] = EXTERNAL_DESTINATIONS | {"channel"}

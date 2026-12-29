@@ -29,6 +29,7 @@ from pydantic import BaseModel, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from channels.capabilities import notification_platforms
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.auth.hybrid import get_request_context_hybrid
@@ -64,9 +65,7 @@ preferences_router = APIRouter(
 )
 
 # PRD-266 K7: a 'push' row is a person's (or the workspace's) push switch for the event.
-_VALID_DESTINATIONS: frozenset[str] = frozenset(
-    {"in_app", "telegram", "slack", "webhook", "channel", "silent", "push"}
-)
+_VALID_DESTINATIONS: frozenset[str] = notification_platforms() | {"in_app", "channel", "silent", "push"}
 
 
 # ---------------------------------------------------------------------------

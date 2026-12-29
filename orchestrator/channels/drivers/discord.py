@@ -22,6 +22,8 @@ from typing import Any, Mapping, Optional
 
 import httpx
 
+from channels.capabilities import is_valid_discord_channel_id
+
 from . import register_driver
 from .base import (
     ChannelDriver,
@@ -46,6 +48,9 @@ class DiscordDriver(ChannelDriver):
     supported_modes = (ConnectivityMode.WEBHOOK,)
     required_config = (
         ("bot_token", "Bot Token", "From Discord developer portal"),
+    )
+    optional_config = (
+        ("default_channel_id", "Default Channel ID", "Channel ID used when no target is provided"),
     )
     account_keys = ("username",)  # the bot user /users/@me names
 
@@ -83,13 +88,20 @@ class DiscordDriver(ChannelDriver):
         token = str(config.get("bot_token") or "").strip()
         if not token:
             raise DriverNotConfigured("Discord driver requires bot_token in config")
-        if not target:
+        channel_id = (target or "").strip() or str(config.get("default_channel_id") or "").strip()
+        if not channel_id:
             return SendResult(
                 ok=False, latency_ms=0,
-                error="discord send requires a channel id",
+                error="discord send requires a channel id (no default configured)",
                 retryable=False,
             )
-        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, target))
+        if not is_valid_discord_channel_id(channel_id):
+            return SendResult(
+                ok=False, latency_ms=0,
+                error="discord channel id must be 1-25 ASCII digits",
+                retryable=False,
+            )
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, channel_id))
 
     async def _post_text(self, token: str, target: str, text: str) -> SendResult:
         """Posts one message Discord takes whole."""
