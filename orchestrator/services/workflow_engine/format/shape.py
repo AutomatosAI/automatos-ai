@@ -320,6 +320,8 @@ def _wait_for_signal(step: Step, where: str, path: Path) -> None:
     if sig["source"] not in _SIGNAL_SOURCES:
         raise Fault(f"{where}: source must be one of {', '.join(_SIGNAL_SOURCES)}", (*here, "source"))
     _text(sig["event"], f"{where}: event", (*here, "event"))
+    if len(sig["event"]) > 255:
+        raise Fault(f"{where}: event exceeds 255 characters", (*here, "event"))
     _text(sig["correlation_key"], f"{where}: correlation_key", (*here, "correlation_key"))
     _length(sig["timeout"], f"{where}: timeout", (*here, "timeout"))
     match = LENGTH.fullmatch(sig["timeout"])

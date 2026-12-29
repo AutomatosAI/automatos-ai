@@ -161,9 +161,10 @@ def test_track_d_read_only_blocks_mutating_and_cross_app_before_call(world):
         )
         assert chk is not None and chk.changes is True and chk.permission == "workspace:manage"
 
-    # already raises CannotTell on crash recovery
+    # already returns None on first dispatch and raises CannotTell on crash recovery
+    assert asyncio.run(chk.already(Call(world.id, uuid.uuid4(), "s1", {"order_id": "1"}, account="ro-shop", is_recovery=False))) is None
     with pytest.raises(CannotTell):
-        asyncio.run(chk.already(Call(world.id, uuid.uuid4(), "s1", {"order_id": "1"}, account="ro-shop")))
+        asyncio.run(chk.already(Call(world.id, uuid.uuid4(), "s1", {"order_id": "1"}, account="ro-shop", is_recovery=True)))
 
     # read_only raises ScopeTierViolation BEFORE outbound call
     with pytest.raises(ScopeTierViolation):
@@ -322,3 +323,33 @@ def test_guide_under_15000_chars_and_lists_connected_apps(world):
     assert len(text_out) <= 15_000, f"guide too long: {len(text_out)} chars"
     assert "shopify" in text_out.lower()
     assert "wait_for_signal" in text_out
+
+
+def test_hyphenated_slug_lookup_and_action_name_classification(world):
+    with world.sessions() as db:
+        entity = ComposioEntity(workspace_id=world.id, composio_entity_id=f"ent-hy-{world.id.hex[:8]}")
+        db.add(entity)
+        db.flush()
+        if db.query(ComposioAppCache).filter(ComposioAppCache.app_name == "SHOPIFY").first() is None:
+            db.add(ComposioAppCache(app_name="SHOPIFY", app_slug="shopify", display_name="Shopify"))
+            db.flush()
+        db.add(ComposioConnection(
+            entity_id=entity.id, app_name="SHOPIFY", alias="hy-ro", scope_tier="read_only",
+            inheritable=True, is_default=True, status="active", connection_id="c-hy",
+        ))
+        existing_hy = db.query(ComposioActionCache).filter(
+            ComposioActionCache.app_name == "SHOPIFY",
+            ComposioActionCache.action_name == "SHOPIFY_GET_CHECKOUT",
+        ).first()
+        if existing_hy is None:
+            db.add(ComposioActionCache(
+                app_name="SHOPIFY", action_name="SHOPIFY_GET_CHECKOUT", action_slug="shopify-get-checkout",
+                display_name="Get Checkout",
+                parameters={"type": "object", "properties": {"checkout_id": {"type": "string"}}, "required": ["checkout_id"]},
+                action_metadata={},
+            ))
+        db.commit()
+    with world.sessions() as db:
+        chk = resolve_composio_check(db, world.id, "composio.shopify.shopify_get_checkout")
+        assert chk is not None
+        assert chk.changes is False

@@ -11,6 +11,7 @@ workspace when that is known.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -130,6 +131,10 @@ def _as_dict(value: Any) -> Dict[str, Any]:
 def request_for(event: TriggerEvent, db: Session) -> Union[RequestEnvelope, Unrouted]:
     """The request to hand the router for this event, or why there is none."""
     if event.trigger_name.startswith(JIRA_PREFIX):
+        if event.entity_id:
+            entity = db.query(ComposioEntity).filter(ComposioEntity.composio_entity_id == event.entity_id).first()
+            if entity is not None:
+                _maybe_enqueue_workflow_event(db, entity.workspace_id, event)
         return JiraTriggerIngestor().ingest(
             trigger_name=event.trigger_name, entity_id=event.entity_id, event_data=event.data, db=db,
         )
@@ -146,7 +151,9 @@ def _maybe_enqueue_workflow_event(db: Session, workspace_id: UUID, event: Trigge
         app_key = event.trigger_name.split("_", 1)[0].lower() if "_" in event.trigger_name else None
         raw_ck = event.data.get("correlation_key") or event.data.get("order_id") or event.data.get("id")
         corr = str(raw_ck).strip()[:200] if raw_ck is not None and str(raw_ck).strip() else None
-        did = event.event_id or str(event.payload.get("id") or f"{event.trigger_name}:{hash(json.dumps(event.data, sort_keys=True, default=str))}")
+        canonical = json.dumps({"trigger": event.trigger_name, "data": event.data}, sort_keys=True, default=str)
+        fallback_did = f"{event.trigger_name}:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+        did = event.event_id or str(event.payload.get("id") or fallback_did)
         with db.begin_nested():
             enqueue_event(db, WorkflowEvent(
                 workspace_id=workspace_id,

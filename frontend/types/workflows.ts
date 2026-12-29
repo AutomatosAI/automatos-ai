@@ -32,7 +32,7 @@ export interface PictureCard {
   /** Connected account alias for external tool checks (PRD-324 US-304). */
   account?: string | null
   /** Track D governance scope tier for external tool checks (PRD-324 US-304). */
-  scope_tier?: 'read_only' | 'write_approved' | string | null
+  scope_tier?: 'read_only' | 'standard' | 'write_approved' | string | null
 }
 
 export interface PictureLine {

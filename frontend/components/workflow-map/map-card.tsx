@@ -66,19 +66,23 @@ function Line({ line, gone }: { line: PictureLine; gone?: boolean }) {
   )
 }
 
+function governanceTier(card: PictureCard): { label: string; className: string } {
+  if (card.scope_tier === 'write_approved') return { label: 'Write-approval', className: 'bg-warning/15 text-foreground' }
+  if (card.scope_tier === 'read_only') return { label: 'Read-only', className: 'bg-info/15 text-foreground' }
+  if (card.scope_tier === 'standard') return { label: 'Standard', className: 'bg-muted text-foreground' }
+  return card.changes
+    ? { label: 'Write-approval', className: 'bg-warning/15 text-foreground' }
+    : { label: 'Read-only', className: 'bg-info/15 text-foreground' }
+}
+
 /** Track D governance badges for external tool / Composio check cards (PRD-324 US-304). */
 function GovernanceBadges({ card }: { card: PictureCard }) {
   if (card.kind !== 'check' || (!card.account && !card.scope_tier)) return null
-  const isWrite = card.scope_tier === 'write_approved' || (!card.scope_tier && card.changes)
+  const tier = governanceTier(card)
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1.5" aria-label="Governance scope">
-      <span
-        className={cn(
-          'rounded-full px-1.5 py-0.5 text-[10px] font-medium',
-          isWrite ? 'bg-warning/15 text-foreground' : 'bg-info/15 text-foreground',
-        )}
-      >
-        {isWrite ? 'Write-approval' : 'Read-only'}
+      <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-medium', tier.className)}>
+        {tier.label}
       </span>
       {card.account && (
         <span

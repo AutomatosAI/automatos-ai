@@ -84,12 +84,35 @@ def _webhook(starts: Mapping[str, Any]) -> None:
             raise Fault(f"starts: redact_fields entry {entry!r} is not a valid dotted path", (*_AT, "redact_fields"))
 
 
+def _validate_filter_operands(rule: Mapping[str, Any]) -> None:
+    from services.workflow_engine.format.safe_regex import UnsafePatternError, compile_pattern
+
+    for here, one in rules.comparisons(rule, "starts filter", (*_AT, "filter")):
+        word = rules.word_of(one)
+        val = one[word]
+        if word in rules.LISTED and (not isinstance(val, list) or not val):
+            raise Fault(f"starts filter: {word} requires a non-empty list", (*here, word))
+        if word == "empty" and not isinstance(val, bool):
+            raise Fault("starts filter: empty must be true or false", (*here, word))
+        if word in rules.SIZED and (isinstance(val, bool) or not isinstance(val, (int, float, str))):
+            raise Fault(f"starts filter: {word} requires a number or time string", (*here, word))
+        if word in rules.TEXT_OPS and not isinstance(val, str):
+            raise Fault(f"starts filter: {word} requires a text value", (*here, word))
+        if word == "matches":
+            try:
+                compile_pattern(val)
+            except UnsafePatternError as problem:
+                raise Fault(f"starts filter: {problem}", (*here, word)) from problem
+        if word == "is_type" and val not in rules._VALID_TYPES:
+            raise Fault(f"starts filter: is_type expects one of {', '.join(sorted(rules._VALID_TYPES))}", (*here, word))
+
+
 def _event(starts: Mapping[str, Any]) -> None:
     for key in ("connection", "event"):
         if not isinstance(starts[key], str) or not starts[key].strip():
             raise Fault(f"starts: {key} must be a non-empty string", (*_AT, key))
     if "filter" in starts:
-        list(rules.comparisons(starts["filter"], "starts filter", (*_AT, "filter")))
+        _validate_filter_operands(starts["filter"])
 
 
 def _alert(starts: Mapping[str, Any]) -> None:

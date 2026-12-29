@@ -30,7 +30,7 @@ from core.models.workflow_events import (
     WorkflowEventOutbox,
     WorkflowSignalWaiter,
 )
-from services.workflow_engine import by_itself, due, signals, store
+from services.workflow_engine import by_itself, due, repeat, signals, store
 from services.workflow_engine.format import rules, starting
 from services.workflow_engine.format.errors import MissingFact
 from services.workflow_engine.format.values import look_up
@@ -102,7 +102,7 @@ def has_matching_subscriber(
     *,
     connection_key: Optional[str] = None,
 ) -> bool:
-    """True if any active workflow subscribes to ``event_type`` via ``starts`` OR declares a matching ``wait_for_signal``."""
+    """True if any active workflow subscribes via live ``starts``, existing waiter, or runnable ``wait_for_signal``."""
     if not _source_allowed(source):
         return False
     wanted_sort = starting.ALERT if source == SOURCE_ALERT else starting.EVENT
@@ -118,30 +118,15 @@ def has_matching_subscriber(
     for row in active_starts:
         if source == SOURCE_ALERT:
             return True
-        filt = row.event_filter or {}
-        ev = str(filt.get("event") or "").strip().lower()
-        conn = str(filt.get("connection") or "").strip().lower()
-        if ev == event_type.strip().lower() and (not connection_key or not conn or conn == connection_key.strip().lower()):
+        defn = db.get(WorkflowDefinition, row.definition_id)
+        if defn is None or defn.archived_at is not None:
+            continue
+        _runs, starts = by_itself.starts_of(db, defn)
+        if _matches_event_start(starts, source, event_type, connection_key):
             return True
-
     if source == SOURCE_ALERT:
         return False
-    defs = (
-        db.query(WorkflowDefinition)
-        .filter(WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.archived_at.is_(None))
-        .all()
-    )
-    ev_lower = event_type.strip().lower()
-    for defn in defs:
-        runs = store.may_run(db, defn)
-        if runs is None:
-            continue
-        body = store.body_of(runs)
-        for step in body.get("steps", ()):
-            sig = step.get("wait_for_signal")
-            if isinstance(sig, Mapping) and str(sig.get("event") or "").strip().lower() == ev_lower:
-                return True
-    return False
+    return _has_signal_subscriber(db, workspace_id, event_type, source=source)
 
 
 def enqueue_event(
@@ -196,7 +181,16 @@ def _map_facts(body: Mapping[str, Any], starts: Mapping[str, Any], event_obj: Ma
     return mapped
 
 
-def _try_start_one(db: Session, ws_start: WorkflowStart, row: WorkflowEventOutbox, root: str, now: datetime) -> bool:
+def _try_start_one(db: Session, ws_start_id: UUID, row: WorkflowEventOutbox, root: str, now: datetime) -> bool:
+    ws_start = (
+        db.query(WorkflowStart)
+        .filter(WorkflowStart.id == ws_start_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+    if ws_start is None or ws_start.turned_off_at is not None:
+        return False
     payload = row.payload if isinstance(row.payload, Mapping) else {}
     defn = db.get(WorkflowDefinition, ws_start.definition_id)
     if defn is None or defn.archived_at is not None:
@@ -209,15 +203,13 @@ def _try_start_one(db: Session, ws_start: WorkflowStart, row: WorkflowEventOutbo
         if row.source == SOURCE_ALERT
         else _matches_event_start(starts, row.source, row.event_type, row.connection_key)
     )
-    if not matches:
+    if not matches or not due.room(db, ws_start, now, []):
         return False
-    if "filter" in starts and not rules.holds(starts["filter"], lambda path: look_up(path, {root: payload})):
-        return False
-    if not due.room(db, ws_start, now, []):
-        return False
-    facts = _map_facts(store.body_of(runs), starts, payload, root)
     start_key = f"{row.source}:{row.delivery_id}"
     try:
+        if "filter" in starts and not rules.holds(starts["filter"], lambda path: look_up(path, {root: payload})):
+            return False
+        facts = _map_facts(store.body_of(runs), starts, payload, root)
         with db.begin_nested():
             start(
                 db, row.workspace_id, defn.id, facts,
@@ -237,16 +229,16 @@ def _try_start_one(db: Session, ws_start: WorkflowStart, row: WorkflowEventOutbo
 def _start_matching_workflows(db: Session, row: WorkflowEventOutbox, now: datetime) -> int:
     wanted_sort = starting.ALERT if row.source == SOURCE_ALERT else starting.EVENT
     root = "alert" if row.source == SOURCE_ALERT else "event"
-    active = (
-        db.query(WorkflowStart)
+    active_ids = [
+        ws_id for (ws_id,) in db.query(WorkflowStart.id)
         .filter(
             WorkflowStart.workspace_id == row.workspace_id,
             WorkflowStart.sort == wanted_sort,
             WorkflowStart.turned_off_at.is_(None),
         )
         .all()
-    )
-    return sum(1 for ws_start in active if _try_start_one(db, ws_start, row, root, now))
+    ]
+    return sum(1 for ws_id in active_ids if _try_start_one(db, ws_id, row, root, now))
 
 
 def _claim_outbox_batch(db: Session, limit: int, now: datetime) -> List[WorkflowEventOutbox]:
@@ -264,18 +256,16 @@ def _claim_outbox_batch(db: Session, limit: int, now: datetime) -> List[Workflow
     return rows
 
 
-def _has_signal_subscriber(db: Session, workspace_id: UUID, event_type: str) -> bool:
-    """True only when workspace has an active waiting waiter OR a runnable definition with ``wait_for_signal``."""
-    waiting = (
-        db.query(WorkflowSignalWaiter.id)
-        .filter(
-            WorkflowSignalWaiter.workspace_id == workspace_id,
-            WorkflowSignalWaiter.event_type == event_type,
-            WorkflowSignalWaiter.status == WAITER_WAITING,
-        )
-        .first()
+def _has_signal_subscriber(db: Session, workspace_id: UUID, event_type: str, *, source: Optional[str] = None) -> bool:
+    """True when workspace has an active waiting waiter OR a runnable definition with ``wait_for_signal`` (incl. repeat)."""
+    q = db.query(WorkflowSignalWaiter.id).filter(
+        WorkflowSignalWaiter.workspace_id == workspace_id,
+        WorkflowSignalWaiter.event_type == event_type,
+        WorkflowSignalWaiter.status == WAITER_WAITING,
     )
-    if waiting is not None:
+    if source:
+        q = q.filter(WorkflowSignalWaiter.source == source)
+    if q.first() is not None:
         return True
     ev_lower = event_type.strip().lower()
     defs = (
@@ -287,26 +277,29 @@ def _has_signal_subscriber(db: Session, workspace_id: UUID, event_type: str) -> 
         runs = store.may_run(db, defn)
         if runs is None:
             continue
-        for step in store.body_of(runs).get("steps", ()):
+        for step in repeat.iter_all_steps(store.body_of(runs)):
             sig = step.get("wait_for_signal")
-            if isinstance(sig, Mapping) and str(sig.get("event") or "").strip().lower() == ev_lower:
+            if not isinstance(sig, Mapping):
+                continue
+            if str(sig.get("event") or "").strip().lower() == ev_lower and (not source or sig.get("source") == source):
                 return True
     return False
 
 
-def _process_one_outbox(db: Session, row: WorkflowEventOutbox, now: datetime) -> None:
+def _process_one_outbox(db: Session, row: WorkflowEventOutbox, now: datetime) -> Optional[Any]:
     if not _source_allowed(row.source):
         row.status = OUTBOX_DEAD_LETTER
         row.last_error = f"Source '{row.source}' is disabled on this edition."
         db.commit()
-        return
+        return None
+    moved = None
     try:
-        already_dispatched = isinstance(row.payload, Mapping) and bool(row.payload.get("_signal_dispatched"))
-        if row.correlation_key and row.source != SOURCE_ALERT and not already_dispatched and _has_signal_subscriber(
-            db, row.workspace_id, row.event_type,
+        if row.correlation_key and row.source != SOURCE_ALERT and _has_signal_subscriber(
+            db, row.workspace_id, row.event_type, source=row.source,
         ):
             sig_payload = row.payload if isinstance(row.payload, Mapping) else {}
-            signals.dispatch_signal(
+            dedup_src = f"sig:{row.source}"[:32]
+            sig_res = signals.dispatch_signal(
                 db,
                 workspace_id=row.workspace_id,
                 event_type=row.event_type,
@@ -315,24 +308,25 @@ def _process_one_outbox(db: Session, row: WorkflowEventOutbox, now: datetime) ->
                 source=row.source,
                 delivery_id=row.delivery_id,
                 on_buffer_full="drop",
+                dedup_receipt=(dedup_src, row.event_type, row.delivery_id),
                 now=now,
             )
+            moved = sig_res.get("moved")
             row = db.get(WorkflowEventOutbox, row.id)
             if row is None:
-                return
-            row.payload = {**dict(row.payload or {}), "_signal_dispatched": True}
-            db.commit()
+                return moved
         _start_matching_workflows(db, row, now)
         row.status = OUTBOX_PROCESSED
         row.processed_at = now
         row.expires_at = now + PROCESSED_RETENTION
         row.last_error = None
         db.commit()
+        return moved
     except Exception as exc:  # noqa: BLE001 — exponential backoff + dead_letter poison-pill protection
         db.rollback()
         row = db.get(WorkflowEventOutbox, row.id)
         if row is None:
-            return
+            return moved
         row.attempts = int(row.attempts or 0) + 1
         row.last_error = str(exc)[:500]
         if row.attempts >= MAX_ATTEMPTS:
@@ -341,9 +335,10 @@ def _process_one_outbox(db: Session, row: WorkflowEventOutbox, now: datetime) ->
             delay = min(_BACKOFF_MAX_SECONDS, _BACKOFF_BASE_SECONDS * (2 ** (row.attempts - 1)))
             row.next_attempt_at = now + timedelta(seconds=delay)
         db.commit()
+        return moved
 
 
-def drain_outbox(db: Session, *, limit: int = 20, now: Optional[datetime] = None) -> Dict[str, int]:
+def drain_outbox(db: Session, *, limit: int = 20, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Claim and process up to ``limit`` pending outbox rows via ``SKIP LOCKED``."""
     ts = now or datetime.now(timezone.utc)
     claimed_ids: List[UUID] = []
@@ -354,17 +349,20 @@ def drain_outbox(db: Session, *, limit: int = 20, now: Optional[datetime] = None
     db.commit()
     processed = 0
     dead_letter = 0
+    moved_list: List[Any] = []
     for row_id in claimed_ids:
         row = db.get(WorkflowEventOutbox, row_id)
         if row is None or row.status != OUTBOX_PENDING:
             continue
-        _process_one_outbox(db, row, ts)
+        moved = _process_one_outbox(db, row, ts)
+        if moved is not None:
+            moved_list.append(moved)
         refreshed = db.get(WorkflowEventOutbox, row_id)
         if refreshed is not None and refreshed.status == OUTBOX_PROCESSED:
             processed += 1
         elif refreshed is not None and refreshed.status == OUTBOX_DEAD_LETTER:
             dead_letter += 1
-    return {"claimed": len(claimed_ids), "processed": processed, "dead_letter": dead_letter}
+    return {"claimed": len(claimed_ids), "processed": processed, "dead_letter": dead_letter, "moved": moved_list}
 
 
 def purge_processed_outbox(db: Session, *, now: Optional[datetime] = None) -> int:

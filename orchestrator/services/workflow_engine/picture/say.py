@@ -65,9 +65,14 @@ def _parts(sentence: str) -> List[Dict[str, str]]:
 class Say:
     def __init__(self, body: Body, catalogue: Catalogue) -> None:
         self.body, self.catalogue, self.graph = body, catalogue, Graph(body)
-        titles = [step["title"] for step in body["steps"]]
+        all_steps = [
+            step
+            for outer in body["steps"]
+            for step in (outer, *((outer.get("repeat") or {}).get("body") or ()))
+        ]
+        titles = [step["title"] for step in all_steps]
         self._titles = {step["id"]: step["title"] if titles.count(step["title"]) == 1 else f"{step['title']} (step {number})"
-                        for number, step in enumerate(body["steps"], 1)}
+                        for number, step in enumerate(all_steps, 1)}
         self._alike = self._said_alike()
 
     def head(self) -> Dict[str, Any]:
@@ -274,6 +279,8 @@ class Say:
         yield WITH, f"Matching {self._fill(sig['correlation_key'])} (from {_clean(sig['source'])})"
         on_to = "continues with defaults" if sig.get("on_timeout") == "continue" else "fails"
         yield RULE, f"Times out after {self._length(sig['timeout'])} and {on_to}"
+        if step.get("may_fail") and "for_each" not in step:
+            yield RULE, "If it fails, the run goes on"
         for part, spec in step.get("gives", {}).items():
             kind = spec["kind"] if isinstance(spec, Mapping) and "kind" in spec else spec
             default = f" (default: {_said(spec['default'])})" if isinstance(spec, Mapping) and "default" in spec else ""

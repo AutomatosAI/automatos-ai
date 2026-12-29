@@ -19,7 +19,6 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.workspaces.audit import AuditService
 from services.workflow_engine import signals
 
 ROUTE = "/api/workflow-signals"
@@ -112,16 +111,8 @@ def send_manual_signal(
             payload=body.payload or {},
             source=src,
             on_buffer_full="raise",
+            audit={"actor_id": person, "event_type": body.event_type},
         )
-        AuditService(db).add(
-            ctx.workspace_id,
-            person,
-            "workflow_signal:sent_manual",
-            resource_type="workflow_signal",
-            resource_name=body.event_type,
-            details={"event_type": body.event_type, "matched": result["matched"], "buffered": result["buffered"]},
-        )
-        db.commit()
     except signals.BufferFull as problem:
         raise HTTPException(status_code=429, detail=str(problem)) from problem
     except (signals.InvalidSignalInput, ValueError) as problem:

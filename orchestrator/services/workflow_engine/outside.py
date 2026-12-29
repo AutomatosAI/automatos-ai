@@ -92,6 +92,7 @@ def _claim(moving: Moving, step: Step, check: Check, entry: Mapping[str, Any], *
         moving.filled(step.get("with", {}), step["id"]), by,
         account=step.get("account"),
         declared_gives=step.get("gives") if "check" in step else None,
+        is_recovery=only_ask,
     )
     until = now + timedelta(seconds=check.timeout_seconds) + LATE
     moving.write(step["id"], state=journal.WORKING, began=entry.get("began") or now.isoformat(), why=None, since=None,
@@ -220,7 +221,8 @@ def _no_answer(moving: Moving, step: Step, check: Check, error: str) -> None:
 
 def _ask_admins(moving: Moving, step: Step, check: Check, error: Optional[str]) -> None:
     says = approvals.what(moving, step)["says"]
-    card = moving.ask(step, cards.ASK, ADMINS, says=says, error=error, gives=dict(check.spec.gives))
+    effective_gives = {**(step.get("gives") or {}), **dict(check.spec.gives)} if "check" in step else dict(check.spec.gives)
+    card = moving.ask(step, cards.ASK, ADMINS, says=says, error=error, gives=effective_gives)
     changed.nobody_knows(moving, step, by=moving.entry(step["id"]).get("acts_for"), error=error)
     moving.write(step["id"], asked=card.id, error=error, tries=None)
     moving.waits(step["id"], f"Nobody can tell whether this happened: {says}. Waiting for an owner or admin to look")

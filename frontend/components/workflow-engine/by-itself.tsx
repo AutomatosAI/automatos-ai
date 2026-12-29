@@ -440,7 +440,7 @@ function EventTriggerPanel({ itself }: { itself: ByItself }) {
 
 function AlertTriggerPanel({ itself }: { itself: ByItself }) {
   const status = triggerStatus(itself, 'Listening')
-  const severities = (itself.severity ?? []).filter((value) => Boolean(value))
+  const severities = Array.from(new Set((itself.severity ?? []).filter((value) => Boolean(value))))
   return (
     <div role="region" aria-label="Alert trigger status" className="space-y-2 rounded-lg border border-border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">

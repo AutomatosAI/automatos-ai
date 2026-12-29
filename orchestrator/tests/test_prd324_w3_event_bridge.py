@@ -350,7 +350,7 @@ def test_signal_timeout_sweeper_and_stopped_run_cleanup(world):
         w2.payload = {"tracking_number": "SWEEP-1"}
         db.commit()
     with world.sessions() as db:
-        assert signals.sweep_claimed_waiters(db) == 1
+        assert len(signals.sweep_claimed_waiters(db)) == 1
     with world.sessions() as db:
         assert db.get(WorkflowRun, run2_id).state == "finished"
         assert db.query(WorkflowSignalWaiter).filter(WorkflowSignalWaiter.run_id == run2_id).first().status == WAITER_DELIVERED
@@ -520,7 +520,7 @@ def test_outbox_dead_letter_after_max_attempts(world):
     with world.sessions() as db:
         row_id = event_bridge.enqueue_event(db, event_bridge.WorkflowEvent(
             workspace_id=world.id,
-            source=event_bridge.SOURCE_COMPOSIO,
+            source="webhook_signal",
             event_type="CUSTOM_EV",
             delivery_id="poison-1",
             correlation_key="   ",  # triggers ValueError inside dispatch_signal

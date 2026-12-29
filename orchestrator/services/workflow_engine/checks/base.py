@@ -43,6 +43,7 @@ class Call:
     acts_for: Optional[int] = None
     account: Optional[str] = None
     declared_gives: Optional[Mapping[str, Any]] = None
+    is_recovery: bool = False
 
 
 Answer = Mapping[str, Any]
@@ -96,6 +97,10 @@ class Check:
     @property
     def takes(self) -> Mapping[str, Any]:
         return self.spec.takes
+
+    @property
+    def optional_takes(self) -> Mapping[str, Any]:
+        return self.spec.optional_takes
 
     @property
     def gives(self) -> Mapping[str, Any]:

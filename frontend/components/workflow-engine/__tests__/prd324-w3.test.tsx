@@ -68,6 +68,18 @@ const W3_PICTURE: Picture = {
       lines: [{ sort: 'acts', parts: [{ text: 'Add escalation label' }] }],
     },
     {
+      id: 'standard-write',
+      kind: 'check',
+      title: 'Post status update',
+      after: ['wait-reply'],
+      changes: true,
+      unapproved: false,
+      account: 'slack-ops',
+      scope_tier: 'standard',
+      place: { row: 2, column: 2 },
+      lines: [{ sort: 'acts', parts: [{ text: 'Send channel message' }] }],
+    },
+    {
       id: 'plain-check',
       kind: 'check',
       title: 'Internal check',
@@ -161,6 +173,12 @@ describe('PRD-324 W3 map cards', () => {
     expect(fallbackScope.textContent).toContain('Write-approval')
     expect(within(fallbackScope).getByLabelText('Account: support-desk')).toBeInTheDocument()
 
+    const standardCard = screen.getByRole('article', { name: 'Post status update' })
+    const standardScope = within(standardCard).getByLabelText('Governance scope')
+    expect(standardScope.textContent).toContain('Standard')
+    expect(standardScope.textContent).not.toContain('Read-only')
+    expect(within(standardScope).getByLabelText('Account: slack-ops')).toBeInTheDocument()
+
     const plainCard = screen.getByRole('article', { name: 'Internal check' })
     expect(within(plainCard).queryByLabelText('Governance scope')).toBeNull()
   })
@@ -199,14 +217,15 @@ describe('PRD-324 W3 event and alert trigger activation panels', () => {
     })
   })
 
-  it('renders alert trigger panel with severity pills, default fallback, and error state', async () => {
-    const first = show(<StartsByItself workflow={workflow(ALERT_OFF)} itself={ALERT_OFF} />)
+  it('renders alert trigger panel with deduplicated severity pills, default fallback, and error state', async () => {
+    const alertWithDupes: ByItself = { ...ALERT_OFF, severity: ['critical', 'high', 'critical'] }
+    const first = show(<StartsByItself workflow={workflow(alertWithDupes)} itself={alertWithDupes} />)
 
     const region = screen.getByRole('region', { name: 'Alert trigger status' })
     expect(within(region).getByText('In-cluster alert trigger')).toBeInTheDocument()
     expect(within(region).getByText('Inactive')).toBeInTheDocument()
-    expect(within(region).getByText('critical')).toBeInTheDocument()
-    expect(within(region).getByText('high')).toBeInTheDocument()
+    expect(within(region).getAllByText('critical')).toHaveLength(1)
+    expect(within(region).getAllByText('high')).toHaveLength(1)
     expect(within(region).getByText('alertmanager')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))

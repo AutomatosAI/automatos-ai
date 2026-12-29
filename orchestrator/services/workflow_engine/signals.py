@@ -111,6 +111,8 @@ def _build_gives(step: Step, payload: Mapping[str, Any], *, timed_out: bool) -> 
             out[name] = spec["default"]
         else:
             raise StepFailed(f"Signal payload is missing required field '{name}'.")
+    if step.get("may_fail"):
+        return {"failed": False, "error": ""}
     return out
 
 
@@ -207,6 +209,39 @@ def enter_wait_for_signal(moving: Moving, step: Step) -> None:
     moving.waits(step["id"], f"Waiting for signal {event_type}", look=expires)
 
 
+def _insert_dedup_tx(db: Session, workspace_id: UUID, receipt: Tuple[str, str, str], now: datetime) -> bool:
+    """Insert replay dedup receipt inside the active transaction (rolls back on BufferFull/error)."""
+    source_key, event_type, dedup_key = receipt
+    inserted = db.execute(
+        text(
+            "INSERT INTO workflow_event_outbox "
+            "(id, workspace_id, source, event_type, delivery_id, payload, received_at, status, processed_at, next_attempt_at, expires_at) "
+            "VALUES (:id, :ws, :src, :ev, :did, '{}'::jsonb, :ts, 'processed', :ts, :ts, :exp) "
+            "ON CONFLICT (workspace_id, source, delivery_id) DO NOTHING RETURNING id"
+        ),
+        {
+            "id": str(uuid4()),
+            "ws": str(workspace_id),
+            "src": source_key[:32],
+            "ev": event_type[:255],
+            "did": dedup_key[:255],
+            "ts": now,
+            "exp": now + timedelta(days=7),
+        },
+    ).scalar()
+    return inserted is not None
+
+
+def _write_manual_audit(db: Session, workspace_id: UUID, audit: Optional[Mapping[str, Any]], matched: bool, buffered: bool) -> None:
+    if not audit:
+        return
+    AuditService(db).add(
+        workspace_id, audit.get("actor_id"), "workflow_signal:sent_manual",
+        resource_type="workflow_signal", resource_name=str(audit.get("event_type") or ""),
+        details={"event_type": audit.get("event_type"), "matched": matched, "buffered": buffered},
+    )
+
+
 def _find_and_claim_waiter(
     db: Session,
     *,
@@ -216,6 +251,7 @@ def _find_and_claim_waiter(
     key: str,
     payload: Mapping[str, Any],
     now: datetime,
+    audit: Optional[Mapping[str, Any]] = None,
 ) -> Optional[WorkflowSignalWaiter]:
     waiter = (
         db.query(WorkflowSignalWaiter)
@@ -236,6 +272,7 @@ def _find_and_claim_waiter(
     waiter.status = WAITER_CLAIMED
     waiter.claimed_at = now
     waiter.payload = dict(payload)
+    _write_manual_audit(db, workspace_id, audit, True, False)
     db.commit()
     return waiter
 
@@ -252,6 +289,7 @@ def _buffer_signal(
     on_buffer_full: str,
     buffer_ttl: timedelta,
     now: datetime,
+    audit: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[bool, bool]:
     active_count = (
         db.query(func.count(WorkflowSignalBuffer.id))
@@ -272,12 +310,14 @@ def _buffer_signal(
             resource_type="workflow_signal", resource_name=event_type,
             details={"event_type": event_type, "correlation_key": key, "cap": BUFFER_CAP_PER_WORKSPACE},
         )
+        _write_manual_audit(db, workspace_id, audit, False, False)
         db.commit()
         return False, True
     db.add(WorkflowSignalBuffer(
         workspace_id=workspace_id, source=source, event_type=event_type, correlation_key=key,
         delivery_id=delivery_id, payload=dict(payload), received_at=now, expires_at=now + buffer_ttl,
     ))
+    _write_manual_audit(db, workspace_id, audit, False, True)
     db.commit()
     return True, False
 
@@ -294,44 +334,51 @@ def _claim_or_buffer(
     on_buffer_full: str,
     buffer_ttl: timedelta,
     now: datetime,
-) -> Tuple[Optional[UUID], Optional[UUID], Optional[str], bool, bool]:
-    """Transaction 1: acquire advisory lock, claim oldest waiter OR buffer signal, then commit (NO WorkflowRun lock!)."""
+    dedup_receipt: Optional[Tuple[str, str, str]] = None,
+    audit: Optional[Mapping[str, Any]] = None,
+) -> Tuple[Optional[UUID], Optional[UUID], Optional[str], bool, bool, bool]:
+    """Transaction 1: acquire advisory lock, check dedup atomically, claim OR buffer + audit, commit."""
     _acquire_signal_lock(db, workspace_id, event_type, key)
+    if dedup_receipt is not None and not _insert_dedup_tx(db, workspace_id, dedup_receipt, now):
+        db.rollback()
+        return None, None, None, False, False, True
     waiter = _find_and_claim_waiter(
-        db, workspace_id=workspace_id, source=source, event_type=event_type, key=key, payload=payload, now=now,
+        db, workspace_id=workspace_id, source=source, event_type=event_type, key=key,
+        payload=payload, now=now, audit=audit,
     )
     if waiter is not None:
-        return waiter.id, waiter.run_id, waiter.step_id, False, False
+        return waiter.id, waiter.run_id, waiter.step_id, False, False, False
     buffered, dropped = _buffer_signal(
         db, workspace_id=workspace_id, source=source, event_type=event_type, key=key,
-        delivery_id=delivery_id, payload=payload, on_buffer_full=on_buffer_full, buffer_ttl=buffer_ttl, now=now,
+        delivery_id=delivery_id, payload=payload, on_buffer_full=on_buffer_full,
+        buffer_ttl=buffer_ttl, now=now, audit=audit,
     )
-    return None, None, None, buffered, dropped
+    return None, None, None, buffered, dropped, False
 
 
-def _wake_claimed_waiter(db: Session, waiter_id: UUID, now: datetime) -> bool:
-    """Transaction 2: lock ``WorkflowRun`` AFTER Transaction 1 committed (zero AB-BA deadlock)."""
+def _wake_claimed_waiter(db: Session, waiter_id: UUID, now: datetime) -> Any:
+    """Transaction 2: lock ``WorkflowRun`` AFTER Transaction 1 committed (zero AB-BA deadlock). Returns ``Moved`` or ``None``."""
     from services.workflow_engine import move
 
     waiter = db.query(WorkflowSignalWaiter).filter(WorkflowSignalWaiter.id == waiter_id).first()
     if waiter is None or waiter.status != WAITER_CLAIMED:
         db.rollback()
-        return False
+        return None
     moving = move.hold(db, waiter.run_id, now=now, skip_locked=True)
     if moving is None:
         db.rollback()
-        return False
+        return None
     if moving.run.state not in OPEN_STATES:
         db.delete(waiter)
         db.commit()
-        return False
+        return None
     if moving.run.state == PAUSED:
         db.rollback()
-        return False
+        return None
     waiter = db.query(WorkflowSignalWaiter).filter(WorkflowSignalWaiter.id == waiter_id).with_for_update().first()
     if waiter is None or waiter.status != WAITER_CLAIMED:
         db.rollback()
-        return False
+        return None
     if moving.run.state == RUNNING and move._follow_the_mission(moving):
         step = moving.step(waiter.step_id)
         try:
@@ -340,11 +387,11 @@ def _wake_claimed_waiter(db: Session, waiter_id: UUID, now: datetime) -> bool:
             moving.fails(waiter.step_id, str(problem))
         waiter.status = WAITER_DELIVERED
         waiter.delivered_at = now
+        moving.db.flush()
         move._steps(moving)
-        move._save(moving)
-        return True
+        return move._save(moving)
     db.rollback()
-    return False
+    return None
 
 
 def dispatch_signal(
@@ -358,37 +405,40 @@ def dispatch_signal(
     delivery_id: Optional[str] = None,
     on_buffer_full: str = "raise",
     buffer_ttl: timedelta = DEFAULT_BUFFER_TTL,
+    dedup_receipt: Optional[Tuple[str, str, str]] = None,
+    audit: Optional[Mapping[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Claim oldest matching waiter OR buffer signal, then wake run in a separate transaction."""
+    """Claim oldest matching waiter OR buffer signal atomically with dedup/audit, then wake run."""
     ts = now or datetime.now(timezone.utc)
     key = validate_correlation_key(correlation_key)
     safe_payload = dict(webhook_profiles.scrub_secrets_only(payload or {})) if isinstance(payload, Mapping) else {}
-    waiter_id, run_id, step_id, buffered, dropped = _claim_or_buffer(
-        db,
-        workspace_id=workspace_id,
-        event_type=event_type,
-        key=key,
-        source=source,
-        payload=safe_payload,
-        delivery_id=delivery_id,
-        on_buffer_full=on_buffer_full,
-        buffer_ttl=buffer_ttl,
-        now=ts,
+    waiter_id, run_id, step_id, buffered, dropped, duplicate = _claim_or_buffer(
+        db, workspace_id=workspace_id, event_type=event_type, key=key, source=source,
+        payload=safe_payload, delivery_id=delivery_id, on_buffer_full=on_buffer_full,
+        buffer_ttl=buffer_ttl, dedup_receipt=dedup_receipt, audit=audit, now=ts,
     )
-    if waiter_id is not None:
-        _wake_claimed_waiter(db, waiter_id, ts)
-    return {
+    moved = _wake_claimed_waiter(db, waiter_id, ts) if waiter_id is not None else None
+    out: Dict[str, Any] = {
         "matched": waiter_id is not None,
         "buffered": buffered,
         "dropped": dropped,
         "run_id": str(run_id) if run_id else None,
         "step_id": step_id,
     }
+    if duplicate:
+        out["duplicate"] = True
+    if moved is not None:
+        out["moved"] = moved
+    return out
 
 
-def sweep_claimed_waiters(db: Session, *, now: Optional[datetime] = None, limit: int = 50) -> int:
-    """Idempotently re-wake ``claimed`` waiters older than 30s whose ``WorkflowRun`` is still active."""
+def sweep_claimed_waiters(db: Session, *, now: Optional[datetime] = None, limit: int = 50) -> List[Any]:
+    """Idempotently re-wake ``claimed`` waiters older than 30s whose ``WorkflowRun`` is still active.
+
+    Returns the list of non-empty ``Moved`` objects so callers (e.g. ``WorkflowClock``) dispatch
+    their claims and notices identically to normal run advancement.
+    """
     ts = now or datetime.now(timezone.utc)
     cutoff = ts - CLAIMED_SWEEP_AGE
     rows = (
@@ -399,18 +449,19 @@ def sweep_claimed_waiters(db: Session, *, now: Optional[datetime] = None, limit:
         .all()
     )
     db.commit()
-    woken = 0
+    moved_list: List[Any] = []
     for (waiter_id,) in rows:
-        if _wake_claimed_waiter(db, waiter_id, ts):
-            woken += 1
-    return woken
+        moved = _wake_claimed_waiter(db, waiter_id, ts)
+        if moved is not None:
+            moved_list.append(moved)
+    return moved_list
 
 
 def cleanup_waiters_for_run(db: Session, run_id: UUID) -> int:
-    """Delete waiting waiters for a stopped/finished/failed run so dead runs never steal signals."""
+    """Delete waiting and claimed waiters for a stopped/finished/failed run so dead runs never steal signals."""
     deleted = (
         db.query(WorkflowSignalWaiter)
-        .filter(WorkflowSignalWaiter.run_id == run_id, WorkflowSignalWaiter.status == WAITER_WAITING)
+        .filter(WorkflowSignalWaiter.run_id == run_id, WorkflowSignalWaiter.status.in_((WAITER_WAITING, WAITER_CLAIMED)))
         .delete(synchronize_session="fetch")
     )
     return int(deleted or 0)
@@ -511,48 +562,13 @@ def _extract_correlation_key(endpoint: WorkflowSignalEndpoint, headers: Mapping[
     return payload.get("correlation_key")
 
 
-def _record_endpoint_dedup(
-    db: Session,
-    workspace_id: UUID,
-    endpoint_id: UUID,
-    event_type: str,
-    dedup_key: str,
-    now: datetime,
-) -> bool:
-    """Insert a durable dedup receipt in ``workflow_event_outbox``. Returns ``True`` if new, ``False`` if replay."""
-    source_key = f"ep:{endpoint_id.hex}"[:32]
-    inserted = db.execute(
-        text(
-            "INSERT INTO workflow_event_outbox "
-            "(id, workspace_id, source, event_type, delivery_id, payload, received_at, status, processed_at, next_attempt_at, expires_at) "
-            "VALUES (:id, :ws, :src, :ev, :did, '{}'::jsonb, :ts, 'processed', :ts, :ts, :exp) "
-            "ON CONFLICT (workspace_id, source, delivery_id) DO NOTHING RETURNING id"
-        ),
-        {
-            "id": str(uuid4()),
-            "ws": str(workspace_id),
-            "src": source_key,
-            "ev": event_type[:255],
-            "did": dedup_key[:255],
-            "ts": now,
-            "exp": now + timedelta(days=7),
-        },
-    ).scalar()
-    db.commit()
-    return inserted is not None
-
-
-def receive_endpoint_signal(
+def _verify_and_parse_callback(
     db: Session,
     endpoint_id: UUID,
     raw_body: bytes,
-    headers: Mapping[str, str],
-    *,
-    now: Optional[datetime] = None,
-) -> Dict[str, Any]:
-    """Authenticate signed inbound signal callback, deduplicate replays, and dispatch via ``dispatch_signal``."""
-    ts = now or datetime.now(timezone.utc)
-    norm_headers = webhook_profiles.normalize_headers(headers)
+    norm_headers: Mapping[str, str],
+    ts: datetime,
+) -> Tuple[WorkflowSignalEndpoint, Mapping[str, Any], Any]:
     endpoint = (
         db.query(WorkflowSignalEndpoint)
         .filter(WorkflowSignalEndpoint.id == endpoint_id, WorkflowSignalEndpoint.disabled_at.is_(None))
@@ -576,20 +592,28 @@ def receive_endpoint_signal(
         raise InvalidSignalInput("Request body must be valid JSON.") from problem
     if not isinstance(payload, Mapping):
         raise InvalidSignalInput("Request body must be a JSON object.")
-    raw_key = _extract_correlation_key(endpoint, norm_headers, payload)
-    key = validate_correlation_key(raw_key)
+    return endpoint, payload, verified
+
+
+def receive_endpoint_signal(
+    db: Session,
+    endpoint_id: UUID,
+    raw_body: bytes,
+    headers: Mapping[str, str],
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Authenticate signed inbound signal callback, deduplicate replays, and dispatch via ``dispatch_signal``."""
+    ts = now or datetime.now(timezone.utc)
+    norm_headers = webhook_profiles.normalize_headers(headers)
+    endpoint, payload, verified = _verify_and_parse_callback(db, endpoint_id, raw_body, norm_headers, ts)
+    key = validate_correlation_key(_extract_correlation_key(endpoint, norm_headers, payload))
     ws_id, ev_type, delivery = endpoint.workspace_id, endpoint.event_type, verified.delivery_key
     dedup_key = (verified.dedup_key or verified.payload_sha256)[:255]
-    if not _record_endpoint_dedup(db, ws_id, endpoint.id, ev_type, dedup_key, ts):
-        return {"matched": False, "buffered": False, "dropped": False, "duplicate": True, "run_id": None, "step_id": None}
+    source_key = f"ep:{endpoint.id.hex}"[:32]
+    db.commit()  # release read tx before advisory-lock tx (dedup commits atomically with claim/buffer)
     return dispatch_signal(
-        db,
-        workspace_id=ws_id,
-        event_type=ev_type,
-        correlation_key=key,
-        payload=payload,
-        source="webhook_signal",
-        delivery_id=delivery,
-        on_buffer_full="raise",
-        now=ts,
+        db, workspace_id=ws_id, event_type=ev_type, correlation_key=key, payload=payload,
+        source="webhook_signal", delivery_id=delivery, on_buffer_full="raise",
+        dedup_receipt=(source_key, ev_type, dedup_key), now=ts,
     )

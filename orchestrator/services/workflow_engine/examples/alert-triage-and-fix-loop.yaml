@@ -11,7 +11,7 @@ starts:
   by: alert
   severity: [critical, high]
   with:
-    service: "${alert.labels.service}"
+    service: "${alert.alertname}"
     summary: "${alert.annotations.summary}"
     fingerprint: "${alert.fingerprint}"
     alert_payload: "${alert}"

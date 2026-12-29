@@ -713,6 +713,7 @@ def test_only_the_platform_publisher_passes_the_way_through():
 
 GATE_SITES = [  # a Playbook step rides the spine (its order: test_prd256_fix_playbook_sends_wait_for_the_click)
     ("core/composio/tool_executor.py", "ComposioToolExecutor.execute"),
+    ("services/workflow_engine/checks/composio_actions.py", "_invoke_client_gated"),
 ]
 # Every other Composio execution site the Wave 0 inventory finds, and why an agent
 # never posts through it. A new site fails the test below until it is classified:
@@ -728,8 +729,6 @@ NOT_AGENT_POSTING_PATHS = {
     ("modules/rag/services/cloud_file_downloader.py", "CloudFileDownloader._download_via_sdk"): "cloud file download",
     ("api/workspace_github.py", "list_github_repos"): "lists the workspace's GitHub repos",
     ("modules/tools/services/composio_tool_service.py", "ComposioToolService.execute_action"): "no callers",
-    ("services/workflow_engine/checks/composio_actions.py", "_invoke_client"):
-        "deterministic PRD-324 workflow check (no LLM agent; statically approval-gated + Track D scope_tier)",
 }
 
 

@@ -26,10 +26,13 @@ from sqlalchemy.orm import Session
 
 from core import editions
 from core.composio import scope_tiers
+from core.composio.deny_list import composio_action_denial_async
+from core.composio.post_gate import post_action_refusal
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.composio import ComposioConnection, ComposioEntity
 from core.models.composio_cache import ComposioActionCache
 from core.models.workflow_definitions import WorkflowRun
+from core.monitoring.secret_scrubber import redact_log_secrets
 from core.workspaces.audit import AuditService
 from services.workflow_engine import repeat
 from services.workflow_engine.checks.base import Answer, Call, CannotTell, Check, CheckFailed
@@ -330,11 +333,28 @@ def _sanitize_and_cap_result(raw_data: Any, declared_gives: Optional[Mapping[str
     return answer
 
 
-def _invoke_client(entity_id: str, action_slug: str, params: Mapping[str, Any], connected_account_id: Optional[str]) -> Dict[str, Any]:
+async def _invoke_client_gated(
+    action_slug: str,
+    workspace_id: UUID,
+    entity_id: str,
+    params: Mapping[str, Any],
+    connected_account_id: Optional[str],
+) -> Dict[str, Any]:
+    """Enforce Wave 0 deny list and PRD-251 Socials post gate before executing via ``ComposioClient``."""
+    denial = await composio_action_denial_async(action_slug)
+    if denial:
+        raise CheckFailed(str(redact_log_secrets(denial))[:500])
+    refusal = await post_action_refusal(action_slug, workspace_id)
+    if refusal:
+        raise CheckFailed(str(redact_log_secrets(refusal))[:500])
     from core.composio.client import ComposioClient
 
-    return ComposioClient().execute_action(
-        action=action_slug, params=dict(params), entity_id=entity_id, connected_account_id=connected_account_id,
+    return await asyncio.to_thread(
+        ComposioClient().execute_action,
+        action=action_slug,
+        params=dict(params),
+        entity_id=entity_id,
+        connected_account_id=connected_account_id,
     )
 
 
@@ -356,26 +376,36 @@ def _audit_mutating_call(workspace_id: UUID, call: Call, app_upper: str, action_
 
 def _build_do(
     app_upper: str,
-    action_slug: str,
+    action_name: str,
     is_mutating: bool,
     open_db: Callable[[], Session],
-    invoke: Callable[..., Dict[str, Any]],
+    invoke: Optional[Callable[..., Dict[str, Any]]],
 ):
     async def _do(call: Call) -> Answer:
         if not editions.current().calls_composio:
             raise CheckFailed("Composio calls are disabled on this edition.")
         sdb = open_db()
         try:
-            entity, conn = _resolve_execution_connection(sdb, call, app_upper, action_slug, is_mutating)
+            entity, conn = _resolve_execution_connection(sdb, call, app_upper, action_name, is_mutating)
             entity_id, account_id, alias_used = str(entity.composio_entity_id), str(conn.connection_id or "") or None, str(conn.alias)
         finally:
             sdb.close()
-        raw = await asyncio.to_thread(invoke, entity_id, action_slug, call.inputs, account_id)
+        if invoke is not None:
+            raw = await asyncio.to_thread(invoke, entity_id, action_name, call.inputs, account_id)
+        else:
+            raw = await _invoke_client_gated(action_name, call.workspace_id, entity_id, call.inputs, account_id)
         if not isinstance(raw, Mapping) or not raw.get("success"):
-            raise CheckFailed(str((raw.get("error") if isinstance(raw, Mapping) else None) or "Composio action failed."))
+            raw_err = str((raw.get("error") if isinstance(raw, Mapping) else None) or "Composio action failed.")
+            raise CheckFailed(str(redact_log_secrets(raw_err))[:500])
         if is_mutating:
-            await asyncio.to_thread(_audit_mutating_call, call.workspace_id, call, app_upper, action_slug, alias_used)
-        return _sanitize_and_cap_result(raw.get("data"), call.declared_gives)
+            await asyncio.to_thread(_audit_mutating_call, call.workspace_id, call, app_upper, action_name, alias_used)
+        try:
+            return _sanitize_and_cap_result(raw.get("data"), call.declared_gives)
+        except CheckFailed as problem:
+            # Mutation already succeeded externally; reconcile instead of marking not_made.
+            if is_mutating:
+                raise CannotTell(f"Action succeeded externally but output validation failed: {problem}") from problem
+            raise
 
     return _do
 
@@ -395,26 +425,34 @@ def resolve_composio_check(
     if parsed is None:
         return None
     app_upper, slug_lower = parsed
+    slug_hyphen = slug_lower.replace("_", "-")
+    slug_underscore = slug_lower.replace("-", "_")
     cached = (
         db.query(ComposioActionCache)
-        .filter(ComposioActionCache.app_name == app_upper, func.lower(ComposioActionCache.action_slug) == slug_lower)
+        .filter(
+            ComposioActionCache.app_name == app_upper,
+            func.lower(ComposioActionCache.action_slug).in_((slug_lower, slug_hyphen, slug_underscore)),
+        )
         .first()
     )
     if cached is None or _find_active_connection(db, workspace_id, app_upper, include_non_inheritable=True) is None:
         return None
-    action_slug = str(cached.action_slug)
-    is_mutating, permission = classify_action_mutability(app_upper, action_slug, cached.action_metadata)
+    action_name = str(cached.action_name or cached.action_slug)
+    is_mutating, permission = classify_action_mutability(app_upper, action_name, cached.action_metadata)
     takes, optional_takes = _split_inputs(cached.input_schema)
     spec = CheckSpec(takes=takes, optional_takes=optional_takes, gives={"result": kinds.JSON}, changes=is_mutating)
 
-    async def _already(_call: Call) -> Optional[Answer]:
-        raise CannotTell(f"Cannot automatically verify whether Composio action {action_slug} already executed.")
+    async def _already(call: Call) -> Optional[Answer]:
+        # First dispatch must run ``do``; only crash recovery (is_recovery=True) reconciles with admins.
+        if not call.is_recovery:
+            return None
+        raise CannotTell(f"Cannot automatically verify whether Composio action {action_name} already executed.")
 
     return Check(
         spec=spec,
-        title=str(cached.display_name or action_slug),
-        says=f"Run Composio action {app_upper}.{action_slug}",
-        do=_build_do(app_upper, action_slug, is_mutating, session_factory or _open_session, client_invoker or _invoke_client),
+        title=str(cached.display_name or action_name),
+        says=f"Run Composio action {app_upper}.{action_name}",
+        do=_build_do(app_upper, action_name, is_mutating, session_factory or _open_session, client_invoker),
         already=_already if is_mutating else None,
         permission=permission,
     )

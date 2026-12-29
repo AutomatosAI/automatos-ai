@@ -128,6 +128,7 @@ ON CONFLICT (fingerprint, starts_at) WHERE workspace_id IS NULL DO UPDATE SET
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
+WHERE infrastructure_alerts.workspace_id IS NULL
 RETURNING id;
 """
 
@@ -196,6 +197,7 @@ ON CONFLICT (workspace_id, fingerprint, starts_at) WHERE workspace_id IS NOT NUL
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
+WHERE infrastructure_alerts.workspace_id IS NULL
 RETURNING id;
 """
 
@@ -235,6 +237,40 @@ def _workspace_alert_params(
     }
 
 
+_WORKSPACE_UPDATE_SQL = """
+UPDATE infrastructure_alerts SET
+    status = :status,
+    ends_at = :ends_at,
+    annotations = COALESCE(infrastructure_alerts.annotations, CAST('{}' AS jsonb)) || CAST(:annotations AS jsonb),
+    raw_payload = CAST(:raw_payload AS jsonb),
+    updated_at = NOW(),
+    resolved_at = CASE
+        WHEN :status = 'resolved' THEN NOW()
+        ELSE infrastructure_alerts.resolved_at
+    END
+WHERE workspace_id = :workspace_id AND fingerprint = :fingerprint AND starts_at = :starts_at
+RETURNING id;
+"""
+
+
+def _execute_workspace_upsert(db, params: dict) -> Optional[int]:
+    """Update existing same-workspace row first so Stage 1's legacy UNIQUE(fingerprint, starts_at) never blocks resolve."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    row = db.execute(text(_WORKSPACE_UPDATE_SQL), params).fetchone()
+    if row is not None:
+        return int(row[0])
+    try:
+        with db.begin_nested():
+            row = db.execute(text(WORKSPACE_UPSERT_SQL), params).fetchone()
+        return int(row[0]) if row is not None else None
+    except IntegrityError as exc:
+        if "infrastructure_alerts_fingerprint_starts_at_key" in str(exc):
+            return None
+        raise
+
+
 def upsert_workspace_alert(
     db,
     *,
@@ -260,7 +296,6 @@ def upsert_workspace_alert(
         raise ValueError("starts_at must be non-null to satisfy UNIQUE(workspace_id, fingerprint, starts_at)")
 
     from datetime import timezone as _tz
-    from sqlalchemy import text
 
     starts_utc = starts_at if starts_at.tzinfo is not None else starts_at.replace(tzinfo=_tz.utc)
     ends_utc = ends_at if ends_at is None or ends_at.tzinfo is not None else ends_at.replace(tzinfo=_tz.utc)
@@ -270,14 +305,18 @@ def upsert_workspace_alert(
         labels=labels, annotations=annotations, generator_url=generator_url, receiver=receiver,
         raw_payload=raw_payload,
     )
-    row = db.execute(text(WORKSPACE_UPSERT_SQL), params).fetchone()
-    alert_id = int(row[0]) if row is not None else None
+    alert_id = _execute_workspace_upsert(db, params)
     if alert_id is not None and str(status).lower() == "firing":
         _maybe_enqueue_workspace_alert_event(
             db, workspace_id=workspace_id, fingerprint=params["fingerprint"], alertname=params["alertname"],
             severity=params["severity"], starts_utc=starts_utc, labels=labels or {}, annotations=annotations or {},
         )
     return alert_id
+
+
+def _normalize_alert_severity(raw: str) -> str:
+    sev = (raw or "warning").strip().lower()
+    return "warning" if sev == "warn" else sev
 
 
 def _maybe_enqueue_workspace_alert_event(
@@ -297,11 +336,12 @@ def _maybe_enqueue_workspace_alert_event(
         from services.workflow_engine.event_bridge import SOURCE_ALERT, WorkflowEvent, enqueue_event
 
         ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        norm_sev = _normalize_alert_severity(severity)
         payload = {
             "fingerprint": fingerprint,
             "alertname": alertname,
-            "severity": severity,
-            "labels": {**labels, "alertname": alertname, "severity": severity},
+            "severity": norm_sev,
+            "labels": {**labels, "alertname": alertname, "severity": norm_sev},
             "annotations": dict(annotations),
         }
         with db.begin_nested():
@@ -312,7 +352,7 @@ def _maybe_enqueue_workspace_alert_event(
                 event_type=f"alert.{alertname}",
                 delivery_id=f"{fingerprint}:{starts_utc.isoformat()}",
                 correlation_key=fingerprint,
-                severity=severity,
+                severity=norm_sev,
                 payload=payload,
             ))
     except Exception:  # noqa: BLE001 — additive emitter must never break alert ingest

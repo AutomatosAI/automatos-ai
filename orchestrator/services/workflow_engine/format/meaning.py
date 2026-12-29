@@ -84,13 +84,12 @@ def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
     if "transform" in step:
         return dict(step["gives"])
     if "wait_for_signal" in step:
-        base = _signal_gives(step)
-        return {**base, **FAILED} if step.get("may_fail") else base
+        return dict(FAILED) if step.get("may_fail") else _signal_gives(step)
     if step.get("may_fail"):
         return dict(FAILED)
     if "check" in step:
         base = dict(catalogue[step["check"]].gives)
-        return {**base, **step["gives"]} if "gives" in step else base
+        return {**step["gives"], **base} if "gives" in step else base
     if "agent" in step:
         return step.get("gives", {"text": kinds.TEXT})
     if "people" in step:
@@ -416,11 +415,20 @@ class _Step:
         """``until`` and ``expect`` are rules over the check's own answer. A check that changes something can neither be asked
         again and again, nor be called failed for what it answered after it made the change."""
         check = self.catalogue[self.step["check"]]
+        effective_gives = dict(check.gives)
+        if "gives" in self.step:
+            for name, kind in self.step["gives"].items():
+                if name in effective_gives and kind != effective_gives[name]:
+                    raise WrongType(
+                        f"{self.where}: gives {name} must stay {kinds.said(effective_gives[name])}",
+                        (*self.path, "gives", name),
+                    )
+            effective_gives = {**self.step["gives"], **effective_gives}
         for word in (one for one in ("until", "expect") if one in self.step):
             path = (*self.path, word)
             if check.changes:
                 raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot have {word}", path)
-            rules.check(self.step[word], partial(self._part_of, check.gives), f"{self.where} {word}", path)
+            rules.check(self.step[word], partial(self._part_of, effective_gives), f"{self.where} {word}", path)
 
     def _undoes(self) -> None:
         """It is the reverse of a change made before it, on the same things. Nothing holds a reverse up, so a file cannot

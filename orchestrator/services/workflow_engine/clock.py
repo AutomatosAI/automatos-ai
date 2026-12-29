@@ -88,10 +88,20 @@ class WorkflowClock:
         db.commit()
         return deleted
 
+    async def _dispatch_moved(self, moved: move.Moved) -> None:
+        for claim in moved.claims:
+            task = asyncio.create_task(self._call(claim))
+            self._calls.add(task)
+            task.add_done_callback(self._calls.discard)
+        await notices.send(self._open_session, moved)
+
     async def _drain_events_and_signals(self) -> None:
         try:
-            await asyncio.to_thread(self._with_session, event_bridge.drain_outbox)
-            await asyncio.to_thread(self._with_session, signals.sweep_claimed_waiters)
+            drain_res = await asyncio.to_thread(self._with_session, event_bridge.drain_outbox)
+            for moved in (drain_res.get("moved") if isinstance(drain_res, dict) else ()):
+                await self._dispatch_moved(moved)
+            for moved in await asyncio.to_thread(self._with_session, signals.sweep_claimed_waiters):
+                await self._dispatch_moved(moved)
             await asyncio.to_thread(self._with_session, _purge_outbox)
         except Exception:  # noqa: BLE001 — next tick retries
             logger.exception("[workflows] event outbox drain or signal sweep failed")

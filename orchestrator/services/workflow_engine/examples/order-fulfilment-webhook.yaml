@@ -12,7 +12,7 @@ starts:
     - customer.email
     - shipping_address
   with:
-    order_id: "${body.id}"
+    order_id: "#${body.id}"
     order: "${body}"
 steps:
   - id: shape-order
