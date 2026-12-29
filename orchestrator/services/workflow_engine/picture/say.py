@@ -65,9 +65,14 @@ def _parts(sentence: str) -> List[Dict[str, str]]:
 class Say:
     def __init__(self, body: Body, catalogue: Catalogue) -> None:
         self.body, self.catalogue, self.graph = body, catalogue, Graph(body)
-        titles = [step["title"] for step in body["steps"]]
+        all_steps = [
+            step
+            for outer in body["steps"]
+            for step in (outer, *((outer.get("repeat") or {}).get("body") or ()))
+        ]
+        titles = [step["title"] for step in all_steps]
         self._titles = {step["id"]: step["title"] if titles.count(step["title"]) == 1 else f"{step['title']} (step {number})"
-                        for number, step in enumerate(body["steps"], 1)}
+                        for number, step in enumerate(all_steps, 1)}
         self._alike = self._said_alike()
 
     def head(self) -> Dict[str, Any]:
@@ -89,7 +94,8 @@ class Say:
 
     def lines(self, step: Step) -> List[Line]:
         kinds = (("agent", self._agent), ("people", self._people), ("check", self._check), ("approval", self._approval),
-                 ("wait", self._wait), ("tell", self._tell), ("transform", self._transform), ("repeat", self._repeat))
+                 ("wait", self._wait), ("wait_for_signal", self._wait_for_signal), ("tell", self._tell),
+                 ("transform", self._transform), ("repeat", self._repeat))
         said = [*self._when(step), *self._each(step), *(line for kind, lines in kinds if kind in step for line in lines(step)), *self._acts(step)]
         return [{"sort": sort, "parts": _parts(sentence)} for sort, sentence in said]
 
@@ -230,6 +236,8 @@ class Say:
             yield RULE, f"Fails unless {self._answers(step['expect'])}"
         if step.get("may_fail") and "for_each" not in step:
             yield RULE, "If it fails, the run goes on"
+        if step.get("account"):
+            yield WITH, f"Account: {_clean(step['account'])}"
 
     def _approval(self, step: Step) -> Iterator[Tuple[str, str]]:
         needed, tickets = asks(step["approval"]), tickets_of(step["approval"])
@@ -265,6 +273,19 @@ class Say:
         if "no_later_than" in wait:
             yield RULE, f"The run fails if it is later than {self._fill(wait['no_later_than'])}"
 
+    def _wait_for_signal(self, step: Step) -> Iterator[Tuple[str, str]]:
+        sig = step["wait_for_signal"]
+        yield WHO, f"Waits for signal {_clean(sig['event'])}"
+        yield WITH, f"Matching {self._fill(sig['correlation_key'])} (from {_clean(sig['source'])})"
+        on_to = "continues with defaults" if sig.get("on_timeout") == "continue" else "fails"
+        yield RULE, f"Times out after {self._length(sig['timeout'])} and {on_to}"
+        if step.get("may_fail") and "for_each" not in step:
+            yield RULE, "If it fails, the run goes on"
+        for part, spec in step.get("gives", {}).items():
+            kind = spec["kind"] if isinstance(spec, Mapping) and "kind" in spec else spec
+            default = f" (default: {_said(spec['default'])})" if isinstance(spec, Mapping) and "default" in spec else ""
+            yield GIVES, f"Gives {words.plain(part)}: {kind_in_words(kind)}{default}"
+
     def _tell(self, step: Step) -> Iterator[Tuple[str, str]]:
         yield WHO, f"Tells {words.listed([words.all_of(one) for one in step['tell']])}"
         yield DOES, self._fill(step["says"])
@@ -273,7 +294,7 @@ class Say:
     def _transform(self, step: Step) -> Iterator[Tuple[str, str]]:
         yield WHO, "Automatic, with no AI"
         sets = step["transform"].get("sets", {})
-        parts = ", ".join(words.plain(name) for name in sets)
+        parts = ", ".join(f"{words.plain(name)} = {expr}" for name, expr in sets.items())
         yield DOES, f"Computes {parts}"
         yield from self._gives(step, "Sets")
 
@@ -283,12 +304,27 @@ class Say:
         yield WHO, f"Repeats up to {max_n} {'time' if max_n == 1 else 'times'}"
         inner_titles = [f"“{_clean(one['title'])}”" for one in rep["body"]]
         yield DOES, f"Runs {words.listed(inner_titles)}"
+        for inner in rep["body"]:
+            yield from self._repeat_inner(inner)
         if "until" in rep:
             yield RULE, f"Stops early when {self._rule(rep['until'], lambda path: words.plain(self._label(path)))}"
         on_ex = rep.get("on_exhausted", "fail")
         yield RULE, "If all attempts fail, the run continues" if on_ex == "continue" else "If all attempts fail, the step fails"
         if step.get("may_fail"):
             yield RULE, "If it fails, the run goes on"
+
+    def _repeat_inner(self, inner: Step) -> Iterator[Tuple[str, str]]:
+        if "agent" in inner:
+            yield DOES, f"{_clean(inner['title'])} ({_clean(inner['agent'])}): {self._fill(inner['does'])}"
+            yield from self._gives(inner, "Answers with")
+        elif "check" in inner:
+            check = self.catalogue[inner["check"]]
+            given = inner.get("with", {})
+            yield DOES, check.in_words({name: self._fill(value) for name, value in given.items()})
+        elif "transform" in inner:
+            yield from self._transform(inner)
+        elif "tell" in inner:
+            yield DOES, self._fill(inner["says"])
 
     # --- what it does to the world
 

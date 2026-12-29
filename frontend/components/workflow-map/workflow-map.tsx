@@ -45,7 +45,12 @@ export function WorkflowMap({ picture, look, under }: WorkflowMapProps) {
           <div key={at} className="relative flex flex-col gap-3 md:flex-row md:items-start md:justify-center md:gap-6">
             {row.map((card, column) =>
               card ? (
-                <div key={card.id} data-place={placeKey(card.place)} data-kind={card.kind}>
+                <div
+                  key={card.id}
+                  data-place={placeKey(card.place)}
+                  data-kind={card.kind}
+                  data-scope-tier={card.scope_tier || undefined}
+                >
                   <MapCard card={card} after={card.after.map((one) => titles[one])} look={look?.(card)}>
                     {under?.(card)}
                   </MapCard>

@@ -5,10 +5,32 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from services.workflow_engine.checks.composio_actions import card_scope_tier
 from services.workflow_engine.format import Graph
-from services.workflow_engine.format.spec import Body, Catalogue, kind_of
+from services.workflow_engine.format.spec import Body, Catalogue, is_composio_check_name, kind_of
 from services.workflow_engine.picture.place import place
 from services.workflow_engine.picture.say import Say
+
+
+def _card(step: Dict[str, Any], say: Say, places: Dict[str, Any], catalogue: Catalogue) -> Dict[str, Any]:
+    card: Dict[str, Any] = {
+        "id": step["id"],
+        "kind": kind_of(step),
+        "title": step["title"],
+        "after": step.get("after", []),
+        "changes": say.changes(step),
+        "unapproved": say.unapproved(step),
+        "lines": say.lines(step),
+        "place": places[step["id"]],
+    }
+    check_name = step.get("check")
+    if isinstance(check_name, str) and is_composio_check_name(check_name):
+        if step.get("account"):
+            card["account"] = step["account"]
+        tier = card_scope_tier(catalogue, check_name, step.get("account"))
+        if tier:
+            card["scope_tier"] = tier
+    return card
 
 
 def draw(body: Body, catalogue: Catalogue) -> Dict[str, Any]:
@@ -18,10 +40,7 @@ def draw(body: Body, catalogue: Catalogue) -> Dict[str, Any]:
     places, arrows = place({one: graph.steps[one].get("after", []) for one in graph.order})
     return {
         "head": say.head(),
-        "cards": [{
-            "id": step["id"], "kind": kind_of(step), "title": step["title"], "after": step.get("after", []),
-            "changes": say.changes(step), "unapproved": say.unapproved(step), "lines": say.lines(step), "place": places[step["id"]],
-        } for step in (graph.steps[one] for one in graph.order)],
+        "cards": [_card(graph.steps[one], say, places, catalogue) for one in graph.order],
         "arrows": [{**arrow, "maybe": graph.may_be_skipped(arrow["to"])} for arrow in arrows],
     }
 

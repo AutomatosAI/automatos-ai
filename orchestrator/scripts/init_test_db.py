@@ -461,6 +461,14 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created "
             "ON infrastructure_alerts(workspace_id, status, created_at DESC)"
         ))
+        conn.execute(_raw_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_infra_alerts_workspace_fp_starts "
+            "ON infrastructure_alerts(workspace_id, fingerprint, starts_at) WHERE workspace_id IS NOT NULL"
+        ))
+        conn.execute(_raw_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_infra_alerts_global_fp_starts "
+            "ON infrastructure_alerts(fingerprint, starts_at) WHERE workspace_id IS NULL"
+        ))
 
     from config import config as _app_config
 

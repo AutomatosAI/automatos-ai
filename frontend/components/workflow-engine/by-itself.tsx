@@ -410,7 +410,65 @@ function howItStands({ on, problem, turned_on_by, turned_on_at, next }: ByItself
   return `On since ${sayTime(turned_on_at ?? '')}, in the name of ${turned_on_by}.${next ? ` The next time is ${sayTime(next)}.` : ''}`
 }
 
-/** PRD-320 US-402/US-403 & PRD-324 US-203: what starts it when no person does, webhook config, test & deliveries. */
+function triggerStatus(itself: ByItself, activeLabel: string): { variant: 'error' | 'success' | 'neutral'; label: string } {
+  if (itself.problem) return { variant: 'error', label: 'Error' }
+  if (itself.on) return { variant: 'success', label: activeLabel }
+  return { variant: 'neutral', label: 'Inactive' }
+}
+
+function EventTriggerPanel({ itself }: { itself: ByItself }) {
+  const status = triggerStatus(itself, 'Subscribed')
+  return (
+    <div role="region" aria-label="Event trigger subscription" className="space-y-2 rounded-lg border border-border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge status={status.variant} size="sm">{status.label}</StatusBadge>
+        <span className="text-xs font-medium text-foreground">Event subscription</span>
+      </div>
+      <dl className="grid gap-2 text-xs sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground">Source</dt>
+          <dd className="font-mono text-foreground">{itself.source || 'Not specified'}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Event type</dt>
+          <dd className="font-mono text-foreground">{itself.event_type || 'Not specified'}</dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
+function AlertTriggerPanel({ itself }: { itself: ByItself }) {
+  const status = triggerStatus(itself, 'Listening')
+  const severities = Array.from(new Set((itself.severity ?? []).filter((value) => Boolean(value))))
+  return (
+    <div role="region" aria-label="Alert trigger status" className="space-y-2 rounded-lg border border-border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge status={status.variant} size="sm">{status.label}</StatusBadge>
+        <span className="text-xs font-medium text-foreground">In-cluster alert trigger</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-muted-foreground">Severity filter:</span>
+        {severities.length > 0 ? (
+          severities.map((level) => (
+            <span key={level} className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-foreground">
+              {level}
+            </span>
+          ))
+        ) : (
+          <span className="text-foreground">All severities</span>
+        )}
+      </div>
+      {itself.source && (
+        <p className="text-xs text-muted-foreground">
+          Source: <span className="font-mono text-foreground">{itself.source}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** PRD-320 US-402/US-403 & PRD-324 US-203/US-304: what starts it when no person does, webhook config, event/alert status. */
 export function StartsByItself({ workflow, itself }: { workflow: Workflow; itself: ByItself }) {
   const canAct = useCanAct()
   const canManageWebhooks = useCanManageWebhooks(itself, canAct)
@@ -428,6 +486,8 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
   const { last_problem: last, address, can_turn_on, can_turn_off, why_not } = itself
   const failed = turnOn.error ?? turnOff.error
   const isWebhook = itself.sort === 'webhook'
+  const isEvent = itself.sort === 'event'
+  const isAlert = itself.sort === 'alert'
 
   const handleTurnOn = () => {
     if (!isWebhook) {
@@ -460,6 +520,8 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
           </div>
         )}
       </div>
+      {isEvent && <EventTriggerPanel itself={itself} />}
+      {isAlert && <AlertTriggerPanel itself={itself} />}
       {isWebhook && canAct && can_turn_on && !itself.on && (
         <div className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
           <ProfilePicker id={setupProfileId} value={setupProfile} onChange={setSetupProfile} />

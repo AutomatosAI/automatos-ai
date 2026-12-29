@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowVersion
 from core.workspaces.audit import AuditService
-from services.workflow_engine import confirm, people
+from services.workflow_engine import confirm, people, repeat
 from services.workflow_engine.checks import checks_here, checks_to_read
+from services.workflow_engine.checks.composio_actions import validate_step_account_policy
 from services.workflow_engine.format import BadWorkflow, Parsed, parse
 from services.workflow_engine.format.reader import read
 from services.workflow_engine.format.spec import Body, Catalogue
@@ -108,6 +109,12 @@ def name_is_free(db: Session, workspace_id: UUID, name: str) -> None:
         raise NameTaken(f"This workspace already has a workflow called {name}.")
 
 
+def _check_composio_accounts(db: Session, workspace_id: UUID, body: Body) -> None:
+    for step in repeat.iter_all_steps(body):
+        if err := validate_step_account_policy(db, workspace_id, step):
+            raise BadWorkflow(err, 1)
+
+
 def create(
     db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, writers: Sequence[int] = (),
     **details: Any,
@@ -116,6 +123,7 @@ def create(
     refuse_if_kept_elsewhere(db, workspace_id)
     checks = checks_here(db, workspace_id)
     parsed = parse(source, checks)
+    _check_composio_accounts(db, workspace_id, parsed.body)
     name_is_free(db, workspace_id, parsed.body["name"])
     return _first_version(db, workspace_id, parsed, checks, _Saver(saved_by, writers, note), **details)
 
@@ -136,6 +144,7 @@ def save(
     """Save the next version. ``based_on`` is the version the change was made to: if a newer one is there, ``OutOfDate``."""
     checks = checks_here(db, workspace_id)
     parsed = parse(source, checks)
+    _check_composio_accounts(db, workspace_id, parsed.body)
     found = definition(db, workspace_id, definition_id, lock=True)
     refuse_if_kept_elsewhere(db, workspace_id, found)
     if parsed.body["name"] != found.name:

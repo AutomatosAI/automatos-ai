@@ -235,6 +235,11 @@ _NOT_MOVED = (
               secret_columns=("secret_encrypted", "previous_secret_encrypted", "previous_secret_expires_at")),
     not_moved("workflow_webhook_deliveries", "Inbound webhook delivery audit receipts and short-lived encrypted replay blobs (PRD-324).",
               secret_columns=("replay_payload_encrypted",)),
+    not_moved("workflow_event_outbox", "Durable event bridge outbox rows on this install (PRD-324 W3)."),
+    not_moved("workflow_signal_waiters", "Active mid-flow wait_for_signal rows tied to local runs (PRD-324 W3)."),
+    not_moved("workflow_signal_buffer", "Short-lived early-arrival signal buffer rows on this install (PRD-324 W3)."),
+    not_moved("workflow_signal_endpoints", "Provisioned signed signal callback endpoints and secrets on this install (PRD-324 W3).",
+              secret_columns=("secret_encrypted",)),
     not_moved("workflow_drafts", "Proposed changes to workflows that nobody has saved (PRD-320). Save one first, and it is a version."),
     not_moved("workflow_runs", "What each run of a workflow did and who approved it (PRD-320): a record of this install, "
               "about people and tickets the other one does not have."),

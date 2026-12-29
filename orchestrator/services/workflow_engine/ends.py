@@ -11,7 +11,7 @@ from core.workspaces.audit import AuditService
 from modules.coordination.mission_cancel import close_open_steps
 from services.orchestration_state import transition_run
 from services.pdlc.workflow_sandbox import cancel_all_run_sandboxes, revoke_run_sandbox_grants_sync
-from services.workflow_engine import cards, changed, journal
+from services.workflow_engine import cards, changed, journal, signals
 from services.workflow_engine.marks import ACTOR, resource
 from services.workflow_engine.moving import Moving
 
@@ -44,6 +44,7 @@ def end(moving: Moving, state: str, outcome: str, *, by: Optional[int] = None) -
     moving.ended = True
     run.state, run.outcome, run.ended_at = state, outcome, moving.now
     run.waits, run.waiting_since, run.look_again_at = [], None, moving.unsettled()
+    signals.cleanup_waiters_for_run(moving.db, run.id)
     revoke_run_sandbox_grants_sync(moving.db, run.id)
     _end_mission(moving, state, outcome)
     AuditService(moving.db).add(run.workspace_id, by, _ACTIONS[state], **resource(run),

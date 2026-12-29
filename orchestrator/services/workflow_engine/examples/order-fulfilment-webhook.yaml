@@ -1,0 +1,58 @@
+# Fulfil a signed commerce order webhook: compute totals, approve dispatch, wait for shipment signal, and notify.
+name: order-fulfilment-webhook
+title: Order fulfilment webhook
+about: Order ${order_id}
+facts:
+  order_id: text
+  order: json
+starts:
+  by: webhook
+  profile: shopify_hmac
+  redact_fields:
+    - customer.email
+    - shipping_address
+  with:
+    order_id: "#${body.id}"
+    order: "${body}"
+steps:
+  - id: shape-order
+    title: Compute order totals
+    transform:
+      sets:
+        subtotal: "round(sum(map(order.line_items, item => parse_number(item.price) * item.quantity)), 2)"
+        item_count: "count(order.line_items)"
+        is_high_value: "parse_number(order.total_price) >= 500"
+        receipt_line: "concat('Order ', order_id, ' — ', upper(coalesce(order.currency, 'USD')), ' ', format_number(parse_number(order.total_price), 2))"
+    gives:
+      subtotal: number
+      item_count: number
+      is_high_value: yes/no
+      receipt_line: text
+
+  - id: approve-dispatch
+    title: Approve high-value dispatch
+    after: [shape-order]
+    when: {fact: shape-order.is_high_value, eq: true}
+    approval:
+      - from: [role:admin]
+        requester_may_approve: true
+
+  - id: wait-shipment
+    title: Wait for shipment callback
+    after: [shape-order, approve-dispatch]
+    wait_for_signal:
+      source: webhook_signal
+      event: shipment_dispatched
+      correlation_key: "${order_id}"
+      timeout: 72h
+      on_timeout: continue
+    gives:
+      timed_out: yes/no
+      tracking_number: {kind: text, default: ""}
+      carrier: {kind: text, default: ""}
+
+  - id: notify-ops
+    title: Notify operations
+    after: [wait-shipment]
+    tell: [role:admin]
+    says: "${shape-order.receipt_line} — timed out: ${wait-shipment.timed_out}, tracking: ${wait-shipment.tracking_number} (${wait-shipment.carrier})."

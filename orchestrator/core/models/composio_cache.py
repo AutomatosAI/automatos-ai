@@ -28,6 +28,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Index,
+    text,
     Float,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
@@ -137,6 +138,7 @@ class ComposioActionCache(Base):
     __table_args__ = (
         UniqueConstraint("app_name", "action_name", name="uq_app_action"),
         Index("idx_actions_cache_app_name", "app_name"),
+        Index("ix_composio_actions_cache_app_lower_slug", "app_name", text("lower(action_slug)")),
     )
 
 

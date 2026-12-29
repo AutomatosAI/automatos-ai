@@ -55,7 +55,8 @@ async def _answer(check: Check, claim: Claim) -> Optional[Mapping[str, Any]]:
     gave = await _already(check, claim) if check.already is not None else None
     if gave is None and claim.only_ask:
         return None
-    return _typed(check, gave if gave is not None else await check.do(claim.call))
+    raw = gave if gave is not None else await check.do(claim.call)
+    return _typed(check, raw, extra=claim.call.declared_gives)
 
 
 async def _already(check: Check, claim: Claim) -> Optional[Mapping[str, Any]]:
@@ -76,5 +77,10 @@ async def _ticket(check: Check, claim: Claim) -> Mapping[str, Any]:
             "not_named": not_named(claim.must_name or {}, found.says)}
 
 
-def _typed(check: Check, gave: Mapping[str, Any]) -> Dict[str, Any]:
-    return {name: fit(gave[name], kind, name) for name, kind in check.spec.gives.items()}
+def _typed(check: Check, gave: Mapping[str, Any], *, extra: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    out = {name: fit(gave[name], kind, name) for name, kind in check.spec.gives.items()}
+    if extra:
+        for name, kind in extra.items():
+            if name not in out:
+                out[name] = fit(gave[name], kind, name)
+    return out

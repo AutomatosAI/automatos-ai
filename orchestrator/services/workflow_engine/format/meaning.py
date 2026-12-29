@@ -63,6 +63,15 @@ def _repeat_export_kinds(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
     return out
 
 
+def _signal_gives(step: Step) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"timed_out": kinds.YES_NO}
+    for name, spec in (step.get("gives") or {}).items():
+        if name == "timed_out":
+            continue
+        out[name] = spec["kind"] if isinstance(spec, Mapping) and "kind" in spec else spec
+    return out
+
+
 def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
     """What a step leaves for the steps after it, and the kind of each part. After a check that may fail, the only thing
     that is sure to be there is whether it did. One that is done for each thing in a list gives the answers of all that were done."""
@@ -74,10 +83,13 @@ def gives(step: Step, catalogue: Catalogue) -> Dict[str, Any]:
         return {**base, **FAILED} if step.get("may_fail") else base
     if "transform" in step:
         return dict(step["gives"])
+    if "wait_for_signal" in step:
+        return dict(FAILED) if step.get("may_fail") else _signal_gives(step)
     if step.get("may_fail"):
         return dict(FAILED)
     if "check" in step:
-        return dict(catalogue[step["check"]].gives)
+        base = dict(catalogue[step["check"]].gives)
+        return {**step["gives"], **base} if "gives" in step else base
     if "agent" in step:
         return step.get("gives", {"text": kinds.TEXT})
     if "people" in step:
@@ -192,6 +204,8 @@ class _Step:
             self._undoes()
         if "wait" in self.step:
             self._wait()
+        if "wait_for_signal" in self.step:
+            self._wait_for_signal()
         if "approval" in self.step:
             self._tickets()
             self._for_changes()
@@ -384,23 +398,37 @@ class _Step:
 
     def _inputs(self, asked: Mapping[str, Any], at: Path, named_in: str = "check") -> None:
         """What a check is given, by a step or by a line of an approval."""
-        takes, given = self.catalogue[asked[named_in]].takes, asked.get("with", {})
+        spec = self.catalogue[asked[named_in]]
+        takes, opt_takes = spec.takes, getattr(spec, "optional_takes", {}) or {}
+        given = asked.get("with", {})
         path = (*at, "with")
-        if set(given) != set(takes):
+        missing = [name for name in takes if name not in given]
+        extra = [name for name in given if name not in takes and name not in opt_takes]
+        if missing or extra:
             raise WrongType(f"{self.where}: {asked[named_in]} takes {', '.join(takes) or 'nothing'}, and was given "
                             f"{', '.join(given) or 'nothing'}", path if "with" in asked else at)
+        all_takes = {**opt_takes, **takes}
         for name, value in given.items():
-            self._goes_in(value, takes[name], f"{self.where}: {name}", (*path, name))
+            self._goes_in(value, all_takes[name], f"{self.where}: {name}", (*path, name))
 
     def _own_answer(self) -> None:
         """``until`` and ``expect`` are rules over the check's own answer. A check that changes something can neither be asked
         again and again, nor be called failed for what it answered after it made the change."""
         check = self.catalogue[self.step["check"]]
+        effective_gives = dict(check.gives)
+        if "gives" in self.step:
+            for name, kind in self.step["gives"].items():
+                if name in effective_gives and kind != effective_gives[name]:
+                    raise WrongType(
+                        f"{self.where}: gives {name} must stay {kinds.said(effective_gives[name])}",
+                        (*self.path, "gives", name),
+                    )
+            effective_gives = {**self.step["gives"], **effective_gives}
         for word in (one for one in ("until", "expect") if one in self.step):
             path = (*self.path, word)
             if check.changes:
                 raise Fault(f"{self.where}: {self.step['check']} changes something, so it cannot have {word}", path)
-            rules.check(self.step[word], partial(self._part_of, check.gives), f"{self.where} {word}", path)
+            rules.check(self.step[word], partial(self._part_of, effective_gives), f"{self.where} {word}", path)
 
     def _undoes(self) -> None:
         """It is the reverse of a change made before it, on the same things. Nothing holds a reverse up, so a file cannot
@@ -424,6 +452,21 @@ class _Step:
                 self._goes_in(wait[word], kinds.TIME, f"{self.where}: {word}", (*path, word))
         if "for" in wait and REF.fullmatch(wait["for"]):
             self._goes_in(wait["for"], kinds.TEXT, f"{self.where}: for", (*path, "for"))
+
+    def _wait_for_signal(self) -> None:
+        sig, path = self.step["wait_for_signal"], (*self.path, "wait_for_signal")
+        self._goes_in(sig["correlation_key"], kinds.TEXT, f"{self.where}: correlation_key", (*path, "correlation_key"))
+        if sig.get("on_timeout", "fail") != "continue":
+            return
+        for name, spec in (self.step.get("gives") or {}).items():
+            if name == "timed_out":
+                continue
+            has_default = isinstance(spec, Mapping) and "kind" in spec and "default" in spec
+            if not has_default:
+                raise Fault(
+                    f"{self.where}: gives {name} requires a typed default when on_timeout is continue",
+                    (*self.path, "gives", name),
+                )
 
     def _goes_in(self, value: Any, wanted: Any, where: str, path: Path) -> None:
         """A value written out has to fit. A lone reference has to be of a kind that always fits."""

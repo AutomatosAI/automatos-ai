@@ -30,6 +30,7 @@ MAY_START, MANAGE = "playbooks:execute", "workspace:manage"
 SECRET_PREFIX, SECRET_BYTES = "whsec_", 32
 LOST, LOST_KEPT = "lost", timedelta(days=7)  # in ``seen``: the tickets whose run could not start
 NOT_IN_THIS_EDITION = "This edition starts no work because something came in from outside or moved on the board. A time can start it, or a person."
+ALERTS_NOT_IN_THIS_EDITION = "Alert-triggered workflows are disabled on this install."
 NONE_RUNS = "No version of this workflow may run yet."
 HAS_LEFT = "Whoever turned it on has left, or may no longer start runs. Someone else has to turn it on."
 ANOTHER_WAY = "The version that runs starts in another way than what was turned on. It has to be turned on again."
@@ -71,6 +72,8 @@ def _not_done(db: Session, definition_id: UUID, now: datetime) -> List[Mapping[s
 
 
 def forbidden(sort: str) -> bool:
+    if sort == starting.ALERT:
+        return not editions.current().allows_internal_alert_triggers
     return sort in starting.OUTSIDE and not editions.current().allows_autonomous_webhook_triggers
 
 
@@ -97,6 +100,23 @@ def _resolve_webhook_secret(
     return profile, generated, generated
 
 
+def _build_event_filter(starts: Starts) -> Optional[Dict[str, Any]]:
+    if starts["by"] == starting.EVENT:
+        return {
+            "source": "connector" if starts["connection"] in ("github", "slack", "gitlab") else "composio",
+            "connection": starts["connection"],
+            "event": starts["event"],
+            **({"filter": starts["filter"]} if "filter" in starts else {}),
+        }
+    if starts["by"] == starting.ALERT:
+        return {
+            "source": "alert",
+            "severity": list(starts["severity"]),
+            **({"alertname": list(starts["alertname"])} if "alertname" in starts else {}),
+        }
+    return None
+
+
 def turn_on(
     db: Session,
     workspace_id: UUID,
@@ -115,18 +135,18 @@ def turn_on(
         if what_stops_it(db, before, starts) is None:
             raise CannotTurnItOn("It is on already.")
         _off(db, found, before, by, now)
-    profile = webhook_profiles.STANDARD_WEBHOOKS
-    to_store: Optional[str] = None
-    shown_once: Optional[str] = None
-    if starts["by"] == starting.WEBHOOK:
-        profile, to_store, shown_once = _resolve_webhook_secret(
-            starts, supplied_secret=secret, signature_profile=signature_profile,
-        )
+    profile, to_store, shown_once = (
+        _resolve_webhook_secret(starts, supplied_secret=secret, signature_profile=signature_profile)
+        if starts["by"] == starting.WEBHOOK
+        else (webhook_profiles.STANDARD_WEBHOOKS, None, None)
+    )
     before_it = {**seen(db, workspace_id, starts["column"]), LOST: _not_done(db, definition_id, now)} if starts["by"] == starting.TICKET else {}
+    no_poll = starts["by"] in (starting.WEBHOOK, starting.EVENT, starting.ALERT)
     made = WorkflowStart(
         workspace_id=workspace_id, definition_id=definition_id, sort=starts["by"], version=runs.version, turned_on_by=by, turned_on_at=now, looked_at=now,
-        look_again_at=None if starts["by"] == starting.WEBHOOK else now, seen=before_it,
+        look_again_at=None if no_poll else now, seen=before_it,
         signature_profile=profile,
+        event_filter=_build_event_filter(starts),
         secret_encrypted=get_encryption_service().encrypt(to_store) if to_store else None)
     db.add(made)
     db.flush()
@@ -215,7 +235,7 @@ def why_not(db: Session, found: WorkflowDefinition, person: Optional[int]) -> Op
     if starts["by"] == starting.HAND:
         return "Its file says that a person starts it, so there is nothing to turn on."
     if forbidden(starts["by"]):
-        return NOT_IN_THIS_EDITION
+        return ALERTS_NOT_IN_THIS_EDITION if starts["by"] == starting.ALERT else NOT_IN_THIS_EDITION
     if not _may(db, found.workspace_id, person, starts["by"]):
         return "Only an owner or admin can let another system start runs." if starts["by"] == starting.WEBHOOK else "Only someone who may start runs can turn it on."
     return None
@@ -273,6 +293,46 @@ def _replay_retention_days() -> int:
     return max(0, int(config.WORKFLOW_WEBHOOK_REPLAY_DAYS))
 
 
+def _trigger_meta(starts: Starts) -> Tuple[Optional[str], Optional[str], Optional[List[str]]]:
+    by = starts.get("by")
+    if by == starting.EVENT:
+        conn = str(starts.get("connection") or "")
+        src = "connector" if conn.lower() in ("github", "slack", "gitlab") else "composio"
+        return src, str(starts.get("event") or "") or None, None
+    if by == starting.ALERT:
+        sev = [str(s) for s in (starts.get("severity") or ())] or None
+        return "alert", None, sev
+    return None, None, None
+
+
+def list_triggers(db: Session, workspace_id: UUID) -> List[Dict[str, Any]]:
+    """Return trigger summary rows for all active workflows in ``workspace_id``."""
+    defs = store.definitions(db, workspace_id, archived=False)
+    out: List[Dict[str, Any]] = []
+    for defn in defs:
+        starts, row = starts_of(db, defn)[1], on(db, defn.id)
+        problem = what_stops_it(db, row, starts) if row else None
+        source, event_type, _ = _trigger_meta(starts)
+        is_wh = starts["by"] == starting.WEBHOOK or (row is not None and row.sort == starting.WEBHOOK)
+        profile = (row.signature_profile if row and row.sort == starting.WEBHOOK else starts.get("profile")) if is_wh else None
+        if is_wh and not profile:
+            profile = webhook_profiles.STANDARD_WEBHOOKS
+        out.append({
+            "definition_id": str(defn.id),
+            "name": defn.name,
+            "title": defn.title,
+            "sort": starts["by"],
+            "on": row is not None and problem is None,
+            "says": starting.in_words(starts),
+            "source": source,
+            "event_type": event_type,
+            "signature_profile": profile,
+            "address": f"/api/workflow-calls/{row.id}" if row and row.sort == starting.WEBHOOK else None,
+            "problem": problem,
+        })
+    return out
+
+
 def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optional[Dict[str, Any]]:
     """What starts it by itself: whether that is on, since when and through whom, and why it started nothing. None when only a person does."""
     starts, row = starts_of(db, found)[1], on(db, found.id)
@@ -284,6 +344,7 @@ def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optio
     if is_webhook and not profile:
         profile = webhook_profiles.STANDARD_WEBHOOKS
     grace_at = row.previous_secret_expires_at if row and row.previous_secret_expires_at and row.previous_secret_expires_at > now else None
+    source, event_type, severity = _trigger_meta(starts)
     return {
         "sort": starts["by"], "says": starting.in_words(starts), "on": row is not None and problem is None, "problem": problem,
         "last_problem": {"why": row.problem, "at": row.problem_at} if row and row.problem else None,
@@ -295,6 +356,9 @@ def view(db: Session, found: WorkflowDefinition, viewer: Optional[int]) -> Optio
         "secret_configured": bool(row and row.secret_encrypted) if is_webhook else False,
         "grace_expires_at": grace_at.isoformat() if grace_at else None,
         "replay_retention_days": _replay_retention_days(),
+        "source": source,
+        "event_type": event_type,
+        "severity": severity,
         "can_turn_on": refused is None and (row is None or problem is not None), "why_not": refused, "can_turn_off": row is not None,
     }
 

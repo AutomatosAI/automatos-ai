@@ -751,6 +751,10 @@ class Config:
     ENTERPRISE_CODING_SANDBOXES_ENABLED: bool = (
         os.getenv("ENTERPRISE_CODING_SANDBOXES_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
     )
+    # PRD-324 §9 Q2: in-cluster Alertmanager triggers enabled by default on Enterprise (external webhooks/events stay forbidden).
+    ENTERPRISE_INTERNAL_ALERT_TRIGGERS_ENABLED: bool = (
+        os.getenv("ENTERPRISE_INTERNAL_ALERT_TRIGGERS_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+    )
     # PRD-277 US-601: whether phones may pair with a one-time code in enterprise.
     # Defaults to off (fail-closed) so installs opt into QR pairing explicitly.
     ENTERPRISE_DEVICE_PAIRING: str = (os.getenv("ENTERPRISE_DEVICE_PAIRING") or "false").strip().lower()

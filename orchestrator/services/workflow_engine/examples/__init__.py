@@ -5,11 +5,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
+from services.workflow_engine import repeat
 from services.workflow_engine.checks import CATALOGUE
 from services.workflow_engine.format import parse
 
 # The one we use ourselves comes first.
-NAMES = ("change-to-live", "release-window", "new-starter")
+NAMES = ("change-to-live", "release-window", "new-starter", "order-fulfilment-webhook", "alert-triage-and-fix-loop")
 
 
 @lru_cache(maxsize=1)
@@ -23,7 +24,7 @@ def _one(name: str) -> Dict[str, Any]:
     body = parse(source, CATALOGUE).body
     return {
         "name": name, "title": body["title"], "for": source.splitlines()[0].lstrip("# "), "source": source,
-        "agents": list(dict.fromkeys(step["agent"] for step in body["steps"] if "agent" in step)),
+        "agents": list(dict.fromkeys(step["agent"] for step in repeat.iter_all_steps(body) if "agent" in step)),
     }
 
 

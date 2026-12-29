@@ -1,14 +1,14 @@
 {
   "reasons": {
+    "bookkeeping": "Counters and measurements the product keeps about its own work.",
+    "chat": "A conversation is its own record. What an agent does in it leaves rows (tool:started, tool:finished).",
+    "first_step": "The first step of two. The step that finishes it leaves the row.",
+    "machine": "One system telling another: a webhook, a heartbeat, a phone renewing its own token. What it causes leaves its own rows.",
+    "opinion": "A rating, a vote or a piece of feedback. It is kept with its author where it was given.",
+    "own_choice": "A person's own choice of what they see or are told. It changes nothing for anybody else.",
+    "processing": "It works out again what is stored about the workspace's own things: an index, a cache, a sync, a count. What it is about does not change.",
     "reads": "It reads, searches, previews or drafts, and changes nothing.",
     "starts_a_run": "It starts or steers a run. What the agents then do leaves rows of its own (tool:started, tool:finished), and the run itself is kept as a run.",
-    "chat": "A conversation is its own record. What an agent does in it leaves rows (tool:started, tool:finished).",
-    "own_choice": "A person's own choice of what they see or are told. It changes nothing for anybody else.",
-    "opinion": "A rating, a vote or a piece of feedback. It is kept with its author where it was given.",
-    "processing": "It works out again what is stored about the workspace's own things: an index, a cache, a sync, a count. What it is about does not change.",
-    "machine": "One system telling another: a webhook, a heartbeat, a phone renewing its own token. What it causes leaves its own rows.",
-    "bookkeeping": "Counters and measurements the product keeps about its own work.",
-    "first_step": "The first step of two. The step that finishes it leaves the row.",
     "unused_file": "It keeps a file that nobody sees until something uses it. Using it leaves the row."
   },
   "routes": {
@@ -1486,6 +1486,13 @@
     "POST /api/workflow-runs/{run_id}/stop": [
       "workflow_run:stopped"
     ],
+    "POST /api/workflow-signals/endpoints": [
+      "workflow_signal_endpoint:created"
+    ],
+    "POST /api/workflow-signals/send": [
+      "workflow_signal:sent_manual"
+    ],
+    "POST /api/workflow-signals/{endpoint_id}": "machine",
     "POST /api/workflow-templates": [
       "playbook:created"
     ],

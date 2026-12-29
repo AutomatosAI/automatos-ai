@@ -11,6 +11,7 @@ import click
 
 from automatos_cli.commands.options import common_options
 from automatos_cli.commands.pdlc_common import human_client, validate_uuid
+from automatos_cli.commands.workflows_ops import signals_group, triggers_group
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
 from automatos_cli.exit_codes import ExitCode
@@ -407,5 +408,8 @@ def webhook_rotate_secret_cmd(
     rows = [(k, v) for k, v in safe.items()]
     emit_data(safe, ctx.output_mode, raw_payload=safe, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
+
+workflows_group.add_command(triggers_group)
+workflows_group.add_command(signals_group)
 
 __all__ = ["workflows_group"]

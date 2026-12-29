@@ -981,9 +981,12 @@ SESSION_FILE_PATH = re.compile(r"/api/v1/cli-hosts/[^/]+/tasks/[^/]+/files")
 from modules.documents.brand_fonts import BRAND_FONTS_ROUTE, MAX_FONT_BYTES
 from modules.documents.brand_logo import BRAND_LOGO_ROUTE, MAX_LOGO_BYTES
 from api.workflow_calls import MAX_BYTES as WORKFLOW_CALL_MAX_BYTES, ROUTE as WORKFLOW_CALLS_ROUTE
+from api.workflow_signals import MAX_BYTES as WORKFLOW_SIGNALS_MAX_BYTES, ROUTE as WORKFLOW_SIGNALS_ROUTE
 PATH_BODY_LIMITS = {
     # PRD-320: a signed call that starts a workflow is counted on the wire, because it carries no session.
     WORKFLOW_CALLS_ROUTE: WORKFLOW_CALL_MAX_BYTES,
+    # PRD-324 W3: signed inbound mid-flow signal callback endpoint (1 MB cap on the wire).
+    f"{WORKFLOW_SIGNALS_ROUTE}/": WORKFLOW_SIGNALS_MAX_BYTES,
     BRAND_LOGO_ROUTE: MAX_LOGO_BYTES + 512 * 1024,
     BRAND_FONTS_ROUTE: MAX_FONT_BYTES + 512 * 1024,
     # PRD-261 A-07a: a .autotheme up to THEME_MAX_PACKAGE_MB, plus the multipart envelope.

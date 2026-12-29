@@ -12,6 +12,7 @@ from services.pdlc.approvals import get_approval_policy
 from services.workflow_engine import standing, words
 from services.workflow_engine.agents import cannot_take_a_step
 from services.workflow_engine.checks import checks_here
+from services.workflow_engine.checks.composio_actions import connected_app_names
 from services.workflow_engine.format.kinds import said
 
 ACTIVE = "active"
@@ -34,6 +35,7 @@ def guide(db: Session, workspace_id: UUID) -> str:
         f"{_how()}\n# What this workspace has\n\n"
         f"**Approval independence:** {approval_note}\n\n"
         f"**Checks**\n{_checks(db, workspace_id)}\n\n"
+        f"**Connected Composio apps** (deterministic `composio.<app>.<action>` checks, optional `account:` alias & `gives:`): {_composio_apps(db, workspace_id)}\n\n"
         f"**Agents:** {_agents(db, workspace_id)}\n\n"
         f"**Standing rules that are on:** {_rules(db, workspace_id)}\n"
     )
@@ -49,6 +51,11 @@ def _checks(db: Session, workspace_id: UUID) -> str:
 def _rules(db: Session, workspace_id: UUID) -> str:
     found = [one for one in standing.listed(db, workspace_id) if one["on"] and not one["counts_for_nothing"]]
     return "".join(f"\n- `{one['name']}`: says yes to: {one['covers']}. Until {words.moment(one['ends_at'])}." for one in found) or "none"
+
+
+def _composio_apps(db: Session, workspace_id: UUID) -> str:
+    apps = connected_app_names(db, workspace_id)
+    return ", ".join(apps) or "none connected"
 
 
 def _agents(db: Session, workspace_id: UUID) -> str:

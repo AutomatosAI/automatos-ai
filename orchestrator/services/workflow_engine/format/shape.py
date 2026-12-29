@@ -9,7 +9,7 @@ from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, ru
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
     COMMON, FIELD_NAME, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
-    ROLES, SANDBOX, SOURCES, TOP, WAIT, Body, Step,
+    ROLES, SANDBOX, SECONDS, SOURCES, TOP, WAIT, Body, Step, is_composio_check_name,
 )
 from services.workflow_engine.repeat import MAX_ATTEMPTS, MAX_BODY_STEPS, MIN_ATTEMPTS, ON_EXHAUSTED
 
@@ -70,7 +70,7 @@ def _step(step: Step, path: Path) -> None:
     if "when" in step:
         list(rules.comparisons(step["when"], f"{where} when", (*path, "when")))
     if "gives" in step:
-        _gives(step["gives"], where, (*path, "gives"))
+        _gives(step["gives"], where, (*path, "gives"), allow_default=(kind == "wait_for_signal"))
     for field in FLAGS:
         if field in step and step[field] is not True:
             raise Fault(f"{where}: {field} is true, or is left out", (*path, field))
@@ -100,11 +100,17 @@ def _after(step: Step, where: str, path: Path) -> None:
         raise Fault(f"{where}: after is a list of different step ids", (*path, "after"))
 
 
-def _gives(gives: Any, where: str, path: Path) -> None:
+def _gives(gives: Any, where: str, path: Path, *, allow_default: bool = False) -> None:
     if not isinstance(gives, dict) or not gives or {kinds.ONE_OF, kinds.LIST_OF} & set(gives):
         raise Fault(f"{where}: gives names each part of the answer, and its kind", path)
     for name, kind in gives.items():
         _field_name(name, f"{where}: a part's name", (*path, name))
+        if allow_default and isinstance(kind, dict) and "kind" in kind:
+            _only(kind, ("kind", "default"), f"{where} gives {name}", (*path, name))
+            kinds.check_kind(kind["kind"], f"{where} gives {name}", (*path, name, "kind"))
+            if "default" in kind:
+                kinds.fit(kind["default"], kind["kind"], f"{where} gives {name} default", (*path, name, "default"))
+            continue
         kinds.check_kind(kind, f"{where} gives {name}", (*path, name))
 
 
@@ -134,6 +140,13 @@ def _people(step: Step, where: str, path: Path) -> None:
 def _check(step: Step, where: str, path: Path) -> None:
     if not isinstance(step["check"], str):
         raise Fault(f"{where}: check is the name of one", (*path, "check"))
+    is_composio = is_composio_check_name(step["check"])
+    if "account" in step:
+        if not is_composio:
+            raise Fault(f"{where}: account is only allowed on composio.* checks", (*path, "account"))
+        _text(step["account"], f"{where}: account", (*path, "account"))
+    if "gives" in step and not is_composio:
+        raise Fault(f"{where}: custom gives is only allowed on composio.* checks", (*path, "gives"))
     if not isinstance(step.get("with", {}), dict):
         raise Fault(f"{where}: with gives the check what it takes, by name", (*path, "with"))
     for word in ("until", "expect"):
@@ -290,9 +303,38 @@ def _repeat_body(body: Any, where: str, path: Path) -> None:
         _step(inner, inner_path)
 
 
+_SIGNAL_SOURCES = ("composio", "connector", "webhook_signal")
+_SIGNAL_TIMEOUT_MODES = ("fail", "continue")
+_SIGNAL_MIN_SECONDS = 60
+_SIGNAL_MAX_SECONDS = 30 * 86400
+
+
+def _wait_for_signal(step: Step, where: str, path: Path) -> None:
+    sig, here = step["wait_for_signal"], (*path, "wait_for_signal")
+    if not isinstance(sig, dict):
+        raise Fault(f"{where}: wait_for_signal needs source, event, correlation_key, and timeout", here)
+    _only(sig, ("source", "event", "correlation_key", "timeout", "on_timeout"), f"{where} wait_for_signal", here)
+    for required in ("source", "event", "correlation_key", "timeout"):
+        if required not in sig:
+            raise Fault(f"{where}: wait_for_signal needs {required}", here)
+    if sig["source"] not in _SIGNAL_SOURCES:
+        raise Fault(f"{where}: source must be one of {', '.join(_SIGNAL_SOURCES)}", (*here, "source"))
+    _text(sig["event"], f"{where}: event", (*here, "event"))
+    if len(sig["event"]) > 255:
+        raise Fault(f"{where}: event exceeds 255 characters", (*here, "event"))
+    _text(sig["correlation_key"], f"{where}: correlation_key", (*here, "correlation_key"))
+    _length(sig["timeout"], f"{where}: timeout", (*here, "timeout"))
+    match = LENGTH.fullmatch(sig["timeout"])
+    total = int(match.group(1)) * SECONDS[match.group(2)] if match else 0
+    if not _SIGNAL_MIN_SECONDS <= total <= _SIGNAL_MAX_SECONDS:
+        raise Fault(f"{where}: timeout must be between 1m and 30d", (*here, "timeout"))
+    if "on_timeout" in sig and sig["on_timeout"] not in _SIGNAL_TIMEOUT_MODES:
+        raise Fault(f"{where}: on_timeout must be fail or continue", (*here, "on_timeout"))
+
+
 _KIND_CHECKS = {
     "agent": _agent, "people": _people, "check": _check, "approval": _approval,
-    "wait": _wait, "tell": _tell, "transform": _transform, "repeat": _repeat,
+    "wait": _wait, "wait_for_signal": _wait_for_signal, "tell": _tell, "transform": _transform, "repeat": _repeat,
 }
 
 
