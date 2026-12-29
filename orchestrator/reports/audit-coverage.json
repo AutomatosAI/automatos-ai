@@ -1269,6 +1269,21 @@
     "POST /api/v1/pdlc/changes/{run_id}/release": [
       "pdlc_release:started"
     ],
+    "POST /api/v1/pdlc/compound/extract": [
+      "compound_learning:evaluated"
+    ],
+    "POST /api/v1/pdlc/compound/{learning_id}/approve-supersede": [
+      "compound_learning:supersede_approved"
+    ],
+    "POST /api/v1/pdlc/compound/{learning_id}/propose-pr": [
+      "compound_learning:patch_proposed"
+    ],
+    "POST /api/v1/pdlc/compound/{learning_id}/reconcile": [
+      "compound_learning:merged"
+    ],
+    "POST /api/v1/pdlc/compound/{learning_id}/reject": [
+      "compound_learning:rejected"
+    ],
     "POST /api/v1/pdlc/context-packets/preview": "reads",
     "POST /api/v1/pdlc/releases/{release_id}/incidents": [
       "pdlc_release:incident_linked"

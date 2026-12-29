@@ -169,6 +169,15 @@ automatos pdlc scorecard <run_id> --table
 automatos pdlc scorecard <run_id> --json
 automatos pdlc scorecard <run_id> --yaml
 
+# Compound Learning Queue & Academy Drills (PRD-325 Wave 3)
+automatos pdlc compound list --status pending --decision SUPERSEDE_REQUIRED --kind invariant --app-id <app_id> --limit 25 --json
+automatos pdlc compound show <learning_id> --json
+automatos pdlc compound extract --app-id <app_id> --run-id <run_id> --source-type review_finding --emit-academy-drills --allow-capability-specs --require-nli --json
+automatos pdlc compound approve-supersede <learning_id> --reason "Replaces legacy timeout guideline" --json
+automatos pdlc compound propose-pr <learning_id> --target-artifact "AGENTS.md" --base-branch main --open-draft-pr --apply-to-memory --json
+automatos pdlc compound reject <learning_id> --reason "Superseded by newer architecture decision" --json
+automatos pdlc compound drill <learning_id> --json
+
 # End the human session when done
 automatos auth logout --user
 ```

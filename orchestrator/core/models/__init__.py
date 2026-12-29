@@ -142,6 +142,7 @@ from .workflow_events import WorkflowEventOutbox, WorkflowSignalBuffer, Workflow
 from .pdlc_apps import PdlcApp  # noqa: F401  # PRD-321: PDLC apps
 from .pdlc_approvals import PdlcApprovalSetting, UserGithubLink  # noqa: F401  # PRD-321 W1B: PDLC approval policy & GitHub links
 from .pdlc_releases import PdlcIncidentLink, PdlcRelease  # noqa: F401  # PRD-321 W3: PDLC releases & incident links
+from .pdlc_compound import PdlcCompoundLearning  # noqa: F401  # PRD-325 W3: governed compound learnings
 from .workspace_prompts import WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion  # noqa: F401  # PRD-307 W3: a workspace's own prompts
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

@@ -677,6 +677,9 @@ class Config:
     PDLC_CONTEXT_PACKET_DEFAULT_BUDGET: int = int(os.getenv("PDLC_CONTEXT_PACKET_DEFAULT_BUDGET", "12000"))
     # PRD-325 Wave 2: Default hourly sandbox compute cost (USD/hr) for VerificationScorecard cost attribution.
     PDLC_DEFAULT_SANDBOX_USD_PER_HOUR: float = float(os.getenv("PDLC_DEFAULT_SANDBOX_USD_PER_HOUR", "0.08"))
+    # PRD-325 Wave 3: Stage B2 semantic NLI pass controls for governed Compound Learning.
+    PDLC_COMPOUND_NLI_ENABLED: bool = os.getenv("PDLC_COMPOUND_NLI_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+    PDLC_COMPOUND_NLI_TOP_K: int = max(1, min(20, int(os.getenv("PDLC_COMPOUND_NLI_TOP_K", "5"))))
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()

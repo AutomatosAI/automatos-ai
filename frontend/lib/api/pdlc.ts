@@ -18,6 +18,18 @@ export type {
   PdlcVerificationScorecard,
 } from './pdlc-scorecard'
 
+export type {
+  PdlcAcademyDrill,
+  PdlcCompoundDecision,
+  PdlcCompoundExtractRequest,
+  PdlcCompoundExtractResponse,
+  PdlcCompoundLearning,
+  PdlcCompoundListParams,
+  PdlcCompoundListResponse,
+  PdlcCompoundProposePrRequest,
+  PdlcCompoundProposePrResponse,
+} from './pdlc-compound'
+
 export type PdlcAppLevel = 'connected' | 'checkable' | 'traceable' | 'releasable'
 export type PdlcApprovalPolicyValue = 'separate' | 'separate_when_sensitive' | 'flexible'
 export type PdlcRiskTier = 'routine' | 'standard' | 'sensitive'

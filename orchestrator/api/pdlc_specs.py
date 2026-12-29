@@ -446,10 +446,15 @@ async def preview_context_packet_route(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
     raw_budget = body.token_budget if body.token_budget is not None else body.budget_tokens
     budget = raw_budget if raw_budget is not None else default_packet_budget()
+    if body.compound_learnings:
+        learnings = _coerce_learnings(body.compound_learnings)
+    else:
+        from services.pdlc.compound_patch import load_approved_compound_learnings
+        learnings = load_approved_compound_learnings(db, ctx.workspace_id, app_id=app.id if app is not None else None)
     pkt = await asyncio.to_thread(
         build_packet_from_provider, task_id=body.task_id, base_ref_provider=provider, spec_text=spec_text,
         touched_files=body.touched_files, token_budget=budget, focus_terms=body.focus_terms,
-        compound_learnings=_coerce_learnings(body.compound_learnings), max_neighbors=body.max_neighbors,
+        compound_learnings=learnings, max_neighbors=body.max_neighbors,
         max_neighbors_share=body.max_neighbors_share, max_neighbor_tokens=body.max_neighbor_tokens,
     )
     out = pkt.to_dict()

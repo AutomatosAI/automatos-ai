@@ -123,3 +123,17 @@ actions:
     source: example
   - text: is this PDLC run auto_eligible under a standing rule
     source: example
+  platform_list_compound_learnings:
+  - text: list compound learnings in this workspace
+    source: example
+  - text: show pending compound learning proposals awaiting review
+    source: example
+  - text: what compound learnings require supersede approval
+    source: example
+  platform_get_compound_learning:
+  - text: show compound learning 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: inspect the contradiction details for this compound learning
+    source: example
+  - text: get the academy drill sidecar for this compound learning
+    source: example

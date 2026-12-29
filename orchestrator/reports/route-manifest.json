@@ -1,5 +1,5 @@
 {
-  "route_count": 1319,
+  "route_count": 1327,
   "routes": [
     {
       "method": "GET",
@@ -4028,6 +4028,38 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/changes/{run_id}/scorecard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/compound"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/extract"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/compound/{learning_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/{learning_id}/approve-supersede"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/compound/{learning_id}/drill"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/{learning_id}/propose-pr"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/{learning_id}/reconcile"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/compound/{learning_id}/reject"
     },
     {
       "method": "POST",

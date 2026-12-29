@@ -143,6 +143,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_pr_review_attestation",  # PRD-323 W3: read-only Evidence Plane attestation lookup
     "platform_get_living_spec", "platform_preview_context_packet",  # PRD-325 W1: read-only spec & packet helpers
     "platform_get_verification_scorecard",  # PRD-325 W2: read-only VerificationScorecard lookup
+    "platform_list_compound_learnings", "platform_get_compound_learning",  # PRD-325 W3: read-only Compound Learning lookups
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",

@@ -22,7 +22,6 @@ A grant is:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from enum import Enum
 
 from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text
@@ -57,6 +56,8 @@ SUBJECT_TOOL_CALL = "tool_call"
 SUBJECT_CHANGE_PROPOSAL = "change_proposal"
 # PRD-320: a step of a workflow run. Its file says who may answer, and ``services.workflow_engine.answers`` writes it.
 SUBJECT_WORKFLOW_STEP = "workflow_step"
+# PRD-325 Wave 3: human approval required to supersede conflicting rules in Compound Learning.
+SUBJECT_COMPOUND_LEARNING = "compound_learning"
 
 # PRD-225: a grant's ``kind`` — the classic boolean approval, or a free-text ask.
 # A question is a grant whose decision is words instead of yes/no; the status

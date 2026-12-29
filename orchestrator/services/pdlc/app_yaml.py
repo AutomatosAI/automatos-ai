@@ -42,9 +42,11 @@ ALLOWED_KEYS = frozenset({
     "release",
     "living_spec",
     "context_packet",
+    "compound_learning",
 })
 ALLOWED_LIVING_SPEC_KEYS = frozenset({"commit_to_repo", "default_ceremony"})
 ALLOWED_CONTEXT_PACKET_KEYS = frozenset({"mode", "budget_tokens", "max_neighbors_share", "max_neighbor_tokens"})
+ALLOWED_COMPOUND_LEARNING_KEYS = frozenset({"enabled", "allow_capability_specs", "require_nli", "emit_academy_drills"})
 CONTEXT_PACKET_MODES = frozenset({"packet", "legacy"})
 LIVING_SPEC_CEREMONIES = frozenset({"L0", "L1", "L2"})
 MIN_CONTEXT_BUDGET_TOKENS = 2000
@@ -125,6 +127,10 @@ class AppYamlConfig:
     context_packet_budget_tokens: Optional[int] = None
     context_packet_max_neighbors_share: Optional[float] = None
     context_packet_max_neighbor_tokens: Optional[int] = None
+    compound_learning_enabled: bool = False
+    compound_learning_allow_capability_specs: bool = False
+    compound_learning_require_nli: bool = False
+    compound_learning_emit_academy_drills: bool = False
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -462,6 +468,25 @@ def _parse_context_packet_block(raw: Any) -> dict[str, Any]:
     }
 
 
+def _parse_compound_learning_block(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("compound_learning must be a YAML mapping with string keys.")
+    unknown = sorted(set(raw) - ALLOWED_COMPOUND_LEARNING_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in compound_learning: {', '.join(unknown)}.")
+    out: dict[str, Any] = {}
+    for key in sorted(ALLOWED_COMPOUND_LEARNING_KEYS):
+        if key not in raw:
+            continue
+        val = raw[key]
+        if not isinstance(val, bool):
+            raise AppYamlError(f"compound_learning.{key} must be a boolean.")
+        out[f"compound_learning_{key}"] = val
+    return out
+
+
 def _parse_version(data: Mapping[str, Any]) -> int:
     if "version" not in data:
         raise AppYamlError("app.yaml must declare 'version: 1'.")
@@ -516,6 +541,7 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
     rel = _parse_release_block(loaded.get("release"))
     lspec = _parse_living_spec_block(loaded.get("living_spec"))
     cpkt = _parse_context_packet_block(loaded.get("context_packet"))
+    cmpl = _parse_compound_learning_block(loaded.get("compound_learning"))
     return AppYamlConfig(
         version=version,
         name=_parse_optional_name(loaded.get("name")),
@@ -534,4 +560,5 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         **rel,
         **lspec,
         **cpkt,
+        **cmpl,
     )
