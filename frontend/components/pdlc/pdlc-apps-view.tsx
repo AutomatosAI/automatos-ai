@@ -422,6 +422,32 @@ export interface PdlcAppsViewProps {
 }
 
 /** Main PDLC Apps page: connect/configure apps, prove a PR, inspect recent changes, and manage policy/GitHub link. */
+function PdlcStatusBanners({
+  error,
+  sandboxesEnabled,
+  onRetry,
+}: {
+  error: unknown
+  sandboxesEnabled: boolean | undefined
+  onRetry: () => void
+}) {
+  return (
+    <>
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
+          <Button size="sm" variant="outline" onClick={onRetry}>Retry</Button>
+        </div>
+      ) : null}
+      {sandboxesEnabled === false && (
+        <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
+          Coding sandboxes are currently turned off for this install. Apps and policies remain readable, and checks will run once an operator enables sandboxes.
+        </div>
+      )}
+    </>
+  )
+}
+
 export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
@@ -510,18 +536,11 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         </TabsList>
 
         <TabsContent value="apps" forceMount className="space-y-6 mt-0 data-[state=inactive]:hidden">
-          {error ? (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-              <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
-              <Button size="sm" variant="outline" onClick={() => void loadAll()}>Retry</Button>
-            </div>
-          ) : null}
-
-          {moduleStatus && !moduleStatus.sandboxes_enabled && (
-            <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
-              Coding sandboxes are currently turned off for this install. Apps and policies remain readable, and checks will run once an operator enables sandboxes.
-            </div>
-          )}
+          <PdlcStatusBanners
+            error={error}
+            sandboxesEnabled={moduleStatus?.sandboxes_enabled}
+            onRetry={() => void loadAll()}
+          />
 
           <div className="grid gap-4 xl:grid-cols-2">
             <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />

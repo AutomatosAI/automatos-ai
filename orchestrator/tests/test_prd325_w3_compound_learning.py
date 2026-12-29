@@ -70,10 +70,12 @@ from services.pdlc.compound_patch import (
 from services.pdlc.review_attestation import ATTESTATION_ACTION, canonical_json, sha256_text
 from services.workspace_move.table_map import rule_for
 
+from config import config
+
 ORCH = Path(__file__).resolve().parents[1]
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "prd325_compound_eval_cases.json"
 MIGRATION_PATH = ORCH / "alembic" / "versions" / "prd325_w3_compound_learnings_20261229.py"
-PG_URL = "postgresql://test:test@localhost:15432/test"
+PG_URL = config.DATABASE_URL
 
 
 def _load_migration():
