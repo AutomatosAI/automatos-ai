@@ -1,0 +1,524 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react'
+
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  StatusBadge,
+  type StatusVariant,
+} from '@/components/shared'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  getPdlcReviewRun,
+  listPdlcReviewRuns,
+  startPdlcReview,
+  type PdlcApp,
+  type PdlcReviewFinding,
+  type PdlcReviewMetrics,
+  type PdlcReviewRunDetail,
+  type PdlcReviewRunSummary,
+  type PdlcStartReviewResponse,
+} from '@/lib/api/pdlc'
+import { formatUtcTimestamp } from './pdlc-change-proof-helpers'
+import { PdlcReviewConfigEditor } from './pdlc-review-config-editor'
+
+function safeHttpsUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  const trimmed = url.trim()
+  if (!/^https:\/\//i.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
+function extractApiError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
+    const detail =
+      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
+        ? (rec.body as { detail: unknown }).detail
+        : rec.detail
+    if (typeof detail === 'string' && detail.trim()) return detail
+    if (detail && typeof detail === 'object' && 'message' in detail) {
+      const msg = (detail as { message: unknown }).message
+      if (typeof msg === 'string' && msg.trim()) return msg
+    }
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
+  }
+  return fallback
+}
+
+function stateBadgeVariant(state: string, outcome: string | null): StatusVariant {
+  const s = (outcome || state).toLowerCase()
+  if (s === 'completed' || s === 'finished' || s === 'done' || s === 'passed' || s === 'approved') {
+    return 'success'
+  }
+  if (s === 'failed' || s === 'error' || s === 'blocked' || s === 'changes_requested') {
+    return 'error'
+  }
+  if (s === 'running' || s === 'pending' || s === 'queued') {
+    return 'info'
+  }
+  return 'neutral'
+}
+
+function severityVariant(severity: string): StatusVariant {
+  const s = severity.toLowerCase()
+  if (s === 'blocker') return 'error'
+  if (s === 'major') return 'warning'
+  return 'info'
+}
+
+function MetricsStrip({ metrics }: { metrics: PdlcReviewMetrics }) {
+  const anchorPct = Math.round(metrics.inline_anchor_rate * 100)
+  return (
+    <section
+      aria-label="PR review metrics"
+      data-testid="pdlc-review-metrics-strip"
+      className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+    >
+      <div className="rounded-xl border border-border bg-card p-4 space-y-1">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          Total Reviews
+        </p>
+        <p className="text-2xl font-semibold text-foreground">{metrics.total_reviews}</p>
+        <p className="text-xs text-muted-foreground">
+          {metrics.completed_reviews} completed
+        </p>
+      </div>
+      <div className="rounded-xl border border-border bg-card p-4 space-y-1">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          Inline Anchor Rate
+        </p>
+        <p className="text-2xl font-semibold text-foreground">{anchorPct}%</p>
+        <p className="text-xs text-muted-foreground">
+          {metrics.total_inline_comments} inline · {metrics.total_demoted_comments} demoted
+        </p>
+      </div>
+      <div className="rounded-xl border border-border bg-card p-4 space-y-1">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          Auto-Resolved Stale
+        </p>
+        <p className="text-2xl font-semibold text-foreground">{metrics.total_resolved_stale}</p>
+        <p className="text-xs text-muted-foreground">Resolved threads</p>
+      </div>
+      <div className="rounded-xl border border-border bg-card p-4 space-y-1">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          Blocking Reviews
+        </p>
+        <p className="text-2xl font-semibold text-foreground">{metrics.blocking_reviews}</p>
+        <p className="text-xs text-muted-foreground">Flagged merge gates</p>
+      </div>
+    </section>
+  )
+}
+
+function FindingsDrawer({
+  detail,
+  loading,
+  error,
+  onRetry,
+}: {
+  detail?: PdlcReviewRunDetail
+  loading: boolean
+  error?: string
+  onRetry: () => void
+}) {
+  if (loading) {
+    return (
+      <div className="border-t border-border bg-muted/20 p-4 text-xs text-muted-foreground">
+        Loading review findings...
+      </div>
+    )
+  }
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-destructive/10 p-3 text-xs text-destructive"
+      >
+        <span>{error}</span>
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    )
+  }
+  if (!detail) return null
+  if (detail.findings.length === 0) {
+    return (
+      <div className="border-t border-border bg-muted/20 p-4 text-xs text-muted-foreground">
+        No structured findings recorded for this review run.
+      </div>
+    )
+  }
+  return (
+    <div
+      data-testid={`pdlc-review-findings-${detail.run_id}`}
+      className="divide-y divide-border border-t border-border bg-muted/20"
+    >
+      {detail.findings.map((finding: PdlcReviewFinding) => (
+        <div key={finding.fingerprint || `${finding.path}:${finding.line}:${finding.title}`} className="p-3.5 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={severityVariant(finding.severity)}>
+              {finding.severity}
+            </StatusBadge>
+            <span className="font-mono text-xs text-muted-foreground">
+              {finding.path}
+              {finding.line !== null ? `:${finding.line}` : ''}
+              {finding.side ? ` (${finding.side})` : ''}
+            </span>
+          </div>
+          <p className="text-sm font-medium text-foreground">{finding.title}</p>
+          {finding.body && (
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap">{finding.body}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ReviewRunRow({
+  run,
+  expanded,
+  detail,
+  detailLoading,
+  detailError,
+  onToggle,
+  onRetryDetail,
+}: {
+  run: PdlcReviewRunSummary
+  expanded: boolean
+  detail?: PdlcReviewRunDetail
+  detailLoading: boolean
+  detailError?: string
+  onToggle: () => void
+  onRetryDetail: () => void
+}) {
+  const safeReviewUrl = safeHttpsUrl(run.review_url)
+  const safeCheckUrl = safeHttpsUrl(run.check_url)
+  const shortSha = run.commit ? run.commit.slice(0, 7) : 'pending'
+  const timestamp = formatUtcTimestamp(run.ended_at ?? run.started_at)
+
+  return (
+    <article
+      aria-label={`Review ${run.repo}#${run.pull}`}
+      className="bg-card"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={onToggle}
+              className="inline-flex items-center gap-1.5 text-left text-sm font-semibold text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+            >
+              {expanded ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              <span className="font-mono">
+                {run.repo}#{run.pull}
+              </span>
+            </button>
+            <StatusBadge status={stateBadgeVariant(run.state, run.outcome)}>
+              {run.outcome || run.state}
+            </StatusBadge>
+            {run.blocking && <StatusBadge status="error">Blocking</StatusBadge>}
+          </div>
+
+          <p className="text-xs font-mono text-muted-foreground">
+            {shortSha} · {run.branch} · {run.inline_count} inline · {run.demoted_count} demoted ·{' '}
+            {run.resolved_stale_count} resolved · {run.findings_count} findings
+            {timestamp ? ` · ${timestamp}` : ''}
+          </p>
+          {run.summary && (
+            <p className="text-xs text-muted-foreground line-clamp-2">{run.summary}</p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {safeReviewUrl && (
+            <a
+              href={safeReviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/50 transition-colors"
+            >
+              Review
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
+          {safeCheckUrl && (
+            <a
+              href={safeCheckUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/50 transition-colors"
+            >
+              Check run
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
+          <Button size="sm" variant="outline" onClick={onToggle}>
+            {expanded ? 'Hide findings' : 'View findings'}
+          </Button>
+        </div>
+      </div>
+
+      {expanded && (
+        <FindingsDrawer
+          detail={detail}
+          loading={detailLoading}
+          error={detailError}
+          onRetry={onRetryDetail}
+        />
+      )}
+    </article>
+  )
+}
+
+export interface PdlcReviewBotPanelProps {
+  apps?: readonly PdlcApp[]
+}
+
+const EMPTY_METRICS: PdlcReviewMetrics = {
+  total_reviews: 0,
+  completed_reviews: 0,
+  blocking_reviews: 0,
+  total_inline_comments: 0,
+  total_demoted_comments: 0,
+  inline_anchor_rate: 0,
+  total_resolved_stale: 0,
+}
+
+/** Studio UI panel for PDLC PR Review Bot metrics, ad-hoc runs, findings drawer, and YAML posture config. */
+export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
+  const [runs, setRuns] = useState<readonly PdlcReviewRunSummary[]>([])
+  const [metrics, setMetrics] = useState<PdlcReviewMetrics>(EMPTY_METRICS)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<unknown>(null)
+
+  const [prUrl, setPrUrl] = useState('')
+  const [starting, setStarting] = useState(false)
+  const [startResult, setStartResult] = useState<PdlcStartReviewResponse | null>(null)
+  const [startError, setStartError] = useState<string | null>(null)
+
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null)
+  const [detailsById, setDetailsById] = useState<Record<string, PdlcReviewRunDetail>>({})
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null)
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
+
+  const loadGenRef = useRef(0)
+
+  const loadRuns = useCallback(async () => {
+    const gen = ++loadGenRef.current
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await listPdlcReviewRuns({ limit: 25 })
+      if (gen !== loadGenRef.current) return
+      setRuns(res.runs)
+      setMetrics(res.metrics)
+    } catch (err) {
+      if (gen === loadGenRef.current) setError(err)
+    } finally {
+      if (gen === loadGenRef.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadRuns()
+  }, [loadRuns])
+
+  const fetchRunDetail = useCallback(async (runId: string) => {
+    setLoadingDetailId(runId)
+    setDetailErrors((prev) => {
+      const next = { ...prev }
+      delete next[runId]
+      return next
+    })
+    try {
+      const detail = await getPdlcReviewRun(runId)
+      setDetailsById((prev) => ({ ...prev, [runId]: detail }))
+    } catch (err) {
+      setDetailErrors((prev) => ({
+        ...prev,
+        [runId]: extractApiError(err, 'Could not load review findings.'),
+      }))
+    } finally {
+      setLoadingDetailId((cur) => (cur === runId ? null : cur))
+    }
+  }, [])
+
+  const handleToggleRun = (runId: string) => {
+    if (expandedRunId === runId) {
+      setExpandedRunId(null)
+      return
+    }
+    setExpandedRunId(runId)
+    if (!detailsById[runId]) {
+      void fetchRunDetail(runId)
+    }
+  }
+
+  const handleStartReview = async (event: FormEvent) => {
+    event.preventDefault()
+    const trimmed = prUrl.trim()
+    if (!trimmed) {
+      setStartError('Enter a GitHub pull request URL first.')
+      return
+    }
+    setStarting(true)
+    setStartError(null)
+    setStartResult(null)
+    try {
+      const started = await startPdlcReview({ pr_url: trimmed })
+      setStartResult(started)
+      setPrUrl('')
+      void loadRuns()
+    } catch (err) {
+      setStartError(extractApiError(err, 'Could not start PR review.'))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  if (loading && runs.length === 0 && !error) {
+    return <LoadingState variant="list" label="Loading PR review bot" />
+  }
+  if (error && runs.length === 0) {
+    return <ErrorState error={error} onRetry={() => void loadRuns()} />
+  }
+
+  const safeStartedPrUrl = safeHttpsUrl(startResult?.pr_url)
+
+  return (
+    <div className="space-y-6">
+      <MetricsStrip metrics={metrics} />
+
+      <form
+        onSubmit={(e) => void handleStartReview(e)}
+        aria-label="Run ad-hoc PR review"
+        className="rounded-xl border border-border bg-card p-4 space-y-3"
+      >
+        <div className="space-y-1">
+          <h3 className="text-base font-semibold text-foreground">Run ad-hoc PR review</h3>
+          <p className="text-xs text-muted-foreground">
+            Trigger an automated multi-lens review against any accessible GitHub pull request.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex-1 space-y-1">
+            <Label htmlFor="pdlc-review-pr-url">GitHub PR URL</Label>
+            <Input
+              id="pdlc-review-pr-url"
+              type="url"
+              placeholder="https://github.com/owner/repo/pull/4"
+              value={prUrl}
+              onChange={(e) => setPrUrl(e.target.value)}
+              disabled={starting}
+            />
+          </div>
+          <Button type="submit" disabled={starting}>
+            {starting ? 'Starting...' : 'Run PR Review'}
+          </Button>
+        </div>
+        {startResult && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success/10 p-2.5 text-xs text-foreground"
+          >
+            <span>
+              Started review run <strong className="font-mono">{startResult.run_id}</strong> for{' '}
+              <span className="font-mono">
+                {startResult.repo}#{startResult.pull}
+              </span>{' '}
+              ({startResult.state}).
+            </span>
+            {safeStartedPrUrl && (
+              <a
+                href={safeStartedPrUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline hover:text-primary"
+              >
+                Open PR
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        )}
+        {startError && (
+          <p role="alert" className="text-sm text-destructive">
+            {startError}
+          </p>
+        )}
+      </form>
+
+      <section aria-label="Recent PR reviews" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-semibold text-foreground">Recent PR reviews</h3>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading}
+            onClick={() => void loadRuns()}
+          >
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
+          </Button>
+        </div>
+
+        {error ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            <span>{extractApiError(error, 'Could not refresh PR review runs.')}</span>
+            <Button size="sm" variant="outline" onClick={() => void loadRuns()}>
+              Retry
+            </Button>
+          </div>
+        ) : null}
+
+        {runs.length === 0 ? (
+          <EmptyState
+            icon={ShieldCheck}
+            title="No PR reviews yet"
+            description="Paste a GitHub pull request URL above to run an automated review and inspect structured findings."
+          />
+        ) : (
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+            {runs.map((run) => (
+              <ReviewRunRow
+                key={run.run_id}
+                run={run}
+                expanded={expandedRunId === run.run_id}
+                detail={detailsById[run.run_id]}
+                detailLoading={loadingDetailId === run.run_id}
+                detailError={detailErrors[run.run_id]}
+                onToggle={() => handleToggleRun(run.run_id)}
+                onRetryDetail={() => void fetchRunDetail(run.run_id)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <PdlcReviewConfigEditor apps={apps} />
+    </div>
+  )
+}

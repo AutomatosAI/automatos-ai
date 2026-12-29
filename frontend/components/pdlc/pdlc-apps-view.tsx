@@ -7,6 +7,7 @@ import { FolderGit2, GitPullRequest } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import {
   getPdlcApprovalPolicy,
@@ -27,6 +28,7 @@ import {
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
+import { PdlcReviewBotPanel } from './pdlc-review-bot-panel'
 import { PdlcSettingsPanel } from './pdlc-settings-panel'
 import { PdlcTicketBar } from './pdlc-ticket-bar'
 
@@ -430,6 +432,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   const [policy, setPolicy] = useState<PdlcApprovalPolicy | null>(null)
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
+  const [activeTab, setActiveTab] = useState('apps')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const loadGenRef = useRef(0)
@@ -486,74 +489,96 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         title="Apps &"
         titleAccent="Change Proofs"
         subtitle="Connect repositories, verify branch protection, and prove pull requests in isolated sandboxes."
-        actions={<Button onClick={() => setEditing('new')}>Connect app</Button>}
+        actions={
+          <Button
+            onClick={() => {
+              setActiveTab('apps')
+              setEditing('new')
+            }}
+          >
+            Connect app
+          </Button>
+        }
       />
 
-      {error ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
-          <Button size="sm" variant="outline" onClick={() => void loadAll()}>Retry</Button>
-        </div>
-      ) : null}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <TabsList aria-label="PDLC sections">
+          <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
+          <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
+        </TabsList>
 
-      {moduleStatus && !moduleStatus.sandboxes_enabled && (
-        <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
-          Coding sandboxes are currently turned off for this install. Apps and policies remain readable, and checks will run once an operator enables sandboxes.
-        </div>
-      )}
+        <TabsContent value="apps" className="space-y-6 mt-0">
+          {error ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
+              <Button size="sm" variant="outline" onClick={() => void loadAll()}>Retry</Button>
+            </div>
+          ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
-        <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
-      </div>
+          {moduleStatus && !moduleStatus.sandboxes_enabled && (
+            <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
+              Coding sandboxes are currently turned off for this install. Apps and policies remain readable, and checks will run once an operator enables sandboxes.
+            </div>
+          )}
 
-      {editing && (
-        <PdlcAppEditor
-          key={editing === 'new' ? 'new' : editing.id}
-          existing={editing === 'new' ? null : editing}
-          canManage={canManage}
-          onCancel={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null)
-            void loadAll()
-          }}
-        />
-      )}
-
-      <section aria-label="Connected apps" className="space-y-3">
-        <h2 className="text-lg font-semibold text-foreground">Connected apps</h2>
-        {apps.length === 0 ? (
-          <EmptyState
-            icon={FolderGit2}
-            title="No apps connected yet"
-            description="Connect a repository to detect setup and check commands from its protected branch."
-          />
-        ) : (
-          <div className="space-y-3">
-            {apps.map((app) => (
-              <AppCard
-                key={app.id}
-                app={app}
-                protection={protections[app.id]}
-                canManage={canManage}
-                baselinePollMs={baselinePollMs}
-                onEdit={() => setEditing(app)}
-                onBaselineDone={() => void loadAll()}
-              />
-            ))}
+          <div className="grid gap-4 xl:grid-cols-2">
+            <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
+            <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
           </div>
-        )}
-      </section>
 
-      <RecentChangesSection changes={changes} />
+          {editing && (
+            <PdlcAppEditor
+              key={editing === 'new' ? 'new' : editing.id}
+              existing={editing === 'new' ? null : editing}
+              canManage={canManage}
+              onCancel={() => setEditing(null)}
+              onSaved={() => {
+                setEditing(null)
+                void loadAll()
+              }}
+            />
+          )}
 
-      <PdlcSettingsPanel
-        policy={policy}
-        githubLink={githubLink}
-        canManage={canManage}
-        onPolicyChange={setPolicy}
-        onGithubLinkChange={setGithubLink}
-      />
+          <section aria-label="Connected apps" className="space-y-3">
+            <h2 className="text-lg font-semibold text-foreground">Connected apps</h2>
+            {apps.length === 0 ? (
+              <EmptyState
+                icon={FolderGit2}
+                title="No apps connected yet"
+                description="Connect a repository to detect setup and check commands from its protected branch."
+              />
+            ) : (
+              <div className="space-y-3">
+                {apps.map((app) => (
+                  <AppCard
+                    key={app.id}
+                    app={app}
+                    protection={protections[app.id]}
+                    canManage={canManage}
+                    baselinePollMs={baselinePollMs}
+                    onEdit={() => setEditing(app)}
+                    onBaselineDone={() => void loadAll()}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <RecentChangesSection changes={changes} />
+
+          <PdlcSettingsPanel
+            policy={policy}
+            githubLink={githubLink}
+            canManage={canManage}
+            onPolicyChange={setPolicy}
+            onGithubLinkChange={setGithubLink}
+          />
+        </TabsContent>
+
+        <TabsContent value="reviews" className="mt-0">
+          {activeTab === 'reviews' && <PdlcReviewBotPanel apps={apps} />}
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

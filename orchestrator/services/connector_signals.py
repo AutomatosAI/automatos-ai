@@ -78,9 +78,13 @@ def map_to_signal(
         comment = payload.get("comment") if isinstance(payload.get("comment"), Mapping) else {}
         user = comment.get("user") if isinstance(comment.get("user"), Mapping) else {}
         raw_comment_body = str(comment.get("body") or "")
+        signal_payload["pull_number"] = issue.get("number")
         signal_payload["is_pull_request"] = isinstance(issue.get("pull_request"), Mapping)
         signal_payload["comment_author_type"] = str(user.get("type") or "").strip()
         signal_payload["mentions_bot"] = bool(_BOT_MENTION_RE.search(raw_comment_body))
+    if prov == "github" and ev == "pull_request":
+        pr = payload.get("pull_request") if isinstance(payload.get("pull_request"), Mapping) else {}
+        signal_payload["pull_number"] = pr.get("number")
     return {
         "schema": SIGNAL_SCHEMA,
         "source": prov,
@@ -177,6 +181,28 @@ def create_triage_ticket_for_signal(db: Any, workspace_id: Any, signal: Mapping[
     return getattr(task, "id", None)
 
 
+def _try_route_pr_review(db: Any, workspace_id: Any, signal: Mapping[str, Any]) -> Optional[str]:
+    """Non-fatal opt-in PR review trigger for non-enterprise workspaces."""
+    if not allows_autonomous_webhook_triggers():
+        return None
+    from services.pdlc.pr_review_triggers import PR_REVIEW_TRIGGER_KINDS, maybe_route_pr_review_signal
+
+    if str(signal.get("kind") or "").lower() not in PR_REVIEW_TRIGGER_KINDS:
+        return None
+    try:
+        asyncio.get_running_loop()
+        logger.warning("Skipping PR review webhook trigger inside an active event loop.")
+        return None
+    except RuntimeError:
+        pass
+    try:
+        run_id = asyncio.run(maybe_route_pr_review_signal(db, workspace_id, signal))
+        return str(run_id) if run_id is not None else None
+    except Exception as exc:  # noqa: BLE001 — transient GitHub errors must never fail webhook triage
+        logger.warning("PR review webhook trigger skipped due to error: %s", type(exc).__name__)
+        return None
+
+
 def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
     """Map one accepted ``ConnectorWebhookEvent`` to ``automatos-signal/v1`` and route it."""
     ev_uuid = event_id if isinstance(event_id, UUID) else UUID(str(event_id))
@@ -195,6 +221,7 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
         )
         actionable = is_actionable_signal(signal)
         ticket_id = create_triage_ticket_for_signal(db, row.workspace_id, signal) if actionable else None
+        review_run_id = _try_route_pr_review(db, row.workspace_id, signal) if actionable else None
         row.signal_json = signal
         row.status = STATUS_PROCESSED
         row.error_message = None
@@ -204,6 +231,7 @@ def process_webhook_event_sync(db: Any, event_id: str) -> Dict[str, Any]:
             "processed": True,
             "ignored": not actionable,
             "ticket_id": ticket_id,
+            "review_run_id": review_run_id,
             "routing_mode": "ticket_only" if not allows_autonomous_webhook_triggers() else "ticket_default",
             "signal_kind": signal["kind"],
         }

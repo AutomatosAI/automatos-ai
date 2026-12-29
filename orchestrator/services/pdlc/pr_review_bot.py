@@ -282,6 +282,23 @@ def parse_review_config(raw_yaml: str) -> ReviewBotConfig:
     )
 
 
+def serialize_review_config(cfg: ReviewBotConfig) -> Tuple[Dict[str, Any], str]:
+    """Serialize a validated ``ReviewBotConfig`` to a JSON-safe dict and normalized YAML 1.2 string."""
+    data: Dict[str, Any] = {
+        "enabled": bool(cfg.enabled),
+        "triggers": list(cfg.triggers),
+        "lenses": list(cfg.lenses),
+        "min_severity": str(cfg.min_severity),
+        "block_on": str(cfg.block_on),
+        "ignore_paths": list(cfg.ignore_paths),
+        "max_comments": int(cfg.max_comments),
+        "auto_resolve": bool(cfg.auto_resolve),
+        "check_name": str(cfg.check_name),
+    }
+    normalized_yaml = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    return data, normalized_yaml
+
+
 def build_standards_context(
     files: Mapping[str, str],
     *,
