@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import { Trash2, Mail } from 'lucide-react'
 import { formatAbsoluteDate, formatRelative, isWithinDays } from '@/lib/format-relative'
 import { Button } from '@/components/ui/button'
-import { ACTIVE_WITHIN_DAYS, displayName, getRoleBadgeColor, plural } from './team-format'
+import { ACTIVE_WITHIN_DAYS, MEMBERS_GRID_COLS, displayName, getRoleBadgeColor, plural } from './team-format'
 import type { TeamMember } from './team-types'
 
 interface MemberCellProps {
@@ -25,7 +25,7 @@ interface MemberRowProps extends MemberRoleCellProps {
 /** The avatar's initial, the display name and the email. */
 function MemberIdentityCell({ member }: MemberCellProps) {
     return (
-        <div className="md:col-span-4 flex items-center gap-3 w-full md:w-auto min-w-0">
+        <div className="flex items-center gap-3 w-full md:w-auto min-w-0">
             <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-warning/20 to-purple-500/20 flex items-center justify-center border border-white/10 shrink-0">
                 <span className="font-semibold text-foreground">
                     {displayName(member).charAt(0).toUpperCase() || '?'}
@@ -45,7 +45,7 @@ function MemberIdentityCell({ member }: MemberCellProps) {
 /** The role as a pill-styled select; picking another role sends the change. */
 function MemberRoleCell({ member, onRoleChange }: MemberRoleCellProps) {
     return (
-        <div className="md:col-span-2 flex items-center gap-2 pl-13 md:pl-0">
+        <div className="flex items-center gap-2 pl-13 md:pl-0 min-w-0">
             <div className="relative inline-block">
                 <select
                     value={member.role}
@@ -72,7 +72,7 @@ function MemberRoleCell({ member, onRoleChange }: MemberRoleCellProps) {
 function MemberLastActiveCell({ member }: MemberCellProps) {
     return (
         <div
-            className={`md:col-span-2 text-sm pl-13 md:pl-0 ${
+            className={`text-sm pl-13 md:pl-0 min-w-0 ${
                 isWithinDays(member.last_active_at, ACTIVE_WITHIN_DAYS) ? 'text-foreground' : 'text-muted-foreground'
             }`}
             title={
@@ -91,7 +91,7 @@ function MemberLastActiveCell({ member }: MemberCellProps) {
 /** Tool runs and chats in the last 30 days; "—" when this role can't see activity. */
 function MemberActivityCell({ member }: MemberCellProps) {
     return (
-        <div className="md:col-span-2 text-sm text-muted-foreground pl-13 md:pl-0 tabular-nums leading-tight">
+        <div className="text-sm text-muted-foreground pl-13 md:pl-0 tabular-nums leading-tight min-w-0">
             {member.tool_runs_30d === null || member.chats_30d === null ? (
                 '—'
             ) : (
@@ -107,7 +107,7 @@ function MemberActivityCell({ member }: MemberCellProps) {
 /** The join date, and who sent the invitation when that is known. */
 function MemberJoinedCell({ member }: MemberCellProps) {
     return (
-        <div className="md:col-span-2 text-sm text-muted-foreground pl-13 md:pl-0 min-w-0">
+        <div className="text-sm text-muted-foreground pl-13 md:pl-0 min-w-0">
             <div>{formatAbsoluteDate(member.joined_at)}</div>
             {member.invited_by_email && (
                 <div className="text-xs truncate" title={`Invited by ${member.invited_by_email}`}>
@@ -124,7 +124,7 @@ export function MemberRow({ member, onRoleChange, onRemove, actions }: MemberRow
         <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="relative flex flex-col md:grid md:grid-cols-12 gap-2 md:gap-4 p-4 pr-14 items-start md:items-center hover:bg-white/5 transition-colors group"
+            className={`flex flex-col md:grid ${MEMBERS_GRID_COLS} gap-2 md:gap-4 p-4 items-start md:items-center hover:bg-white/5 transition-colors group`}
         >
             <MemberIdentityCell member={member} />
 
@@ -136,7 +136,7 @@ export function MemberRow({ member, onRoleChange, onRemove, actions }: MemberRow
 
             <MemberJoinedCell member={member} />
 
-            <div className="absolute right-3 top-3 md:top-1/2 md:-translate-y-1/2 flex items-center">
+            <div className="flex items-center md:justify-end gap-1 pl-13 md:pl-0">
                 {actions}
                 {/* Don't allow deleting owner */}
                 {member.role !== 'owner' && (
@@ -144,8 +144,9 @@ export function MemberRow({ member, onRoleChange, onRemove, actions }: MemberRow
                         variant="ghost"
                         size="icon"
                         onClick={() => onRemove(member.id)}
-                        className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 transition-all"
-                        title="Remove member" aria-label="Remove member"
+                        className="text-muted-foreground/70 hover:text-red-400 hover:bg-red-400/10 focus-visible:text-red-400 focus-visible:bg-red-400/10 transition-colors"
+                        title="Remove member"
+                        aria-label="Remove member"
                     >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </Button>

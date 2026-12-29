@@ -6,7 +6,7 @@ import { RefreshCw } from 'lucide-react'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { ErrorState } from '@/components/shared/error-state'
 import { MemberRow } from './member-row'
-import { displayName } from './team-format'
+import { MEMBERS_GRID_COLS, displayName } from './team-format'
 import type { TeamMember } from './team-types'
 
 interface MembersTableProps {
@@ -36,12 +36,13 @@ export function MembersTable({ members, loading, error, onRetry, onRoleChange, o
             transition={{ duration: 0.6, delay: 0.2 }}
             className="glass-card rounded-xl border border-border/30 overflow-hidden"
         >
-            <div className="p-4 pr-14 border-b border-border/30 bg-white/5 hidden md:grid grid-cols-12 gap-4 font-medium text-sm text-muted-foreground">
-                <div className="col-span-4">User</div>
-                <div className="col-span-2">Role</div>
-                <div className="col-span-2">Last active</div>
-                <div className="col-span-2">Activity · 30d</div>
-                <div className="col-span-2">Joined</div>
+            <div className={`p-4 border-b border-border/30 bg-white/5 hidden md:grid ${MEMBERS_GRID_COLS} gap-4 font-medium text-sm text-muted-foreground`}>
+                <div>User</div>
+                <div>Role</div>
+                <div>Last active</div>
+                <div>Activity · 30d</div>
+                <div>Joined</div>
+                <div className="text-right">Actions</div>
             </div>
 
             {loading ? (

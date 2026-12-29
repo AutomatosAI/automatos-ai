@@ -55,13 +55,21 @@ describe('the Team page when its members do not load', () => {
     expect(screen.getByText(/1 Members/)).toBeInTheDocument()
   })
 
-  it('says so when the workspace itself was not read', async () => {
+  it('says so when the workspace itself was not read and disables Invite Member', async () => {
     workspace.value = { workspaceId: null, loading: false, error: 'Failed to load workspace configuration' }
     render(<TeamManagement />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The members did not load')
     expect(screen.queryByText(NONE_FOUND)).toBeNull()
     expect(api.request).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Invite Member' })).toBeDisabled()
+  })
+
+  it('disables Invite Member while the workspace is still loading', () => {
+    workspace.value = { workspaceId: null, loading: true, error: null }
+    render(<TeamManagement />)
+
+    expect(screen.getByRole('button', { name: 'Invite Member' })).toBeDisabled()
   })
 
   it('still says a search found nobody when the members are there', async () => {

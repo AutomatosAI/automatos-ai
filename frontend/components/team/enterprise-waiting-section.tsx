@@ -15,10 +15,11 @@ interface EnterpriseWaitingSectionProps {
   readonly workspaceId: string | null
   /** Called once a person is placed, so the members list shows them. */
   readonly onPlaced: () => void
+  readonly onError?: (message: string | null) => void
 }
 
-export function EnterpriseWaitingSection({ workspaceId, onPlaced }: EnterpriseWaitingSectionProps) {
+export function EnterpriseWaitingSection({ workspaceId, onPlaced, onError }: EnterpriseWaitingSectionProps) {
   const installAdmin = isInstallAdmin(systemRoleOf(useEnterpriseSession()))
-  const waiting = useEnterpriseWaitingPeople(workspaceId, installAdmin, onPlaced)
+  const waiting = useEnterpriseWaitingPeople(workspaceId, installAdmin, onPlaced, onError)
   return installAdmin ? <EnterpriseWaitingPeople waiting={waiting} /> : null
 }

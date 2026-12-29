@@ -26,6 +26,7 @@ import type { TeamMember } from './team-types'
 interface EnterpriseMemberActionsProps {
   readonly member: TeamMember
   readonly onChanged: () => void
+  readonly onError?: (message: string | null) => void
 }
 
 type AccessChange = 'end-sessions' | 'deactivate'
@@ -44,7 +45,7 @@ const QUESTIONS: Readonly<Record<AccessChange, (who: string) => { title: string;
   }),
 }
 
-export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberActionsProps) {
+export function EnterpriseMemberActions({ member, onChanged, onError }: EnterpriseMemberActionsProps) {
   const installAdmin = isInstallAdmin(systemRoleOf(useEnterpriseSession()))
   const endSessions = useEnterpriseStepUp(endSessionsOf)
   const deactivate = useEnterpriseStepUp(deactivatePerson)
@@ -59,11 +60,14 @@ export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberA
 
   // A refusal is said and rethrown, which keeps the question open to try again.
   const run = async (change: AccessChange) => {
+    onError?.(null)
     try {
       await (change === 'deactivate' ? deactivate(userId) : endSessions(userId))
     } catch (error) {
       console.error('[team] the access change failed', error)
-      toast.error(actionErrorMessage(error))
+      const message = actionErrorMessage(error)
+      toast.error(message)
+      onError?.(message)
       throw error
     }
     onChanged()
@@ -77,9 +81,9 @@ export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberA
         title="End sessions"
         aria-label={`End ${who}'s sessions`}
         onClick={() => ask('end-sessions')}
-        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-foreground transition-all"
+        className="text-muted-foreground/70 hover:text-foreground hover:bg-white/10 focus-visible:text-foreground focus-visible:bg-white/10 transition-colors"
       >
-        <LogOut className="w-4 h-4" />
+        <LogOut className="w-4 h-4" aria-hidden="true" />
       </Button>
       <Button
         variant="ghost"
@@ -87,9 +91,9 @@ export function EnterpriseMemberActions({ member, onChanged }: EnterpriseMemberA
         title="Deactivate"
         aria-label={`Deactivate ${who}`}
         onClick={() => ask('deactivate')}
-        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 transition-all"
+        className="text-muted-foreground/70 hover:text-red-400 hover:bg-red-400/10 focus-visible:text-red-400 focus-visible:bg-red-400/10 transition-colors"
       >
-        <UserX className="w-4 h-4" />
+        <UserX className="w-4 h-4" aria-hidden="true" />
       </Button>
       {asking && (
         <DeleteConfirmation
