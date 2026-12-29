@@ -148,7 +148,7 @@ def _encode_project(project_path: str) -> str:
     return quote(validate_gitlab_project_path(project_path), safe="")
 
 
-_GITLAB_CREDENTIAL_TYPE_NAMES = ("gitlab_api", "gitlab", "gitlabApi")
+_GITLAB_CREDENTIAL_TYPE_NAMES = ("gitlab_api", "gitlab")
 
 
 def _resolve_gitlab_credential_sync(workspace_id: UUID) -> Tuple[str, str]:
