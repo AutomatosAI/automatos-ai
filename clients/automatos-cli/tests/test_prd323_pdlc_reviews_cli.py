@@ -299,10 +299,10 @@ def test_review_cli_refuses_server_key(tmp_path: Path) -> None:
     assert "ak_srv_" in res.output
 
 
-def test_version_is_0_7_0() -> None:
-    assert __version__ == "0.7.0"
+def test_version_is_0_8_0() -> None:
+    assert __version__ == "0.8.0"
     res = CliRunner().invoke(cli, ["--version"])
-    assert res.exit_code == 0 and "0.7.0" in res.output
+    assert res.exit_code == 0 and "0.8.0" in res.output
 
 
 def test_review_cli_gitlab_targets_and_attestation(tmp_path: Path) -> None:
