@@ -467,7 +467,7 @@ def test_us204_three_failed_review_rounds_escalates_and_keeps_verifier_blind(db_
         if sid in ("check-r1", "check-rv2", "check-rv3"):
             return _check_ans(True, commit=SHA_1)
         if sid in ("diff-v1", "diff-v2", "diff-v3"):
-            return {"commit": SHA_1, "files_changed": 1, "changed_files": "billing.py", "diff": "+round(x, 2)", "truncated": False}
+            return {"commit": SHA_1, "files_changed": 1, "changed_files": "billing.py", "diff": "+round(x, 2)", "annotated_diff": "", "standards": "", "truncated": False}
         return None
 
     prompts: Dict[str, str] = {}
@@ -526,7 +526,7 @@ def _happy_path_stub(
     *, container_enabled: bool, recorded_actions: List[str],
 ) -> Callable[[calls.Claim], Optional[Dict[str, Any]]]:
     static_steps: Dict[str, Dict[str, Any]] = {
-        "diff-v1": {"commit": SHA_1, "files_changed": 1, "changed_files": "billing.py", "diff": "+Decimal(x)", "truncated": False},
+        "diff-v1": {"commit": SHA_1, "files_changed": 1, "changed_files": "billing.py", "diff": "+Decimal(x)", "annotated_diff": "", "standards": "", "truncated": False},
         "build": _build_stub_answer(container_enabled),
         "risk": {"tier": "standard", "is_sensitive": False, "reasons": "Standard change", "changed_tests": ""},
         "github-check": {"check_run_id": 9901, "name": "automatos/approved (main)", "commit": SHA_3, "branch": "main", "conclusion": "success", "html_url": "https://github.com/acme/billing/runs/9901"},

@@ -329,12 +329,17 @@ def _fence_pr_diff_outputs(
     fenced_diff = fence_external_tool_output(bounded_diff, source=source, tool_name="github.pr-diff")
     mapped = parse_unified_diff("\n\n".join(chunks), max_bytes=MAX_PR_DIFF_BYTES)
     annotated_diff = mapped.format_for_llm(source=source, tool_name="github.pr-diff")
+    annotated_clipped = (
+        mapped.truncated
+        or "[diff truncated" in annotated_diff
+        or len(mapped.format_for_llm(fenced=False, max_bytes=MAX_PR_DIFF_BYTES + 1).encode("utf-8")) > MAX_PR_DIFF_BYTES
+    )
     redacted_files = redact_secrets("\n".join(filenames))
     bounded_files, files_truncated = truncate_output(redacted_files, max_bytes=MAX_CHANGED_FILES_BYTES)
     fenced_files = fence_external_tool_output(
         bounded_files, source=f"github:pr-files:{clean_repo}#{pull_num}", tool_name="github.pr-diff:files",
     )
-    return fenced_files, fenced_diff, annotated_diff, bool(diff_truncated or files_truncated or mapped.truncated)
+    return fenced_files, fenced_diff, annotated_diff, bool(diff_truncated or files_truncated or annotated_clipped)
 
 
 async def do_pr_diff(call: Call) -> Answer:
@@ -433,7 +438,7 @@ BRANCH_HEAD = Check(
         gives={"commit": "text", "branch": "text", "exists": "yes/no"},
         changes=False,
     ),
-    title="Read branch head",
+    title="Read a branch head commit on GitHub",
     says="Read head commit of branch {branch} in {repo}",
     do=do_branch_head,
     looks=True,

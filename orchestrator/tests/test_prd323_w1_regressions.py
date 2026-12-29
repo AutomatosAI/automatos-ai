@@ -447,7 +447,7 @@ async def test_live_github_graphql_viewer_user_typename_and_resolved_count(
         "automatos-pdlc-dev[bot]", "automatos-pdlc-dev", expected_type="User", author_type="User",
     ) is False
     assert pr_review_bot.actor_matches(
-        "automatos-pdlc-dev[bot]", "daarthur", expected_type="User", author_type="User",
+        "automatos-pdlc-dev[bot]", "alice", expected_type="User", author_type="User",
     ) is False
     assert pr_review_bot.actor_matches(
         "alice", "alice", expected_type="User", author_type="Bot",
@@ -470,7 +470,7 @@ async def test_live_github_graphql_viewer_user_typename_and_resolved_count(
                     "repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
                         {"id": "PRRT_live_bot", "isResolved": False, "comments": {"nodes": [{"author": {"login": "automatos-pdlc-dev", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
                         {"id": "PRRT_live_spoof", "isResolved": False, "comments": {"nodes": [{"author": {"login": "automatos-pdlc-dev", "__typename": "User"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
-                        {"id": "PRRT_live_human", "isResolved": False, "comments": {"nodes": [{"author": {"login": "daarthur", "__typename": "User"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
+                        {"id": "PRRT_live_human", "isResolved": False, "comments": {"nodes": [{"author": {"login": "alice", "__typename": "User"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
                     ]}}},
                 }}
             if action == "GITHUB_RESOLVE_PR_REVIEW_THREAD":
@@ -481,7 +481,7 @@ async def test_live_github_graphql_viewer_user_typename_and_resolved_count(
     _patch_fake_executor(monkeypatch, _LiveViewerExec())
     ans = await github_review.do_post_review(Call(
         workspace_id=uuid4(), run_id=uuid4(), step="post-review",
-        inputs={"repo": "DDEF-Studios/ddef-factory-sim", "pull": 4, "commit": HEAD_SHA, "event": "COMMENT", "summary": "ok", "findings_json": "[]", "diff": ""},
+        inputs={"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA, "event": "COMMENT", "summary": "ok", "findings_json": "[]", "diff": ""},
     ))
     assert resolved_ids == ["PRRT_live_bot"]
     assert ans["resolved_stale_count"] == 1

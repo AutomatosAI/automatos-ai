@@ -284,7 +284,7 @@ def test_major4_review_rv2_check_failure_escalates_and_surfaces_fix_check_failed
         if sid == "check-r1":
             return _check_ans(True, commit=SHA_1)
         if sid == "diff-v1":
-            return {"commit": SHA_1, "files_changed": 1, "changed_files": "a.py", "diff": "+x", "truncated": False}
+            return {"commit": SHA_1, "files_changed": 1, "changed_files": "a.py", "diff": "+x", "annotated_diff": "", "standards": "", "truncated": False}
         if sid == "check-rv2":
             return _check_ans(False, commit=SHA_2, failed="test_regression")
         return None
