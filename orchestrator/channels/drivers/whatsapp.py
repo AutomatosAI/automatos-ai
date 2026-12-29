@@ -21,6 +21,8 @@ from typing import Any, Mapping, Optional
 
 import httpx
 
+from channels.capabilities import is_valid_e164
+
 from . import register_driver
 from .base import (
     ChannelDriver,
@@ -47,6 +49,7 @@ class WhatsAppDriver(ChannelDriver):
     )
     optional_config = (
         ("verify_token", "Verify Token", "Webhook GET handshake string"),
+        ("default_recipient", "Default Recipient (E.164)", "+14155551234"),
     )
     account_keys = ("verified_name", "display_phone_number")  # the business name, else its number
     # Meta posts messages to the callback address set in the Meta app's settings; no API call here changes it.
@@ -98,13 +101,21 @@ class WhatsAppDriver(ChannelDriver):
         token = str(config.get("access_token") or "").strip()
         if not phone_id or not token:
             raise DriverNotConfigured("WhatsApp driver requires phone_number_id and access_token")
-        if not target:
+        explicit = (target or "").strip()
+        recipient = explicit or str(config.get("default_recipient") or "").strip()
+        if not recipient:
             return SendResult(
                 ok=False, latency_ms=0,
                 error="whatsapp send requires a recipient phone number (E.164)",
                 retryable=False,
             )
-        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, phone_id, token, target))
+        if not explicit and not is_valid_e164(recipient):
+            return SendResult(
+                ok=False, latency_ms=0,
+                error="whatsapp default_recipient must be a valid E.164 phone number",
+                retryable=False,
+            )
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, phone_id, token, recipient))
 
     async def _post_text(self, phone_id: str, token: str, target: str, text: str) -> SendResult:
         """Posts one message WhatsApp takes whole."""

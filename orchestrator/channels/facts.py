@@ -184,9 +184,9 @@ def connected_platforms(db: Any, workspace_id: Any, status_of: Callable[[Any], s
 
 def _notifying_platforms() -> FrozenSet[str]:
     """The platforms the notification dispatcher delivers to."""
-    from core.services.notification_dispatcher import EXTERNAL_DESTINATIONS
+    from channels.capabilities import notification_platforms
 
-    return EXTERNAL_DESTINATIONS
+    return notification_platforms()
 
 
 def notified_events(db: Any, workspace_id: Any) -> Mapping[str, Tuple[str, ...]]:

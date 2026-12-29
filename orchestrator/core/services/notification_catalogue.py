@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from channels.capabilities import CHANNEL_CAPABILITIES
+
 WORKSPACE = "workspace"
 PERSON = "person"
 
@@ -131,9 +133,11 @@ EVENT_GROUPS: tuple[CatalogueGroup, ...] = (
 
 DESTINATIONS: tuple[CatalogueDestination, ...] = (
     CatalogueDestination("in_app", "In-app", outside=False),
-    CatalogueDestination("telegram", "Telegram", outside=True),
-    CatalogueDestination("slack", "Slack", outside=True),
-    CatalogueDestination("webhook", "Webhook", outside=True),
+    *(
+        CatalogueDestination(cap.platform, cap.label, outside=True)
+        for cap in CHANNEL_CAPABILITIES.values()
+        if cap.supports_notifications
+    ),
     CatalogueDestination("silent", "Silent", outside=False),
 )
 

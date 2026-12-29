@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from channels.capabilities import DEFAULT_CHANNEL_CAPABILITIES, DEFAULT_CHANNEL_DOMAIN, get_channel_capability
 from core.credentials.connection_specs import spec_by_type_name, types_in_group
 from core.models.channels import ChannelConnection
 from core.models.cli_hosts import CliHost
@@ -454,13 +455,16 @@ def _project_channels(
         if st == "active" and ch.last_test_ok is False:
             st = "degraded"
         plat = (ch.platform or "").lower()
+        cap = get_channel_capability(plat)
+        domain = cap.domain_category if cap else DEFAULT_CHANNEL_DOMAIN
+        caps = list(cap.capabilities) if cap else list(DEFAULT_CHANNEL_CAPABILITIES)
         items.append(
             _record(
                 rec_id=f"channel:{ch.id}",
                 name=plat,
-                display_name=plat.capitalize() or "Channel",
-                domain_category="email_and_messaging",
-                capabilities=["channel", "notifications"],
+                display_name=(cap.label if cap else plat.capitalize()) or "Channel",
+                domain_category=domain,
+                capabilities=caps,
                 provider_kind="automatos_native",
                 status=st,
                 source_silo="channel_connections",

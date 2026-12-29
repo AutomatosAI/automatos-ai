@@ -110,7 +110,9 @@ def test_the_read_marks_an_outside_destination_with_no_channel_as_not_connected(
 
     assert asked.call_args.args[2] == sorted(OUTSIDE_DESTINATIONS)
     connected = {d.value: d.connected for d in body.destinations}
-    assert connected == {"in_app": True, "telegram": False, "slack": True, "webhook": False, "silent": True}
+    assert connected == {
+        "in_app": True, "telegram": False, "slack": True, "discord": False, "whatsapp": False, "webhook": False, "silent": True,
+    }
     assert {d.value for d in body.destinations if d.outside} == OUTSIDE_DESTINATIONS
 
 

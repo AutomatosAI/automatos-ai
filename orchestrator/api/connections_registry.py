@@ -12,8 +12,10 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
+from core.connections.policy import AgentConnectionsResponse, list_effective_agent_connections
 from core.connections.registry import ConnectionsListResponse, list_workspace_connections
 from core.database.database import get_db
+from core.models.core import Agent
 from services.dashboards.telemetry.cluster_proxy import get_cluster_proxy_defaults_async
 
 router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
@@ -70,4 +72,27 @@ async def get_workspace_connections(
         capability=capability,
         provider=provider,
         cluster_proxy_probe=(lambda: cluster_probe_result) if can_manage else None,
+    )
+
+
+@router.get("/agent/{agent_id}", response_model=AgentConnectionsResponse, dependencies=_READ_DEPS)
+def get_agent_connections(
+    agent_id: int,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> AgentConnectionsResponse:
+    """List effective connections usable by ``agent_id`` in the caller's workspace (read-only, role-redacted)."""
+    owned = (
+        db.query(Agent.id)
+        .filter(Agent.id == agent_id, Agent.workspace_id == ctx.workspace_id)
+        .first()
+    )
+    if owned is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+    connections = list_effective_agent_connections(db, ctx.workspace_id, agent_id)
+    return AgentConnectionsResponse(
+        workspace_id=str(ctx.workspace_id),
+        agent_id=agent_id,
+        total=len(connections),
+        connections=connections,
     )

@@ -47,6 +47,9 @@ class DiscordDriver(ChannelDriver):
     required_config = (
         ("bot_token", "Bot Token", "From Discord developer portal"),
     )
+    optional_config = (
+        ("default_channel_id", "Default Channel ID", "Channel ID used when no target is provided"),
+    )
     account_keys = ("username",)  # the bot user /users/@me names
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
@@ -83,13 +86,14 @@ class DiscordDriver(ChannelDriver):
         token = str(config.get("bot_token") or "").strip()
         if not token:
             raise DriverNotConfigured("Discord driver requires bot_token in config")
-        if not target:
+        channel_id = (target or "").strip() or str(config.get("default_channel_id") or "").strip()
+        if not channel_id:
             return SendResult(
                 ok=False, latency_ms=0,
-                error="discord send requires a channel id",
+                error="discord send requires a channel id (no default configured)",
                 retryable=False,
             )
-        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, target))
+        return await send_in_parts(text, MAX_MESSAGE_CHARS, partial(self._post_text, token, channel_id))
 
     async def _post_text(self, token: str, target: str, text: str) -> SendResult:
         """Posts one message Discord takes whole."""
