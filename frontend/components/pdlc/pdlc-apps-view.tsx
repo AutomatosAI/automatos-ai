@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
+import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
 import { PdlcReviewBotPanel } from './pdlc-review-bot-panel'
 import { PdlcSettingsPanel } from './pdlc-settings-panel'
 import { PdlcTicketBar } from './pdlc-ticket-bar'
@@ -505,6 +506,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         <TabsList aria-label="PDLC sections">
           <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
           <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
+          <TabsTrigger value="compound">Compound Learnings</TabsTrigger>
         </TabsList>
 
         <TabsContent value="apps" forceMount className="space-y-6 mt-0 data-[state=inactive]:hidden">
@@ -577,6 +579,10 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
 
         <TabsContent value="reviews" className="mt-0">
           {activeTab === 'reviews' && <PdlcReviewBotPanel apps={apps} />}
+        </TabsContent>
+
+        <TabsContent value="compound" className="mt-0">
+          {activeTab === 'compound' && <PdlcCompoundQueueTab />}
         </TabsContent>
       </Tabs>
     </div>

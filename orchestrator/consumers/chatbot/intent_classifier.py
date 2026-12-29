@@ -429,12 +429,15 @@ class SmartIntentClassifier:
             for p in (
                 "living spec", "context packet", "context manifest", "req-01", "ac-01",
                 "scorecard", "verification scorecard", "test integrity", "auto eligible", "auto_eligible",
+                "compound learning", "compound learnings", "academy drill", "supersede approval",
             )
         ):
             return (
                 "platform_get_living_spec",
                 "platform_preview_context_packet",
                 "platform_get_verification_scorecard",
+                "platform_list_compound_learnings",
+                "platform_get_compound_learning",
             )
         return ()
 
