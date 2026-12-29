@@ -198,14 +198,18 @@ def _resolve_rotate_secret(secret: Optional[str], secret_stdin: bool) -> Optiona
     if secret is not None and secret_stdin:
         raise ConfigError("Specify either --secret or --secret-stdin, not both.")
     if secret_stdin:
-        raw = sys.stdin.read().rstrip("\r\n")
+        raw = sys.stdin.read()
+        if raw.endswith("\r\n"):
+            raw = raw[:-2]
+        elif raw.endswith("\n"):
+            raw = raw[:-1]
         if not raw.strip():
             raise ConfigError("Secret from stdin cannot be empty.")
-        return raw.strip()
+        return raw
     if secret is not None:
         if not secret.strip():
             raise ConfigError("Secret cannot be empty.")
-        return secret.strip()
+        return secret
     return None
 
 
@@ -286,8 +290,10 @@ def webhook_test_cmd(
     resp_map = resp if isinstance(resp, Mapping) else {}
     if ctx.output_mode == OutputMode.TABLE:
         _emit_webhook_test_text(resp_map)
-        return
-    emit_data(dict(resp_map), ctx.output_mode, raw_payload=resp)
+    else:
+        emit_data(dict(resp_map), ctx.output_mode, raw_payload=resp)
+    if not resp_map.get("ok"):
+        sys.exit(int(ExitCode.ACTION_ERROR))
 
 
 @webhook_group.command("deliveries", help="List redacted webhook delivery receipts for a workflow.")
@@ -316,6 +322,11 @@ def webhook_deliveries_cmd(
     with human_client(ctx) as client:
         resp = client.request_json("GET", f"/api/workflow-definitions/{wf_id}/webhook/deliveries", params=params)
     items = resp.get("deliveries") if isinstance(resp, Mapping) and isinstance(resp.get("deliveries"), list) else []
+    if ctx.output_mode == OutputMode.QUIET:
+        ids = [str(d["id"]) for d in items if isinstance(d, Mapping) and d.get("id")]
+        if ids:
+            click.echo("\n".join(ids))
+        return
     rows = [
         (
             d.get("id"),

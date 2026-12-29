@@ -1,11 +1,13 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { KeyRound, Send, ShieldCheck } from 'lucide-react'
 
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { CopyButton } from '@/components/settings/api-keys/copy-button'
 import { StatusBadge } from '@/components/shared'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -79,7 +81,7 @@ function ProfilePicker({
   )
 }
 
-function RotateSecretPanel({ workflowId }: { workflowId: string }) {
+function RotateSecretPanel({ workflowId, onRotated }: { workflowId: string; onRotated: () => void }) {
   const rotate = useRotateWebhookSecret(workflowId)
   const [open, setOpen] = useState(false)
   const [graceMinutes, setGraceMinutes] = useState<number>(60)
@@ -97,6 +99,7 @@ function RotateSecretPanel({ workflowId }: { workflowId: string }) {
         onSuccess: (res) => {
           setCustomSecret('')
           setGeneratedSecret(res.secret ?? null)
+          onRotated()
         },
       },
     )
@@ -289,19 +292,29 @@ function TestWebhookPanel({ workflowId }: { workflowId: string }) {
   )
 }
 
+/** Gate webhook secret/test/delivery controls on workspace:manage (owner/admin), falling back to trigger flags when unmounted from WorkspaceProvider. */
+function useCanManageWebhooks(itself: ByItself, canAct: boolean): boolean {
+  const workspace = useWorkspaceOptional()
+  if (!canAct) return false
+  if (workspace != null) return isWorkspaceManager(workspace.workspace?.role)
+  return itself.can_turn_on || itself.can_turn_off
+}
+
 /** What the other system needs. The secret is there only right after somebody turned it on or rotated it. */
 function SignedCall({
   workflowId,
   itself,
   address,
   onceSecret,
-  canAct,
+  canManage,
+  onSecretChanged,
 }: {
   workflowId: string
   itself: ByItself
   address: string
   onceSecret: string | null
-  canAct: boolean
+  canManage: boolean
+  onSecretChanged: () => void
 }) {
   const setSecret = useSetWebhookSecret(workflowId)
   const [profile, setProfile] = useState<string>(itself.signature_profile || 'standard_webhooks')
@@ -310,6 +323,10 @@ function SignedCall({
   const profileId = useId()
   const vendorSecretId = useId()
   const profileLabel = SIGNATURE_PROFILES.find((p) => p.value === (itself.signature_profile || 'standard_webhooks'))?.label ?? 'Standard Webhooks'
+
+  useEffect(() => {
+    setProfile(itself.signature_profile || 'standard_webhooks')
+  }, [itself.signature_profile])
 
   const handleSaveSecret = () => {
     const trimmed = vendorSecret.trim()
@@ -321,6 +338,7 @@ function SignedCall({
         onSuccess: () => {
           setVendorSecret('')
           setSecretSaved(true)
+          onSecretChanged()
         },
       },
     )
@@ -347,7 +365,7 @@ function SignedCall({
       <p className="text-sm text-muted-foreground">
         Calls are verified using the {profileLabel} profile. Turning it off ends this address. To rotate the secret without downtime, use Rotate secret below.
       </p>
-      {canAct && (
+      {canManage && (
         <div className="space-y-3 border-t border-border pt-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <ProfilePicker id={profileId} value={profile} onChange={setProfile} />
@@ -379,7 +397,7 @@ function SignedCall({
             {secretSaved && <span role="status" className="text-xs text-foreground">Secret saved.</span>}
           </div>
           {setSecret.isError && <p role="alert" className="text-xs text-destructive">{failureOf(setSecret.error)}</p>}
-          <RotateSecretPanel workflowId={workflowId} />
+          <RotateSecretPanel workflowId={workflowId} onRotated={onSecretChanged} />
         </div>
       )}
     </div>
@@ -395,12 +413,17 @@ function howItStands({ on, problem, turned_on_by, turned_on_at, next }: ByItself
 /** PRD-320 US-402/US-403 & PRD-324 US-203: what starts it when no person does, webhook config, test & deliveries. */
 export function StartsByItself({ workflow, itself }: { workflow: Workflow; itself: ByItself }) {
   const canAct = useCanAct()
+  const canManageWebhooks = useCanManageWebhooks(itself, canAct)
   const turnOn = useTurnOn(workflow.id)
   const turnOff = useTurnOff(workflow.id)
   const [setupProfile, setSetupProfile] = useState<string>(itself.signature_profile || 'standard_webhooks')
   const [setupSecret, setSetupSecret] = useState('')
   const setupProfileId = useId()
   const setupSecretId = useId()
+
+  useEffect(() => {
+    setSetupProfile(itself.signature_profile || 'standard_webhooks')
+  }, [itself.signature_profile])
 
   const { last_problem: last, address, can_turn_on, can_turn_off, why_not } = itself
   const failed = turnOn.error ?? turnOff.error
@@ -459,11 +482,12 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
           itself={itself}
           address={address}
           onceSecret={turnOn.data?.address === address ? turnOn.data.secret : null}
-          canAct={canAct}
+          canManage={canManageWebhooks}
+          onSecretChanged={turnOn.reset}
         />
       )}
-      {isWebhook && canAct && <TestWebhookPanel workflowId={workflow.id} />}
-      {isWebhook && canAct && <WebhookDeliveries workflowId={workflow.id} retentionDays={itself.replay_retention_days} />}
+      {isWebhook && canManageWebhooks && <TestWebhookPanel workflowId={workflow.id} />}
+      {isWebhook && canManageWebhooks && <WebhookDeliveries workflowId={workflow.id} retentionDays={itself.replay_retention_days} />}
       {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
     </section>
   )

@@ -374,10 +374,11 @@ def test_bearer_secret_min_length_and_auto_generation(world):
         assert row.signature_profile == "bearer_secret"
 
 
-def test_webhook_admin_routes_contracts_and_rbac(world):
+def test_webhook_admin_routes_contracts_and_rbac(world, monkeypatch):
     def_id = world.save(_webhook_yaml("shopify_hmac", with_json=True, redact="customer.email"))
     admin = _make_client(world, role="admin")
     editor = _make_client(world, role="editor")
+    monkeypatch.setattr(workflow_definitions, "check_step_up", lambda *a, **k: None)
 
     # turn-on with supplied secret returns secret: null, secret_configured: true
     r_on = admin.post(f"/api/workflow-definitions/{def_id}/turn-on", json={"secret": SHOPIFY_SECRET, "signature_profile": "shopify_hmac"})
@@ -440,3 +441,55 @@ def test_double_replay_same_timestamp_and_toctou_profile_recheck(world):
 
 def webhook_profiles_digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def test_subtree_redaction_nul_sanitization_and_purge(world):
+    from services.workflow_engine.clock import WorkflowClock
+
+    subtree_yaml = (
+        "name: customer-hook\n"
+        "title: Customer Hook\n"
+        "about: Customer ${cid}\n"
+        "starts: {by: webhook, profile: shopify_hmac, redact_fields: [customer.email], "
+        "with: {cid: \"${body.id}\", customer: \"${body.customer}\"}}\n"
+        "facts: {cid: text, customer: json}\n"
+        "steps:\n"
+        "  - {id: rest, title: Rest, wait: {for: 1h}}\n"
+    )
+    def_id = world.save(subtree_yaml)
+    with world.sessions() as db:
+        row, _ = by_itself.turn_on(db, world.id, def_id, by=world.people["admin"], secret=SHOPIFY_SECRET, signature_profile="shopify_hmac")
+        db.commit()
+        raw = json.dumps({"id": "c_1", "customer": {"email": "nul@example.com", "note": "hi\x00there"}}).encode("utf-8")
+        run, _ = calls_in.receive(db, row.id, calls_in.Call("", "", "", raw, headers=_shopify_headers(SHOPIFY_SECRET, raw, "sub_1")))
+        db.commit()
+        assert run.facts["customer"]["email"] == "[REDACTED]" and "\x00" not in run.facts["customer"]["note"]
+        receipt = db.query(WorkflowWebhookDelivery).filter_by(definition_id=def_id, delivery_key="sub_1").one()
+        assert receipt.payload_preview["customer"]["email"] == "[REDACTED]"
+        assert "\x00" not in receipt.payload_preview["customer"]["note"]
+        sim = webhook_deliveries.test_webhook(db, world.id, def_id, payload={"id": "c_2", "customer": {"email": "dry@example.com", "name": "Dry"}})
+        assert sim["ok"] is True and sim["mapped_facts"]["customer"]["email"] == "[REDACTED]"
+        receipt_id = receipt.id
+        receipt.expires_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+        db.commit()
+        assert WorkflowClock._purge_deliveries(db) >= 1
+        assert db.query(WorkflowWebhookDelivery).filter_by(id=receipt_id).first() is None
+
+
+def test_webhook_test_missing_required_fact_and_turn_on_step_up(world, monkeypatch):
+    missing_fact_yaml = (
+        "name: missing-hook\n"
+        "title: Missing Hook\n"
+        "about: Test\n"
+        "starts: {by: hand}\n"
+        "facts: {required_id: text}\n"
+        "steps:\n"
+        "  - {id: rest, title: Rest, wait: {for: 1h}}\n"
+    )
+    missing_def = world.save(missing_fact_yaml)
+    with world.sessions() as db:
+        sim_missing = webhook_deliveries.test_webhook(db, world.id, missing_def, payload={})
+        assert sim_missing["ok"] is False and "missing" in (sim_missing["error"] or "").lower()
+    monkeypatch.setattr(editions, "current", lambda: editions.CAPABILITIES["saas"])
+    admin = _make_client(world, role="admin")
+    assert admin.post(f"/api/workflow-definitions/{missing_def}/turn-on", json={"secret": SHOPIFY_SECRET}).status_code == 403

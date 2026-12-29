@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 from uuid import UUID
@@ -19,13 +20,14 @@ from config import config
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import RunState, TaskState
 from core.models.workflow_definitions import OPEN_STATES, WorkflowRun
-from services.workflow_engine import due, move, notices
+from services.workflow_engine import due, move, notices, webhook_deliveries
 from services.workflow_engine.calls import make
 from services.workflow_engine.moving import Claim
 
 logger = logging.getLogger(__name__)
 
 JOB_ID = "workflow_tick"
+PURGE_INTERVAL_SECONDS = 3600.0
 # A run's own Mission says more than the run does when someone paused, resumed or stopped it from the Missions side.
 _NOT_THE_SAME = or_(OrchestrationRun.id.is_(None), OrchestrationRun.state != WorkflowRun.state)
 # A step has an agent at work whose task has ended. The step names its task, so an old try's task does not count.
@@ -44,6 +46,7 @@ class WorkflowClock:
         self._moving: Dict[UUID, asyncio.Task] = {}
         self._calls: Set[asyncio.Task] = set()
         self._room = asyncio.Semaphore(config.WORKFLOW_RUNS_AT_ONCE)
+        self._last_purge_at = 0.0
 
     async def start(self, scheduler: Any) -> None:
         scheduler.add_job(self.tick, "interval", seconds=config.WORKFLOW_TICK_SECONDS, id=JOB_ID, replace_existing=True,
@@ -53,6 +56,7 @@ class WorkflowClock:
     async def tick(self) -> int:
         """Start what is due, then start moving each run that has something to look at. Returns how many."""
         await self._start_what_is_due()
+        await self._maybe_purge_deliveries()
         try:
             due = await asyncio.to_thread(self._with_session, runs_to_look_at)
         except Exception:  # noqa: BLE001 -- the next tick looks again
@@ -64,6 +68,24 @@ class WorkflowClock:
             self._moving[run_id] = task
             task.add_done_callback(lambda _done, run_id=run_id: self._moving.pop(run_id, None))
         return len(started)
+
+    async def _maybe_purge_deliveries(self) -> None:
+        now_mono = time.monotonic()
+        if self._last_purge_at and (now_mono - self._last_purge_at) < PURGE_INTERVAL_SECONDS:
+            return
+        self._last_purge_at = now_mono
+        try:
+            deleted = await asyncio.to_thread(self._with_session, self._purge_deliveries)
+            if deleted:
+                logger.info("[workflows] purged %d expired webhook delivery rows", deleted)
+        except Exception:  # noqa: BLE001 -- next hourly sweep retries
+            logger.exception("[workflows] expired webhook deliveries could not be purged")
+
+    @staticmethod
+    def _purge_deliveries(db: Session) -> int:
+        deleted = webhook_deliveries.purge_expired_deliveries(db)
+        db.commit()
+        return deleted
 
     async def _start_what_is_due(self) -> None:
         try:

@@ -22,7 +22,6 @@ from services.ticket_numbers import ticket_number
 from services.workflow_engine import by_itself, people, webhook_profiles
 from services.workflow_engine.format import starting, times
 from services.workflow_engine.format.errors import MissingFact
-from services.workflow_engine.format.values import fill
 from services.workflow_engine.start import Because, CannotStart, Starter, start
 
 logger = logging.getLogger(__name__)
@@ -166,11 +165,9 @@ def begin(
 ) -> WorkflowRun:
     """Start one run in the name of whoever turned it on. Everything that is wrong is a ``CannotStart``."""
     try:
-        facts = fill(starts.get("with", {}), knows)
+        facts = webhook_profiles.fill_with_redaction(starts.get("with", {}), knows, facts_schema, redact_fields)
     except MissingFact as problem:
         raise CannotStart(f"What came in is short of something: {problem}.") from problem
-    if facts_schema:
-        facts = webhook_profiles.scrub_json_facts(facts, facts_schema, redact_fields)
     return start(db, row.workspace_id, row.definition_id, facts, Starter(int(row.turned_on_by), str(row.turned_on_by)),
                  because=Because(row.id, key, {"by": row.sort, **why}))
 

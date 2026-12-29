@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
+import { useStepUp } from '@/lib/theme-host/api'
 import type {
   CardAnswer,
   CasePath,
@@ -183,15 +184,19 @@ export function useWebhookDeliveries(
   })
 }
 
-export const useSetWebhookSecret = (id: string) =>
-  useChange((body: { secret: string; signature_profile?: string }) =>
+export function useSetWebhookSecret(id: string) {
+  const submit = useStepUp((body: { secret: string; signature_profile?: string }) =>
     send<WebhookSecretResponse>(`${DEFINITIONS}/${id}/webhook/set-secret`, body)
   )
+  return useChange(submit)
+}
 
-export const useRotateWebhookSecret = (id: string) =>
-  useChange((body: { secret?: string; grace_minutes?: number }) =>
+export function useRotateWebhookSecret(id: string) {
+  const submit = useStepUp((body: { secret?: string; grace_minutes?: number }) =>
     send<WebhookSecretResponse>(`${DEFINITIONS}/${id}/webhook/rotate-secret`, body)
   )
+  return useChange(submit)
+}
 
 export const useReplayWebhookDelivery = (id: string) =>
   useChange(({ deliveryId, override_fields }: { deliveryId: string; override_fields?: Record<string, unknown> }) =>

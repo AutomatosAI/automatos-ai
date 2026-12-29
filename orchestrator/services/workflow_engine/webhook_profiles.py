@@ -268,23 +268,27 @@ def _parse_redact_paths(redact_fields: Sequence[str]) -> Tuple[Tuple[str, ...], 
     return tuple(tuple(part for part in path.split(".") if part) for path in redact_fields if path)
 
 
+def _clean_text(text: str) -> str:
+    return text.replace("\x00", "")
+
+
 def _scrub_node(value: Any, paths: Tuple[Tuple[str, ...], ...], current: Tuple[str, ...], depth: int) -> Any:
     if depth > _MAX_SCRUB_DEPTH:
         return REDACTED
     if isinstance(value, str):
-        return redact_log_secrets(value)
+        return redact_log_secrets(_clean_text(value))
     if isinstance(value, list):
         return [_scrub_node(item, paths, current, depth + 1) for item in value]
     if not isinstance(value, Mapping):
         return value
     out: Dict[str, Any] = {}
     for k, v in value.items():
-        key_str = str(k)
+        key_str = _clean_text(str(k))
         next_path = (*current, key_str)
         if any(path == next_path for path in paths):
             out[key_str] = REDACTED
         elif isinstance(v, str):
-            out[key_str] = redact_context_value(key_str, v)
+            out[key_str] = redact_context_value(key_str, _clean_text(v))
         elif redact_context_value(key_str, "probe") == REDACTED:
             out[key_str] = REDACTED
         else:
@@ -307,6 +311,24 @@ def scrub_json_facts(facts: Mapping[str, Any], schema: Mapping[str, Any], redact
     return {
         name: (scrub_value(val, redact_fields) if schema.get(name) == kinds.JSON else val)
         for name, val in facts.items()
+    }
+
+
+def fill_with_redaction(
+    with_map: Mapping[str, Any],
+    knows: Mapping[str, Any],
+    facts_schema: Optional[Mapping[str, Any]] = None,
+    redact_fields: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Fill ``starts.with`` preserving payload-relative ``redact_fields`` for extracted ``json`` subtrees."""
+    from services.workflow_engine.format.values import fill
+
+    if not facts_schema or "body" not in knows or not isinstance(knows["body"], Mapping):
+        return fill(with_map, knows)
+    scrubbed_knows = {**knows, "body": scrub_value(knows["body"], redact_fields)}
+    return {
+        name: fill(expr, scrubbed_knows if facts_schema.get(name) == kinds.JSON else knows)
+        for name, expr in with_map.items()
     }
 
 

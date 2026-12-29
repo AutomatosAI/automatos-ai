@@ -4,6 +4,7 @@ Saving and starting need the permissions that a Playbook's do, and a person (rul
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
@@ -16,7 +17,7 @@ from config import config
 from core.auth.a_person import only_a_person, require_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.step_up import require_step_up
+from core.auth.step_up import check_step_up, require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.workflow_engine import by_itself, examples, start, store, views, webhook_deliveries
@@ -225,6 +226,8 @@ def turn_on_what_starts_it(
     ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db),
 ):
     """From now on it starts by itself, as its file says, in the name of whoever turns it on. An auto-generated secret is shown this once."""
+    if body is not None and body.secret is not None:
+        check_step_up(ctx, config.STEP_UP_MAX_AGE_MINUTES, time.time())
     with said_plainly():
         made, secret = by_itself.turn_on(
             db, ctx.workspace_id, definition_id, by=person,

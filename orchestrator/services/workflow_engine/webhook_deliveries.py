@@ -28,7 +28,6 @@ from services.workflow_engine import by_itself, due, store, views, webhook_profi
 from services.workflow_engine.checks import checks_to_read
 from services.workflow_engine.format import kinds, starting
 from services.workflow_engine.format.errors import MissingFact, WrongType
-from services.workflow_engine.format.values import fill
 
 OUTCOME_ACCEPTED = "accepted"
 OUTCOME_DUPLICATE = "duplicate"
@@ -286,9 +285,12 @@ def test_webhook(
     facts_schema = body.get("facts", {})
     redact_fields = tuple(starts.get("redact_fields") or ())
     try:
-        raw_facts = fill(starts.get("with", {}), {"body": dict(payload)})
-        fitted = {name: kinds.fit(val, facts_schema[name], f"fact {name}") for name, val in raw_facts.items() if name in facts_schema}
-        mapped = webhook_profiles.scrub_json_facts(fitted, facts_schema, redact_fields)
+        raw_facts = webhook_profiles.fill_with_redaction(
+            starts.get("with", {}), {"body": dict(payload)}, facts_schema, redact_fields,
+        )
+        if any(name not in raw_facts for name in facts_schema):
+            raise MissingFact("Payload is missing a required fact.")
+        mapped = {name: kinds.fit(val, facts_schema[name], f"fact {name}") for name, val in raw_facts.items() if name in facts_schema}
     except (MissingFact, WrongType):
         return {"ok": False, "mapped_facts": {}, "ran": [], "skipped": [], "transformed": {}, "error": "Payload is missing a required fact or has the wrong type."}
     except (ValueError, TypeError):

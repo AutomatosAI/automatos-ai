@@ -2,14 +2,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
-const page = vi.hoisted(() => ({ request: vi.fn(), canAct: true }))
+const page = vi.hoisted(() => ({ request: vi.fn(), canAct: true, workspace: undefined as { workspace?: { role?: string } } | undefined }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: page.request, getBaseUrl: () => 'https://api.example.com' } }))
 vi.mock('@/components/command-center/use-can-act', () => ({ useCanAct: () => page.canAct }))
+vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => page.workspace }))
+vi.mock('@/lib/theme-host/api', () => ({ useStepUp: <T,>(action: T): T => action }))
 
+import type { ReactElement } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ByItself, WebhookDelivery, Workflow } from '@/types/workflows'
 import { StartsByItself } from '../by-itself'
 import { show, WORKFLOW } from './stand-ins'
+
+function showWrapped(node: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    logger: { log: () => {}, warn: () => {}, error: () => {} },
+  })
+  const view = show(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  return {
+    ...view,
+    rerenderNode: (next: ReactElement) =>
+      view.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>),
+  }
+}
 
 const WEBHOOK_OFF: ByItself = {
   sort: 'webhook',
@@ -105,6 +122,7 @@ let handlers: Record<string, (path: string, body: unknown) => unknown>
 
 beforeEach(() => {
   page.canAct = true
+  page.workspace = undefined
   calls = []
   handlers = {
     '/webhook/deliveries': () => ({ deliveries: DELIVERIES }),
@@ -297,5 +315,67 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
     expect(screen.queryByText('Delivery receipts')).toBeNull()
     expect(screen.queryByText('Send test payload')).toBeNull()
     expect(calls.some((c) => c.path.includes('/webhook/deliveries'))).toBe(false)
+  })
+
+  it('hides webhook management controls for non-manager workspace roles (editor) and allows owner/admin', async () => {
+    page.canAct = true
+    page.workspace = { workspace: { role: 'editor' } }
+    const view = showWrapped(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(screen.queryByLabelText('Vendor secret')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Rotate secret' })).toBeNull()
+    expect(screen.queryByText('Send test payload')).toBeNull()
+    expect(screen.queryByText('Delivery receipts')).toBeNull()
+    expect(calls.some((c) => c.path.includes('/webhook/deliveries'))).toBe(false)
+
+    page.workspace = { workspace: { role: 'admin' } }
+    view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(screen.getByLabelText('Vendor secret')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rotate secret' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send test payload' })).toBeInTheDocument()
+    expect(await screen.findByText('run-42')).toBeInTheDocument()
+  })
+
+  it('syncs profile picker when signature_profile changes and clears one-time activation secret on set/rotate', async () => {
+    handlers['/turn-on'] = () => ({ id: 'start-1', address: WEBHOOK_ON.address, secret: 'whsec_activation_once' })
+    handlers['/webhook/set-secret'] = () => ({
+      ok: true,
+      signature_profile: 'stripe_v1',
+      secret_configured: true,
+      secret: null,
+      grace_expires_at: null,
+    })
+    handlers['/webhook/rotate-secret'] = () => ({
+      ok: true,
+      signature_profile: 'stripe_v1',
+      secret_configured: true,
+      secret: null,
+      grace_expires_at: null,
+    })
+
+    const view = showWrapped(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    expect((screen.getByLabelText('Signature profile') as HTMLSelectElement).value).toBe('standard_webhooks')
+    view.rerenderNode(<StartsByItself workflow={workflow({ ...WEBHOOK_OFF, signature_profile: 'stripe_v1' })} itself={{ ...WEBHOOK_OFF, signature_profile: 'stripe_v1' }} />)
+    expect((screen.getByLabelText('Signature profile') as HTMLSelectElement).value).toBe('stripe_v1')
+
+    // Turn on -> receive activation secret -> save secret clears banner
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(await screen.findByText('whsec_activation_once')).toBeInTheDocument()
+    expect((screen.getByLabelText('Signature profile') as HTMLSelectElement).value).toBe('github_hmac')
+
+    fireEvent.change(screen.getByLabelText('Vendor secret'), { target: { value: 'new_vendor_secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save secret' }))
+    await waitFor(() => expect(screen.queryByText('whsec_activation_once')).toBeNull())
+
+    // Turn on again -> confirm banner visible -> rotate secret clears banner
+    view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(await screen.findByText('whsec_activation_once')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rotate secret' }))
+    await waitFor(() => expect(screen.queryByText('whsec_activation_once')).toBeNull())
+    expect(screen.getByText(/Previous secret/)).toBeInTheDocument()
   })
 })
