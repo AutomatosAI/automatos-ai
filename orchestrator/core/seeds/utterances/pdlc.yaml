@@ -95,3 +95,10 @@ actions:
     source: example
   - text: lint my automatos review config
     source: example
+  platform_get_pr_review_attestation:
+  - text: show the evidence attestation for PR review run 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: verify the PRD-313 audit signature for my latest PR review
+    source: example
+  - text: get the PR review attestation digest
+    source: example

@@ -15,6 +15,7 @@ from typing import Any, Dict, FrozenSet, Mapping, Optional, Tuple
 
 USE_GROUPS: Tuple[Tuple[str, str], ...] = (
     ("connectors", "Custom connectors"),
+    ("source_control", "Source control"),
     ("sandboxes", "Coding sandboxes"),
     ("deploy_targets", "Deploy targets"),
     ("issue_tracking", "Issue tracking"),
@@ -206,6 +207,14 @@ CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
         "connectors",
         setup_manifest=_GITHUB_APP_MANIFEST,
         setup_aliases=("github",),
+    ),
+    # Native source control (PRD-323 Wave 3: GitLab MR parity)
+    ConnectionTypeSpec(
+        "gitlab_api",
+        "git_and_code",
+        "automatos_native",
+        ("actions", "data_source"),
+        "source_control",
     ),
     # Coding sandboxes (Track C BYO drivers)
     ConnectionTypeSpec(

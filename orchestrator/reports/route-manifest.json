@@ -1,5 +1,5 @@
 {
-  "route_count": 1302,
+  "route_count": 1303,
   "routes": [
     {
       "method": "GET",
@@ -4072,6 +4072,10 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/reviews/runs/{run_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/reviews/runs/{run_id}/attestation"
     },
     {
       "method": "POST",

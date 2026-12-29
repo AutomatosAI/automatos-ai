@@ -4,7 +4,7 @@ from __future__ import annotations
 from types import MappingProxyType
 from typing import Dict, Mapping
 
-from services.workflow_engine.checks import changes, github, github_review, pdlc, tickets
+from services.workflow_engine.checks import changes, github, github_review, gitlab_review, pdlc, tickets
 from services.workflow_engine.checks.base import Check
 
 _CHECKS: Dict[str, Check] = {
@@ -24,6 +24,10 @@ _CHECKS: Dict[str, Check] = {
     "github.pull-request": github.READ,
     "github.resolve-review-thread": github_review.RESOLVE_REVIEW_THREAD,
     "github.review-check": github_review.REVIEW_CHECK,
+    "gitlab.mr-diff": gitlab_review.MR_DIFF,
+    "gitlab.post-review": gitlab_review.POST_REVIEW,
+    "gitlab.resolve-discussion": gitlab_review.RESOLVE_DISCUSSION,
+    "gitlab.review-check": gitlab_review.REVIEW_CHECK,
     "pdlc.approval-policy": pdlc.PDLC_APPROVAL_POLICY,
     "pdlc.commit-site-draft": pdlc.PDLC_COMMIT_SITE_DRAFT,
     "pdlc.deploy-preview": pdlc.PDLC_DEPLOY_PREVIEW,

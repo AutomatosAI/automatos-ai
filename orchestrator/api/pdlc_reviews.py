@@ -17,7 +17,15 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.native_gitlab import (
+    GitLabConfigError,
+    GitLabError,
+    NativeGitLabClient,
+    parse_gitlab_mr_url,
+    validate_gitlab_project_path,
+)
 from services.pdlc.pr_review_bot import (
+    MAX_CONFIG_BYTES,
     ReviewBotConfig,
     ReviewConfigError,
     parse_review_config,
@@ -32,6 +40,7 @@ from services.pdlc.prove_pr import (
     is_pdlc_enabled,
     parse_github_pr_address,
 )
+from services.pdlc.review_attestation import attestation_resource_id, get_review_attestation
 from services.workflow_engine.checks import github as gh_checks
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.checks.github_review import (
@@ -50,8 +59,9 @@ EXECUTOR = Depends(require_workspace_permission("playbooks:execute"))
 
 class StartReviewRequest(BaseModel):
     pr_url: Optional[str] = Field(default=None, max_length=500)
-    repo: Optional[str] = Field(default=None, max_length=200)
+    repo: Optional[str] = Field(default=None, max_length=256)
     pull: Optional[int] = Field(default=None, ge=1)
+    forge: Optional[str] = Field(default=None, max_length=16)
 
 
 class ValidateReviewConfigRequest(BaseModel):
@@ -59,22 +69,64 @@ class ValidateReviewConfigRequest(BaseModel):
     config: Optional[Dict[str, Any]] = None
 
 
-def _resolve_repo_and_pull(body: StartReviewRequest) -> Tuple[str, int]:
+def _normalize_forge(raw: Optional[str], *, default: str = "github") -> str:
+    val = str(raw or default).strip().lower()
+    if val not in ("github", "gitlab"):
+        raise HTTPException(status_code=422, detail="forge must be 'github' or 'gitlab'.")
+    return val
+
+
+def _resolve_repo_and_pull(body: StartReviewRequest) -> Tuple[str, str, int, Optional[str]]:
     if body.pr_url and body.pr_url.strip():
+        url = body.pr_url.strip()
+        if "/-/merge_requests/" in url or (body.forge or "").strip().lower() == "gitlab":
+            try:
+                gl = parse_gitlab_mr_url(url)
+            except GitLabConfigError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from None
+            return "gitlab", gl.project_path, gl.mr_iid, gl.server
         try:
-            addr = parse_github_pr_address(body.pr_url)
+            addr = parse_github_pr_address(url)
         except ProvePrError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
-        return addr.repository, addr.number
+        return "github", addr.repository, addr.number, None
+    forge = _normalize_forge(body.forge)
     if not body.repo or body.pull is None:
         raise HTTPException(
             status_code=422,
             detail="Provide pr_url or both repo (owner/name) and pull (number).",
         )
     try:
-        return validate_repo_slug(body.repo), int(body.pull)
-    except GitGrantError as exc:
+        clean_repo = (
+            validate_gitlab_project_path(body.repo)
+            if forge == "gitlab"
+            else validate_repo_slug(body.repo)
+        )
+    except (GitGrantError, GitLabConfigError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    return forge, clean_repo, int(body.pull), None
+
+
+async def _fetch_gitlab_mr_metadata(
+    workspace_id: UUID, project_path: str, mr_iid: int, *, expected_server: Optional[str] = None,
+) -> PullRequestMetadata:
+    try:
+        client = await NativeGitLabClient.for_workspace(workspace_id)
+        if expected_server and expected_server.rstrip("/") != client.server.rstrip("/"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"GitLab MR URL host '{expected_server}' does not match configured GitLab server '{client.server}'.",
+            )
+        mr = await client.get_merge_request(project_path, mr_iid)
+    except GitLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    diff_refs = mr.get("diff_refs") if isinstance(mr.get("diff_refs"), Mapping) else {}
+    commit = str(diff_refs.get("head_sha") or mr.get("sha") or "").strip()
+    branch = str(mr.get("target_branch") or "main").strip()
+    pr_url = str(mr.get("web_url") or f"{client.server}/{project_path}/-/merge_requests/{mr_iid}")
+    if not commit:
+        raise HTTPException(status_code=422, detail="GitLab merge request did not return a head commit SHA.")
+    return PullRequestMetadata(repo=project_path, pull=mr_iid, commit=commit, branch=branch, pr_url=pr_url)
 
 
 def _list_runs_sync(
@@ -100,12 +152,47 @@ def _get_run_sync(request: Request, workspace_id: UUID, run_id: UUID) -> Dict[st
     return found
 
 
+def _get_run_attestation_sync(request: Request, workspace_id: UUID, run_id: UUID) -> Dict[str, Any]:
+    with _open_route_db(request) as db:
+        try:
+            found_run = get_review_run(db, workspace_id, run_id)
+            if found_run is None:
+                raise HTTPException(status_code=404, detail="PR review run not found.")
+            res_id = (
+                attestation_resource_id(
+                    str(found_run.get("forge") or "github"),
+                    str(found_run.get("repo") or ""),
+                    int(found_run["pull"]),
+                    str(found_run.get("commit") or ""),
+                )
+                if found_run.get("repo") and found_run.get("pull") and found_run.get("commit")
+                else None
+            )
+            att = get_review_attestation(
+                db,
+                workspace_id,
+                run_id,
+                event_id=found_run.get("attestation_event_id"),
+                resource_id=res_id,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            db.rollback()
+            raise
+    if att is None:
+        raise HTTPException(status_code=404, detail="No Evidence Plane attestation recorded for this review run.")
+    return att
+
+
 def _start_review_sync(
     request: Request,
     workspace_id: UUID,
     actor_id: int,
     created_by: str,
     meta: PullRequestMetadata,
+    *,
+    forge: str = "github",
 ) -> Dict[str, Any]:
     with _open_route_db(request) as db:
         try:
@@ -118,6 +205,7 @@ def _start_review_sync(
                 branch=meta.branch,
                 started_by=actor_id,
                 created_by=created_by,
+                forge=forge,
             )
         except WorkflowConfirmationRequiredError as exc:
             db.commit()  # persist newly seeded workflow so a second person can confirm it (US-307)
@@ -137,6 +225,7 @@ def _start_review_sync(
         db.refresh(run)
         return {
             "run_id": str(run.id),
+            "forge": forge,
             "repo": meta.repo,
             "pull": meta.pull,
             "commit": meta.commit,
@@ -181,19 +270,37 @@ async def _fetch_repo_review_config(workspace_id: UUID, clean_repo: str) -> Tupl
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+async def _fetch_gitlab_repo_review_config(
+    workspace_id: UUID, project_path: str, ref: str = "HEAD",
+) -> Tuple[str, ReviewBotConfig]:
+    try:
+        client = await NativeGitLabClient.for_workspace(workspace_id)
+        raw = await client.get_file_content(project_path, REVIEW_CONFIG_PATH, ref)
+    except GitLabError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if raw is None:
+        return "default", ReviewBotConfig()
+    if len(raw.encode("utf-8")) > MAX_CONFIG_BYTES:
+        raise HTTPException(status_code=422, detail=f"{REVIEW_CONFIG_PATH} exceeds {MAX_CONFIG_BYTES} bytes.")
+    try:
+        return "repo", parse_review_config(raw)
+    except ReviewConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 @router.get("/runs", dependencies=[VIEWER])
 async def get_review_runs(
     request: Request,
     limit: int = Query(default=25, ge=1, le=100),
-    repo: Optional[str] = Query(default=None, max_length=200),
+    repo: Optional[str] = Query(default=None, max_length=256),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
-    """List workspace-scoped ``review-pull-request`` runs newest-first with aggregate metrics."""
+    """List workspace-scoped PR/MR review runs newest-first with aggregate metrics."""
     clean_repo: Optional[str] = None
     if repo is not None and repo.strip():
         try:
-            clean_repo = validate_repo_slug(repo.strip())
-        except GitGrantError as exc:
+            clean_repo = validate_gitlab_project_path(repo.strip())
+        except GitLabConfigError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
     return await asyncio.to_thread(_list_runs_sync, request, ctx.workspace_id, limit, clean_repo)
 
@@ -204,8 +311,18 @@ async def get_review_run_detail(
     run_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
-    """Fetch a single workspace-scoped PR review run including parsed findings."""
+    """Fetch a single workspace-scoped PR/MR review run including parsed findings."""
     return await asyncio.to_thread(_get_run_sync, request, ctx.workspace_id, run_id)
+
+
+@router.get("/runs/{run_id}/attestation", dependencies=[VIEWER])
+async def get_review_run_attestation(
+    request: Request,
+    run_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+) -> Dict[str, Any]:
+    """Return the PRD-313 Evidence Plane attestation and cryptographic verification status for ``run_id``."""
+    return await asyncio.to_thread(_get_run_attestation_sync, request, ctx.workspace_id, run_id)
 
 
 def _check_pdlc_enabled_sync(request: Request, workspace_id: UUID) -> None:
@@ -224,34 +341,46 @@ async def start_review(
     person: int = Depends(require_a_person),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
-    """Resolve authoritative PR metadata from GitHub and start a ``review-pull-request`` run."""
-    repo, pull = _resolve_repo_and_pull(body)
+    """Resolve authoritative PR/MR metadata from GitHub or GitLab and start a review run."""
+    forge, repo, pull, expected_server = _resolve_repo_and_pull(body)
     await asyncio.to_thread(_check_pdlc_enabled_sync, request, ctx.workspace_id)
-    try:
-        meta = await fetch_pr_metadata(ctx.workspace_id, repo, pull)
-    except ProvePrError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if forge == "gitlab":
+        meta = await _fetch_gitlab_mr_metadata(ctx.workspace_id, repo, pull, expected_server=expected_server)
+    else:
+        try:
+            meta = await fetch_pr_metadata(ctx.workspace_id, repo, pull)
+        except ProvePrError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     return await asyncio.to_thread(
-        _start_review_sync, request, ctx.workspace_id, person, _created_by_label(ctx, person), meta,
+        _start_review_sync, request, ctx.workspace_id, person, _created_by_label(ctx, person), meta, forge=forge,
     )
 
 
 @router.get("/config", dependencies=[VIEWER])
 async def get_review_config(
-    repo: str = Query(..., min_length=3, max_length=200),
+    repo: str = Query(..., min_length=3, max_length=256),
+    forge: str = Query(default="github", max_length=16),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """Load and validate ``.automatos-review.yaml`` from the repository's default branch."""
-    try:
-        clean_repo = validate_repo_slug(repo.strip())
-    except GitGrantError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    source, cfg = await _fetch_repo_review_config(ctx.workspace_id, clean_repo)
+    clean_forge = _normalize_forge(forge)
+    if clean_forge == "gitlab":
+        try:
+            clean_repo = validate_gitlab_project_path(repo.strip())
+        except GitLabConfigError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        source, cfg = await _fetch_gitlab_repo_review_config(ctx.workspace_id, clean_repo)
+    else:
+        try:
+            clean_repo = validate_repo_slug(repo.strip())
+        except GitGrantError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        source, cfg = await _fetch_repo_review_config(ctx.workspace_id, clean_repo)
     try:
         cfg_dict, cfg_yaml = serialize_review_config(cfg)
     except ReviewConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    return {"repo": clean_repo, "source": source, "config": cfg_dict, "yaml": cfg_yaml}
+    return {"forge": clean_forge, "repo": clean_repo, "source": source, "config": cfg_dict, "yaml": cfg_yaml}
 
 
 @router.post("/validate-config", dependencies=[VIEWER])

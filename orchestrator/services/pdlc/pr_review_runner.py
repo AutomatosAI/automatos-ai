@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.native_gitlab import GitLabConfigError, validate_gitlab_project_path
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.pr_review_bot import ReviewFinding, parse_review_findings
 from services.pdlc.prove_pr import ProvePrError, WorkflowConfirmationRequiredError
@@ -20,24 +21,38 @@ from services.workflow_engine import confirm, people, start, store
 from services.workflow_engine.checks import checks_to_read
 
 REVIEW_PR_WORKFLOW_NAME = "review-pull-request"
+REVIEW_MR_WORKFLOW_NAME = "review-merge-request"
+_REVIEW_WORKFLOW_NAMES = (REVIEW_PR_WORKFLOW_NAME, REVIEW_MR_WORKFLOW_NAME)
 _WORKFLOW_FILE = Path(__file__).with_name("review-pull-request.yaml")
+_MR_WORKFLOW_FILE = Path(__file__).with_name("review-merge-request.yaml")
 
 
 class ReviewRunnerError(ProvePrError):
     """Raised when a ``review-pull-request`` workflow cannot be ensured or started."""
 
 
-def review_pr_workflow_yaml() -> str:
-    """Return the bundled ``review-pull-request.yaml`` workflow source."""
-    return _WORKFLOW_FILE.read_text(encoding="utf-8")
+def review_pr_workflow_yaml(forge: str = "github") -> str:
+    """Return the bundled ``review-pull-request.yaml`` (GitHub) or ``review-merge-request.yaml`` (GitLab)."""
+    return _MR_WORKFLOW_FILE.read_text(encoding="utf-8") if forge == "gitlab" else _WORKFLOW_FILE.read_text(encoding="utf-8")
 
 
-def _review_workflow_definition(db: Session, workspace_id: UUID) -> Optional[WorkflowDefinition]:
+def _workflow_name_for_forge(forge: str) -> str:
+    clean = (forge or "github").strip().lower()
+    if clean == "gitlab":
+        return REVIEW_MR_WORKFLOW_NAME
+    if clean == "github":
+        return REVIEW_PR_WORKFLOW_NAME
+    raise ReviewRunnerError(f"Unsupported forge '{forge}'; expected 'github' or 'gitlab'.")
+
+
+def _review_workflow_definition(
+    db: Session, workspace_id: UUID, *, workflow_name: str = REVIEW_PR_WORKFLOW_NAME,
+) -> Optional[WorkflowDefinition]:
     return (
         db.query(WorkflowDefinition)
         .filter(
             WorkflowDefinition.workspace_id == workspace_id,
-            WorkflowDefinition.name == REVIEW_PR_WORKFLOW_NAME,
+            WorkflowDefinition.name == workflow_name,
             WorkflowDefinition.archived_at.is_(None),
         )
         .first()
@@ -45,23 +60,28 @@ def _review_workflow_definition(db: Session, workspace_id: UUID) -> Optional[Wor
 
 
 def _create_review_workflow(
-    db: Session, workspace_id: UUID, *, saved_by: int,
+    db: Session, workspace_id: UUID, *, saved_by: int, forge: str = "github",
 ) -> Tuple[Optional[WorkflowDefinition], bool]:
+    wf_name = _workflow_name_for_forge(forge)
     try:
         with db.begin_nested():
             saved = store.create(
                 db,
                 workspace_id,
-                review_pr_workflow_yaml(),
+                review_pr_workflow_yaml(forge),
                 saved_by=saved_by,
-                note="Built-in Sovereign PR Review Bot workflow",
+                note=f"Built-in Sovereign PR Review Bot workflow ({forge})",
             )
     except store.NameTaken:
-        existing = _review_workflow_definition(db, workspace_id)
+        existing = (
+            _review_workflow_definition(db, workspace_id)
+            if wf_name == REVIEW_PR_WORKFLOW_NAME
+            else _review_workflow_definition(db, workspace_id, workflow_name=wf_name)
+        )
         if existing is not None:
             return existing, False
         raise ReviewRunnerError(
-            "The 'review-pull-request' workflow is archived in this workspace. "
+            f"The '{wf_name}' workflow is archived in this workspace. "
             "Restore it on the Workflows page first."
         ) from None
     except IntegrityError:
@@ -70,21 +90,26 @@ def _create_review_workflow(
 
 
 def ensure_review_workflow(
-    db: Session, workspace_id: UUID, *, saved_by: int, _retrying: bool = False,
+    db: Session, workspace_id: UUID, *, saved_by: int, forge: str = "github", _retrying: bool = False,
 ) -> WorkflowDefinition:
-    """Ensure ``review-pull-request`` exists and is runnable.
+    """Ensure ``review-pull-request`` (or ``review-merge-request`` for GitLab) exists and is runnable.
 
     Auto-confirms ONLY on a fresh seed when ``confirm.is_alone`` holds; otherwise raises
     ``WorkflowConfirmationRequiredError`` so a second person must confirm it first.
     """
-    found = _review_workflow_definition(db, workspace_id)
+    wf_name = _workflow_name_for_forge(forge)
+    found = (
+        _review_workflow_definition(db, workspace_id)
+        if wf_name == REVIEW_PR_WORKFLOW_NAME
+        else _review_workflow_definition(db, workspace_id, workflow_name=wf_name)
+    )
     just_created = False
     if found is None:
-        created, just_created = _create_review_workflow(db, workspace_id, saved_by=saved_by)
+        created, just_created = _create_review_workflow(db, workspace_id, saved_by=saved_by, forge=forge)
         if created is None:
             if not _retrying:
-                return ensure_review_workflow(db, workspace_id, saved_by=saved_by, _retrying=True)
-            raise ReviewRunnerError("Could not create the 'review-pull-request' workflow concurrently.")
+                return ensure_review_workflow(db, workspace_id, saved_by=saved_by, forge=forge, _retrying=True)
+            raise ReviewRunnerError(f"Could not create the '{wf_name}' workflow concurrently.")
         found = created
     saved = store.version(db, found)
 
@@ -98,7 +123,7 @@ def ensure_review_workflow(
             store.let_run(db, workspace_id, found.id, saved.version, saved_by)
             return found
         raise WorkflowConfirmationRequiredError(
-            f"The '{REVIEW_PR_WORKFLOW_NAME}' workflow requires a second person to confirm version "
+            f"The '{wf_name}' workflow requires a second person to confirm version "
             f"{saved.version} before runs can start.",
             definition_id=found.id,
             version=saved.version,
@@ -106,10 +131,16 @@ def ensure_review_workflow(
     return found
 
 
-def _validate_review_inputs(repo: str, pull: int, commit: str, branch: str) -> Tuple[str, int, str, str]:
+def _validate_review_inputs(
+    repo: str, pull: int, commit: str, branch: str, *, forge: str = "github",
+) -> Tuple[str, int, str, str]:
     try:
-        clean_repo = validate_repo_slug(str(repo or ""))
-    except GitGrantError as exc:
+        clean_repo = (
+            validate_gitlab_project_path(str(repo or ""))
+            if forge == "gitlab"
+            else validate_repo_slug(str(repo or ""))
+        )
+    except (GitGrantError, GitLabConfigError) as exc:
         raise ReviewRunnerError(str(exc)) from None
     if isinstance(pull, bool) or not isinstance(pull, int) or pull < 1:
         raise ReviewRunnerError("Pull request number must be a positive integer.")
@@ -134,10 +165,15 @@ def start_pr_review(
     branch: str,
     started_by: int,
     created_by: str,
+    forge: str = "github",
 ) -> WorkflowRun:
-    """Validate inputs, ensure ``review-pull-request`` is runnable, and start a review run."""
-    clean_repo, pull_num, clean_commit, clean_branch = _validate_review_inputs(repo, pull, commit, branch)
-    defn = ensure_review_workflow(db, workspace_id, saved_by=started_by)
+    """Validate inputs, ensure the forge review workflow is runnable, and start a review run."""
+    clean_forge = (forge or "github").strip().lower()
+    _workflow_name_for_forge(clean_forge)
+    clean_repo, pull_num, clean_commit, clean_branch = _validate_review_inputs(
+        repo, pull, commit, branch, forge=clean_forge,
+    )
+    defn = ensure_review_workflow(db, workspace_id, saved_by=started_by, forge=clean_forge)
     facts = {"repo": clean_repo, "pull": pull_num, "commit": clean_commit, "branch": clean_branch}
     return start.start(db, workspace_id, defn.id, facts, start.Starter(person=started_by, created_by=created_by))
 
@@ -190,8 +226,10 @@ def _optional_str(raw: Any) -> Optional[str]:
     return text or None
 
 
-def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> Dict[str, Any]:
-    """Project one ``review-pull-request`` WorkflowRun into the API summary/detail shape."""
+def project_review_run(
+    run: WorkflowRun, *, include_findings: bool = False, forge: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Project one ``review-pull-request`` / ``review-merge-request`` WorkflowRun into the API shape."""
     facts = run.facts if isinstance(run.facts, Mapping) else {}
     review_ans = _step_answer(run, "review")
     post_ans = _step_answer(run, "post-review")
@@ -201,9 +239,11 @@ def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> D
     summary = _optional_str(review_ans.get("summary")) or _optional_str(parsed_summary)
     raw_pull = facts.get("pull")
     pull_num = _coerce_int(raw_pull) if raw_pull is not None else None
+    resolved_forge = forge or _optional_str(facts.get("forge")) or "github"
 
     projected: Dict[str, Any] = {
         "run_id": str(run.id),
+        "forge": resolved_forge,
         "state": run.state,
         "outcome": run.outcome,
         "repo": _optional_str(facts.get("repo")),
@@ -221,6 +261,8 @@ def project_review_run(run: WorkflowRun, *, include_findings: bool = False) -> D
         "review_url": _optional_str(post_ans.get("html_url")),
         "check_url": _optional_str(check_ans.get("html_url")),
         "event": _optional_str(post_ans.get("event")) or "",
+        "attestation_event_id": _optional_str(post_ans.get("attestation_event_id")),
+        "diff_sha256": _optional_str(post_ans.get("diff_sha256")),
     }
     if include_findings:
         projected["findings"] = [f.to_dict() for f in findings]
@@ -243,46 +285,48 @@ def compute_review_metrics(items: Sequence[Mapping[str, Any]]) -> Dict[str, Any]
     }
 
 
-def _review_definition_ids(db: Session, workspace_id: UUID) -> List[UUID]:
-    return [
-        row.id
-        for row in db.query(WorkflowDefinition.id).filter(
+def _review_definition_forges(db: Session, workspace_id: UUID) -> Dict[UUID, str]:
+    return {
+        row.id: ("gitlab" if row.name == REVIEW_MR_WORKFLOW_NAME else "github")
+        for row in db.query(WorkflowDefinition.id, WorkflowDefinition.name).filter(
             WorkflowDefinition.workspace_id == workspace_id,
-            WorkflowDefinition.name == REVIEW_PR_WORKFLOW_NAME,
+            WorkflowDefinition.name.in_(_REVIEW_WORKFLOW_NAMES),
         )
-    ]
+    }
 
 
 def list_review_runs(
     db: Session, workspace_id: UUID, *, limit: int = 25, repo: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """List workspace-scoped ``review-pull-request`` runs newest-first with aggregate metrics."""
-    defn_ids = _review_definition_ids(db, workspace_id)
-    if not defn_ids:
+    """List workspace-scoped PR/MR review runs newest-first with aggregate metrics."""
+    defn_forges = _review_definition_forges(db, workspace_id)
+    if not defn_forges:
         return {"runs": [], "metrics": compute_review_metrics(())}
     query = db.query(WorkflowRun).filter(
         WorkflowRun.workspace_id == workspace_id,
-        WorkflowRun.definition_id.in_(defn_ids),
+        WorkflowRun.definition_id.in_(list(defn_forges.keys())),
     )
     if repo:
         query = query.filter(func.lower(WorkflowRun.facts["repo"].astext) == repo.strip().lower())
     rows = query.order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).limit(limit).all()
-    runs = [project_review_run(r) for r in rows]
+    runs = [project_review_run(r, forge=defn_forges.get(r.definition_id, "github")) for r in rows]
     return {"runs": runs, "metrics": compute_review_metrics(runs)}
 
 
 def get_review_run(db: Session, workspace_id: UUID, run_id: UUID) -> Optional[Dict[str, Any]]:
-    """Fetch one workspace-scoped ``review-pull-request`` run including parsed findings."""
-    defn_ids = _review_definition_ids(db, workspace_id)
-    if not defn_ids:
+    """Fetch one workspace-scoped PR/MR review run including parsed findings."""
+    defn_forges = _review_definition_forges(db, workspace_id)
+    if not defn_forges:
         return None
     run = (
         db.query(WorkflowRun)
         .filter(
             WorkflowRun.id == run_id,
             WorkflowRun.workspace_id == workspace_id,
-            WorkflowRun.definition_id.in_(defn_ids),
+            WorkflowRun.definition_id.in_(list(defn_forges.keys())),
         )
         .first()
     )
-    return project_review_run(run, include_findings=True) if run is not None else None
+    if run is None:
+        return None
+    return project_review_run(run, include_findings=True, forge=defn_forges.get(run.definition_id, "github"))

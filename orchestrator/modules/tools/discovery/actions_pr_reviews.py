@@ -66,10 +66,40 @@ def _register_validate_pr_review_config(registry: ActionRegistry) -> None:
     )
 
 
+def _register_get_pr_review_attestation(registry: ActionRegistry) -> None:
+    registry.register(
+        ActionDefinition(
+            name="platform_get_pr_review_attestation",
+            description=(
+                "Fetch and verify the PRD-313 Evidence Plane attestation for a Sovereign PR/MR Review Bot run "
+                "(GitHub or GitLab): returns diff_sha256, config_digest, attestation_sha256, verdict summary, "
+                "resolved thread IDs, and PRD-313 HMAC signature verification status. Read-only."
+            ),
+            category="pdlc",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string", "description": "UUID of the PR/MR review workflow run."},
+                },
+                "required": ["run_id"],
+            },
+            permission_level="read",
+            requires_confirmation=False,
+            tags=[*_TAGS, "gitlab", "evidence", "audit"],
+            examples=[
+                "show the evidence attestation for PR review run 11111111-1111-1111-1111-111111111111",
+                "verify the PRD-313 audit signature for my latest PR review",
+                "get the PR review attestation digest",
+            ],
+        )
+    )
+
+
 def register_pr_review_actions(registry: ActionRegistry) -> None:
-    """Register ``platform_list_pr_reviews`` and ``platform_validate_pr_review_config``."""
+    """Register read-only PR/MR review bot actions."""
     _register_list_pr_reviews(registry)
     _register_validate_pr_review_config(registry)
+    _register_get_pr_review_attestation(registry)
 
 
 __all__ = ["register_pr_review_actions"]

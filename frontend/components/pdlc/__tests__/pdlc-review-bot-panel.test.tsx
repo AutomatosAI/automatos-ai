@@ -220,7 +220,7 @@ describe('PdlcReviewBotPanel', () => {
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
-    const input = await screen.findByLabelText('GitHub PR URL')
+    const input = await screen.findByLabelText(/GitHub PR or GitLab MR URL/i)
     fireEvent.change(input, { target: { value: 'https://github.com/acme/checkout/pull/4' } })
     fireEvent.click(screen.getByRole('button', { name: 'Run PR Review' }))
 
@@ -613,5 +613,66 @@ describe('PdlcReviewBotPanel', () => {
     const findingsBox = await screen.findByTestId('pdlc-review-findings-rev-live')
     expect(findingsBox.textContent).toContain('Missing idempotency key on charge creation')
     expect(detailCall).toBe(2)
+  })
+
+  it('renders GitLab forge badge and PRD-313 Evidence Plane attestation banner when attested', async () => {
+    const glRun = {
+      ...SAMPLE_RUNS_RESPONSE.runs[0],
+      run_id: 'rev-gl-1',
+      forge: 'gitlab' as const,
+      repo: 'acme/platform/payments',
+      pull: 12,
+      attestation_event_id: 'evt-99887766-1111-2222-3333-444455556666',
+      diff_sha256: 'd'.repeat(64),
+    }
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/pdlc/reviews/runs?')) {
+        return { ...SAMPLE_RUNS_RESPONSE, runs: [glRun] }
+      }
+      if (path === '/api/v1/pdlc/reviews/runs/rev-gl-1') {
+        return { ...glRun, findings: [SAMPLE_DETAIL.findings[0]] }
+      }
+      if (path === '/api/v1/pdlc/reviews/runs/rev-gl-1/attestation') {
+        return {
+          event_id: glRun.attestation_event_id,
+          audit_log_id: 77,
+          action: 'pdlc.pr_review.attested',
+          resource_id: 'gitlab:acme/platform/payments#12@1234567890ab',
+          recorded_at: '2026-12-29T12:00:00Z',
+          key_id: 'key-1',
+          signature_status: 'intact',
+          signature_present: true,
+          content_digest: 'c'.repeat(64),
+          digest_valid: true,
+          verified: true,
+          attestation: {
+            schema_version: 'prd323.review-attestation/v1',
+            forge: 'gitlab',
+            repo: 'acme/platform/payments',
+            pull: 12,
+            commit: glRun.commit,
+            branch: 'main',
+            run_id: 'rev-gl-1',
+            diff_sha256: 'd'.repeat(64),
+            config_digest: 'e'.repeat(64),
+            attestation_sha256: 'f'.repeat(64),
+            resolved_stale_count: 1,
+            resolved_thread_ids: ['1111222233334444'],
+          },
+        }
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    const row = await screen.findByRole('article', { name: 'Review acme/platform/payments!12' })
+    expect(within(row).getByText('GitLab')).toBeTruthy()
+    expect(within(row).getByText('Attested')).toBeTruthy()
+
+    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
+    const banner = await screen.findByTestId('pdlc-review-attestation-rev-gl-1')
+    expect(await within(banner).findByText(/Verified \(intact\)/)).toBeTruthy()
+    expect(banner.textContent).toContain('event=evt-9988')
+    expect(banner.textContent).toContain('diff=dddddddddddd')
   })
 })
