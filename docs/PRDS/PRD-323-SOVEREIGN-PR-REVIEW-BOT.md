@@ -1,6 +1,6 @@
 # PRD-323: Sovereign PR Review Bot — Standalone & PDLC-Native
 
-**Status:** Wave 1 Implemented (pending dual adversarial review & merge)
+**Status:** Wave 1 Shipped & Live-Verified (`DDEF-Studios/ddef-factory-sim`, #2215)
 **Origin:** `IDEA-066` · **Evidence:** `EXP-066` (live `DDEF-Studios/ddef-factory-sim` proof)
 **Owner:** Dave (daarthur) · **Reviewer:** Gerard Kavanagh
 **Type:** Core PDLC capability + standalone GitHub PR review bot + PRD-320 workflow checks.

@@ -291,6 +291,7 @@ async def already_post_review(call: Call) -> Optional[Answer]:
         "event": rev_event,
         "inline_count": inline_cnt,
         "demoted_count": demoted_cnt,
+        "resolved_stale_count": 0,
         "commit": commit,
         "html_url": html_url,
     }
@@ -417,15 +418,19 @@ async def do_post_review(call: Call) -> Answer:
         )
         if not isinstance(result, Mapping) or not result.get("success"):
             raise NoAnswer(str((result or {}).get("error") or "GitHub PR review creation failed.")[:300])
+        resolved_stale_count = 0
         if cfg.auto_resolve:
             active_fps = [c["fingerprint"] for c in anchored]
-            await _auto_resolve_stale_threads(executor, call.workspace_id, owner, name, pull_num, active_fps)
+            resolved_stale_count = await _auto_resolve_stale_threads(
+                executor, call.workspace_id, owner, name, pull_num, active_fps,
+            )
     data = result.get("data") if isinstance(result.get("data"), Mapping) else {}
     return {
         "review_id": int(data.get("id") or 0),
         "event": event,
         "inline_count": len(api_comments),
         "demoted_count": len(demoted),
+        "resolved_stale_count": resolved_stale_count,
         "commit": commit,
         "html_url": str(data.get("html_url") or ""),
     }
@@ -549,7 +554,8 @@ POST_REVIEW = Check(
         },
         gives={
             "review_id": "number", "event": "text", "inline_count": "number",
-            "demoted_count": "number", "commit": "text", "html_url": "text",
+            "demoted_count": "number", "resolved_stale_count": "number",
+            "commit": "text", "html_url": "text",
         },
         changes=True,
     ),

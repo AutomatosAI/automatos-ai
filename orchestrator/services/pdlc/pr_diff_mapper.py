@@ -99,6 +99,7 @@ class MappedDiff:
         *,
         fenced: bool = True,
         source: str = "github:pr-diff",
+        tool_name: str = "pr_diff_mapper",
         redact: bool = True,
         max_bytes: int = MAX_DIFF_BYTES,
     ) -> str:
@@ -116,7 +117,7 @@ class MappedDiff:
             parts.append(f"{header}\n{body_text}" if body_text else header)
         rendered = _truncate_utf8("\n".join(parts), max_bytes)
         if fenced:
-            return fence_external_tool_output(rendered, source=source, tool_name="pr_diff_mapper")
+            return fence_external_tool_output(rendered, source=source, tool_name=tool_name)
         return rendered
 
 

@@ -8,6 +8,7 @@ consistency across PR file pagination.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -16,12 +17,15 @@ from modules.tools.untrusted_output import fence_external_tool_output
 from services.git_proxy.grants import GitGrantError, validate_exact_branch, validate_repo_slug
 from services.pdlc.app_check import redact_secrets
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
+from services.pdlc.pr_diff_mapper import parse_unified_diff
+from services.pdlc.pr_review_bot import build_standards_context
 from services.sandbox.protocol import SandboxError, truncate_output, validate_commit_sha
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer
 from services.workflow_engine.format.spec import CheckSpec
 
 GET_BRANCH_ACTION = "GITHUB_GET_A_BRANCH"
 GET_PULL_REQUEST_ACTION = "GITHUB_GET_A_PULL_REQUEST"
+GET_FILE_CONTENT_ACTION = "GITHUB_GET_REPOSITORY_CONTENT"
 LIST_PRS_ACTION = "GITHUB_LIST_PULL_REQUESTS"
 CREATE_PR_ACTION = "GITHUB_CREATE_A_PULL_REQUEST"
 LIST_PR_FILES_ACTION = "GITHUB_LIST_PULL_REQUEST_FILES"
@@ -39,6 +43,8 @@ MAX_PR_FILE_PAGES = 3
 PR_FILES_PER_PAGE = 100
 MAX_PR_DIFF_BYTES = 32 * 1024
 MAX_CHANGED_FILES_BYTES = 8 * 1024
+MAX_STANDARDS_FILE_BYTES = 64 * 1024
+STANDARDS_FILENAMES = ("AGENTS.md", "CLAUDE.md")
 _FILENAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f\r\n]+")
 
 
@@ -248,20 +254,87 @@ def _append_pr_diff_items(raw_list: List[Any], filenames: List[str], chunks: Lis
         chunks.append(f"--- {fname} ({status})\n{patch_text}")
 
 
+def _protected_base_ref(pull_data: Mapping[str, Any]) -> str:
+    """Return the PR's protected base commit/ref, never falling back to untrusted head."""
+    base = pull_data.get("base") if isinstance(pull_data.get("base"), Mapping) else {}
+    base_sha = str(base.get("sha") or "").strip()
+    if base_sha:
+        try:
+            return validate_commit_sha(base_sha)
+        except SandboxError:
+            return ""
+    base_ref = str(base.get("ref") or "").strip()
+    if base_ref:
+        try:
+            return validate_branch_name(base_ref, field="base")
+        except AppYamlError:
+            return ""
+    return ""
+
+
+def _decode_standards_blob(data: Any) -> str:
+    if not isinstance(data, Mapping):
+        return ""
+    size = data.get("size")
+    if isinstance(size, bool) or (isinstance(size, int) and size > MAX_STANDARDS_FILE_BYTES):
+        return ""
+    if str(data.get("encoding") or "").strip().lower() != "base64":
+        return ""
+    raw_content = data.get("content")
+    if not isinstance(raw_content, str):
+        return ""
+    try:
+        decoded = base64.b64decode(raw_content, validate=False)
+    except ValueError:
+        return ""
+    if len(decoded) > MAX_STANDARDS_FILE_BYTES:
+        return ""
+    return decoded.decode("utf-8", errors="ignore")
+
+
+async def _fetch_base_standards_context(
+    workspace_id: Any, owner: str, name: str, base_ref: str,
+) -> str:
+    """Load optional AGENTS.md / CLAUDE.md strictly from the PR's protected base branch."""
+    if not base_ref:
+        return ""
+    from services.workflow_engine.checks import github as gh
+
+    files: Dict[str, str] = {}
+    async with gh._executor(workspace_id) as executor:
+        for fname in STANDARDS_FILENAMES:
+            res = await executor.execute(
+                action=GET_FILE_CONTENT_ACTION,
+                params={"owner": owner, "repo": name, "path": fname, "ref": base_ref},
+                agent_id=_PLATFORM_AGENT_ID,
+                workspace_id=workspace_id,
+                app_name=_GITHUB_APP,
+                skip_validation=True,
+            )
+            if not isinstance(res, Mapping) or not res.get("success"):
+                continue
+            text = _decode_standards_blob(res.get("data"))
+            if text:
+                files[fname] = text
+    return build_standards_context(files)
+
+
 def _fence_pr_diff_outputs(
     clean_repo: str, pull_num: int, filenames: List[str], chunks: List[str],
-) -> Tuple[str, str, bool]:
-    redacted_diff = redact_secrets("\n\n".join(chunks))
+) -> Tuple[str, str, str, bool]:
+    # Redact per chunk so cross-file PEM markers cannot swallow subsequent file headers.
+    redacted_diff = "\n\n".join(redact_secrets(chunk) for chunk in chunks)
     bounded_diff, diff_truncated = truncate_output(redacted_diff, max_bytes=MAX_PR_DIFF_BYTES)
-    fenced_diff = fence_external_tool_output(
-        bounded_diff, source=f"github:pr-diff:{clean_repo}#{pull_num}", tool_name="github.pr-diff",
-    )
+    source = f"github:pr-diff:{clean_repo}#{pull_num}"
+    fenced_diff = fence_external_tool_output(bounded_diff, source=source, tool_name="github.pr-diff")
+    mapped = parse_unified_diff("\n\n".join(chunks), max_bytes=MAX_PR_DIFF_BYTES)
+    annotated_diff = mapped.format_for_llm(source=source, tool_name="github.pr-diff")
     redacted_files = redact_secrets("\n".join(filenames))
     bounded_files, files_truncated = truncate_output(redacted_files, max_bytes=MAX_CHANGED_FILES_BYTES)
     fenced_files = fence_external_tool_output(
         bounded_files, source=f"github:pr-files:{clean_repo}#{pull_num}", tool_name="github.pr-diff:files",
     )
-    return fenced_files, fenced_diff, bool(diff_truncated or files_truncated)
+    return fenced_files, fenced_diff, annotated_diff, bool(diff_truncated or files_truncated or mapped.truncated)
 
 
 async def do_pr_diff(call: Call) -> Answer:
@@ -277,6 +350,7 @@ async def do_pr_diff(call: Call) -> Answer:
 
     async with gh.reading(call.workspace_id) as ask:
         pull_data = await _verify_pr_pinned_sha(ask, owner, name, pull_num, pinned)
+        base_ref = _protected_base_ref(pull_data)
         raw_total = pull_data.get("changed_files")
         expected_total = int(raw_total) if isinstance(raw_total, int) and not isinstance(raw_total, bool) else None
         for page in range(1, MAX_PR_FILE_PAGES + 1):
@@ -293,13 +367,18 @@ async def do_pr_diff(call: Call) -> Answer:
             page_truncated = page == MAX_PR_FILE_PAGES
         await _verify_pr_pinned_sha(ask, owner, name, pull_num, pinned)
 
-    fenced_files, fenced_diff, text_truncated = _fence_pr_diff_outputs(clean_repo, pull_num, filenames, chunks)
+    standards = await _fetch_base_standards_context(call.workspace_id, owner, name, base_ref)
+    fenced_files, fenced_diff, annotated_diff, text_truncated = _fence_pr_diff_outputs(
+        clean_repo, pull_num, filenames, chunks,
+    )
     count_truncated = bool(expected_total is not None and len(filenames) < expected_total)
     return {
         "commit": pinned,
         "files_changed": expected_total if expected_total is not None else len(filenames),
         "changed_files": fenced_files,
         "diff": fenced_diff,
+        "annotated_diff": annotated_diff,
+        "standards": standards,
         "truncated": bool(page_truncated or count_truncated or text_truncated),
     }
 
@@ -354,7 +433,7 @@ BRANCH_HEAD = Check(
         gives={"commit": "text", "branch": "text", "exists": "yes/no"},
         changes=False,
     ),
-    title="Read a branch head commit on GitHub",
+    title="Read branch head",
     says="Read head commit of branch {branch} in {repo}",
     do=do_branch_head,
     looks=True,
@@ -367,7 +446,7 @@ OPEN_DRAFT_PR = Check(
         gives={"pull": "number", "pr_url": "text", "commit": "text", "branch": "text", "node_id": "text", "draft": "yes/no"},
         changes=True,
     ),
-    title="Open a draft pull request on GitHub",
+    title="Open draft PR",
     says="Open draft pull request from {head} into {base} in {repo}",
     do=do_open_draft_pr,
     already=already_open_draft_pr,
@@ -383,11 +462,13 @@ PR_DIFF = Check(
             "files_changed": "number",
             "changed_files": "text",
             "diff": "text",
+            "annotated_diff": "text",
+            "standards": "text",
             "truncated": "yes/no",
         },
         changes=False,
     ),
-    title="Read a pull request diff at a pinned commit",
+    title="Read pinned PR diff",
     says="Read diff of pull request {pull} in {repo} at commit {commit}",
     do=do_pr_diff,
     looks=True,
@@ -400,7 +481,7 @@ MARK_PR_READY = Check(
         gives={"ready": "yes/no", "pull": "number", "commit": "text", "pr_url": "text"},
         changes=True,
     ),
-    title="Mark a draft pull request ready for review on GitHub",
+    title="Mark PR ready",
     says="Mark pull request {pull} in {repo} ready for review at commit {commit}",
     do=do_mark_pr_ready,
     already=already_mark_pr_ready,
