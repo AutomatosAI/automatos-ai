@@ -6,9 +6,8 @@ from .action_registry import ActionDefinition, ActionRegistry
 _TAGS = ["pdlc", "pr-review", "github", "read"]
 
 
-def register_pr_review_actions(registry: ActionRegistry) -> None:
-    """Register ``platform_list_pr_reviews`` and ``platform_validate_pr_review_config``."""
-    registry.register(ActionDefinition(
+def _list_pr_reviews_action() -> ActionDefinition:
+    return ActionDefinition(
         name="platform_list_pr_reviews",
         description=(
             "List recent Sovereign PR Review Bot runs and aggregate KPI metrics (total, completed, blocking, "
@@ -32,8 +31,11 @@ def register_pr_review_actions(registry: ActionRegistry) -> None:
             "show our PR review bot metrics for acme/demo",
             "how many blocking PR reviews ran this week",
         ],
-    ))
-    registry.register(ActionDefinition(
+    )
+
+
+def _validate_pr_review_config_action() -> ActionDefinition:
+    return ActionDefinition(
         name="platform_validate_pr_review_config",
         description=(
             "Validate a candidate .automatos-review.yaml file under strict YAML 1.2 Core Schema rules "
@@ -57,7 +59,13 @@ def register_pr_review_actions(registry: ActionRegistry) -> None:
             "check if my PR review bot YAML is valid",
             "lint my automatos review config",
         ],
-    ))
+    )
+
+
+def register_pr_review_actions(registry: ActionRegistry) -> None:
+    """Register ``platform_list_pr_reviews`` and ``platform_validate_pr_review_config``."""
+    registry.register(_list_pr_reviews_action())
+    registry.register(_validate_pr_review_config_action())
 
 
 __all__ = ["register_pr_review_actions"]

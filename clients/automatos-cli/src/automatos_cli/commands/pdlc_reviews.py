@@ -89,7 +89,7 @@ def _poll_review_run(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise WaitTimeoutError(f"Timed out after {timeout_s:g}s waiting for review run {run_id}.")
-        kwargs: Dict[str, Any] = {"timeout": remaining} if accepts_timeout else {}
+        kwargs: Dict[str, Any] = {"timeout": min(timeout_s, remaining)} if accepts_timeout else {}
         data = client.request_json("GET", f"/api/v1/pdlc/reviews/runs/{run_id}", **kwargs)
         if time.monotonic() > deadline:
             raise WaitTimeoutError(f"Timed out after {timeout_s:g}s waiting for review run {run_id}.")
