@@ -178,60 +178,54 @@ function NotificationItem({ row, onClick, onDismiss }: NotificationItemProps) {
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onClick(row)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick(row)
-        }
-      }}
-      className={`group relative flex gap-3 px-4 py-3 border-b border-border/30 cursor-pointer transition-colors hover:bg-primary/5 ${
+      className={`group relative flex items-start gap-2 px-4 py-3 border-b border-border/30 transition-colors hover:bg-primary/5 ${
         unread ? 'bg-primary/[0.03]' : ''
       }`}
     >
-      {isRoomMention ? (
-        <Hash
-          className={`mt-1 h-3.5 w-3.5 flex-shrink-0 text-primary ${unread ? '' : 'opacity-40'}`}
-          aria-hidden
-        />
-      ) : (
-        <span
-          className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${statusDotClass(row.status)} ${
-            unread ? '' : 'opacity-40'
-          }`}
-          aria-hidden
-        />
-      )}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-sm font-medium text-foreground truncate">
-            {row.title}
-          </p>
-          <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-            {relative}
-          </span>
+      <button
+        type="button"
+        onClick={() => onClick(row)}
+        className="flex flex-1 min-w-0 items-start gap-3 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+      >
+        {isRoomMention ? (
+          <Hash
+            className={`mt-1 h-3.5 w-3.5 flex-shrink-0 text-primary ${unread ? '' : 'opacity-40'}`}
+            aria-hidden
+          />
+        ) : (
+          <span
+            className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${statusDotClass(row.status)} ${
+              unread ? '' : 'opacity-40'
+            }`}
+            aria-hidden
+          />
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-sm font-medium text-foreground truncate">
+              {row.title}
+            </p>
+            <span className="text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
+              {relative}
+            </span>
+          </div>
+          {row.message && (
+            <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
+              {row.message}
+            </p>
+          )}
+          {row.agent_name && (
+            <p className="text-[11px] text-primary/80 mt-1">
+              {row.agent_name}
+            </p>
+          )}
         </div>
-        {row.message && (
-          <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">
-            {row.message}
-          </p>
-        )}
-        {row.agent_name && (
-          <p className="text-[11px] text-primary/80 mt-1">
-            {row.agent_name}
-          </p>
-        )}
-      </div>
+      </button>
       <button
         type="button"
         aria-label="Dismiss notification"
-        onClick={(e) => {
-          e.stopPropagation()
-          onDismiss(row)
-        }}
-        className="opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 rounded hover:bg-muted flex items-center justify-center flex-shrink-0"
+        onClick={() => onDismiss(row)}
+        className="h-8 w-8 flex-shrink-0 rounded-lg border border-border/50 bg-background/80 text-muted-foreground opacity-70 transition-all hover:opacity-100 hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:ring-offset-background flex items-center justify-center"
       >
         <X className="w-3.5 h-3.5" />
       </button>
@@ -300,7 +294,8 @@ export function NotificationBell() {
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-96 p-0 overflow-hidden"
+        collisionPadding={8}
+        className="w-96 max-w-[calc(100vw-1rem)] p-0 overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border/40">
           <div className="flex items-center gap-2">
