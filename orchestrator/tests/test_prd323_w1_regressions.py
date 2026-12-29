@@ -16,8 +16,9 @@ from config import config
 from core.credentials.drivers import github_app
 from core.credentials.encryption import reset_encryption_service
 from services import connector_signals, native_github
-from services.pdlc import github_checks, pr_diff_mapper, pr_review_bot
-from services.workflow_engine.checks import github as gh_checks, github_review
+from services.pdlc import github_checks, pr_diff_mapper, pr_review_bot, pr_review_runner
+from services.pdlc.prove_pr import WorkflowConfirmationRequiredError
+from services.workflow_engine.checks import github as gh_checks, github_pr, github_review
 from services.workflow_engine.checks.base import Call, CannotTell, CheckFailed
 
 HEAD_SHA = "a" * 40
@@ -431,3 +432,274 @@ async def test_coderabbit_pinned_config_autoresolve_cannot_tell_and_state_map(
         inputs={"repo": "acme/demo", "pull": 3, "commit": HEAD_SHA, "event": "REQUEST_CHANGES", "summary": "", "findings_json": "[]", "diff": ""},
     ))
     assert rec is not None and rec["event"] == "REQUEST_CHANGES" and rec["inline_count"] == 2 and rec["demoted_count"] == 3
+    assert rec["resolved_stale_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_live_github_graphql_viewer_user_typename_and_resolved_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live GitHub GraphQL returns viewer.__typename='User' for App installation bot tokens."""
+    assert pr_review_bot.actor_matches(
+        "automatos-pdlc-dev[bot]", "automatos-pdlc-dev", expected_type="User", author_type="Bot",
+    ) is True
+    assert pr_review_bot.actor_matches(
+        "automatos-pdlc-dev[bot]", "automatos-pdlc-dev", expected_type="User", author_type="User",
+    ) is False
+    assert pr_review_bot.actor_matches(
+        "automatos-pdlc-dev[bot]", "alice", expected_type="User", author_type="User",
+    ) is False
+    assert pr_review_bot.actor_matches(
+        "alice", "alice", expected_type="User", author_type="Bot",
+    ) is False
+
+    stale_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "Old live bug", "RIGHT")
+    resolved_ids: List[str] = []
+
+    class _LiveViewerExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {"base": {"ref": "main", "sha": "b" * 40}}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT":
+                return {"success": False, "status_code": 404, "error": "Not Found"}
+            if action == "GITHUB_CREATE_PR_REVIEW":
+                return {"success": True, "data": {"id": 9001, "html_url": "https://example/9001"}}
+            if action == "GITHUB_LIST_PR_REVIEW_THREADS":
+                return {"success": True, "data": {
+                    "viewer": {"login": "automatos-pdlc-dev[bot]", "__typename": "User"},
+                    "repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                        {"id": "PRRT_live_bot", "isResolved": False, "comments": {"nodes": [{"author": {"login": "automatos-pdlc-dev", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
+                        {"id": "PRRT_live_spoof", "isResolved": False, "comments": {"nodes": [{"author": {"login": "automatos-pdlc-dev", "__typename": "User"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
+                        {"id": "PRRT_live_human", "isResolved": False, "comments": {"nodes": [{"author": {"login": "alice", "__typename": "User"}, "body": pr_review_bot.format_fingerprint_marker(stale_fp)}]}},
+                    ]}}},
+                }}
+            if action == "GITHUB_RESOLVE_PR_REVIEW_THREAD":
+                resolved_ids.append(params["thread_id"])
+                return {"success": True, "data": {"resolveReviewThread": {"thread": {"id": params["thread_id"], "isResolved": True}}}}
+            return {"success": False, "error": f"unexpected {action}"}
+
+    _patch_fake_executor(monkeypatch, _LiveViewerExec())
+    ans = await github_review.do_post_review(Call(
+        workspace_id=uuid4(), run_id=uuid4(), step="post-review",
+        inputs={"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA, "event": "COMMENT", "summary": "ok", "findings_json": "[]", "diff": ""},
+    ))
+    assert resolved_ids == ["PRRT_live_bot"]
+    assert ans["resolved_stale_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_pr_diff_annotated_lines_per_chunk_redaction_and_base_standards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    base_sha = "b" * 40
+    pem_begin = "-----" + "BEGIN " + "PRIVATE KEY" + "-----"
+    pem_end = "-----" + "END " + "PRIVATE KEY" + "-----"
+    agents_b64 = base64.b64encode(b"Never skip auth checks.").decode("ascii")
+    seen_refs: List[str] = []
+
+    class _DiffExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {
+                    "number": 4, "state": "open", "changed_files": 2,
+                    "head": {"sha": HEAD_SHA}, "base": {"ref": "main", "sha": base_sha},
+                }}
+            if action == "GITHUB_LIST_PULL_REQUEST_FILES":
+                return {"success": True, "data": {"files": [
+                    {"filename": "src/a.py", "status": "modified", "patch": f"@@ -1,2 +1,3 @@\n x = 1\n+k = '{pem_begin}'\n y = 2"},
+                    {"filename": "src/b.py", "status": "modified", "patch": f"@@ -10,2 +10,3 @@\n ok = True\n+z = '{pem_end}'\n done = True"},
+                ]}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT":
+                seen_refs.append(str(params.get("ref") or ""))
+                if params.get("path") == "AGENTS.md":
+                    return {"success": True, "data": {"encoding": "base64", "size": 24, "content": agents_b64}}
+                # Oversized / non-base64 CLAUDE.md must be skipped safely
+                return {"success": True, "data": {"encoding": "none", "size": 128 * 1024, "content": "ignored"}}
+            return {"success": False, "error": f"unexpected {action}"}
+
+    _patch_fake_executor(monkeypatch, _DiffExec())
+    res = await github_pr.do_pr_diff(Call(
+        workspace_id=uuid4(), run_id=uuid4(), step="pr-diff",
+        inputs={"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA},
+    ))
+    # Per-chunk redaction preserves second file header
+    assert "--- src/a.py (modified)" in res["diff"]
+    assert "--- src/b.py (modified)" in res["diff"]
+    # Line-annotated diff contains explicit [R:N] markers for multi-hunk files
+    assert "[R:2] +k =" in res["annotated_diff"]
+    assert "[R:11] +z =" in res["annotated_diff"]
+    assert "=== FILE: src/b.py (modified) ===" in res["annotated_diff"]
+    # Standards loaded strictly from PR base SHA (never untrusted head commit)
+    assert seen_refs == [base_sha, base_sha] and HEAD_SHA not in seen_refs
+    assert "Never skip auth checks." in res["standards"]
+    assert "## CLAUDE.md" not in res["standards"]
+    assert "[BEGIN UNTRUSTED EXTERNAL DATA" in res["standards"]
+
+    # Non-base64 and oversized blobs fail safely to empty string
+    assert github_pr._decode_standards_blob({"encoding": "utf-8", "size": 10, "content": "hi"}) == ""
+    assert github_pr._decode_standards_blob({"encoding": "base64", "size": 65 * 1024, "content": agents_b64}) == ""
+
+
+def test_pr_review_runner_ensure_and_start(db_session) -> None:
+    from sqlalchemy import text
+
+    from core.models.core import Agent, User
+    from core.models.workspaces import Workspace
+
+    ws = Workspace(id=uuid4(), name=f"rev-{uuid4().hex[:6]}", slug=f"rev-{uuid4().hex[:8]}")
+    u1 = User(username=f"u1-{uuid4().hex[:6]}", email=f"u1-{uuid4().hex[:6]}@ex.test", is_active=True)
+    u2 = User(username=f"u2-{uuid4().hex[:6]}", email=f"u2-{uuid4().hex[:6]}@ex.test", is_active=True)
+    db_session.add_all([ws, u1, u2])
+    db_session.flush()
+    db_session.add(Agent(name="Reviewer", agent_type="custom", status="active", workspace_id=ws.id, configuration={}))
+    db_session.execute(
+        text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES (:ws, :uid, 'owner', true)"),
+        {"ws": str(ws.id), "uid": u1.id},
+    )
+    db_session.commit()
+
+    assert "review-pull-request" in pr_review_runner.review_pr_workflow_yaml()
+
+    # Invalid inputs rejected before creating/starting workflow
+    with pytest.raises(pr_review_runner.ReviewRunnerError):
+        pr_review_runner.start_pr_review(
+            db_session, ws.id, repo="bad", pull=1, commit=HEAD_SHA, branch="main", started_by=u1.id, created_by="test",
+        )
+    with pytest.raises(pr_review_runner.ReviewRunnerError):
+        pr_review_runner.start_pr_review(
+            db_session, ws.id, repo="acme/demo", pull=True, commit=HEAD_SHA, branch="main", started_by=u1.id, created_by="test",  # type: ignore[arg-type]
+        )
+
+    # Solo owner fresh seed auto-confirms and starts run cleanly
+    run = pr_review_runner.start_pr_review(
+        db_session, ws.id, repo="acme/demo", pull=4, commit=HEAD_SHA, branch="main", started_by=u1.id, created_by="test",
+    )
+    assert run.facts == {"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA, "branch": "main"}
+
+    # Second workspace with 2 members requires confirmation on fresh seed
+    ws2 = Workspace(id=uuid4(), name=f"rev2-{uuid4().hex[:6]}", slug=f"rev2-{uuid4().hex[:8]}")
+    db_session.add(ws2)
+    db_session.flush()
+    for uid, role in ((u1.id, "owner"), (u2.id, "editor")):
+        db_session.execute(
+            text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) VALUES (:ws, :uid, :role, true)"),
+            {"ws": str(ws2.id), "uid": uid, "role": role},
+        )
+    db_session.commit()
+    with pytest.raises(WorkflowConfirmationRequiredError):
+        pr_review_runner.ensure_review_workflow(db_session, ws2.id, saved_by=u1.id)
+
+    # store.NameTaken race: active workflow exists -> reuse it cleanly instead of failing
+    from services.workflow_engine import store as wf_store
+
+    active_def = pr_review_runner._review_workflow_definition(db_session, ws.id)
+    assert active_def is not None
+    orig_find = pr_review_runner._review_workflow_definition
+    calls = {"n": 0}
+
+    def _race_find(db: Any, wid: Any) -> Any:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else orig_find(db, wid)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(pr_review_runner, "_review_workflow_definition", _race_find)
+        mp.setattr(wf_store, "create", lambda *_a, **_kw: (_ for _ in ()).throw(wf_store.NameTaken("dup")))
+        reused = pr_review_runner.ensure_review_workflow(db_session, ws.id, saved_by=u1.id)
+    assert reused.id == active_def.id
+
+
+@pytest.mark.asyncio
+async def test_coderabbit_round2_envelope_partial_and_utf8_trunc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    agents_b64 = base64.b64encode(b"Enforce tenant scoping.").decode("ascii")
+    base_sha = "b" * 40
+    pem_begin = "-----" + "BEGIN " + "PRIVATE KEY" + "-----"
+    pem_end = "-----" + "END " + "PRIVATE KEY" + "-----"
+    fake_tok = "".join(["ghp", "_", "1234567890", "abcdefghij", "1234567890"])
+
+    class _WrapExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {"number": 4, "state": "open", "changed_files": 1, "head": {"sha": HEAD_SHA}, "base": {"ref": "main", "sha": base_sha}}}
+            if action == "GITHUB_LIST_PULL_REQUEST_FILES":
+                patch = (
+                    "@@ -1,5 +1,6 @@\n top = 1\n"
+                    f"+k = '{pem_begin}\n+body_secret_line\n+{pem_end}'\n+after = 2\n bot = 3"
+                )
+                return {"success": True, "data": {"files": [{"filename": f"src/{fake_tok}.py", "status": "modified", "patch": patch}]}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT" and params.get("path") == "AGENTS.md":
+                return {"success": True, "data": {"successful": True, "error": None, "data": {"encoding": "base64", "size": 24, "content": agents_b64}}}
+            return {"success": False, "status_code": 404, "error": "Not Found"}
+
+    _patch_fake_executor(monkeypatch, _WrapExec())
+    res = await github_pr.do_pr_diff(Call(workspace_id=uuid4(), run_id=uuid4(), step="pr-diff", inputs={"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA}))
+    assert "Enforce tenant scoping." in res["standards"]
+    assert "[R:5] +after = 2" in res["annotated_diff"]
+    assert fake_tok not in res["annotated_diff"] and "[REDACTED]" in res["annotated_diff"]
+
+    big_lines = [f"+line_{i} = {i}" for i in range(600)]
+    big_diff = f"diff --git a/big.py b/big.py\n@@ -1,1 +1,{len(big_lines)} @@\n" + "\n".join(big_lines)
+    partial = pr_diff_mapper.parse_unified_diff(big_diff, max_bytes=512)
+    assert partial.truncated is True and "big.py" in partial.files and 1 in partial.files["big.py"].right_lines
+
+    pad = "a" * (github_pr.MAX_PR_DIFF_BYTES - 16)
+    utf8_chunk = f"--- u.py (modified)\n@@ -1,1 +1,2 @@\n x\n+{pad}€tail"
+    _, _, _, utf8_trunc = github_pr._fence_pr_diff_outputs("acme/demo", 1, ["u.py"], [utf8_chunk])
+    assert utf8_trunc is True
+
+
+@pytest.mark.asyncio
+async def test_coderabbit_round2_cap_demoted_fp_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import json
+
+    base_sha = "b" * 40
+    kept_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "First", "RIGHT")
+    cap_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "Second", "RIGHT")
+    old_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "Gone", "RIGHT")
+    cfg_b64 = base64.b64encode(b"max_comments: 1\nauto_resolve: true\n").decode("ascii")
+    resolved_ids: List[str] = []
+
+    class _CapExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {"base": {"ref": "main", "sha": base_sha}}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT":
+                return {"success": True, "data": {"encoding": "base64", "size": 40, "content": cfg_b64}}
+            if action == "GITHUB_CREATE_PR_REVIEW":
+                return {"success": True, "data": {"id": 888, "html_url": "https://example/888"}}
+            if action == "GITHUB_LIST_PR_REVIEW_THREADS":
+                return {"success": True, "data": {
+                    "viewer": {"login": "sample-app[bot]", "__typename": "User"},
+                    "repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                        {"id": "PRRT_kept", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(kept_fp)}]}},
+                        {"id": "PRRT_cap", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(cap_fp)}]}},
+                        {"id": "PRRT_old", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(old_fp)}]}},
+                    ]}}},
+                }}
+            if action == "GITHUB_RESOLVE_PR_REVIEW_THREAD":
+                resolved_ids.append(params["thread_id"])
+                return {"success": True, "data": {"resolveReviewThread": {"thread": {"id": params["thread_id"], "isResolved": True}}}}
+            return {"success": False, "error": "unexpected"}
+
+    _patch_fake_executor(monkeypatch, _CapExec())
+    diff = "diff --git a/app/main.py b/app/main.py\n@@ -1,1 +1,3 @@\n a\n+b\n+c\n"
+    out = await github_review.do_post_review(Call(
+        workspace_id=uuid4(), run_id=uuid4(), step="post-review",
+        inputs={
+            "repo": "acme/demo", "pull": 3, "commit": HEAD_SHA, "event": "COMMENT", "summary": "ok", "diff": diff,
+            "findings_json": json.dumps([
+                {"path": "app/main.py", "line": 2, "side": "RIGHT", "severity": "major", "title": "First", "body": "a"},
+                {"path": "app/main.py", "line": 3, "side": "RIGHT", "severity": "major", "title": "Second", "body": "b"},
+            ]),
+        },
+    ))
+    assert out["inline_count"] == 1 and out["demoted_count"] == 1 and out["resolved_stale_count"] == 1
+    assert resolved_ids == ["PRRT_old"]

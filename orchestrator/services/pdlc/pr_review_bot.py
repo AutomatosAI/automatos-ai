@@ -448,7 +448,7 @@ def _dedup_and_cap_comments(
             demoted.append({**dict(item), "demote_reason": "duplicate_fingerprint"})
             continue
         if len(comments) >= cap:
-            demoted.append({**dict(item), "demote_reason": "max_comments_cap"})
+            demoted.append({**dict(item), "fingerprint": fp, "demote_reason": "max_comments_cap"})
             continue
         seen_fps.add(fp)
         heading = f"**[{item['severity'].upper()}] {item['title']}**" if item["title"] else f"**[{item['severity'].upper()}]**"
@@ -517,7 +517,11 @@ def actor_matches(
         return False
     exp_kind = str(expected_type or "").strip().lower()
     auth_kind = str(author_type or "").strip().lower()
-    if auth_kind == "user" and (exp_kind == "bot" or exp_raw.endswith("[bot]")):
+    if exp_raw.endswith("[bot]"):
+        # GraphQL's root `viewer` field has static return type `User!`, so GitHub App
+        # installation tokens report `{"login": "app[bot]", "__typename": "User"}`.
+        exp_kind = "bot"
+    if auth_kind == "user" and exp_kind == "bot":
         return False
     if exp_kind and auth_kind and exp_kind != auth_kind:
         return False
