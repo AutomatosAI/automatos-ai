@@ -88,7 +88,7 @@ export function CompoundDiffPreview({ itemId, patchDiff }: { itemId: string; pat
   return (
     <div data-testid={`compound-diff-section-${itemId}`} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => setOpen((v) => !v)}>
+        <Button type="button" variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? 'Hide diff' : 'Diff Preview'}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={() => void handleCopy()}>
@@ -140,6 +140,7 @@ export function DrillPreviewSection({
         type="button"
         variant="outline"
         size="sm"
+        aria-expanded={open}
         data-testid={`compound-drill-toggle-${item.id}`}
         onClick={() => void handleToggle()}
       >
@@ -148,10 +149,13 @@ export function DrillPreviewSection({
       {open && (
         <div
           data-testid={`compound-drill-preview-${item.id}`}
-          className="rounded-lg border border-border bg-background/60 p-3 text-xs space-y-1.5"
+          className="rounded-lg border border-border bg-background/60 p-3.5 text-xs space-y-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-mono font-semibold text-foreground">{drill?.schema_version || 'academy_drill@1'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono font-semibold text-foreground">{drill?.schema_version || 'academy_drill@1'}</span>
+              <span className="text-[11px] text-muted-foreground">Read-only drill preview</span>
+            </div>
             {drill && (
               <StatusBadge size="sm" status="neutral">{`${drill.drill_id} · ${drill.difficulty}`}</StatusBadge>
             )}
@@ -159,11 +163,18 @@ export function DrillPreviewSection({
           {loading && <p className="text-muted-foreground">Loading drill preview…</p>}
           {error && <p role="alert" className="text-destructive">{error}</p>}
           {!loading && !error && drill && (
-            <dl className="space-y-1 text-xs">
-              <div><dt className="font-medium text-muted-foreground">Scenario</dt><dd className="text-foreground">{drill.prompt_scenario}</dd></div>
-              <div><dt className="font-medium text-muted-foreground">Expected decision</dt><dd className="text-foreground">{drill.expected_decision}</dd></div>
-              <div><dt className="font-medium text-muted-foreground">Misconception tested</dt><dd className="text-foreground">{drill.misconception_tested}</dd></div>
-              <div><dt className="font-medium text-muted-foreground">Regression test</dt><dd className="font-mono text-foreground">{drill.regression_test_path}</dd></div>
+            <dl className="space-y-2.5 text-xs">
+              <div className="space-y-0.5"><dt className="font-medium text-muted-foreground">Scenario</dt><dd className="text-foreground">{drill.prompt_scenario}</dd></div>
+              <div className="space-y-0.5"><dt className="font-medium text-muted-foreground">Expected decision</dt><dd className="text-foreground">{drill.expected_decision}</dd></div>
+              <div className="space-y-0.5"><dt className="font-medium text-muted-foreground">Misconception tested</dt><dd className="text-foreground">{drill.misconception_tested}</dd></div>
+              <div className="space-y-1">
+                <dt className="font-medium text-muted-foreground">Regression test</dt>
+                <dd>
+                  <span className="inline-block rounded border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground">
+                    {drill.regression_test_path}
+                  </span>
+                </dd>
+              </div>
             </dl>
           )}
         </div>

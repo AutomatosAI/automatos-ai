@@ -473,7 +473,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         listPdlcApps(),
         listPdlcChanges(20),
         getPdlcApprovalPolicy(),
-        getPdlcGithubLink(),
+        getPdlcGithubLink().catch((err) => ((err as { status?: number })?.status === 403 ? null : Promise.reject(err))),
       ])
       if (gen !== loadGenRef.current) return
       setApps(appRes.items)

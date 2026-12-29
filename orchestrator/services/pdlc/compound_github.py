@@ -11,6 +11,7 @@ from services.pdlc.base_ref_files import (
     InMemoryBaseRefProvider,
     _decode_github_blob,
     fetch_github_base_files,
+    unwrap_github_payload,
     validate_protected_ref,
     validate_repo_relpath,
 )
@@ -21,7 +22,6 @@ from services.workflow_engine.checks.github_pr import (
     GET_BRANCH_ACTION,
     GET_FILE_CONTENT_ACTION,
     GET_PULL_REQUEST_ACTION,
-    _payload_of,
 )
 
 _GET_TREE_ACTION = "GITHUB_GET_A_TREE"
@@ -63,7 +63,7 @@ class _InventoryBaseRefProvider(InMemoryBaseRefProvider):
 async def _fetch_tree_paths(workspace_id: UUID, owner: str, name: str, base_ref: str) -> List[str]:
     async with gh.reading(workspace_id) as ask:
         branch_res = await ask(GET_BRANCH_ACTION, {"owner": owner, "repo": name, "branch": base_ref})
-        branch = _payload_of(branch_res) if isinstance(branch_res, Mapping) else branch_res
+        branch = unwrap_github_payload(branch_res)
         commit_sha = ""
         if isinstance(branch, Mapping):
             commit = branch.get("commit")
@@ -71,7 +71,7 @@ async def _fetch_tree_paths(workspace_id: UUID, owner: str, name: str, base_ref:
         if not commit_sha:
             raise BaseRefError(f"Could not resolve protected branch '{base_ref}' commit SHA.")
         tree_res = await ask(_GET_TREE_ACTION, {"owner": owner, "repo": name, "tree_sha": commit_sha, "recursive": "1"})
-    tree = _payload_of(tree_res) if isinstance(tree_res, Mapping) else tree_res
+    tree = unwrap_github_payload(tree_res)
     entries = tree.get("tree") if isinstance(tree, Mapping) else None
     if not isinstance(entries, list):
         raise BaseRefError("GitHub tree listing returned an unreadable response.")
@@ -118,7 +118,7 @@ async def fetch_single_base_file(
             if "404" in text or "not found" in text:
                 return "", None
             raise CompoundGitHubError(f"Failed to read '{clean}' from '{safe_ref}': {exc}") from None
-    payload = _payload_of(res) if isinstance(res, Mapping) else res
+    payload = unwrap_github_payload(res)
     content = _decode_github_blob(payload) or ""
     blob_sha = str(payload.get("sha") or "") or None if isinstance(payload, Mapping) else None
     return content, blob_sha
@@ -141,7 +141,11 @@ async def _create_branch_and_commit(
         action=GET_BRANCH_ACTION, params={"owner": owner, "repo": name, "branch": base_branch},
         agent_id=_PLATFORM_AGENT_ID, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
     )
-    branch = _payload_of(branch_res) if isinstance(branch_res, Mapping) else branch_res
+    if not isinstance(branch_res, Mapping) or not branch_res.get("success"):
+        raise CompoundGitHubError(
+            f"Failed to resolve base branch '{base_branch}': {(branch_res or {}).get('error') if isinstance(branch_res, Mapping) else 'unreadable response'}"
+        )
+    branch = unwrap_github_payload(branch_res)
     commit = branch.get("commit") if isinstance(branch, Mapping) else None
     base_sha = str(commit.get("sha") or "") if isinstance(commit, Mapping) else ""
     if not base_sha:
@@ -192,7 +196,11 @@ async def open_compound_draft_pr(
             params={"owner": owner, "repo": name, "title": pr_title, "head": branch_name, "base": base_branch, "body": pr_body, "draft": True},
             agent_id=_PLATFORM_AGENT_ID, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
         )
-    pr_payload = _payload_of(pr_res) if isinstance(pr_res, Mapping) else pr_res
+    if not isinstance(pr_res, Mapping) or not pr_res.get("success"):
+        raise CompoundGitHubError(
+            f"Failed to open draft PR on '{owner}/{name}': {(pr_res or {}).get('error') if isinstance(pr_res, Mapping) else 'unreadable response'}"
+        )
+    pr_payload = unwrap_github_payload(pr_res)
     html_url = str(pr_payload.get("html_url") or pr_payload.get("url") or "").strip() if isinstance(pr_payload, Mapping) else ""
     if not html_url.startswith("https://"):
         raise CompoundGitHubError("GitHub draft PR creation succeeded without returning an HTTPS PR URL.")
@@ -206,7 +214,7 @@ async def check_pr_merged(workspace_id: UUID, pr_url: str) -> Tuple[bool, Option
         raise CompoundGitHubError(f"Cannot reconcile non-GitHub PR URL '{pr_url}'.")
     async with gh.reading(workspace_id) as ask:
         res = await ask(GET_PULL_REQUEST_ACTION, {"owner": addr.owner, "repo": addr.repo, "pull_number": addr.number})
-    payload = _payload_of(res) if isinstance(res, Mapping) else res
+    payload = unwrap_github_payload(res)
     if not isinstance(payload, Mapping) or not isinstance(payload.get("merged"), bool):
         raise CompoundGitHubError("GitHub PR status response was unreadable.")
     merge_sha = str(payload.get("merge_commit_sha") or "") or None

@@ -37,17 +37,20 @@ from services.pdlc.context_packet import (
     default_packet_budget,
 )
 from services.pdlc.living_spec import (
+    MAX_INLINE_LIVING_SPEC_BYTES,
     LivingSpec,
     SpecCompileError,
     SpecParseError,
     SpecVersionConflictError,
     TicketContext,
+    WorkspaceWorkerUnavailableError,
     amend_spec,
     assert_spec_version_available,
     caller_can_read_message,
     compile_l0_bypass,
     compile_living_spec,
     find_living_spec_deliverable,
+    living_spec_file_path,
     load_ephemeral_own_words,
     load_living_spec_deliverable,
     project_change_proof_block,
@@ -249,11 +252,37 @@ async def _persist_spec(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     db.rollback()  # never hold a DB transaction across workspace file I/O
-    path = await write_living_spec_file(workspace_id, spec)
+    storage_type = "workspace"
+    inline_markdown: Optional[str] = None
+    try:
+        path = await write_living_spec_file(workspace_id, spec, raise_on_unavailable=True)
+    except TypeError:
+        # Preserve compatibility with test doubles matching the legacy 2-arg signature.
+        path = await write_living_spec_file(workspace_id, spec)
+    except WorkspaceWorkerUnavailableError:
+        # Core / API-only installs without workspace-worker fall back to GDPR-safe
+        # inline persistence inside the Deliverable record (same canonical digest).
+        rendered = render_living_spec(spec)
+        if len(rendered.encode("utf-8")) > MAX_INLINE_LIVING_SPEC_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Living Spec exceeds maximum inline storage size.",
+            ) from None
+        path = living_spec_file_path(spec.spec_id, spec.version)
+        storage_type = "inline"
+        inline_markdown = rendered
     if path is None:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to write Living Spec file.")
     deliv_id = register_living_spec_deliverable(
-        db, workspace_id, spec, path, user_id=user_id, source_type=source_type, target_task_id=spec.ticket_id,
+        db,
+        workspace_id,
+        spec,
+        path,
+        user_id=user_id,
+        source_type=source_type,
+        target_task_id=spec.ticket_id,
+        storage_type=storage_type,
+        inline_markdown=inline_markdown,
     )
     if not deliv_id:
         db.rollback()

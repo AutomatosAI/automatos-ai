@@ -197,6 +197,13 @@ def spec_amend(
 @click.option("--summary", required=True, help="Explicit reason/summary for bypassing an interview.")
 @click.option("--files-count", required=True, type=click.IntRange(min=0), help="Estimated changed files count.")
 @click.option("--lines-count", required=True, type=click.IntRange(min=0), help="Estimated changed lines count.")
+@click.option(
+    "--risk-tier",
+    type=click.Choice(_RISK_TIERS, case_sensitive=False),
+    default="routine",
+    show_default=True,
+    help="Risk tier (L0 bypass only allows 'routine'; higher tiers fail closed).",
+)
 @click.pass_obj
 def spec_l0_bypass(
     ctx: AppContext,
@@ -204,12 +211,14 @@ def spec_l0_bypass(
     summary: str,
     files_count: int,
     lines_count: int,
+    risk_tier: str,
 ) -> None:
     payload: Dict[str, Any] = {
         "ticket_id": _parse_ticket_id(ticket_id),
         "summary": _require_text(summary, "summary"),
         "files_count": files_count,
         "lines_count": lines_count,
+        "risk_tier": risk_tier.lower(),
     }
     with human_client(ctx) as client:
         data = client.request_json("POST", "/api/v1/pdlc/specs/l0-bypass", json_body=payload)

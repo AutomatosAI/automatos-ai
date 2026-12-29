@@ -183,6 +183,28 @@ class LocalGitBaseRefProvider(BaseRefFileProvider):
         return text
 
 
+def unwrap_github_payload(raw: Any) -> Optional[Mapping[str, Any]]:
+    """Return a GitHub API JSON mapping from either a raw ``gh.reading`` dict or a Composio envelope.
+
+    Fails closed (returns ``None``) whenever an envelope reports ``success=False``,
+    ``successful=False``, or a truthy ``error``.
+    """
+    from services.workflow_engine.checks.github_pr import _payload_of
+
+    if not isinstance(raw, Mapping):
+        return None
+    if raw.get("success") is False or raw.get("successful") is False or raw.get("error"):
+        return None
+    if "data" in raw and ("successful" in raw or "success" in raw or "error" in raw or len(raw) == 1):
+        inner = raw.get("data")
+        if isinstance(inner, Mapping) and (
+            inner.get("success") is False or inner.get("successful") is False or inner.get("error")
+        ):
+            return None
+        return _payload_of(raw)
+    return raw
+
+
 def _decode_github_blob(payload: Any) -> Optional[str]:
     if not isinstance(payload, Mapping):
         return None
@@ -212,7 +234,7 @@ async def fetch_github_base_files(
 ) -> InMemoryBaseRefProvider:
     """Fetch protected base-branch files from GitHub API into an ``InMemoryBaseRefProvider``."""
     from services.workflow_engine.checks import github as gh
-    from services.workflow_engine.checks.github_pr import GET_FILE_CONTENT_ACTION, _payload_of
+    from services.workflow_engine.checks.github_pr import GET_FILE_CONTENT_ACTION
 
     safe_ref = validate_protected_ref(base_ref)
     fetched: Dict[str, str] = {}
@@ -228,7 +250,7 @@ async def fetch_github_base_files(
                 if raise_on_error and not _is_not_found_exc(exc):
                     raise BaseRefError(f"Failed to read '{clean}' at {safe_ref[:12]}: {exc}") from None
                 continue
-            text = _decode_github_blob(_payload_of(res) if isinstance(res, Mapping) else res)
+            text = _decode_github_blob(unwrap_github_payload(res))
             if text is not None:
                 fetched[clean] = text
     return InMemoryBaseRefProvider(fetched, base_ref=safe_ref)
