@@ -30,7 +30,7 @@ def _read_yaml_file(file_path: Path) -> str:
     if len(raw) > MAX_WORKFLOW_BYTES:
         raise ConfigError(f"Workflow file '{file_path}' exceeds {MAX_WORKFLOW_BYTES:,} byte limit.")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8").replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
         raise ConfigError(f"Workflow file '{file_path}' is not valid UTF-8: {exc}") from exc
     if not text.strip():

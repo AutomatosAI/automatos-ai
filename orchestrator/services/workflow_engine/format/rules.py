@@ -154,18 +154,24 @@ def _check_text_op(word: str, value: Any, kind: Any, where: str, path: Path) -> 
 def _check_one(word: str, value: Any, kind: Any, where: str, path: Path) -> None:
     if word in LISTED:
         _check_listed(value, kind, where, path)
-    elif word in SIZED:
+        return
+    if word in SIZED:
         _check_sized(value, kind, where, path)
-    elif word in EQUALITY:
+        return
+    if word in EQUALITY:
         _check_equality(word, value, kind, where, path)
-    elif word in CONTAINMENT:
+        return
+    if word in CONTAINMENT:
         _check_containment(word, value, kind, where, path)
-    elif word in TEXT_OPS:
+        return
+    if word in TEXT_OPS:
         _check_text_op(word, value, kind, where, path)
-    elif word == "is_type":
+        return
+    if word == "is_type":
         if value not in _VALID_TYPES:
             raise WrongType(f"{where}: is_type expects one of {', '.join(sorted(_VALID_TYPES))}", path)
-    elif not (isinstance(kind, dict) and kinds.LIST_OF in kind and isinstance(value, bool)):
+        return
+    if not (isinstance(kind, dict) and kinds.LIST_OF in kind and isinstance(value, bool)):
         raise WrongType(f"{where} is true or false, for a list, and it is {kinds.said(kind)}", path)
 
 
