@@ -10,6 +10,7 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
+from automatos_cli import __version__
 from automatos_cli.context import AppContext
 from automatos_cli.exit_codes import ExitCode
 from automatos_cli.main import cli
@@ -296,3 +297,9 @@ def test_review_cli_refuses_server_key(tmp_path: Path) -> None:
     )
     assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "ak_srv_" in res.output
+
+
+def test_version_is_0_6_0() -> None:
+    assert __version__ == "0.6.0"
+    res = CliRunner().invoke(cli, ["--version"])
+    assert res.exit_code == 0 and "0.6.0" in res.output
