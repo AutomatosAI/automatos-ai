@@ -21,9 +21,11 @@ from core.models.workflow_definitions import OPEN_STATES, PAUSED, RUNNING, STOPP
 from core.workspaces.audit import AuditService
 from modules.coordination.limit_pause import pause_at_limit
 from services.budgets.holds import limit_reached
-from services.workflow_engine import agents, approvals, each, ends, journal, notices, outside, reads, store, tell, words, work
+from services.workflow_engine import agents, approvals, each, ends, journal, notices, outside, reads, repeat, store, tell, words, work
 from services.workflow_engine.calls import Outcome
-from services.workflow_engine.format import BadWorkflow, kinds, rules
+from services.workflow_engine.format import BadWorkflow, kinds, rules, transform
+from services.workflow_engine.format.errors import WrongType
+from services.workflow_engine.format.safe_regex import RegexLimitError
 from services.workflow_engine.format.spec import Body, Step, kind_of
 from services.workflow_engine.format.values import look_up, seconds
 from services.workflow_engine.marks import resource
@@ -190,7 +192,7 @@ def _watch(moving: Moving) -> None:
     """A paused run starts nothing. What people were asked to sign for it can still be signed, so it is still followed, and is taken
     back when its time is over."""
     try:
-        for step_id in moving.graph.order if moving.run.state in OPEN_STATES else ():
+        for step_id in moving.all_steps() if moving.run.state in OPEN_STATES else ():
             step, entry = moving.step(step_id), moving.entry(step_id)
             check = moving.checks.get(step.get("check", "")) if "check" in step else None
             if entry.get("unsettled") and entry.get("state") not in journal.OVER and check is not None and check.spec.changes and check.take_back is not None:
@@ -215,28 +217,34 @@ def _step(moving: Moving, step: Step) -> None:
     state = moving.state(step["id"])
     if state in journal.OVER or state is None and not _ready(moving, step):
         return
-    if state is None and _is_off(moving, step):
-        return
     try:
+        if state is None and _is_off(moving, step):
+            return
         how = _GO[kind_of(step)]
         each.go(moving, step, how) if "for_each" in step else how(moving, step)
-    except StepFailed as problem:
+    except (StepFailed, RegexLimitError, transform.TransformError) as problem:
         moving.fails(step["id"], str(problem))
 
 
 def _ready(moving: Moving, step: Step) -> bool:
+    parsed = repeat.parse_attempt_key(step["id"])
+    if parsed is not None:
+        rep_id, attempt, _ = parsed
+        return all(moving.state(repeat.attempt_key(rep_id, attempt, one)) in journal.OVER for one in step.get("after", []))
     return all(moving.state(one) in journal.OVER for one in step.get("after", []))
 
 
 def _is_off(moving: Moving, step: Step) -> bool:
     """Off the path: its rule does not hold, or all that comes before it is off."""
     after = step.get("after", [])
-    if after and all(moving.state(one) == journal.OFF for one in after):
+    parsed = repeat.parse_attempt_key(step["id"])
+    deps = [repeat.attempt_key(parsed[0], parsed[1], one) for one in after] if parsed is not None else after
+    if deps and all(moving.state(one) == journal.OFF for one in deps):
         moving.write(step["id"], state=journal.OFF, ended=moving.now.isoformat(), why="Everything before it was skipped")
         return True
     if "when" not in step:
         return False
-    facts = moving.facts()
+    facts = moving.facts(step["id"])
     seen = rules.seen(step["when"], lambda path: look_up(path, facts))
     holds = rules.holds(step["when"], lambda path: look_up(path, facts))
     moving.write(step["id"], rule=seen)
@@ -268,9 +276,21 @@ def _end_of(moving: Moving, wait: Mapping[str, Any]) -> datetime:
         raise StepFailed(f"{length!r} is not a length of time") from problem
 
 
+def _transform(moving: Moving, step: Step) -> None:
+    try:
+        gave = transform.evaluate_step(step["transform"], step["gives"], moving.facts(step["id"]))
+    except (transform.TransformError, transform.TransformCompileError, WrongType) as problem:
+        raise StepFailed(str(problem)) from problem
+    moving.done(step["id"], gave)
+
+
+def _repeat(moving: Moving, step: Step) -> None:
+    repeat.go(moving, step, _step)
+
+
 _GO: Dict[str, Callable[[Moving, Step], None]] = {
     "wait": _wait, "approval": approvals.go, "check": outside.go, "people": work.go, "agent": agents.go,
-    "tell": tell.go}
+    "tell": tell.go, "transform": _transform, "repeat": _repeat}
 
 
 # --- for a list of runs -----------------------------------------------------------------------------------------------------

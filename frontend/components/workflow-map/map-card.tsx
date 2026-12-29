@@ -1,18 +1,32 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, Bot, Clock, MessageSquare, ShieldCheck, User, Zap, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Bot, Braces, Clock, MessageSquare, Repeat, ShieldCheck, User, Zap, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { CardKind, LineSort, PictureCard, PictureLine } from '@/types/workflows'
 import type { Look } from './looks'
 import { Parts } from './parts'
 
-const KINDS: Record<CardKind, { says: string; Icon: LucideIcon }> = {
+const KINDS: Record<CardKind, { says: string; Icon: LucideIcon; badge?: string; badgeClass?: string; cardAccent?: string }> = {
   agent: { says: 'AI agent', Icon: Bot },
   people: { says: 'A person does this', Icon: User },
   approval: { says: 'Approval', Icon: ShieldCheck },
   check: { says: 'Automatic', Icon: Zap },
   wait: { says: 'Wait', Icon: Clock },
   tell: { says: 'Message', Icon: MessageSquare },
+  transform: {
+    says: 'Transform',
+    Icon: Braces,
+    badge: 'Deterministic',
+    badgeClass: 'bg-info/15 text-foreground',
+    cardAccent: 'border-l-2 border-l-info',
+  },
+  repeat: {
+    says: 'Repeat loop',
+    Icon: Repeat,
+    badge: 'Retry loop',
+    badgeClass: 'bg-warning/15 text-foreground',
+    cardAccent: 'border-l-2 border-l-warning',
+  },
 }
 
 const LINES: Partial<Record<LineSort, string>> = {
@@ -46,19 +60,28 @@ function Line({ line, gone }: { line: PictureLine; gone?: boolean }) {
 }
 
 export function MapCard({ card, after, look, children }: MapCardProps) {
-  const { says, Icon } = KINDS[card.kind]
+  const { says, Icon, badge, badgeClass, cardAccent } = KINDS[card.kind]
   return (
     <article
       aria-label={`${card.title}${look ? `: ${look.says}` : ''}`}
-      className={cn('w-full rounded-xl border bg-card p-3 text-left text-[13px] leading-snug shadow-sm md:w-72', look?.ring ?? 'border-border')}
+      className={cn(
+        'w-full rounded-xl border bg-card p-3 text-left text-[13px] leading-snug shadow-sm md:w-72',
+        look?.ring ?? 'border-border',
+        cardAccent,
+      )}
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-          {says}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{says}</span>
+          {badge && (
+            <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium', badgeClass)}>
+              {badge}
+            </span>
+          )}
         </span>
         {look && (
-          <span className={cn('flex items-center gap-1 rounded-full px-2 py-0.5 font-medium', look.tag)}>
+          <span className={cn('flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium', look.tag)}>
             {look.Icon && <look.Icon className="h-3 w-3" aria-hidden="true" />}
             {look.says}
           </span>

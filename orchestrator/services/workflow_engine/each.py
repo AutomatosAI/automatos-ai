@@ -40,7 +40,7 @@ def go(moving: Moving, step: Step, how: Go) -> None:
 
 
 def _begin(moving: Moving, step: Step) -> None:
-    items = moving.filled(step["for_each"])
+    items = moving.filled(step["for_each"], step["id"])
     if len(items) > MAX_ITEMS:
         raise StepFailed(f"There are {len(items)} to go through, and one step takes at most {MAX_ITEMS}")
     moving.write(step["id"], state=journal.WORKING, began=moving.now.isoformat(), items=items)

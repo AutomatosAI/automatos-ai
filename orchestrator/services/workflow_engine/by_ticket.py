@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional
 from services.workflow_engine import reads, words
 from services.workflow_engine.format import rules
 from services.workflow_engine.format.asks import TICKET, TicketAsk, tickets_of
+from services.workflow_engine.format.safe_regex import RegexLimitError
 from services.workflow_engine.format.spec import Step
 from services.workflow_engine.format.values import in_text, look_up
 from services.workflow_engine.moving import Moving, Refused
@@ -56,8 +57,13 @@ def _said(moving: Moving, step: Step, ask: TicketAsk, covers: List[Dict[str, Any
     reading = reads.fresh(moving, source, moving.patience(moving.entry(step["id"]).get("since")) if seconds is None else seconds)
     if reading is None:
         return Said(ask, says, before, NOT_YET if before is None else _short_of(ask, before), pending=True)
-    if reading.answered and ask.refused_when is not None and not reading.gave["not_named"] and rules.holds(ask.refused_when, _in(reading)):
-        raise Refused(f"{says}: it says no. {'; '.join(rules.seen(ask.refused_when, _in(reading)))}")
+    if reading.answered and ask.refused_when is not None and not reading.gave["not_named"]:
+        try:
+            refused = rules.holds(ask.refused_when, _in(reading))
+        except RegexLimitError as problem:
+            return Said(ask, says, reading, str(problem), stuck=True)
+        if refused:
+            raise Refused(f"{says}: it says no. {'; '.join(rules.seen(ask.refused_when, _in(reading)))}")
     return Said(ask, says, reading, _short_of(ask, reading), stuck=source.check.gone or not (reading.answered or reading.says_nothing))
 
 
@@ -66,7 +72,11 @@ def _short_of(ask: TicketAsk, reading: reads.Reading) -> Optional[str]:
         return reading.error
     if missing := reading.gave["not_named"]:
         return f"It does not name {words.listed(missing)}"
-    if not rules.holds(ask.approved_when, _in(reading)):
+    try:
+        approved = rules.holds(ask.approved_when, _in(reading))
+    except RegexLimitError as problem:
+        return str(problem)
+    if not approved:
         return "; ".join(rules.seen(ask.approved_when, _in(reading)))
     return OURS if reading.gave["ours"] else None if reading.gave["set_by"] else NOBODY
 

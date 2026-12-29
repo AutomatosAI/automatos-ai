@@ -34,7 +34,7 @@ CALLED_OFF = "Not needed any more. Do not start it. If you already did, tell who
 def remind(moving: Moving) -> None:
     """Tell a stand-in that they were named, and everyone again, once, about a card that has been open for a day."""
     wait = timedelta(seconds=config.WORKFLOW_REMIND_AFTER_SECONDS)
-    waiting = [one for one in moving.graph.order if moving.state(one) == journal.WAITING]
+    waiting = [one for one in moving.all_steps() if moving.state(one) == journal.WAITING]
     for card in cards.cards_of(moving.db, moving.run, waiting):
         if not cards.is_open(card):
             continue

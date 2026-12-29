@@ -1,6 +1,6 @@
 /** PRD-320: what the workflow routes answer (orchestrator/services/workflow_engine/views.py, picture/__init__.py). */
 
-export type Kind = 'text' | 'number' | 'yes/no' | 'time' | { one_of: Array<string | number | boolean> } | { list_of: Kind } | { [part: string]: Kind }
+export type Kind = 'text' | 'number' | 'yes/no' | 'time' | 'json' | { one_of: Array<string | number | boolean> } | { list_of: Kind } | { [part: string]: Kind }
 
 export interface Part {
   text?: string
@@ -9,7 +9,7 @@ export interface Part {
 }
 
 export type LineSort = 'who' | 'does' | 'with' | 'gives' | 'when' | 'yes' | 'rule' | 'acts' | 'danger'
-export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait' | 'tell'
+export type CardKind = 'agent' | 'people' | 'check' | 'approval' | 'wait' | 'tell' | 'transform' | 'repeat'
 
 export interface Place {
   row: number
@@ -273,6 +273,25 @@ export interface StepItems {
   rows: Array<{ item: string; state: StepState | null; why: string | null; found: Value[] }>
 }
 
+export interface RepeatAttemptStep {
+  id?: string
+  step?: string
+  title?: string
+  state?: StepState | null
+  error?: string | null
+  why?: string | null
+  found?: Value[]
+}
+
+export interface RepeatAttempt {
+  attempt: number
+  state: string
+  error?: string | null
+  began?: string
+  ended?: string
+  steps?: RepeatAttemptStep[] | Record<string, RepeatAttemptStep>
+}
+
 export interface RunStep {
   /** Absent: the step has not begun. */
   state?: StepState
@@ -289,6 +308,15 @@ export interface RunStep {
   /** Each ticket that an approval waits for, as it was read last. */
   tickets: TicketSaid[]
   approvals: Array<{ card: number; by: string; at: string; for: string; reason: string | null; can_take_back: boolean; taken_back: { by: string; at: string } | null }>
+  /** Bounded retry-loop progress metadata from backend views.py (PRD-324 US-104). */
+  repeat?: { attempt?: number; max_attempts?: number; attempts?: RepeatAttempt[] } | null
+  attempt?: number
+  max_attempts?: number
+  attempts?: RepeatAttempt[]
+  /** Optional raw deterministic output payload (e.g. transform step outputs). */
+  outputs?: Record<string, unknown>
+  /** Optional alternate answer envelope carrying repeat attempt history. */
+  answer?: { attempts?: RepeatAttempt[]; attempt?: number; max_attempts?: number; [key: string]: unknown }
 }
 
 export type CardAnswer = 'yes' | 'no' | 'done' | 'happened' | 'did_not'
@@ -397,6 +425,13 @@ export interface Draft extends DraftRow {
 export interface CasePath {
   ran: string[]
   questions: Array<{ path: string; label: string; values: Array<{ value: unknown; says: string }>; taken: unknown }>
+  /** Deterministic transform preview outputs keyed by step id from backend views.path (PRD-324 US-104). */
+  transformed?: Record<string, Record<string, unknown>>
+  /** Optional alternate keys for simulation outputs keyed by step id. */
+  transforms?: Record<string, Record<string, unknown>>
+  outputs?: Record<string, Record<string, unknown>>
+  /** Optional list of skipped step ids. */
+  skipped?: string[]
 }
 
 /** A yes that an admin gave ahead to one kind of change, until a day (PRD-320 US-304). */

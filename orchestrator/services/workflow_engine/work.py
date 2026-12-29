@@ -31,7 +31,7 @@ def _ask(moving: Moving, step: Step) -> ApprovalGrant:
     if moving.changes(step):
         moving.write(step["id"], rests_on=approvals.rests_on(moving, step))
     moving.write(step["id"], began=moving.entry(step["id"]).get("began") or moving.now.isoformat())
-    return moving.ask(step, cards.WORK, step["people"], does=moving.filled(step["does"]), gives=step.get("gives", {}),
+    return moving.ask(step, cards.WORK, step["people"], does=moving.filled(step["does"], step["id"]), gives=step.get("gives", {}),
                       changes=step.get("changes", False))
 
 

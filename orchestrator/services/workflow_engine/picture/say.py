@@ -89,7 +89,7 @@ class Say:
 
     def lines(self, step: Step) -> List[Line]:
         kinds = (("agent", self._agent), ("people", self._people), ("check", self._check), ("approval", self._approval),
-                 ("wait", self._wait), ("tell", self._tell))
+                 ("wait", self._wait), ("tell", self._tell), ("transform", self._transform), ("repeat", self._repeat))
         said = [*self._when(step), *self._each(step), *(line for kind, lines in kinds if kind in step for line in lines(step)), *self._acts(step)]
         return [{"sort": sort, "parts": _parts(sentence)} for sort, sentence in said]
 
@@ -169,12 +169,25 @@ class Say:
                 said = join.join(self._rule(one, name, True) for one in rule[group])
                 return f"({said})" if inside and len(rule[group]) > 1 else said
         word, fact = rules.word_of(rule), name(rule["fact"])
-        want = rule[word]
+        return self._rule_leaf(word, fact, rule[word])
+
+    @staticmethod
+    def _rule_leaf(word: str, fact: str, want: Any) -> str:
         if word == "empty":
             return f"{fact} is {'' if want else 'not '}empty"
         if word in rules.LISTED:
             return f"{fact} is {'not ' if word == 'not_in' else ''}{words.listed([_said(one) for one in want], 'or')}"
-        return f"{fact} is {_COMPARED[word]} {_said(want)}"
+        if word in rules.EQUALITY:
+            return f"{fact} is {'not ' if word == 'neq' else ''}{_said(want)}"
+        if word in rules.CONTAINMENT:
+            return f"{fact} {'does not contain' if word == 'not_contains' else 'contains'} {_said(want)}"
+        phrases = {
+            "starts_with": f"{fact} starts with {_said(want)}",
+            "ends_with": f"{fact} ends with {_said(want)}",
+            "matches": f"{fact} matches pattern {_said(want)}",
+            "is_type": f"{fact} is of type {_said(want)}",
+        }
+        return phrases.get(word) or f"{fact} is {_COMPARED[word]} {_said(want)}"
 
     def _each(self, step: Step) -> Iterator[Tuple[str, str]]:
         if "for_each" in step:
@@ -256,6 +269,26 @@ class Say:
         yield WHO, f"Tells {words.listed([words.all_of(one) for one in step['tell']])}"
         yield DOES, self._fill(step["says"])
         yield RULE, "A message in the app. The run does not wait for anyone to read it"
+
+    def _transform(self, step: Step) -> Iterator[Tuple[str, str]]:
+        yield WHO, "Automatic, with no AI"
+        sets = step["transform"].get("sets", {})
+        parts = ", ".join(words.plain(name) for name in sets)
+        yield DOES, f"Computes {parts}"
+        yield from self._gives(step, "Sets")
+
+    def _repeat(self, step: Step) -> Iterator[Tuple[str, str]]:
+        rep = step["repeat"]
+        max_n = rep["max_attempts"]
+        yield WHO, f"Repeats up to {max_n} {'time' if max_n == 1 else 'times'}"
+        inner_titles = [f"“{_clean(one['title'])}”" for one in rep["body"]]
+        yield DOES, f"Runs {words.listed(inner_titles)}"
+        if "until" in rep:
+            yield RULE, f"Stops early when {self._rule(rep['until'], lambda path: words.plain(self._label(path)))}"
+        on_ex = rep.get("on_exhausted", "fail")
+        yield RULE, "If all attempts fail, the run continues" if on_ex == "continue" else "If all attempts fail, the step fails"
+        if step.get("may_fail"):
+            yield RULE, "If it fails, the run goes on"
 
     # --- what it does to the world
 

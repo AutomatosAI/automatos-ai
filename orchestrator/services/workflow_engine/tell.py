@@ -13,7 +13,7 @@ EVENT = "workflow_message"
 
 
 def go(moving: Moving, step: Step) -> None:
-    run, says = moving.run, str(moving.filled(step["says"]))
+    run, says = moving.run, str(moving.filled(step["says"], step["id"]))
     people = People(moving.members, find(moving.db, run.workspace_id, addresses_in(step["tell"])))
     told = sorted(person for person in moving.members.roles if people.fits_any(person, step["tell"]))
     missed = [source for source in step["tell"] if not any(people.fits_any(person, [source]) for person in moving.members.roles)]

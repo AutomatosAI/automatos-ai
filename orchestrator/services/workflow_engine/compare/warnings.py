@@ -57,11 +57,19 @@ def warnings(old: Paths, new: Paths) -> List[str]:
     return list(dict.fromkeys(said))
 
 
+def _has_without_approval(step: Step) -> bool:
+    if step.get("without_approval"):
+        return True
+    if "repeat" in step:
+        return any(inner.get("without_approval") for inner in step["repeat"].get("body", ()))
+    return False
+
+
 def of_a_new_one(new: Paths) -> List[str]:
     """A workflow that is new asks for less than nothing. What it changes with nobody's yes is said all the same."""
     say = Say(new.body, new.catalogue)
     most = config.WORKFLOW_COMPARE_CASES // (len(new.graph.order) + 1)
-    return [warning for one in _changes_of(new) if new.graph.steps[one].get("without_approval") for warning in _nobody(new, say.title(one), one, most)]
+    return [warning for one in _changes_of(new) if _has_without_approval(new.graph.steps[one]) for warning in _nobody(new, say.title(one), one, most)]
 
 
 def _nobody(paths: Paths, title: str, one: str, most: int) -> Iterator[str]:
@@ -105,7 +113,7 @@ class Less:
 
 def _of_change(two: Two, one: str, twin: Optional[str], most: int) -> Iterator[str]:
     step, title, was = two.new.graph.steps[one], two.say_new.title(one), two.old.graph.steps.get(twin or "", {})
-    if step.get("without_approval") and not was.get("without_approval"):
+    if _has_without_approval(step) and not _has_without_approval(was):
         alone = list(_nobody(two.new, title, one, most))
         yield from alone
         if alone == [NOBODY.format(title)]:  # in every case, so there is nobody left to name

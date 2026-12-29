@@ -4,13 +4,14 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Dict, List
 
-from services.workflow_engine.format import kinds, rules
+from services.workflow_engine.format import kinds, rules, transform
 from services.workflow_engine.format.asks import STANDING_RULE, TICKET, asks, rules_of, tickets_of
 from services.workflow_engine.format.errors import Fault, Path
 from services.workflow_engine.format.spec import (
-    COMMON, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
+    COMMON, FIELD_NAME, FLAGS, GOES_WITH, KINDS, LENGTH, MAX_GROUP, MAX_ITEMS, MAX_NAME, MAX_PEOPLE, MAX_STEPS, MAX_TEXT, MAX_TICKETS, MAX_YESES, MOST_AT_ONCE, NAME, NEEDS, REF, RESERVED,
     ROLES, SANDBOX, SOURCES, TOP, WAIT, Body, Step,
 )
+from services.workflow_engine.repeat import MAX_ATTEMPTS, MAX_BODY_STEPS, MIN_ATTEMPTS, ON_EXHAUSTED
 
 _EMAIL = re.compile(r"[^\s@:]{1,64}@[^\s@:]{1,190}")
 
@@ -33,7 +34,7 @@ def _facts(facts: Any) -> None:
     if not isinstance(facts, dict):
         raise Fault("facts names each thing a run must be given, and its kind", ("facts",))
     for name, kind in facts.items():
-        _name(name, "a fact's name", ("facts", name))
+        _field_name(name, "a fact's name", ("facts", name))
         kinds.check_kind(kind, f"fact {name}", ("facts", name))
 
 
@@ -103,7 +104,7 @@ def _gives(gives: Any, where: str, path: Path) -> None:
     if not isinstance(gives, dict) or not gives or {kinds.ONE_OF, kinds.LIST_OF} & set(gives):
         raise Fault(f"{where}: gives names each part of the answer, and its kind", path)
     for name, kind in gives.items():
-        _name(name, f"{where}: a part's name", (*path, name))
+        _field_name(name, f"{where}: a part's name", (*path, name))
         kinds.check_kind(kind, f"{where} gives {name}", (*path, name))
 
 
@@ -219,7 +220,80 @@ def _tell(step: Step, where: str, path: Path) -> None:
     _from(step["tell"], f"{where}: tell", (*path, "tell"))
 
 
-_KIND_CHECKS = {"agent": _agent, "people": _people, "check": _check, "approval": _approval, "wait": _wait, "tell": _tell}
+def _transform(step: Step, where: str, path: Path) -> None:
+    block, here = step["transform"], (*path, "transform")
+    if not isinstance(block, dict):
+        raise Fault(f"{where}: transform needs sets mapping output names to expressions", here)
+    _only(block, ("sets",), f"{where} transform", here)
+    sets = block.get("sets")
+    if not isinstance(sets, dict) or not sets:
+        raise Fault(f"{where}: transform sets is a non-empty map of output names to expressions", (*here, "sets"))
+    gives = step.get("gives")
+    if not isinstance(gives, dict) or not gives:
+        raise Fault(f"{where}: transform needs gives naming each output and its kind", path)
+    if set(sets) != set(gives):
+        raise Fault(f"{where}: transform sets and gives must name the exact same outputs", (*here, "sets"))
+    for name, expr in sets.items():
+        _field_name(name, f"{where}: transform output name", (*here, "sets", name))
+        if not isinstance(expr, str) or not expr.strip():
+            raise Fault(f"{where}: transform {name} must be a non-empty expression string", (*here, "sets", name))
+        if len(expr) > transform.MAX_SOURCE_CHARS:
+            raise Fault(f"{where}: transform {name} exceeds {transform.MAX_SOURCE_CHARS} characters", (*here, "sets", name))
+
+
+def _repeat(step: Step, where: str, path: Path) -> None:
+    block, here = step["repeat"], (*path, "repeat")
+    if not isinstance(block, dict):
+        raise Fault(f"{where}: repeat needs max_attempts and body", here)
+    _only(block, ("max_attempts", "until", "on_exhausted", "body", "export"), f"{where} repeat", here)
+    max_attempts = block.get("max_attempts")
+    if type(max_attempts) is not int or not MIN_ATTEMPTS <= max_attempts <= MAX_ATTEMPTS:
+        raise Fault(f"{where}: max_attempts is a whole number from {MIN_ATTEMPTS} to {MAX_ATTEMPTS}", (*here, "max_attempts"))
+    if "on_exhausted" in block and block["on_exhausted"] not in ON_EXHAUSTED:
+        raise Fault(f"{where}: on_exhausted is one of {', '.join(ON_EXHAUSTED)}", (*here, "on_exhausted"))
+    if "until" in block:
+        list(rules.comparisons(block["until"], f"{where} until", (*here, "until")))
+    if "export" in block:
+        _repeat_export(block["export"], where, (*here, "export"))
+    _repeat_body(block.get("body"), where, (*here, "body"))
+
+
+def _repeat_export(exports: Any, where: str, path: Path) -> None:
+    if not isinstance(exports, dict) or not exports:
+        raise Fault(f"{where}: export maps output names to inner step references", path)
+    for name, spec in exports.items():
+        _field_name(name, f"{where}: export name", (*path, name))
+        if isinstance(spec, str) and spec.strip():
+            continue
+        if isinstance(spec, dict) and isinstance(spec.get("from"), str) and spec["from"].strip():
+            _only(spec, ("from", "default"), f"{where} export {name}", (*path, name))
+            continue
+        raise Fault(f"{where}: export {name} must be an inner reference or {{from, default}}", (*path, name))
+
+
+def _repeat_body(body: Any, where: str, path: Path) -> None:
+    if not isinstance(body, list) or not 1 <= len(body) <= MAX_BODY_STEPS:
+        raise Fault(f"{where}: repeat body is a list of 1 to {MAX_BODY_STEPS} steps", path)
+    seen: set = set()
+    for number, inner in enumerate(body):
+        inner_path: Path = (*path, number)
+        if not isinstance(inner, dict):
+            raise Fault(f"{where}: each step in repeat body starts with id", inner_path)
+        _name(inner.get("id"), f"{where}: inner step id", (*inner_path, "id"))
+        if inner["id"] in seen:
+            raise Fault(f"{where}: two inner steps are called {inner['id']}", (*inner_path, "id"))
+        if "repeat" in inner:
+            raise Fault(f"{where}: nested repeat loops are not allowed", (*inner_path, "repeat"))
+        if "approval" in inner:
+            raise Fault(f"{where}: approval steps are not allowed inside repeat body", (*inner_path, "approval"))
+        seen.add(inner["id"])
+        _step(inner, inner_path)
+
+
+_KIND_CHECKS = {
+    "agent": _agent, "people": _people, "check": _check, "approval": _approval,
+    "wait": _wait, "tell": _tell, "transform": _transform, "repeat": _repeat,
+}
 
 
 def _from(people: Any, where: str, path: Path) -> None:
@@ -247,6 +321,11 @@ def _length(value: Any, where: str, path: Path) -> None:
 def _name(value: Any, where: str, path: Path) -> None:
     if not isinstance(value, str) or not NAME.fullmatch(value):
         raise Fault(f"{where} is small letters, numbers and dashes, at most {MAX_NAME}, and starts with a letter", path)
+
+
+def _field_name(value: Any, where: str, path: Path) -> None:
+    if not isinstance(value, str) or not FIELD_NAME.fullmatch(value):
+        raise Fault(f"{where} is small letters, numbers, underscores and dashes, at most {MAX_NAME}, and starts with a letter", path)
 
 
 def _text(value: Any, where: str, path: Path) -> None:
