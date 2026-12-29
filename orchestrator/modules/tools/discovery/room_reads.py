@@ -232,6 +232,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_show_dashboard_tile",
     # PRD-320: a draft and the form that starts a run are cards for one person, in that person's own chat
     "platform_draft_workflow", "platform_offer_workflow_start",
+    # PRD-324: admin-only webhook delivery log stays out of shared rooms
+    "platform_list_workflow_deliveries",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

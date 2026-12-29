@@ -1,12 +1,44 @@
 'use client'
 
+import { useEffect, useId, useState } from 'react'
+import { KeyRound, Send, ShieldCheck } from 'lucide-react'
+
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { CopyButton } from '@/components/settings/api-keys/copy-button'
+import { StatusBadge } from '@/components/shared'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { Button } from '@/components/ui/button'
-import { useTurnOff, useTurnOn } from '@/hooks/use-workflows-api'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  useRotateWebhookSecret,
+  useSetWebhookSecret,
+  useTestWebhook,
+  useTurnOff,
+  useTurnOn,
+} from '@/hooks/use-workflows-api'
 import { apiClient } from '@/lib/api-client'
-import type { ByItself, Workflow } from '@/types/workflows'
+import type { ByItself, WebhookTestResponse, Workflow } from '@/types/workflows'
 import { failureOf, sayTime } from './say'
+import { WebhookDeliveries } from './webhook-deliveries'
+
+const SELECT_CLS = 'h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+const SIGNATURE_PROFILES = [
+  { value: 'standard_webhooks', label: 'Standard Webhooks' },
+  { value: 'shopify_hmac', label: 'Shopify HMAC' },
+  { value: 'github_hmac', label: 'GitHub HMAC' },
+  { value: 'stripe_v1', label: 'Stripe v1' },
+  { value: 'bearer_secret', label: 'Bearer Secret' },
+] as const
+
+const GRACE_OPTIONS = [
+  { value: 0, label: '0 minutes (immediate revoke)' },
+  { value: 15, label: '15 minutes' },
+  { value: 60, label: '60 minutes' },
+  { value: 1440, label: '1440 minutes (24 hours)' },
+] as const
 
 function Copied({ label, text }: { label: string; text: string }) {
   return (
@@ -20,13 +52,354 @@ function Copied({ label, text }: { label: string; text: string }) {
   )
 }
 
-/** What the other system needs. The secret is there only right after somebody turned it on. */
-function SignedCall({ address, secret }: { address: string; secret: string | null }) {
+function ProfilePicker({
+  id,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+}) {
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3">
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs font-medium text-foreground">Signature profile</label>
+      <select
+        id={id}
+        className={SELECT_CLS}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {SIGNATURE_PROFILES.map((profile) => (
+          <option key={profile.value} value={profile.value}>{profile.label}</option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function RotateSecretPanel({ workflowId, onRotated }: { workflowId: string; onRotated: () => void }) {
+  const rotate = useRotateWebhookSecret(workflowId)
+  const [open, setOpen] = useState(false)
+  const [graceMinutes, setGraceMinutes] = useState<number>(60)
+  const [customSecret, setCustomSecret] = useState('')
+  const [generatedSecret, setGeneratedSecret] = useState<string | null>(null)
+  const graceId = useId()
+  const secretId = useId()
+
+  const handleSubmit = () => {
+    const trimmed = customSecret.trim()
+    setGeneratedSecret(null)
+    rotate.mutate(
+      { grace_minutes: graceMinutes, ...(trimmed ? { secret: trimmed } : {}) },
+      {
+        onSuccess: (res) => {
+          setCustomSecret('')
+          setGeneratedSecret(res.secret ?? null)
+          onRotated()
+        },
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) {
+              setCustomSecret('')
+              setGeneratedSecret(null)
+            }
+            setOpen(!open)
+          }}
+        >
+          <KeyRound className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          {open ? 'Close rotation' : 'Rotate secret'}
+        </Button>
+      </div>
+      {open && (
+        <div role="region" aria-label="Rotate webhook secret" className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label htmlFor={graceId} className="block text-xs font-medium text-foreground">Grace window</label>
+              <select
+                id={graceId}
+                className={SELECT_CLS}
+                value={graceMinutes}
+                onChange={(event) => setGraceMinutes(Number(event.target.value))}
+              >
+                {GRACE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor={secretId} className="block text-xs font-medium text-foreground">New secret (optional)</label>
+              <Input
+                id={secretId}
+                type="password"
+                autoComplete="new-password"
+                value={customSecret}
+                onChange={(event) => setCustomSecret(event.target.value)}
+                placeholder="Leave blank to auto-generate"
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" disabled={rotate.isLoading} onClick={handleSubmit}>
+              {rotate.isLoading ? 'Rotating…' : 'Confirm rotate secret'}
+            </Button>
+          </div>
+          {rotate.isError && <p role="alert" className="text-xs text-destructive">{failureOf(rotate.error)}</p>}
+          {generatedSecret && (
+            <div className="rounded-md border border-border bg-background p-2.5">
+              <Copied label="New secret (copy now: it is not shown again)" text={generatedSecret} />
+            </div>
+          )}
+          {rotate.isSuccess && !generatedSecret && (
+            <p role="status" className="text-xs text-foreground">
+              Secret rotated.{rotate.data.grace_expires_at ? ` Previous secret valid until ${sayTime(rotate.data.grace_expires_at)}.` : ' Previous secret revoked immediately.'}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TestWebhookResult({ result }: { result: WebhookTestResponse }) {
+  return (
+    <div aria-label="Webhook test result" className="space-y-2 rounded-md border border-border bg-muted/20 p-3 text-xs">
+      {result.error && <p role="alert" className="text-destructive">{result.error}</p>}
+      <p className="font-medium text-foreground">{result.ok ? 'Dry-run succeeded' : 'Dry-run failed'}</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div>
+          <p className="text-muted-foreground">Steps that run</p>
+          <p className="font-mono text-foreground">{result.ran.length ? result.ran.join(', ') : '(none)'}</p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Steps skipped</p>
+          <p className="font-mono text-foreground">{result.skipped.length ? result.skipped.join(', ') : '(none)'}</p>
+        </div>
+      </div>
+      <div className="space-y-1">
+        <p className="text-muted-foreground">Mapped facts</p>
+        <pre className="max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-[11px] text-foreground">
+          {JSON.stringify(result.mapped_facts, null, 2)}
+        </pre>
+      </div>
+      {Object.keys(result.transformed).length > 0 && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">Transformed outputs</p>
+          <pre className="max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-[11px] text-foreground">
+            {JSON.stringify(result.transformed, null, 2)}
+          </pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TestWebhookPanel({ workflowId }: { workflowId: string }) {
+  const test = useTestWebhook(workflowId)
+  const [payloadText, setPayloadText] = useState('{}')
+  const [headersText, setHeadersText] = useState('')
+  const [inputError, setInputError] = useState<string | null>(null)
+  const payloadId = useId()
+  const headersId = useId()
+
+  const handleSend = () => {
+    setInputError(null)
+    let payload: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(payloadText)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setInputError('Payload must be a JSON object.')
+        return
+      }
+      payload = parsed as Record<string, unknown>
+    } catch (err) {
+      setInputError(err instanceof Error ? `Invalid payload JSON: ${err.message}` : 'Invalid payload JSON.')
+      return
+    }
+    let headers: Record<string, string> | undefined
+    if (headersText.trim()) {
+      try {
+        const parsedHeaders: unknown = JSON.parse(headersText)
+        if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
+          setInputError('Headers must be a JSON object.')
+          return
+        }
+        headers = Object.fromEntries(
+          Object.entries(parsedHeaders as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
+        )
+      } catch (err) {
+        setInputError(err instanceof Error ? `Invalid headers JSON: ${err.message}` : 'Invalid headers JSON.')
+        return
+      }
+    }
+    test.mutate({ payload, ...(headers ? { headers } : {}) })
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <h4 className="text-sm font-medium text-foreground">Send test payload</h4>
+      <div className="space-y-2">
+        <div className="space-y-1">
+          <label htmlFor={payloadId} className="block text-xs font-medium text-foreground">Test payload JSON</label>
+          <Textarea
+            id={payloadId}
+            rows={4}
+            value={payloadText}
+            onChange={(event) => {
+              setPayloadText(event.target.value)
+              if (inputError) setInputError(null)
+            }}
+            className="font-mono text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={headersId} className="block text-xs font-medium text-foreground">Optional headers JSON</label>
+          <Textarea
+            id={headersId}
+            rows={2}
+            value={headersText}
+            onChange={(event) => {
+              setHeadersText(event.target.value)
+              if (inputError) setInputError(null)
+            }}
+            placeholder='{"X-Topic": "orders/create"}'
+            className="font-mono text-xs"
+          />
+        </div>
+      </div>
+      {inputError && <p role="alert" className="text-xs text-destructive">{inputError}</p>}
+      {test.isError && <p role="alert" className="text-xs text-destructive">{failureOf(test.error)}</p>}
+      <Button type="button" size="sm" variant="outline" disabled={test.isLoading} onClick={handleSend}>
+        <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+        {test.isLoading ? 'Sending…' : 'Send test payload'}
+      </Button>
+      {test.data && <TestWebhookResult result={test.data} />}
+    </div>
+  )
+}
+
+/** Gate webhook secret/test/delivery controls on workspace:manage (owner/admin), falling back to trigger flags when unmounted from WorkspaceProvider. */
+function useCanManageWebhooks(itself: ByItself, canAct: boolean): boolean {
+  const workspace = useWorkspaceOptional()
+  if (!canAct) return false
+  if (workspace != null) return isWorkspaceManager(workspace.workspace?.role)
+  return itself.can_turn_on || itself.can_turn_off
+}
+
+/** What the other system needs. The secret is there only right after somebody turned it on or rotated it. */
+function SignedCall({
+  workflowId,
+  itself,
+  address,
+  onceSecret,
+  canManage,
+  onSecretChanged,
+}: {
+  workflowId: string
+  itself: ByItself
+  address: string
+  onceSecret: string | null
+  canManage: boolean
+  onSecretChanged: () => void
+}) {
+  const setSecret = useSetWebhookSecret(workflowId)
+  const [profile, setProfile] = useState<string>(itself.signature_profile || 'standard_webhooks')
+  const [vendorSecret, setVendorSecret] = useState('')
+  const [secretSaved, setSecretSaved] = useState(false)
+  const profileId = useId()
+  const vendorSecretId = useId()
+  const profileLabel = SIGNATURE_PROFILES.find((p) => p.value === (itself.signature_profile || 'standard_webhooks'))?.label ?? 'Standard Webhooks'
+
+  useEffect(() => {
+    setProfile(itself.signature_profile || 'standard_webhooks')
+  }, [itself.signature_profile])
+
+  const handleSaveSecret = () => {
+    const trimmed = vendorSecret.trim()
+    if (!trimmed) return
+    setSecretSaved(false)
+    setSecret.mutate(
+      { secret: trimmed, signature_profile: profile },
+      {
+        onSuccess: () => {
+          setVendorSecret('')
+          setSecretSaved(true)
+          onSecretChanged()
+        },
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge status={itself.secret_configured ? 'success' : 'warning'} size="sm">
+          {itself.secret_configured ? 'Secret configured' : 'No secret configured'}
+        </StatusBadge>
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+          {profileLabel}
+        </span>
+        {itself.grace_expires_at && (
+          <span className="text-xs text-muted-foreground">
+            Previous secret valid until {sayTime(itself.grace_expires_at)}
+          </span>
+        )}
+      </div>
       <Copied label="The other system sends a POST to" text={`${apiClient.getBaseUrl() || window.location.origin}${address}`} />
-      {secret && <Copied label="It signs each call with this secret. Copy it now: it is not shown again" text={secret} />}
-      <p className="text-sm text-muted-foreground">Calls are signed as the open Standard Webhooks scheme says. Turning it off ends this address. To get a new secret, turn it off and on again, and give the other system the new address too.</p>
+      {onceSecret && <Copied label="It signs each call with this secret. Copy it now: it is not shown again" text={onceSecret} />}
+      <p className="text-sm text-muted-foreground">
+        Calls are verified using the {profileLabel} profile. Turning it off ends this address. To rotate the secret without downtime, use Rotate secret below.
+      </p>
+      {canManage && (
+        <div className="space-y-3 border-t border-border pt-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ProfilePicker id={profileId} value={profile} onChange={setProfile} />
+            <div className="space-y-1">
+              <label htmlFor={vendorSecretId} className="block text-xs font-medium text-foreground">Vendor secret</label>
+              <Input
+                id={vendorSecretId}
+                type="password"
+                autoComplete="new-password"
+                value={vendorSecret}
+                onChange={(event) => {
+                  setVendorSecret(event.target.value)
+                  if (secretSaved) setSecretSaved(false)
+                }}
+                placeholder="Paste signing secret"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!vendorSecret.trim() || setSecret.isLoading}
+              onClick={handleSaveSecret}
+            >
+              {setSecret.isLoading ? 'Saving…' : 'Save secret'}
+            </Button>
+            {secretSaved && <span role="status" className="text-xs text-foreground">Secret saved.</span>}
+          </div>
+          {setSecret.isError && <p role="alert" className="text-xs text-destructive">{failureOf(setSecret.error)}</p>}
+          <RotateSecretPanel workflowId={workflowId} onRotated={onSecretChanged} />
+        </div>
+      )}
     </div>
   )
 }
@@ -37,13 +410,37 @@ function howItStands({ on, problem, turned_on_by, turned_on_at, next }: ByItself
   return `On since ${sayTime(turned_on_at ?? '')}, in the name of ${turned_on_by}.${next ? ` The next time is ${sayTime(next)}.` : ''}`
 }
 
-/** PRD-320 US-402 and US-403: what starts it when no person does, and turning that on and off. */
+/** PRD-320 US-402/US-403 & PRD-324 US-203: what starts it when no person does, webhook config, test & deliveries. */
 export function StartsByItself({ workflow, itself }: { workflow: Workflow; itself: ByItself }) {
   const canAct = useCanAct()
+  const canManageWebhooks = useCanManageWebhooks(itself, canAct)
   const turnOn = useTurnOn(workflow.id)
   const turnOff = useTurnOff(workflow.id)
+  const [setupProfile, setSetupProfile] = useState<string>(itself.signature_profile || 'standard_webhooks')
+  const [setupSecret, setSetupSecret] = useState('')
+  const setupProfileId = useId()
+  const setupSecretId = useId()
+
+  useEffect(() => {
+    setSetupProfile(itself.signature_profile || 'standard_webhooks')
+  }, [itself.signature_profile])
+
   const { last_problem: last, address, can_turn_on, can_turn_off, why_not } = itself
   const failed = turnOn.error ?? turnOff.error
+  const isWebhook = itself.sort === 'webhook'
+
+  const handleTurnOn = () => {
+    if (!isWebhook) {
+      turnOn.mutate()
+      return
+    }
+    const trimmed = setupSecret.trim()
+    turnOn.mutate(
+      { signature_profile: setupProfile, ...(trimmed ? { secret: trimmed } : {}) },
+      { onSuccess: () => setSetupSecret('') },
+    )
+  }
+
   return (
     <section aria-label="What starts it by itself" className="space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -52,18 +449,45 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
           <p className={itself.problem ? 'text-destructive' : 'text-foreground'}>{howItStands(itself)}</p>
           {last && !itself.problem && <p className="break-words text-destructive">It started nothing at {sayTime(last.at)}: {last.why}</p>}
           {itself.lost.map((one) => <p key={one.why} className="break-words text-destructive">{one.why} ({sayTime(one.at)})</p>)}
-          {canAct && can_turn_on && itself.problem && itself.sort === 'webhook' && <p className="text-foreground">Turning it on again gives a new address and a new secret. Give the other system both.</p>}
+          {canAct && can_turn_on && itself.problem && isWebhook && <p className="text-foreground">Turning it on again gives a new address and a new secret. Give the other system both.</p>}
           {canAct && can_turn_on && <p className="text-muted-foreground">Its runs start in your name, so somebody else has to approve what they change.</p>}
           {canAct && !can_turn_on && !can_turn_off && why_not && <p className="text-muted-foreground">{why_not}</p>}
         </div>
         {canAct && (
           <div className="flex gap-2">
             {can_turn_off && <Button variant="outline" disabled={turnOff.isLoading} onClick={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })}>{turnOff.isLoading ? 'Turning off…' : 'Turn off'}</Button>}
-            {can_turn_on && <Button disabled={turnOn.isLoading} onClick={() => turnOn.mutate()}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
+            {can_turn_on && <Button disabled={turnOn.isLoading} onClick={handleTurnOn}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
           </div>
         )}
       </div>
-      {address && itself.on && <SignedCall address={address} secret={turnOn.data?.address === address ? turnOn.data.secret : null} />}
+      {isWebhook && canAct && can_turn_on && !itself.on && (
+        <div className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
+          <ProfilePicker id={setupProfileId} value={setupProfile} onChange={setSetupProfile} />
+          <div className="space-y-1">
+            <label htmlFor={setupSecretId} className="block text-xs font-medium text-foreground">Vendor secret (optional)</label>
+            <Input
+              id={setupSecretId}
+              type="password"
+              autoComplete="new-password"
+              value={setupSecret}
+              onChange={(event) => setSetupSecret(event.target.value)}
+              placeholder="Leave blank to auto-generate"
+            />
+          </div>
+        </div>
+      )}
+      {address && itself.on && (
+        <SignedCall
+          workflowId={workflow.id}
+          itself={itself}
+          address={address}
+          onceSecret={turnOn.data?.address === address ? turnOn.data.secret : null}
+          canManage={canManageWebhooks}
+          onSecretChanged={turnOn.reset}
+        />
+      )}
+      {isWebhook && canManageWebhooks && <TestWebhookPanel workflowId={workflow.id} />}
+      {isWebhook && canManageWebhooks && <WebhookDeliveries workflowId={workflow.id} retentionDays={itself.replay_retention_days} />}
       {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
     </section>
   )

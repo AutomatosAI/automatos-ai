@@ -19,6 +19,8 @@ import binascii
 import hashlib
 import hmac
 import logging
+import re
+import time
 from typing import Optional
 
 from fastapi import HTTPException, Request
@@ -31,16 +33,29 @@ V3_SIGNATURE_HEADER = "webhook-signature"
 V3_ID_HEADER = "webhook-id"
 V3_TIMESTAMP_HEADER = "webhook-timestamp"
 V3_VERSION_SEPARATOR = ","
+V3_MAX_TIMESTAMP_SKEW_SECONDS = 300
+_V3_TIMESTAMP_RE = re.compile(r"[0-9]{1,12}")
 SECRET_NOT_CONFIGURED = "Webhook secret not configured"
 INVALID_SIGNATURE = "Invalid webhook signature"
 MISSING_SIGNATURE = "Missing webhook signature"
 
 
+def _v3_timestamp_is_fresh(timestamp: str) -> bool:
+    """True when ``timestamp`` is ASCII unix seconds within ``±300 s`` of now."""
+    if not _V3_TIMESTAMP_RE.fullmatch(timestamp):
+        return False
+    return abs(time.time() - int(timestamp)) <= V3_MAX_TIMESTAMP_SKEW_SECONDS
+
+
 def _v3_signature_matches(request: Request, body: bytes, secret: str, sent: str) -> bool:
     """True when ``sent`` (``v1,<base64>``) is the V3 signature of this delivery under ``secret``.
-    A secret that is not base64 is a check that cannot run: 401, with the error in the log."""
+    Stale/malformed timestamps and non-base64 secrets fail closed with 401."""
+    timestamp = request.headers.get(V3_TIMESTAMP_HEADER, "")
+    if not _v3_timestamp_is_fresh(timestamp):
+        logger.warning("Composio V3 webhook rejected: missing, malformed, or stale timestamp")
+        raise HTTPException(status_code=401, detail="Stale webhook timestamp")
     signed_content = (
-        f"{request.headers.get(V3_ID_HEADER, '')}.{request.headers.get(V3_TIMESTAMP_HEADER, '')}.".encode()
+        f"{request.headers.get(V3_ID_HEADER, '')}.{timestamp}.".encode()
         + body
     )
     try:
@@ -50,7 +65,7 @@ def _v3_signature_matches(request: Request, body: bytes, secret: str, sent: str)
         raise HTTPException(status_code=401, detail=INVALID_SIGNATURE) from exc
     expected = base64.b64encode(hmac.new(key, signed_content, hashlib.sha256).digest())
     value = sent.split(V3_VERSION_SEPARATOR, 1)[-1]
-    return hmac.compare_digest(value.encode(), expected)
+    return hmac.compare_digest(value.encode("utf-8"), expected)
 
 
 def _plain_signature_matches(body: bytes, secret: str, sent: str) -> bool:

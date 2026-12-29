@@ -7,6 +7,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: page.request, getBaseUrl: () => 'https://api.example.com' } }))
 vi.mock('@/components/command-center/use-can-act', () => ({ useCanAct: () => page.canAct }))
 vi.mock('@/hooks/use-agent-api', () => ({ useAgents: () => ({ data: [] }) }))
+vi.mock('@/lib/theme-host/api', () => ({ useStepUp: <T,>(action: T): T => action }))
 
 import type { ByItself, Workflow } from '@/types/workflows'
 import { sayTime, sayWhoStarted } from '../say'

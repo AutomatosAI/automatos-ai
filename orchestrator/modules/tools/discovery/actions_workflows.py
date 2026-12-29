@@ -12,7 +12,7 @@ _TAGS = ["workflows", "approvals"]
 
 
 def register_workflow_actions(registry: ActionRegistry) -> None:
-    for register in (_list, _read, _draft, _try, _offer):
+    for register in (_list, _read, _draft, _try, _offer, _deliveries):
         register(registry)
 
 
@@ -115,4 +115,25 @@ def _offer(registry: ActionRegistry) -> None:
         requires_confirmation=False,
         tags=[*_TAGS, "start"],
         examples=["start the release workflow for pull request 12", "take pull request 12 live"],
+    ))
+
+
+def _deliveries(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_list_workflow_deliveries",
+        description=(
+            "List recent redacted inbound webhook delivery receipts for a workflow (status, outcome, error, run id, and "
+            "whether it can be replayed). Read-only: never returns signing secrets or raw encrypted replay payloads."
+        ),
+        category="workflows",
+        parameters={"type": "object", "properties": {
+            "workflow_id": _WHICH,
+            "limit": {"type": "integer", "description": "Maximum deliveries to return (1..100, default 20)"},
+            "outcome": {"type": "string", "description": "Optional outcome filter such as rejected_payload or rejected_auth"}},
+            "required": ["workflow_id"]},
+        permission_level="read",
+        requires_confirmation=False,
+        admin_only=True,
+        tags=[*_TAGS, "read", "webhooks"],
+        examples=["why did the last webhook fail on the order workflow", "list recent webhook deliveries for release"],
     ))

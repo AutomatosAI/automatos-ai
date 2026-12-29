@@ -195,6 +195,8 @@ export interface Workflow {
 
 export type StartSort = 'hand' | 'schedule' | 'ticket' | 'webhook'
 
+export type WebhookSignatureProfile = 'standard_webhooks' | 'shopify_hmac' | 'github_hmac' | 'stripe_v1' | 'bearer_secret'
+
 export interface ByItself {
   sort: StartSort
   says: string
@@ -214,6 +216,60 @@ export interface ByItself {
   can_turn_on: boolean
   why_not: string | null
   can_turn_off: boolean
+  /** Active webhook signature verification profile (PRD-324 US-203). */
+  signature_profile?: WebhookSignatureProfile | string | null
+  /** Whether a webhook signing secret is configured without exposing its value. */
+  secret_configured?: boolean
+  /** When the previous secret expires during a zero-downtime rotation grace window. */
+  grace_expires_at?: string | null
+  /** How many days redacted webhook delivery receipts are retained for replay. */
+  replay_retention_days?: number
+}
+
+export interface TurnOnOptions {
+  secret?: string
+  signature_profile?: string
+}
+
+export interface WebhookSecretResponse {
+  ok: boolean
+  signature_profile: string
+  secret_configured: boolean
+  secret: string | null
+  grace_expires_at: string | null
+}
+
+export interface WebhookDelivery {
+  id: string
+  received_at: string
+  signature_profile: string
+  delivery_key: string | null
+  outcome: string
+  http_status: number
+  run_id: string | null
+  error: string | null
+  payload_preview: Record<string, unknown> | null
+  can_replay: boolean
+  replayed_at: string | null
+}
+
+export interface WebhookDeliveriesResponse {
+  deliveries: WebhookDelivery[]
+}
+
+export interface WebhookReplayResponse {
+  ok: boolean
+  run_id: string
+  delivery_id: string
+}
+
+export interface WebhookTestResponse {
+  ok: boolean
+  mapped_facts: Record<string, unknown>
+  ran: string[]
+  skipped: string[]
+  transformed: Record<string, Record<string, unknown>>
+  error: string | null
 }
 
 /** What started a run, when no person did. */

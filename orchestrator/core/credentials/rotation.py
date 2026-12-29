@@ -244,6 +244,18 @@ def _workflow_start_loader() -> Tuple[Any, str, str]:
     return WorkflowStart, "id", "secret_encrypted"
 
 
+def _workflow_start_previous_loader() -> Tuple[Any, str, str]:
+    from core.models.workflow_definitions import WorkflowStart
+
+    return WorkflowStart, "id", "previous_secret_encrypted"
+
+
+def _workflow_delivery_replay_loader() -> Tuple[Any, str, str]:
+    from core.models.workflow_definitions import WorkflowWebhookDelivery
+
+    return WorkflowWebhookDelivery, "id", "replay_payload_encrypted"
+
+
 def _telemetry_datasource_loader() -> Tuple[Any, str, str]:
     from core.models.dashboards import TelemetryDatasource
 
@@ -260,6 +272,8 @@ def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
         _make_column_store("user_api_keys.encrypted_key", _user_api_key_loader),
         _make_column_store("workspace_signing_secrets.secret_encrypted", _signing_secret_loader),
         _make_column_store("workflow_starts.secret_encrypted", _workflow_start_loader),
+        _make_column_store("workflow_starts.previous_secret_encrypted", _workflow_start_previous_loader),
+        _make_column_store("workflow_webhook_deliveries.replay_payload_encrypted", _workflow_delivery_replay_loader),
         _make_column_store("telemetry_datasources.credential_encrypted", _telemetry_datasource_loader),
         EncryptedStoreSpec(
             name="workspaces.settings.shopify_access_token",

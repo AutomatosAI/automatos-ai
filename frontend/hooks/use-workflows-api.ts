@@ -3,7 +3,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiClient } from '@/lib/api-client'
-import type { CardAnswer, CasePath, Draft, DraftRow, DrawnFile, Loaded, Repository, StandingRules, Workflow, WorkflowRun, WorkflowRunRow, WorkflowsPage } from '@/types/workflows'
+import { useStepUp } from '@/lib/theme-host/api'
+import type {
+  CardAnswer,
+  CasePath,
+  Draft,
+  DraftRow,
+  DrawnFile,
+  Loaded,
+  Repository,
+  StandingRules,
+  TurnOnOptions,
+  WebhookDeliveriesResponse,
+  WebhookReplayResponse,
+  WebhookSecretResponse,
+  WebhookTestResponse,
+  Workflow,
+  WorkflowRun,
+  WorkflowRunRow,
+  WorkflowsPage,
+} from '@/types/workflows'
 import { needsYouQueryKeys } from './use-needs-you'
 
 const DEFINITIONS = '/api/workflow-definitions'
@@ -26,6 +45,8 @@ export const workflowKeys = {
   draft: (id: string) => ['workflow-engine', 'draft', id] as const,
   path: (source: string, given: Record<string, unknown>) => ['workflow-engine', 'path', source, given] as const,
   drawn: (source: string) => ['workflow-engine', 'drawn', source] as const,
+  webhookDeliveries: (id: string, limit: number, outcome?: string) =>
+    ['workflow-engine', 'webhook-deliveries', id, limit, outcome ?? null] as const,
 }
 
 const send = <T,>(path: string, body: unknown = {}) => apiClient.request<T>(path, { method: 'POST', body: JSON.stringify(body) })
@@ -140,9 +161,55 @@ export const useArchiveWorkflow = (id: string) =>
   useChange((archived: boolean) => send<{ archived: boolean }>(`${DEFINITIONS}/${id}/${archived ? 'archive' : 'restore'}`))
 
 /** From now on it starts by itself. The secret of a signed call comes back this once. */
-export const useTurnOn = (id: string) => useChange((_: void) => send<{ id: string; address: string | null; secret: string | null }>(`${DEFINITIONS}/${id}/turn-on`))
+export const useTurnOn = (id: string) =>
+  useChange((options?: TurnOnOptions | void) =>
+    send<{ id: string; address: string | null; secret: string | null }>(`${DEFINITIONS}/${id}/turn-on`, options ?? {})
+  )
 
 export const useTurnOff = (id: string) => useChange((_: void) => send<{ id: string }>(`${DEFINITIONS}/${id}/turn-off`))
+
+/** Redacted webhook delivery receipts for a workflow trigger (PRD-324 US-203). */
+export function useWebhookDeliveries(
+  id: string,
+  options: { limit?: number; outcome?: string; enabled?: boolean } = {},
+) {
+  const limit = options.limit ?? 50
+  const outcome = options.outcome?.trim() || undefined
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (outcome) params.set('outcome', outcome)
+  return useQuery<WebhookDeliveriesResponse>({
+    queryKey: workflowKeys.webhookDeliveries(id, limit, outcome),
+    queryFn: () => apiClient.request(`${DEFINITIONS}/${id}/webhook/deliveries?${params.toString()}`),
+    enabled: options.enabled ?? true,
+  })
+}
+
+export function useSetWebhookSecret(id: string) {
+  const submit = useStepUp((body: { secret: string; signature_profile?: string }) =>
+    send<WebhookSecretResponse>(`${DEFINITIONS}/${id}/webhook/set-secret`, body)
+  )
+  return useChange(submit)
+}
+
+export function useRotateWebhookSecret(id: string) {
+  const submit = useStepUp((body: { secret?: string; grace_minutes?: number }) =>
+    send<WebhookSecretResponse>(`${DEFINITIONS}/${id}/webhook/rotate-secret`, body)
+  )
+  return useChange(submit)
+}
+
+export const useReplayWebhookDelivery = (id: string) =>
+  useChange(({ deliveryId, override_fields }: { deliveryId: string; override_fields?: Record<string, unknown> }) =>
+    send<WebhookReplayResponse>(
+      `${DEFINITIONS}/${id}/webhook/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+      override_fields ? { override_fields } : {}
+    )
+  )
+
+export const useTestWebhook = (id: string) =>
+  useMutation<WebhookTestResponse, Error, { payload: Record<string, unknown>; headers?: Record<string, string> }>({
+    mutationFn: (body) => send<WebhookTestResponse>(`${DEFINITIONS}/${id}/webhook/test`, body),
+  })
 
 export const useStartRun = (id: string) =>
   useChange((facts: Record<string, unknown>) => send<WorkflowRunRow>(`${DEFINITIONS}/${id}/runs`, { facts }))

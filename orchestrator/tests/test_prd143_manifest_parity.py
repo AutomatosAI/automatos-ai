@@ -125,6 +125,8 @@ ADMIN_ONLY = {
     "platform_bootstrap_site_pdlc",
     # Issue #2199: workspace-scoped alerts (matches GET /api/workspaces/current/alerts; excluded from server keys).
     "platform_get_alerts",
+    # PRD-324 US-203: webhook delivery receipts (matches GET /webhook/deliveries workspace:manage + require_a_person).
+    "platform_list_workflow_deliveries",
     # PRD-300 US-113's platform_save_dashboard left this tier on 15 Dec 2026 (the owner's decision): a server key
     # with dashboards:write and an agent on the workspace's own work save too, and dashboard_standing and the
     # dashboards service refuse everyone else who is not an owner or admin.

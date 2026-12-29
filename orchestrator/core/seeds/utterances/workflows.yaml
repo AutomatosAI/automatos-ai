@@ -193,3 +193,34 @@ actions:
     source: authored
   - text: start it for the shop repository
     source: authored
+  platform_list_workflow_deliveries:
+  - text: why did the last webhook fail on the order workflow
+    source: example
+  - text: list recent webhook deliveries for release
+    source: example
+  - text: show webhook deliveries for the order workflow
+    source: authored
+  - text: did our webhook call go through
+    source: authored
+  - text: check failed webhook calls on the workflow
+    source: authored
+  - text: were any webhooks rejected on the release workflow
+    source: authored
+  - text: show the webhook delivery log
+    source: authored
+  - text: which webhook calls failed today
+    source: authored
+  - text: inspect recent incoming calls to the order workflow
+    source: authored
+  - text: why was the webhook rejected
+    source: authored
+  - text: any webhook errors on the workflow
+    source: authored
+  - text: show deliveries we can replay on the workflow
+    source: authored
+  - text: did the signed call arrive for the workflow
+    source: authored
+  - text: list incoming webhook receipts for release
+    source: authored
+  - text: check webhook status for the billing workflow
+    source: authored

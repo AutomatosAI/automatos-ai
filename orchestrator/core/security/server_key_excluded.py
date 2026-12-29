@@ -53,6 +53,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_install_package": PLATFORM_ADMIN,
     "platform_invite_member": PLATFORM_ADMIN,
     "platform_list_services": PLATFORM_ADMIN,
+    "platform_list_workflow_deliveries": PLATFORM_ADMIN,  # PRD-324: admin_only=True, requires workspace:manage driving person
     "platform_list_system_settings": PLATFORM_ADMIN,  # the install's own settings, not the workspace's; only the super admin writes them
     "platform_query_loki_logs": PLATFORM_ADMIN,
     "platform_query_prometheus": PLATFORM_ADMIN,

@@ -344,6 +344,8 @@ def test_get_encrypted_stores_imports_all_real_models():
     assert "user_api_keys.encrypted_key" in names
     assert "workspace_signing_secrets.secret_encrypted" in names
     assert "workflow_starts.secret_encrypted" in names
+    assert "workflow_starts.previous_secret_encrypted" in names
+    assert "workflow_webhook_deliveries.replay_payload_encrypted" in names
     assert "workspaces.settings.shopify_access_token" in names
     assert "jobs.payload.contact_sealed" in names
 

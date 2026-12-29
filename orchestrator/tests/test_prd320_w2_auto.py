@@ -55,8 +55,8 @@ def test_no_tool_saves_starts_or_answers(world, db, saved, ask):
     said = ask("draft_workflow", workflow_id="live", edits=[{"old": "count: 2", "new": "count: 1"}], note="One is enough")
     assert said["success"] and ask("offer_workflow_start", workflow_id="live", facts={"repo": "acme/shop"})["success"]
     assert store.definition(db, world.id, saved).latest_version == 1 and db.query(WorkflowRun).filter_by(workspace_id=world.id).count() == 0
-    assert sorted(WORKFLOW_HANDLERS) == ["platform_draft_workflow", "platform_list_workflows", "platform_offer_workflow_start",
-                                         "platform_read_workflow", "platform_try_workflow"]
+    assert sorted(WORKFLOW_HANDLERS) == ["platform_draft_workflow", "platform_list_workflow_deliveries", "platform_list_workflows",
+                                         "platform_offer_workflow_start", "platform_read_workflow", "platform_try_workflow"]
 
 
 def test_a_draft_keeps_every_other_letter_and_says_what_is_weaker(world, db, saved, ask):

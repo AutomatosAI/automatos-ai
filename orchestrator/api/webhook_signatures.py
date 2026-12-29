@@ -59,7 +59,7 @@ async def _verify_webhook_signature(
         hashlib.sha256,
     ).hexdigest()
 
-    if not hmac.compare_digest(computed, expected_sig):
+    if not hmac.compare_digest(computed.encode("utf-8"), expected_sig.encode("utf-8")):
         logger.warning("[webhook] HMAC signature mismatch")
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
@@ -123,6 +123,6 @@ async def _verify_slack_signature(request: Request, signing_secret: str) -> None
 
     base = f"v0:{ts}:".encode("utf-8") + raw_body
     computed = "v0=" + hmac.new(signing_secret.encode("utf-8"), base, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(computed, sig_header):
+    if not hmac.compare_digest(computed.encode("utf-8"), sig_header.encode("utf-8")):
         logger.warning("[webhook] Slack signature mismatch")
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
