@@ -26,7 +26,7 @@ FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae
 # in the shipped image cost ~250 MB in every install (PRD-233 slim pass).
 # Railway builds this file too (its last stage, production; default args), so the
 # slim pass applies to SaaS as well.
-FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60 as pybuild
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d as pybuild
 
 WORKDIR /app
 
@@ -166,7 +166,7 @@ RUN for prefix in /install/stable /install/rest /install/development; do \
 # -----------------------------------------------------------------------------
 # Base — RUNTIME dependencies only
 # -----------------------------------------------------------------------------
-FROM python:3.11-slim@sha256:673719e071ecf27434fd2635bbd8d00f49f4fdd81f243143438a42ced8bedf60 as base
+FROM python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d as base
 
 WORKDIR /app
 
