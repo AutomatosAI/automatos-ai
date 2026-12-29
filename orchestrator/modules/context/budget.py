@@ -10,8 +10,9 @@ Priority 1-2 sections are NEVER dropped, even if over budget.
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Optional
 
 from core.context_guard import count_tokens, truncate_to_token_budget
@@ -54,6 +55,23 @@ class RenderedSection:
     render_ms: float = 0.0  # wall time of the section's render(); copies made after it keep 0.0
 
 
+@dataclass(frozen=True)
+class ContextManifest:
+    """Structured audit manifest emitted when ``hard_ceiling=True`` allocation runs (PRD-325)."""
+
+    schema_version: str
+    token_budget: int
+    total_tokens: int
+    packet_sha256: str
+    included: list[dict[str, object]] = field(default_factory=list)
+    truncated: list[dict[str, object]] = field(default_factory=list)
+    excluded: list[dict[str, object]] = field(default_factory=list)
+    budget_by_tier: dict[str, int] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 class TokenBudgetManager:
     """Manages token allocation across rendered sections.
 
@@ -71,86 +89,154 @@ class TokenBudgetManager:
         self,
         sections: list[RenderedSection],
         budget: TokenBudget,
+        *,
+        hard_ceiling: bool = False,
     ) -> tuple[list[RenderedSection], list[str]]:
         """Allocate budget across *sections*, trimming as needed.
 
-        Returns:
-            A tuple of (included sections, names of trimmed/dropped sections).
+        When ``hard_ceiling=True`` (opt-in, PRD-325), priority 1-2 sections may be
+        token-boundary truncated or evicted so total tokens never exceed ``available``.
+        Existing callers keep default ``hard_ceiling=False`` behavior unchanged.
         """
-        available = budget.available_for_sections
-        trimmed_names: list[str] = []
+        included, trimmed, _ = self.allocate_with_manifest(sections, budget, hard_ceiling=hard_ceiling)
+        return included, trimmed
 
-        # --- Step 1: Apply per-section max_tokens caps ---
+    def _cap_sections(self, sections: list[RenderedSection]) -> list[RenderedSection]:
         capped: list[RenderedSection] = []
         for section in sections:
             if section.max_tokens is not None and section.token_estimate > section.max_tokens:
-                # PRD-201 S2: cap on a token boundary (was a char slice that cut
-                # mid-word / mid-JSON). No suffix — a capped section stays clean.
-                truncated_content = truncate_to_token_budget(
-                    section.content, section.max_tokens, suffix=""
-                )
+                truncated_content = truncate_to_token_budget(section.content, section.max_tokens, suffix="")
                 new_estimate = count_tokens(truncated_content)
-                saved = section.token_estimate - new_estimate
                 logger.warning(
                     "[TokenBudgetManager] Capped section '%s' from %d to %d tokens (saved %d)",
-                    section.name,
-                    section.token_estimate,
-                    new_estimate,
-                    saved,
+                    section.name, section.token_estimate, new_estimate, section.token_estimate - new_estimate,
                 )
                 capped.append(
                     RenderedSection(
-                        name=section.name,
-                        priority=section.priority,
-                        content=truncated_content,
-                        token_estimate=new_estimate,
-                        max_tokens=section.max_tokens,
+                        name=section.name, priority=section.priority, content=truncated_content,
+                        token_estimate=new_estimate, max_tokens=section.max_tokens,
                     )
                 )
             else:
                 capped.append(section)
+        return capped
 
-        # --- Step 2: Check if within budget ---
+    def _enforce_hard_ceiling(
+        self,
+        included: list[RenderedSection],
+        available: int,
+        trimmed_names: list[str],
+        truncated_records: list[dict[str, object]],
+        excluded_records: list[dict[str, object]],
+    ) -> list[RenderedSection]:
+        limit = max(0, available)
+        total = sum(s.token_estimate for s in included)
+        while included and total > limit:
+            victim = max(included, key=lambda s: (s.priority, s.token_estimate))
+            excess = total - limit
+            target = max(0, victim.token_estimate - excess)
+            if target >= 8:
+                clipped = truncate_to_token_budget(victim.content, target, suffix="")
+                kept = count_tokens(clipped)
+                if kept < victim.token_estimate:
+                    idx = included.index(victim)
+                    included[idx] = RenderedSection(
+                        name=victim.name, priority=victim.priority, content=clipped,
+                        token_estimate=kept, max_tokens=victim.max_tokens,
+                    )
+                    trimmed_names.append(victim.name)
+                    truncated_records.append({
+                        "name": victim.name, "priority": victim.priority,
+                        "original_tokens": victim.token_estimate, "kept_tokens": kept,
+                        "reason": "hard_ceiling_trim",
+                    })
+                    total = sum(s.token_estimate for s in included)
+                    continue
+            included = [s for s in included if s is not victim]
+            trimmed_names.append(victim.name)
+            excluded_records.append({
+                "name": victim.name, "priority": victim.priority,
+                "original_tokens": victim.token_estimate, "reason": "evicted_hard_ceiling",
+            })
+            total = sum(s.token_estimate for s in included)
+        return included
+
+    def _drop_over_budget(
+        self,
+        capped: list[RenderedSection],
+        available: int,
+        trimmed_names: list[str],
+        excluded_records: list[dict[str, object]],
+    ) -> list[RenderedSection]:
         total_tokens = sum(s.token_estimate for s in capped)
         if total_tokens <= available:
-            return capped, trimmed_names
-
-        # --- Step 3: Drop sections lowest-importance-first ---
-        # Sort by priority descending (highest number = least important = dropped first).
-        # Stable sort preserves original order among equal priorities.
-        droppable = sorted(
-            capped, key=lambda s: s.priority, reverse=True
-        )
-
+            return capped
         dropped_names: set[str] = set()
-        for section in droppable:
+        for section in sorted(capped, key=lambda s: s.priority, reverse=True):
             if total_tokens <= available:
                 break
-            # Never drop priority 1-2 (identity, task_context, playbook_context).
             if section.priority <= 2:
                 continue
             dropped_names.add(section.name)
             trimmed_names.append(section.name)
+            excluded_records.append({
+                "name": section.name, "priority": section.priority,
+                "original_tokens": section.token_estimate, "reason": "evicted_budget",
+            })
             total_tokens -= section.token_estimate
             logger.warning(
                 "[TokenBudgetManager] Dropped section '%s' (priority %d, %d tokens) — over budget",
-                section.name,
-                section.priority,
-                section.token_estimate,
+                section.name, section.priority, section.token_estimate,
             )
+        return [s for s in capped if s.name not in dropped_names]
 
-        # Rebuild list preserving original order, excluding dropped.
-        included = [s for s in capped if s.name not in dropped_names]
+    def _build_manifest(
+        self,
+        included: list[RenderedSection],
+        available: int,
+        truncated_records: list[dict[str, object]],
+        excluded_records: list[dict[str, object]],
+    ) -> ContextManifest:
+        budget_by_tier: dict[str, int] = {}
+        inc_records: list[dict[str, object]] = []
+        for s in included:
+            key = f"p{s.priority}"
+            budget_by_tier[key] = budget_by_tier.get(key, 0) + s.token_estimate
+            inc_records.append({"name": s.name, "priority": s.priority, "tokens": s.token_estimate})
+        digest = hashlib.sha256("\n".join(s.content for s in included).encode("utf-8")).hexdigest()
+        return ContextManifest(
+            schema_version="context_budget@1",
+            token_budget=max(0, available),
+            total_tokens=sum(s.token_estimate for s in included),
+            packet_sha256=digest,
+            included=inc_records,
+            truncated=truncated_records,
+            excluded=excluded_records,
+            budget_by_tier=budget_by_tier,
+        )
 
-        if total_tokens > available:
+    def allocate_with_manifest(
+        self,
+        sections: list[RenderedSection],
+        budget: TokenBudget,
+        *,
+        hard_ceiling: bool = False,
+    ) -> tuple[list[RenderedSection], list[str], ContextManifest]:
+        """Allocate sections and return ``(included, trimmed_names, manifest)``."""
+        available = budget.available_for_sections
+        trimmed_names: list[str] = []
+        truncated_records: list[dict[str, object]] = []
+        excluded_records: list[dict[str, object]] = []
+        capped = self._cap_sections(sections)
+        included = self._drop_over_budget(capped, available, trimmed_names, excluded_records)
+        if hard_ceiling and sum(s.token_estimate for s in included) > available:
+            included = self._enforce_hard_ceiling(included, available, trimmed_names, truncated_records, excluded_records)
+        elif sum(s.token_estimate for s in included) > available:
             logger.warning(
-                "[TokenBudgetManager] Still over budget after trimming (%d/%d tokens). "
-                "Only priority 1-2 sections remain.",
-                total_tokens,
-                available,
+                "[TokenBudgetManager] Still over budget after trimming (%d/%d tokens). Only priority 1-2 sections remain.",
+                sum(s.token_estimate for s in included), available,
             )
-
-        return included, trimmed_names
+        return included, trimmed_names, self._build_manifest(included, available, truncated_records, excluded_records)
 
 
 # ---------------------------------------------------------------------------

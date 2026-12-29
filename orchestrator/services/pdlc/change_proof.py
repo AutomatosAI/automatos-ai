@@ -13,6 +13,11 @@ from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, Wo
 from core.workspaces.audit import AuditLog
 from services.pdlc.app_check import find_pdlc_app
 from services.pdlc.approvals import policy_rules
+from services.pdlc.change_proof_spec import (
+    extract_agreement_with_spec_fallback,
+    extract_context_manifests,
+    extract_spec_projection,
+)
 from services.pdlc.github_checks import commit_check_name
 from services.pdlc.incident_links import serialize_incident_links_for_releases
 from services.pdlc.prove_pr import PROVE_PR_WORKFLOW_NAME
@@ -271,15 +276,11 @@ def _extract_agreement(
     if kind != "ticket_to_merge":
         return None
     agree_entry = _step_entry(run, "agree")
-    ans = _step_answer(agree_entry)
+    spec_entry = _step_entry(run, "load-spec")
     appr_entry = _step_entry(run, "agree-approval")
+    base = extract_agreement_with_spec_fallback(agree_entry, _step_answer(agree_entry), spec_entry, _step_answer(spec_entry))
     return {
-        "state": agree_entry.get("state"),
-        "clear": ans.get("clear"),
-        "cannot_do": ans.get("cannot-do"),
-        "question": str(ans.get("question") or ""),
-        "acceptance_criteria": str(ans.get("acceptance-criteria") or ""),
-        "plan": str(ans.get("plan") or ""),
+        **base,
         "approved": appr_entry.get("state") == "done",
         "approval_state": appr_entry.get("state"),
         "pending_card": _open_people_card(db, run, ("agree-approval",), members, reader),
@@ -739,6 +740,8 @@ def build_change_proof(
         "policy": _extract_policy(run),
         "approvals": _extract_approvals(db, run, run_cards, names, members, reader),
         "github_check": _extract_github_check(run),
+        "spec": extract_spec_projection(run),
+        "context_manifests": extract_context_manifests(run),
         "audit_trail": _serialize_audit_trail(audit_rows, names),
     }
 

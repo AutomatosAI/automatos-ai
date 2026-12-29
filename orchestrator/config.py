@@ -673,6 +673,8 @@ class Config:
     SANDBOX_AGENTCORE_RUNTIME_ARN: str = (os.getenv("SANDBOX_AGENTCORE_RUNTIME_ARN") or "").strip()
     SANDBOX_AGENTCORE_REGION: str = (os.getenv("SANDBOX_AGENTCORE_REGION") or "").strip()
     SANDBOX_AGENTCORE_QUALIFIER: str = (os.getenv("SANDBOX_AGENTCORE_QUALIFIER") or "DEFAULT").strip() or "DEFAULT"
+    # PRD-325 Wave 1: Default token budget (cl100k_base) for Progressive-Disclosure Context Packets.
+    PDLC_CONTEXT_PACKET_DEFAULT_BUDGET: int = int(os.getenv("PDLC_CONTEXT_PACKET_DEFAULT_BUDGET", "12000"))
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()

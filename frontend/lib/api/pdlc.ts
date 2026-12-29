@@ -3,6 +3,7 @@
  * and Change Proof runs (`/api/v1/pdlc/*`). All calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
+import type { PdlcChangeProofSpec, PdlcContextManifest } from './pdlc-specs'
 
 export type PdlcAppLevel = 'connected' | 'checkable' | 'traceable' | 'releasable'
 export type PdlcApprovalPolicyValue = 'separate' | 'separate_when_sensitive' | 'flexible'
@@ -626,6 +627,8 @@ export interface PdlcChangeProof {
   }
   readonly github_check: PdlcGithubCheckInfo
   readonly audit_trail: readonly PdlcAuditRow[]
+  readonly spec?: PdlcChangeProofSpec | null
+  readonly context_manifests?: readonly PdlcContextManifest[]
 }
 
 export interface ProvePrRequest {

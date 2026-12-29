@@ -424,6 +424,8 @@ class SmartIntentClassifier:
                 "platform_validate_pr_review_config",
                 "platform_get_pr_review_attestation",
             )
+        if any(p in query_lower for p in ("living spec", "context packet", "context manifest", "req-01", "ac-01")):
+            return ("platform_get_living_spec", "platform_preview_context_packet")
         return ()
 
     def _get_platform_tool_hints(self, query_lower: str) -> List[str]:

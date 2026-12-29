@@ -710,7 +710,7 @@ def test_review_pull_request_builtin_workflow_compiles_cleanly() -> None:
     parsed = parse_workflow(source, spec_catalogue)
     assert parsed.body["name"] == "review-pull-request"
     step_ids = [step["id"] for step in parsed.body["steps"]]
-    assert step_ids == ["pr-diff", "review", "post-review", "review-check"]
+    assert step_ids == ["pr-diff", "load-spec", "review", "post-review", "review-check"]
     assert "github.commit-check" not in source
     assert "github.review-check" in source
 

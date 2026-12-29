@@ -40,7 +40,15 @@ ALLOWED_KEYS = frozenset({
     "build",
     "observability",
     "release",
+    "living_spec",
+    "context_packet",
 })
+ALLOWED_LIVING_SPEC_KEYS = frozenset({"commit_to_repo", "default_ceremony"})
+ALLOWED_CONTEXT_PACKET_KEYS = frozenset({"mode", "budget_tokens", "max_neighbors_share", "max_neighbor_tokens"})
+CONTEXT_PACKET_MODES = frozenset({"packet", "legacy"})
+LIVING_SPEC_CEREMONIES = frozenset({"L0", "L1", "L2"})
+MIN_CONTEXT_BUDGET_TOKENS = 2000
+MAX_CONTEXT_BUDGET_TOKENS = 64000
 ALLOWED_BUILD_KEYS = frozenset({"dockerfile", "context", "command"})
 ALLOWED_OBSERVABILITY_KEYS = frozenset({"runbook", "alert_rules", "alert_test_command", "service_labels"})
 ALLOWED_RELEASE_KEYS = frozenset({
@@ -111,6 +119,12 @@ class AppYamlConfig:
     alert_rules_path: Optional[str] = None
     alert_test_command: Optional[str] = None
     service_labels: Tuple[str, ...] = ()
+    living_spec_commit_to_repo: bool = False
+    living_spec_default_ceremony: Optional[str] = None
+    context_packet_mode: str = "packet"
+    context_packet_budget_tokens: Optional[int] = None
+    context_packet_max_neighbors_share: Optional[float] = None
+    context_packet_max_neighbor_tokens: Optional[int] = None
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -151,7 +165,7 @@ def validate_branch_name(raw: Any, *, field: str = "branch") -> str:
         raise AppYamlError(f"{field} must be a non-empty string.")
     cleaned = raw.strip()
     _reject_control_chars(cleaned, field)
-    if cleaned.startswith(("refs/pull/", "pull/")) or not _SAFE_BRANCH_RE.match(cleaned):
+    if cleaned.startswith("-") or cleaned.startswith(("refs/pull/", "pull/")) or not _SAFE_BRANCH_RE.match(cleaned):
         raise AppYamlError(f"{field} is not a valid branch name.")
     return cleaned
 
@@ -403,6 +417,51 @@ def _parse_build_block(raw: Any) -> Tuple[Optional[str], Optional[str], Optional
     return dockerfile, context, command
 
 
+def _parse_living_spec_block(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("living_spec must be a YAML mapping with string keys.")
+    unknown = sorted(set(raw) - ALLOWED_LIVING_SPEC_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in living_spec: {', '.join(unknown)}.")
+    commit_flag = raw.get("commit_to_repo", False)
+    if not isinstance(commit_flag, bool):
+        raise AppYamlError("living_spec.commit_to_repo must be a boolean.")
+    ceremony = raw.get("default_ceremony")
+    if ceremony is not None and (not isinstance(ceremony, str) or ceremony not in LIVING_SPEC_CEREMONIES):
+        raise AppYamlError("living_spec.default_ceremony must be one of: L0, L1, L2.")
+    return {"living_spec_commit_to_repo": commit_flag, "living_spec_default_ceremony": ceremony}
+
+
+def _parse_context_packet_block(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("context_packet must be a YAML mapping with string keys.")
+    unknown = sorted(set(raw) - ALLOWED_CONTEXT_PACKET_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in context_packet: {', '.join(unknown)}.")
+    mode = raw.get("mode", "packet")
+    if not isinstance(mode, str) or mode not in CONTEXT_PACKET_MODES:
+        raise AppYamlError("context_packet.mode must be 'packet' or 'legacy'.")
+    budget = raw.get("budget_tokens")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not MIN_CONTEXT_BUDGET_TOKENS <= budget <= MAX_CONTEXT_BUDGET_TOKENS):
+        raise AppYamlError(f"context_packet.budget_tokens must be an integer in {MIN_CONTEXT_BUDGET_TOKENS}..{MAX_CONTEXT_BUDGET_TOKENS}.")
+    share = raw.get("max_neighbors_share")
+    if share is not None and (isinstance(share, bool) or not isinstance(share, (int, float)) or not 0.10 <= float(share) <= 0.50):
+        raise AppYamlError("context_packet.max_neighbors_share must be between 0.10 and 0.50.")
+    max_nt = raw.get("max_neighbor_tokens")
+    if max_nt is not None and (isinstance(max_nt, bool) or not isinstance(max_nt, int) or not 100 <= max_nt <= 1000):
+        raise AppYamlError("context_packet.max_neighbor_tokens must be an integer in 100..1000.")
+    return {
+        "context_packet_mode": mode,
+        "context_packet_budget_tokens": budget,
+        "context_packet_max_neighbors_share": float(share) if share is not None else None,
+        "context_packet_max_neighbor_tokens": max_nt,
+    }
+
+
 def _parse_version(data: Mapping[str, Any]) -> int:
     if "version" not in data:
         raise AppYamlError("app.yaml must declare 'version: 1'.")
@@ -455,6 +514,8 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
     dockerfile_path, build_context, build_command = _parse_build_block(loaded.get("build"))
     obs = _parse_observability_block(loaded.get("observability"))
     rel = _parse_release_block(loaded.get("release"))
+    lspec = _parse_living_spec_block(loaded.get("living_spec"))
+    cpkt = _parse_context_packet_block(loaded.get("context_packet"))
     return AppYamlConfig(
         version=version,
         name=_parse_optional_name(loaded.get("name")),
@@ -471,4 +532,6 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         container_build_command=build_command,
         **obs,
         **rel,
+        **lspec,
+        **cpkt,
     )

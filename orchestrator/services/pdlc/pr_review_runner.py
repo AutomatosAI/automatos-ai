@@ -166,6 +166,8 @@ def start_pr_review(
     started_by: int,
     created_by: str,
     forge: str = "github",
+    spec_rubric: str = "",
+    spec_deliverable_id: str = "",
 ) -> WorkflowRun:
     """Validate inputs, ensure the forge review workflow is runnable, and start a review run."""
     clean_forge = (forge or "github").strip().lower()
@@ -175,7 +177,17 @@ def start_pr_review(
     )
     defn = ensure_review_workflow(db, workspace_id, saved_by=started_by, forge=clean_forge)
     facts = {"repo": clean_repo, "pull": pull_num, "commit": clean_commit, "branch": clean_branch}
-    return start.start(db, workspace_id, defn.id, facts, start.Starter(person=started_by, created_by=created_by))
+    run = start.start(db, workspace_id, defn.id, facts, start.Starter(person=started_by, created_by=created_by))
+    clean_rubric = str(spec_rubric or "").strip()
+    clean_spec_id = str(spec_deliverable_id or "").strip()
+    if clean_rubric or clean_spec_id:
+        record = dict(run.record) if isinstance(run.record, dict) else {}
+        if clean_rubric:
+            record["spec_rubric"] = clean_rubric
+        if clean_spec_id:
+            record["spec_deliverable_id"] = clean_spec_id
+        run.record = record
+    return run
 
 
 def _step_answer(run: WorkflowRun, step_id: str) -> Mapping[str, Any]:

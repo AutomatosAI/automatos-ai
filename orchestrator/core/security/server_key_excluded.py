@@ -39,6 +39,8 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_list_pr_reviews": A_PERSON_ONLY,  # PRD-323 W2: /api/v1/pdlc/** routes are person-only
     "platform_validate_pr_review_config": A_PERSON_ONLY,  # PRD-323 W2: /api/v1/pdlc/** routes are person-only
     "platform_get_pr_review_attestation": A_PERSON_ONLY,  # PRD-323 W3: /api/v1/pdlc/** routes are person-only
+    "platform_get_living_spec": A_PERSON_ONLY,  # PRD-325 W1: /api/v1/pdlc/** routes are person-only
+    "platform_preview_context_packet": A_PERSON_ONLY,  # PRD-325 W1: /api/v1/pdlc/** routes are person-only
     "platform_check_site_setup": A_PERSON_ONLY,  # PRD-322 US-304: returns inline setup cards for the asking person
     # platform-admin: every admin_only and super_admin_only action (D9), and one read of the install's own settings.
     "platform_change_module_page": PLATFORM_ADMIN,

@@ -20,6 +20,7 @@ import yaml
 from modules.tools.untrusted_output import fence_external_tool_output
 from services.pdlc.app_check import redact_secrets
 from services.pdlc.pr_diff_mapper import MappedDiff, filter_and_anchor_findings
+from services.pdlc.yaml12 import Yaml12SafeLoader, load_yaml12
 
 MAX_CONFIG_BYTES = 32 * 1024
 MAX_STANDARDS_BYTES = 8 * 1024
@@ -67,43 +68,7 @@ class ReviewConfigError(ValueError):
     """Raised when `.automatos-review.yaml` is malformed or fails validation."""
 
 
-_YAML12_PLAIN = (
-    ("tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), "tTfF"),
-    ("tag:yaml.org,2002:int", re.compile(r"^-?[0-9]+$"), "-0123456789"),
-    ("tag:yaml.org,2002:float", re.compile(r"^-?(?:0|[1-9][0-9]*)\.[0-9]+$"), "-0123456789"),
-    ("tag:yaml.org,2002:null", re.compile(r"^(?:~|null|Null|NULL|)$"), ["~", "n", "N", ""]),
-)
-
-
-class _Yaml12SafeLoader(yaml.SafeLoader):
-    """YAML 1.2 Core Schema safe loader: strict booleans, decimal ints, and no aliases/anchors."""
-
-    # Fresh table so global yaml.safe_load() is never mutated.
-    yaml_implicit_resolvers: Dict[str, List[Tuple[str, Any]]] = {}
-
-    def compose_node(self, parent: Any, index: Any) -> Any:
-        event = self.peek_event()
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise ReviewConfigError(".automatos-review.yaml must not use YAML anchors or aliases.")
-        return super().compose_node(parent, index)
-
-    def construct_yaml_int(self, node: Any) -> int:
-        value = str(self.construct_scalar(node)).replace("_", "")
-        return int(value, 10)
-
-    def construct_mapping(self, node: Any, deep: bool = False) -> Dict[Any, Any]:
-        mapping: Dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if key in mapping:
-                raise ReviewConfigError(f"Duplicate key '{key}' in .automatos-review.yaml.")
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
-
-
-_Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:int", _Yaml12SafeLoader.construct_yaml_int)
-for _tag, _pattern, _first in _YAML12_PLAIN:
-    _Yaml12SafeLoader.add_implicit_resolver(_tag, _pattern, list(_first))
+_Yaml12SafeLoader = Yaml12SafeLoader
 
 
 @dataclass(frozen=True)
@@ -259,13 +224,7 @@ def parse_review_config(raw_yaml: str) -> ReviewBotConfig:
         raise ReviewConfigError(f".automatos-review.yaml exceeds {MAX_CONFIG_BYTES} bytes.")
     if _CTRL_RE.search((raw_yaml or "").replace("\n", "").replace("\r", "").replace("\t", "")):
         raise ReviewConfigError(".automatos-review.yaml contains forbidden control characters.")
-    loader = _Yaml12SafeLoader(raw_yaml)
-    try:
-        parsed = loader.get_single_data()
-    except yaml.YAMLError as exc:
-        raise ReviewConfigError(f"Invalid YAML syntax: {exc}") from exc
-    finally:
-        loader.dispose()
+    parsed = load_yaml12(raw_yaml, error_cls=ReviewConfigError, label=".automatos-review.yaml")
     if parsed is None:
         return ReviewBotConfig()
     if not isinstance(parsed, Mapping):

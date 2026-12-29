@@ -177,6 +177,16 @@ def _record_ticket_started_audit(
     )
 
 
+def _attach_spec_reference(run: WorkflowRun, because: dict, spec_deliverable_id: Optional[str]) -> None:
+    clean_spec_id = str(spec_deliverable_id or "").strip()
+    if not clean_spec_id:
+        return
+    because["spec_deliverable_id"] = clean_spec_id
+    record = dict(run.record) if isinstance(run.record, dict) else {}
+    record["spec_deliverable_id"] = clean_spec_id
+    run.record = record
+
+
 def start_ticket_to_merge_run(
     db: Session,
     workspace_id: UUID,
@@ -186,6 +196,7 @@ def start_ticket_to_merge_run(
     app: PdlcApp,
     ticket: BoardTask,
     authors: Optional[List[str]] = None,
+    spec_deliverable_id: Optional[str] = None,
 ) -> WorkflowRun:
     """Start a ``take-ticket-to-merge`` workflow run and record ``pdlc_change:ticket_started`` audit row."""
     base, ticket_seq = _validate_start_inputs(workspace_id, app, ticket)
@@ -205,16 +216,13 @@ def start_ticket_to_merge_run(
     facts = {"ticket": ticket_seq, "app": str(app.id), "repo": str(app.repository), "branch": branch, "base": base}
     run = start.start(db, workspace_id, defn.id, facts, start.Starter(person=actor_id, created_by=created_by))
     label = ticket_number(db, ticket) or f"#{ticket_seq}"
-    run.because = {
-        "source": TICKET_TO_MERGE_SOURCE,
-        "ticket_id": int(ticket.id),
-        "ticket_seq": ticket_seq,
-        "ticket_number": label,
-        "app_id": str(app.id),
-        "branch": branch,
-        "base": base,
+    because = {
+        "source": TICKET_TO_MERGE_SOURCE, "ticket_id": int(ticket.id), "ticket_seq": ticket_seq,
+        "ticket_number": label, "app_id": str(app.id), "branch": branch, "base": base,
         "authors": list(authors or []),
     }
+    _attach_spec_reference(run, because, spec_deliverable_id)
+    run.because = because
     _record_ticket_started_audit(
         db, workspace_id, actor_id, run, app, ticket, branch=branch, base=base, ticket_label=label,
     )
