@@ -549,7 +549,8 @@ class NativeGitHubExecutor:
         thread_id = str(params.get("thread_id") or "").strip()
         if not _GRAPHQL_NODE_ID_RE.match(thread_id):
             raise GitHubAppError("thread_id must be a valid GitHub GraphQL node ID.")
-        return "POST", "/graphql", {"pull_requests": "write"}, {
+        # GitHub GraphQL resolveReviewThread requires BOTH pull_requests:write and contents:write on App tokens.
+        return "POST", "/graphql", {"pull_requests": "write", "contents": "write"}, {
             "query": _RESOLVE_PR_THREAD_MUTATION,
             "variables": {"threadId": thread_id},
         }
