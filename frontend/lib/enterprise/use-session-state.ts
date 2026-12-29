@@ -100,9 +100,9 @@ function useEndedSession(): { ended: boolean; endedReason: string | null } {
 }
 
 /**
- * Ask who-am-I on arrival off the sign-in page, stateless public routes, and routes unavailable in
- * this edition, and again only when a page that needs a person is opened by someone the API did
- * not know: never on each navigation inside the app.
+ * Ask who-am-I on arrival off the sign-in page, stateless public routes, and public routes
+ * unavailable in this edition, and again only when a page that needs a person is opened by
+ * someone the API did not know: never on each navigation inside the app.
  */
 function useAskOnArrival(gate: PageGate, skipProbe: boolean, load: SessionLoad, ask: () => Promise<void>): void {
   const loadRef = useRef(load)
@@ -130,7 +130,9 @@ export function useSessionState(
   const [who, setWho] = useState<WhoAmI | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const gate = pageGateOf(pathname)
-  const skipProbe = isStatelessPublicPath(pathname) || (pathname !== null && !isRouteAvailableInEdition(pathname))
+  const skipProbe =
+    isStatelessPublicPath(pathname) ||
+    (gate === 'public' && pathname !== null && !isRouteAvailableInEdition(pathname))
   const gateRef = useRef(gate)
   gateRef.current = gate
 

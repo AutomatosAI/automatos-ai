@@ -185,6 +185,23 @@ describe('public pages stay public', () => {
     rerender({ path: '/agents' })
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(signInPageFor('/agents')))
   })
+
+  it.each(['/admin/workspaces', '/admin/plugins', '/dev/reset-onboarding'])(
+    'still probes GET /api/v1/auth/me on protected Enterprise SaaS-only route %s',
+    async (path) => {
+      window.history.replaceState(null, '', path)
+      api.get.mockRejectedValueOnce(unauthorized())
+      const navigate = vi.fn()
+      renderHook(() => useSessionState(path, navigate))
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith(signInPageFor(path)))
+
+      api.get.mockResolvedValueOnce(who())
+      nav.pathname = path
+      render(<EnterpriseSessionProvider><p>saas only notice</p></EnterpriseSessionProvider>)
+      expect(await screen.findByText('saas only notice')).toBeTruthy()
+    },
+  )
 })
 
 describe('"Your session ended"', () => {
