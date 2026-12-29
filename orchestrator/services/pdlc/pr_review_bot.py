@@ -448,7 +448,7 @@ def _dedup_and_cap_comments(
             demoted.append({**dict(item), "demote_reason": "duplicate_fingerprint"})
             continue
         if len(comments) >= cap:
-            demoted.append({**dict(item), "demote_reason": "max_comments_cap"})
+            demoted.append({**dict(item), "fingerprint": fp, "demote_reason": "max_comments_cap"})
             continue
         seen_fps.add(fp)
         heading = f"**[{item['severity'].upper()}] {item['title']}**" if item["title"] else f"**[{item['severity'].upper()}]**"

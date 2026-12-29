@@ -46,6 +46,10 @@ MAX_CHANGED_FILES_BYTES = 8 * 1024
 MAX_STANDARDS_FILE_BYTES = 64 * 1024
 STANDARDS_FILENAMES = ("AGENTS.md", "CLAUDE.md")
 _FILENAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f\r\n]+")
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+)
+_PEM_OPEN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")
 
 
 def _said(error: Any) -> str:
@@ -313,27 +317,49 @@ async def _fetch_base_standards_context(
             )
             if not isinstance(res, Mapping) or not res.get("success"):
                 continue
-            text = _decode_standards_blob(res.get("data"))
+            text = _decode_standards_blob(_payload_of(res))
             if text:
                 files[fname] = text
     return build_standards_context(files)
 
 
+def _redact_match_preserving_diff_lines(match: re.Match[str]) -> str:
+    lines = match.group(0).split("\n")
+    out: List[str] = []
+    for idx, ln in enumerate(lines):
+        if idx == 0:
+            out.append("[REDACTED]")
+        elif ln[:1] in ("+", "-", " "):
+            out.append(f"{ln[0]}[REDACTED]")
+        else:
+            out.append("[REDACTED]")
+    return "\n".join(out)
+
+
+def _redact_chunk_preserving_lines(chunk: str) -> str:
+    """Redact secrets inside one file chunk without shifting diff lines or hunk offsets."""
+    cleaned = _PEM_BLOCK_RE.sub(_redact_match_preserving_diff_lines, chunk)
+    cleaned = _PEM_OPEN_RE.sub(_redact_match_preserving_diff_lines, cleaned)
+    return "\n".join(redact_secrets(line) for line in cleaned.split("\n"))
+
+
 def _fence_pr_diff_outputs(
     clean_repo: str, pull_num: int, filenames: List[str], chunks: List[str],
 ) -> Tuple[str, str, str, bool]:
-    # Redact per chunk so cross-file PEM markers cannot swallow subsequent file headers.
-    redacted_diff = "\n\n".join(redact_secrets(chunk) for chunk in chunks)
+    # Redact per chunk preserving diff line counts so hunk numbers never shift and
+    # cross-file PEM markers cannot swallow subsequent file headers.
+    redacted_diff = "\n\n".join(_redact_chunk_preserving_lines(chunk) for chunk in chunks)
     bounded_diff, diff_truncated = truncate_output(redacted_diff, max_bytes=MAX_PR_DIFF_BYTES)
     source = f"github:pr-diff:{clean_repo}#{pull_num}"
     fenced_diff = fence_external_tool_output(bounded_diff, source=source, tool_name="github.pr-diff")
-    mapped = parse_unified_diff("\n\n".join(chunks), max_bytes=MAX_PR_DIFF_BYTES)
-    annotated_diff = mapped.format_for_llm(source=source, tool_name="github.pr-diff")
-    annotated_clipped = (
+    # Build annotated_diff from the exact bounded_diff returned to post-review.
+    mapped = parse_unified_diff(bounded_diff, max_bytes=MAX_PR_DIFF_BYTES)
+    unbounded_annotated = mapped.format_for_llm(fenced=False, max_bytes=None)
+    annotated_clipped = bool(
         mapped.truncated
-        or "[diff truncated" in annotated_diff
-        or len(mapped.format_for_llm(fenced=False, max_bytes=MAX_PR_DIFF_BYTES + 1).encode("utf-8")) > MAX_PR_DIFF_BYTES
+        or len(unbounded_annotated.encode("utf-8")) > MAX_PR_DIFF_BYTES
     )
+    annotated_diff = mapped.format_for_llm(source=source, tool_name="github.pr-diff", max_bytes=MAX_PR_DIFF_BYTES)
     redacted_files = redact_secrets("\n".join(filenames))
     bounded_files, files_truncated = truncate_output(redacted_files, max_bytes=MAX_CHANGED_FILES_BYTES)
     fenced_files = fence_external_tool_output(

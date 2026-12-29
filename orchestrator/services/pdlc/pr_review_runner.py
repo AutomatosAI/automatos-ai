@@ -44,7 +44,7 @@ def _review_workflow_definition(db: Session, workspace_id: UUID) -> Optional[Wor
 
 def _create_review_workflow(
     db: Session, workspace_id: UUID, *, saved_by: int,
-) -> Optional[WorkflowDefinition]:
+) -> Tuple[Optional[WorkflowDefinition], bool]:
     try:
         saved = store.create(
             db,
@@ -54,14 +54,17 @@ def _create_review_workflow(
             note="Built-in Sovereign PR Review Bot workflow",
         )
     except store.NameTaken:
+        existing = _review_workflow_definition(db, workspace_id)
+        if existing is not None:
+            return existing, False
         raise ReviewRunnerError(
             "The 'review-pull-request' workflow is archived in this workspace. "
             "Restore it on the Workflows page first."
         ) from None
     except IntegrityError:
         db.rollback()
-        return None
-    return store.definition(db, workspace_id, saved.definition_id)
+        return None, False
+    return store.definition(db, workspace_id, saved.definition_id), True
 
 
 def ensure_review_workflow(
@@ -75,13 +78,12 @@ def ensure_review_workflow(
     found = _review_workflow_definition(db, workspace_id)
     just_created = False
     if found is None:
-        created = _create_review_workflow(db, workspace_id, saved_by=saved_by)
+        created, just_created = _create_review_workflow(db, workspace_id, saved_by=saved_by)
         if created is None:
             if not _retrying:
                 return ensure_review_workflow(db, workspace_id, saved_by=saved_by, _retrying=True)
             raise ReviewRunnerError("Could not create the 'review-pull-request' workflow concurrently.")
         found = created
-        just_created = True
     saved = store.version(db, found)
 
     checks = checks_to_read(db, workspace_id)

@@ -590,3 +590,116 @@ def test_pr_review_runner_ensure_and_start(db_session) -> None:
     db_session.commit()
     with pytest.raises(WorkflowConfirmationRequiredError):
         pr_review_runner.ensure_review_workflow(db_session, ws2.id, saved_by=u1.id)
+
+    # store.NameTaken race: active workflow exists -> reuse it cleanly instead of failing
+    from services.workflow_engine import store as wf_store
+
+    active_def = pr_review_runner._review_workflow_definition(db_session, ws.id)
+    assert active_def is not None
+    orig_find = pr_review_runner._review_workflow_definition
+    calls = {"n": 0}
+
+    def _race_find(db: Any, wid: Any) -> Any:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else orig_find(db, wid)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(pr_review_runner, "_review_workflow_definition", _race_find)
+        mp.setattr(wf_store, "create", lambda *_a, **_kw: (_ for _ in ()).throw(wf_store.NameTaken("dup")))
+        reused = pr_review_runner.ensure_review_workflow(db_session, ws.id, saved_by=u1.id)
+    assert reused.id == active_def.id
+
+
+@pytest.mark.asyncio
+async def test_coderabbit_round2_envelope_partial_and_utf8_trunc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    agents_b64 = base64.b64encode(b"Enforce tenant scoping.").decode("ascii")
+    base_sha = "b" * 40
+    pem_begin = "-----" + "BEGIN " + "PRIVATE KEY" + "-----"
+    pem_end = "-----" + "END " + "PRIVATE KEY" + "-----"
+    fake_tok = "".join(["ghp", "_", "1234567890", "abcdefghij", "1234567890"])
+
+    class _WrapExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {"number": 4, "state": "open", "changed_files": 1, "head": {"sha": HEAD_SHA}, "base": {"ref": "main", "sha": base_sha}}}
+            if action == "GITHUB_LIST_PULL_REQUEST_FILES":
+                patch = (
+                    "@@ -1,5 +1,6 @@\n top = 1\n"
+                    f"+k = '{pem_begin}\n+body_secret_line\n+{pem_end}'\n+after = 2\n bot = 3"
+                )
+                return {"success": True, "data": {"files": [{"filename": f"src/{fake_tok}.py", "status": "modified", "patch": patch}]}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT" and params.get("path") == "AGENTS.md":
+                return {"success": True, "data": {"successful": True, "error": None, "data": {"encoding": "base64", "size": 24, "content": agents_b64}}}
+            return {"success": False, "status_code": 404, "error": "Not Found"}
+
+    _patch_fake_executor(monkeypatch, _WrapExec())
+    res = await github_pr.do_pr_diff(Call(workspace_id=uuid4(), run_id=uuid4(), step="pr-diff", inputs={"repo": "acme/demo", "pull": 4, "commit": HEAD_SHA}))
+    assert "Enforce tenant scoping." in res["standards"]
+    assert "[R:5] +after = 2" in res["annotated_diff"]
+    assert fake_tok not in res["annotated_diff"] and "[REDACTED]" in res["annotated_diff"]
+
+    big_lines = [f"+line_{i} = {i}" for i in range(600)]
+    big_diff = f"diff --git a/big.py b/big.py\n@@ -1,1 +1,{len(big_lines)} @@\n" + "\n".join(big_lines)
+    partial = pr_diff_mapper.parse_unified_diff(big_diff, max_bytes=512)
+    assert partial.truncated is True and "big.py" in partial.files and 1 in partial.files["big.py"].right_lines
+
+    pad = "a" * (github_pr.MAX_PR_DIFF_BYTES - 16)
+    utf8_chunk = f"--- u.py (modified)\n@@ -1,1 +1,2 @@\n x\n+{pad}€tail"
+    _, _, _, utf8_trunc = github_pr._fence_pr_diff_outputs("acme/demo", 1, ["u.py"], [utf8_chunk])
+    assert utf8_trunc is True
+
+
+@pytest.mark.asyncio
+async def test_coderabbit_round2_cap_demoted_fp_preserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import json
+
+    base_sha = "b" * 40
+    kept_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "First", "RIGHT")
+    cap_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "Second", "RIGHT")
+    old_fp = pr_review_bot.compute_finding_fingerprint("app/main.py", "Gone", "RIGHT")
+    cfg_b64 = base64.b64encode(b"max_comments: 1\nauto_resolve: true\n").decode("ascii")
+    resolved_ids: List[str] = []
+
+    class _CapExec:
+        async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
+            if action == "GITHUB_GET_A_PULL_REQUEST":
+                return {"success": True, "data": {"base": {"ref": "main", "sha": base_sha}}}
+            if action == "GITHUB_GET_REPOSITORY_CONTENT":
+                return {"success": True, "data": {"encoding": "base64", "size": 40, "content": cfg_b64}}
+            if action == "GITHUB_CREATE_PR_REVIEW":
+                return {"success": True, "data": {"id": 888, "html_url": "https://example/888"}}
+            if action == "GITHUB_LIST_PR_REVIEW_THREADS":
+                return {"success": True, "data": {
+                    "viewer": {"login": "sample-app[bot]", "__typename": "User"},
+                    "repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                        {"id": "PRRT_kept", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(kept_fp)}]}},
+                        {"id": "PRRT_cap", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(cap_fp)}]}},
+                        {"id": "PRRT_old", "isResolved": False, "comments": {"nodes": [{"author": {"login": "sample-app", "__typename": "Bot"}, "body": pr_review_bot.format_fingerprint_marker(old_fp)}]}},
+                    ]}}},
+                }}
+            if action == "GITHUB_RESOLVE_PR_REVIEW_THREAD":
+                resolved_ids.append(params["thread_id"])
+                return {"success": True, "data": {"resolveReviewThread": {"thread": {"id": params["thread_id"], "isResolved": True}}}}
+            return {"success": False, "error": "unexpected"}
+
+    _patch_fake_executor(monkeypatch, _CapExec())
+    diff = "diff --git a/app/main.py b/app/main.py\n@@ -1,1 +1,3 @@\n a\n+b\n+c\n"
+    out = await github_review.do_post_review(Call(
+        workspace_id=uuid4(), run_id=uuid4(), step="post-review",
+        inputs={
+            "repo": "acme/demo", "pull": 3, "commit": HEAD_SHA, "event": "COMMENT", "summary": "ok", "diff": diff,
+            "findings_json": json.dumps([
+                {"path": "app/main.py", "line": 2, "side": "RIGHT", "severity": "major", "title": "First", "body": "a"},
+                {"path": "app/main.py", "line": 3, "side": "RIGHT", "severity": "major", "title": "Second", "body": "b"},
+            ]),
+        },
+    ))
+    assert out["inline_count"] == 1 and out["demoted_count"] == 1 and out["resolved_stale_count"] == 1
+    assert resolved_ids == ["PRRT_old"]

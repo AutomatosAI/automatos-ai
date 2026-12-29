@@ -420,7 +420,11 @@ async def do_post_review(call: Call) -> Answer:
             raise NoAnswer(str((result or {}).get("error") or "GitHub PR review creation failed.")[:300])
         resolved_stale_count = 0
         if cfg.auto_resolve:
-            active_fps = [c["fingerprint"] for c in anchored]
+            active_fps = [c["fingerprint"] for c in anchored] + [
+                d["fingerprint"]
+                for d in demoted
+                if d.get("demote_reason") == "max_comments_cap" and d.get("fingerprint")
+            ]
             resolved_stale_count = await _auto_resolve_stale_threads(
                 executor, call.workspace_id, owner, name, pull_num, active_fps,
             )

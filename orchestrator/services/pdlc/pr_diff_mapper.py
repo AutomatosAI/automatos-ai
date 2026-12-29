@@ -101,21 +101,25 @@ class MappedDiff:
         source: str = "github:pr-diff",
         tool_name: str = "pr_diff_mapper",
         redact: bool = True,
-        max_bytes: int = MAX_DIFF_BYTES,
+        max_bytes: Optional[int] = MAX_DIFF_BYTES,
     ) -> str:
         """Render diff lines with explicit ``[R:N]`` / ``[L:N]`` markers for accurate LLM anchoring.
 
-        Secret redaction runs independently inside each file section so a multi-line secret
-        marker in one file can never swallow headers belonging to subsequent files.
+        Secret redaction runs independently inside each file section (including headers) so a
+        multi-line secret marker in one file can never swallow headers of subsequent files.
         """
         parts: List[str] = []
         for path, fmap in self.files.items():
             header, body_lines = _format_file_for_llm(path, fmap)
+            if redact:
+                header = redact_secrets(header)
             body_text = "\n".join(body_lines)
             if redact and body_text:
                 body_text = redact_secrets(body_text)
             parts.append(f"{header}\n{body_text}" if body_text else header)
-        rendered = _truncate_utf8("\n".join(parts), max_bytes)
+        rendered = "\n".join(parts)
+        if max_bytes is not None:
+            rendered = _truncate_utf8(rendered, max_bytes)
         if fenced:
             return fence_external_tool_output(rendered, source=source, tool_name=tool_name)
         return rendered
@@ -383,6 +387,24 @@ def _update_section_meta(line: str, status: str, path: str) -> Tuple[str, str]:
     return status, path
 
 
+def _partial_first_file_map(path: str, status: str, lines: List[str], max_bytes: int) -> Optional[FileDiffMap]:
+    """Keep a line-bounded prefix of the first oversized file so review never receives empty diff."""
+    prefix: List[str] = []
+    used = 0
+    for line in lines:
+        add_bytes = len(line.encode("utf-8")) + (1 if prefix else 0)
+        if used + add_bytes > max_bytes:
+            break
+        prefix.append(line)
+        used += add_bytes
+    if not prefix:
+        return None
+    fmap = _parse_file_patch(path, status, prefix)
+    if fmap is None or not (fmap.right_lines or fmap.left_lines):
+        return None
+    return fmap
+
+
 def parse_unified_diff(
     raw_diff: str,
     *,
@@ -408,6 +430,11 @@ def parse_unified_diff(
         patch_bytes = len(fmap.patch.encode("utf-8"))
         if kept_bytes + patch_bytes > max_bytes:
             truncated = True
+            if not files:
+                partial = _partial_first_file_map(path, status, lines, max_bytes)
+                if partial is not None:
+                    files[path] = partial
+                    kept_bytes = len(partial.patch.encode("utf-8"))
             break
         files[path] = fmap
         kept_bytes += patch_bytes
