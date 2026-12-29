@@ -823,9 +823,17 @@ steps:
       repo: "${repo}"
       branch: "${branch}"
       expected_commit: "from-verified-round"
+  - id: final-head-review
+    title: Link or run final-head PR review attestation
+    after: [final-head]
+    check: pdlc.run-pr-review
+    with:
+      repo: "${repo}"
+      pull: "${open-pr.pull}"
+      head_sha: "${final-head.commit}"
   - id: final-check
     title: Run final app checks at approved commit
-    after: [final-head]
+    after: [final-head-review]
     check: app.check
     with:
       app: "${app}"

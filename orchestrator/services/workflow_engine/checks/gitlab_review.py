@@ -429,11 +429,14 @@ async def do_gitlab_post_review(call: Call) -> Answer:
     except GitLabError as exc:
         raise CheckFailed(str(exc)) from None
 
+    from services.pdlc.scorecard_telemetry import aggregate_review_telemetry_best_effort
+
+    telemetry = await asyncio.to_thread(aggregate_review_telemetry_best_effort, call.workspace_id, call.run_id)
     attestation = build_review_attestation(
         forge="gitlab", repo=repo, pull=mr_iid, commit=commit, branch=target_branch, run_id=str(call.run_id),
         diff_text=raw_diff, config=cfg, verdict=verdict, findings=filtered,
         inline_count=posted_inline, demoted_count=total_demoted, resolved_thread_ids=resolved_ids,
-        review_id=review_id, review_url=html_url,
+        review_id=review_id, review_url=html_url, telemetry=telemetry,
     )
     att_res = await asyncio.to_thread(record_review_attestation_best_effort, call.workspace_id, attestation)
     return {

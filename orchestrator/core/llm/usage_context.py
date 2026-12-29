@@ -138,6 +138,8 @@ def execution_ref_for_context(context: Optional[Mapping[str, Any]]) -> Optional[
     if not isinstance(context, Mapping):
         return None
     lane = lane_for_context(context)
+    if context.get("workflow_run_id"):
+        return f"workflow_run:{context['workflow_run_id']}"
     if context.get("mission_id"):
         return f"mission:{context['mission_id']}"
     if context.get("run_id"):

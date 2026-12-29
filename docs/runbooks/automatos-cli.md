@@ -164,6 +164,11 @@ automatos pdlc spec amend <deliverable_id> --reason "Clarify timeout handling" -
 automatos pdlc spec l0-bypass --ticket-id 42 --summary "Fix typo in error message" --files-count 1 --lines-count 4 --json
 automatos pdlc context-packet preview --app-id <app_id> --touched-files "src/a.py,src/b.py" --spec-id <spec_id> --budget-tokens 12000 --json
 
+# Verification Scorecard & SEC-08 Test Integrity (PRD-325 Wave 2)
+automatos pdlc scorecard <run_id> --table
+automatos pdlc scorecard <run_id> --json
+automatos pdlc scorecard <run_id> --yaml
+
 # End the human session when done
 automatos auth logout --user
 ```

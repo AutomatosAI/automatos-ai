@@ -86,10 +86,44 @@ def _register_preview_context_packet(registry: ActionRegistry) -> None:
     )
 
 
+def _register_get_verification_scorecard(registry: ActionRegistry) -> None:
+    registry.register(
+        ActionDefinition(
+            name="platform_get_verification_scorecard",
+            description=(
+                "Fetch the strictly read-only VerificationScorecard for a workspace PDLC change run, "
+                "including AC-XX coverage, SEC-08 base-branch test-integrity verdict, PRD-313 review "
+                "attestation verification, non-fabricated Speed to Verified Good and Cost per Verified "
+                "Task (with explicit telemetry_gaps when incomplete), risk tier, and routing decision."
+            ),
+            category="pdlc",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "run_id": {
+                        "type": "string",
+                        "description": "UUID of the PDLC workflow run in the current workspace.",
+                    },
+                },
+                "required": ["run_id"],
+            },
+            permission_level="read",
+            requires_confirmation=False,
+            tags=["pdlc", "scorecard", "test-integrity", "read"],
+            examples=[
+                "show verification scorecard for run 11111111-1111-1111-1111-111111111111",
+                "check the test integrity verdict and cost per verified task for this run",
+                "is this PDLC run auto_eligible under a standing rule",
+            ],
+        )
+    )
+
+
 def register_pdlc_spec_actions(registry: ActionRegistry) -> None:
-    """Register read-only Living Spec and Context Packet Auto actions."""
+    """Register read-only Living Spec, Context Packet, and Verification Scorecard Auto actions."""
     _register_get_living_spec(registry)
     _register_preview_context_packet(registry)
+    _register_get_verification_scorecard(registry)
 
 
 __all__ = ["register_pdlc_spec_actions"]

@@ -90,13 +90,41 @@ async def preview_context_packet(db: Session, workspace_id: UUID, params: Params
     }
 
 
+async def get_verification_scorecard(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Fetch the strictly read-only ``VerificationScorecard`` for a workspace PDLC run."""
+    from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
+    from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
+    from services.pdlc.scorecard import build_verification_scorecard
+
+    raw_id = str(params.get("run_id") or "").strip()
+    try:
+        run_uuid = UUID(raw_id)
+    except (ValueError, TypeError):
+        return {"success": False, "error": "Provide a valid UUID for 'run_id'."}
+    run = (
+        db.query(WorkflowRun)
+        .join(WorkflowDefinition, WorkflowRun.definition_id == WorkflowDefinition.id)
+        .filter(
+            WorkflowRun.id == run_uuid,
+            WorkflowRun.workspace_id == workspace_id,
+            WorkflowDefinition.name.in_(PDLC_WORKFLOW_NAMES),
+        )
+        .first()
+    )
+    if run is None:
+        return {"success": False, "error": "Change proof run not found in this workspace."}
+    return {"success": True, "scorecard": build_verification_scorecard(db, workspace_id, run)}
+
+
 PDLC_SPEC_HANDLERS = {
     "platform_get_living_spec": get_living_spec,
     "platform_preview_context_packet": preview_context_packet,
+    "platform_get_verification_scorecard": get_verification_scorecard,
 }
 
 __all__ = [
     "PDLC_SPEC_HANDLERS",
     "get_living_spec",
+    "get_verification_scorecard",
     "preview_context_packet",
 ]
