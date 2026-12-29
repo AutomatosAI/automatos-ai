@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func, text
@@ -32,6 +32,7 @@ from core.database.database import SessionLocal
 from core.models.workflow_definitions import FINISHED, PAUSED, RUNNING, WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
+from services.pdlc.pr_review_bot import normalize_github_login
 from services.pdlc.pr_review_runner import REVIEW_PR_WORKFLOW_NAME
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine import people, start, store
@@ -40,6 +41,7 @@ from services.workflow_engine.checks.base import CheckFailed
 from services.workflow_engine.checks.github_review import (
     GET_FILE_CONTENT_ACTION,
     GET_PULL_REQUEST_ACTION,
+    LIST_PR_REVIEW_THREADS_ACTION,
     REVIEW_CONFIG_PATH,
     _decode_review_config_payload,
 )
@@ -147,13 +149,57 @@ def _parse_open_same_repo_pr(pull_data: Mapping[str, Any]) -> Optional[Tuple[str
         branch = validate_branch_name(str(base.get("ref") or "").strip(), field="branch")
     except (SandboxError, AppYamlError):
         return None
-    base_sha = str(base.get("sha") or "").strip()
-    protected_ref = base_sha if base_sha else branch
-    return commit, branch, protected_ref
+    base_default_raw = str(base_repo.get("default_branch") or "").strip()
+    default_branch = ""
+    if base_default_raw:
+        try:
+            default_branch = validate_branch_name(base_default_raw, field="default_branch")
+        except AppYamlError:
+            return None
+    return commit, branch, default_branch
+
+
+async def _resolve_workspace_bot_login(
+    executor: Any, workspace_id: UUID, owner: str, name: str, pull_num: int,
+) -> str:
+    fields = getattr(executor, "fields", None)
+    if isinstance(fields, Mapping):
+        for key in ("bot_login", "app_slug", "slug"):
+            raw = str(fields.get(key) or "").strip()
+            if raw:
+                return raw
+    try:
+        resp = await executor.execute(
+            action=LIST_PR_REVIEW_THREADS_ACTION,
+            params={"owner": owner, "repo": name, "pull_number": pull_num, "first": 1},
+            agent_id=0, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
+        )
+    except Exception:  # noqa: BLE001 — fall back to strict automatos prefix check below
+        return ""
+    data = resp.get("data") if isinstance(resp, Mapping) and resp.get("success") else None
+    viewer = data.get("viewer") if isinstance(data, Mapping) else None
+    return str(viewer.get("login") or "").strip() if isinstance(viewer, Mapping) else ""
+
+
+async def _matches_workspace_bot(
+    executor: Any, workspace_id: UUID, owner: str, name: str, pull_num: int, requested_login: str,
+) -> bool:
+    norm_req = normalize_github_login(requested_login)
+    if not norm_req:
+        return False
+    expected = await _resolve_workspace_bot_login(executor, workspace_id, owner, name, pull_num)
+    if expected:
+        return norm_req == normalize_github_login(expected)
+    return norm_req.startswith("automatos")
 
 
 async def _fetch_opted_in_pr_target(
-    workspace_id: UUID, repo: str, pull_num: int, trigger_name: str,
+    workspace_id: UUID,
+    repo: str,
+    pull_num: int,
+    trigger_name: str,
+    *,
+    requested_reviewer_login: str = "",
 ) -> Optional[Tuple[str, str]]:
     owner, name = repo.split("/", 1)
     async with gh_checks._executor(workspace_id) as executor:
@@ -168,12 +214,21 @@ async def _fetch_opted_in_pr_target(
         parsed_pr = _parse_open_same_repo_pr(pr_data)
         if parsed_pr is None:
             return None
-        commit, branch, protected_ref = parsed_pr
+        commit, branch, default_branch = parsed_pr
 
-        # Load `.automatos-review.yaml` strictly from the PR's protected base ref (never PR head).
+        if trigger_name == "reviewer_assigned" and not await _matches_workspace_bot(
+            executor, workspace_id, owner, name, pull_num, requested_reviewer_login,
+        ):
+            return None
+
+        # Load `.automatos-review.yaml` strictly from the repository's default branch (never
+        # from an arbitrary PR base branch or PR head commit).
+        cfg_params: Dict[str, Any] = {"owner": owner, "repo": name, "path": REVIEW_CONFIG_PATH}
+        if default_branch:
+            cfg_params["ref"] = default_branch
         cfg_res = await executor.execute(
             action=GET_FILE_CONTENT_ACTION,
-            params={"owner": owner, "repo": name, "path": REVIEW_CONFIG_PATH, "ref": protected_ref},
+            params=cfg_params,
             agent_id=0, workspace_id=workspace_id, app_name="GITHUB", skip_validation=True,
         )
         if not isinstance(cfg_res, Mapping) or not cfg_res.get("success"):
@@ -324,7 +379,13 @@ async def maybe_route_pr_review_signal(
     if found is None:
         return None
 
-    pr_state = await _fetch_opted_in_pr_target(ws_uuid, clean_repo, pull_num, trigger_name)
+    pr_state = await _fetch_opted_in_pr_target(
+        ws_uuid,
+        clean_repo,
+        pull_num,
+        trigger_name,
+        requested_reviewer_login=str(meta.get("requested_reviewer_login") or "").strip(),
+    )
     if pr_state is None:
         return None
     commit, branch = pr_state

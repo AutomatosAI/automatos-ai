@@ -507,7 +507,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
           <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="apps" className="space-y-6 mt-0">
+        <TabsContent value="apps" forceMount className="space-y-6 mt-0 data-[state=inactive]:hidden">
           {error ? (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
               <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>

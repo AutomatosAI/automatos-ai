@@ -259,6 +259,57 @@ def test_config_and_validate_config_endpoints(db_session: Any, monkeypatch: pyte
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": "enabled: yes\n"}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"check_name": "automatos/approved (main)"}}).status_code == 422
     assert client.post("/api/v1/pdlc/reviews/validate-config", json={"config": {"ignore_paths": ["x" * 70_000]}}).status_code == 422
+    assert client.post("/api/v1/pdlc/reviews/validate-config", json={"yaml": "enabled: false\nenabled: true\n"}).status_code == 422
+
+    # Normalized YAML exceeding MAX_CONFIG_BYTES raises ReviewConfigError / returns 422
+    big_cfg = pr_review_bot.ReviewBotConfig(ignore_paths=("a" * 700,) * 50)
+    with pytest.raises(pr_review_bot.ReviewConfigError):
+        pr_review_bot.serialize_review_config(big_cfg)
+    assert client.post(
+        "/api/v1/pdlc/reviews/validate-config",
+        json={"config": {"ignore_paths": ["a" * 700] * 50}},
+    ).status_code == 422
+
+
+def test_non_finite_and_overflow_finding_line_numbers(db_session: Any) -> None:
+    _, findings = pr_review_bot.parse_review_findings('{"findings":[{"path":"app.py","title":"Issue","line":1e309}]}')
+    assert len(findings) == 1 and findings[0].line == 0
+
+    ws, user = _make_workspace_and_user(db_session, role="viewer")
+    defn = _seed_def(db_session, ws.id)
+    run = _seed_run(
+        db_session, ws.id, defn, started_by=user.id,
+        record={"steps": {"review": {"gave": {"findings-json": '{"findings":[{"path":"app.py","title":"Issue","line":1e309}]}'}}}},
+    )
+    db_session.commit()
+    client = _client_for(db_session, ws, user)
+    assert client.get("/api/v1/pdlc/reviews/runs").status_code == 200
+    detail = client.get(f"/api/v1/pdlc/reviews/runs/{run.id}")
+    assert detail.status_code == 200 and detail.json()["findings"][0]["line"] == 0
+
+
+@pytest.mark.asyncio
+async def test_auto_pr_review_actions(db_session: Any) -> None:
+    from modules.tools.discovery.handlers_pr_reviews import PR_REVIEW_HANDLERS
+
+    ws, user = _make_workspace_and_user(db_session, role="viewer")
+    defn = _seed_def(db_session, ws.id)
+    _seed_run(db_session, ws.id, defn, started_by=user.id, repo="acme/demo", pull=7)
+    db_session.commit()
+
+    listed = await PR_REVIEW_HANDLERS["platform_list_pr_reviews"](db_session, ws.id, {"repo": "acme/demo", "limit": 5})
+    assert listed["success"] is True and len(listed["runs"]) == 1 and listed["metrics"]["total_reviews"] == 1
+    bad_repo = await PR_REVIEW_HANDLERS["platform_list_pr_reviews"](db_session, ws.id, {"repo": "../evil"})
+    assert bad_repo["success"] is False
+
+    valid = await PR_REVIEW_HANDLERS["platform_validate_pr_review_config"](
+        db_session, ws.id, {"yaml": "enabled: true\nmax_comments: 6\n"},
+    )
+    assert valid["success"] is True and valid["valid"] is True and valid["config"]["max_comments"] == 6
+    invalid = await PR_REVIEW_HANDLERS["platform_validate_pr_review_config"](
+        db_session, ws.id, {"yaml": "enabled: false\nenabled: true\n"},
+    )
+    assert invalid["success"] is False and invalid["valid"] is False
 
 
 @pytest.mark.asyncio
@@ -273,13 +324,15 @@ async def test_webhook_triggers_auth_opt_in_fork_draft_dedup_and_enterprise(
     pr_data: Dict[str, Any] = {
         "state": "open", "merged": False, "draft": False,
         "head": {"sha": HEAD_SHA, "repo": {"full_name": "acme/demo"}},
-        "base": {"ref": "main", "sha": BASE_SHA, "repo": {"full_name": "acme/demo"}},
+        "base": {"ref": "feature-x", "sha": BASE_SHA, "repo": {"full_name": "acme/demo", "default_branch": "main"}},
     }
     base_cfg_yaml = "enabled: true\ntriggers: [mention, reviewer_assigned]\n"
     cfg_resp: Dict[str, Any] = {
         "success": True,
         "data": {"encoding": "base64", "size": len(base_cfg_yaml), "content": base64.b64encode(base_cfg_yaml.encode()).decode()},
     }
+
+    viewer_login_box: Dict[str, str] = {"login": "automatos-bot[bot]"}
 
     class _FakeExec:
         async def execute(self, *, action: str, params: Dict[str, Any], **_kw: Any) -> Dict[str, Any]:
@@ -288,6 +341,8 @@ async def test_webhook_triggers_auth_opt_in_fork_draft_dedup_and_enterprise(
             if action == "GITHUB_GET_REPOSITORY_CONTENT":
                 config_refs_seen.append(str(params.get("ref") or ""))
                 return cfg_resp
+            if action == "GITHUB_LIST_PR_REVIEW_THREADS":
+                return {"success": True, "data": {"viewer": {"login": viewer_login_box["login"], "__typename": "User"}}}
             return {"success": False, "error": f"unexpected {action}"}
 
     @asynccontextmanager
@@ -339,9 +394,11 @@ async def test_webhook_triggers_auth_opt_in_fork_draft_dedup_and_enterprise(
     _seed_def(db_session, ws.id)
     db_session.commit()
 
-    # 2. Blocks untrusted external commenter & human review_requested
+    # 2. Blocks untrusted external commenter, human review_requested, and unrelated third-party bots
     assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, _mention_sig("NONE")) is None
     assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, _rr_sig("bob", "User")) is None
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, _rr_sig("other-review-app[bot]", "Bot")) is None
+    assert started == []
 
     # 3. Blocks enterprise edition unconditionally
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise", raising=False)
@@ -374,12 +431,20 @@ async def test_webhook_triggers_auth_opt_in_fork_draft_dedup_and_enterprise(
     runnable_ver = SimpleNamespace(version=1, saved_by=viewer.id, confirmed_by=viewer.id)
     assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member) is None
 
-    # 7. Succeeds for authorized member + opted-in base config (ref == BASE_SHA, never HEAD_SHA) & dedups paused/running
+    # 7. Reads config strictly from default_branch ("main", NEVER "feature-x"/BASE_SHA/HEAD_SHA) & dedups paused/running
     runnable_ver = SimpleNamespace(version=1, saved_by=editor.id, confirmed_by=editor.id)
     run_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, mention_member)
     assert run_id is not None and len(started) == 1
-    assert BASE_SHA in config_refs_seen and HEAD_SHA not in config_refs_seen
+    assert "main" in config_refs_seen and "feature-x" not in config_refs_seen
+    assert BASE_SHA not in config_refs_seen and HEAD_SHA not in config_refs_seen
     db_session.commit()
+
+    # Negative check: non-default contributor branch config cannot authorize when default branch returns 404
+    cfg_resp = {"success": False, "status_code": 404, "error": "Not Found"}
+    config_refs_seen.clear()
+    assert await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, rr_bot) is None
+    assert config_refs_seen == ["main"]
+    cfg_resp = {"success": True, "data": {"encoding": "base64", "size": len(base_cfg_yaml), "content": base64.b64encode(base_cfg_yaml.encode()).decode()}}
 
     dup_id = await pr_review_triggers.maybe_route_pr_review_signal(db_session, ws.id, rr_bot)
     assert dup_id == run_id and len(started) == 1

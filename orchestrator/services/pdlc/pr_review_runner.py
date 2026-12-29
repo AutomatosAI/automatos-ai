@@ -181,7 +181,7 @@ def _safe_parse_findings(raw_json: Any) -> Tuple[str, List[ReviewFinding]]:
         return "", []
     try:
         return parse_review_findings(raw_json)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return "", []
 
 

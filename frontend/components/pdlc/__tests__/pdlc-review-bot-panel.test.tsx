@@ -500,4 +500,118 @@ describe('PdlcReviewBotPanel', () => {
     )
     expect(repoInput.value).toBe('custom/repo')
   })
+
+  it('clears YAML preview and validation status when draft changes after validation', async () => {
+    api.get.mockResolvedValueOnce(SAMPLE_RUNS_RESPONSE)
+    api.post.mockResolvedValueOnce({
+      valid: true,
+      config: {
+        enabled: true,
+        triggers: ['webhook'],
+        lenses: ['correctness', 'appsec'],
+        min_severity: 'minor',
+        block_on: 'none',
+        ignore_paths: [],
+        max_comments: 15,
+        auto_resolve: true,
+        check_name: 'automatos/pr-review',
+      },
+      yaml: 'enabled: true\nblock_on: none\n',
+    })
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    await screen.findByTestId('pdlc-review-config-editor')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    expect(await screen.findByTestId('pdlc-review-yaml-preview')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Copy \.automatos-review\.yaml/i })).toBeTruthy()
+
+    // Editing any field invalidates the generated YAML preview so stale YAML cannot be copied
+    fireEvent.change(screen.getByLabelText('Block PR on'), { target: { value: 'major' } })
+    expect(screen.queryByTestId('pdlc-review-yaml-preview')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Copy \.automatos-review\.yaml/i })).toBeNull()
+    expect(screen.queryByText(/Configuration is valid/i)).toBeNull()
+  })
+
+  it('ignores stale validation response when user edits draft while request is in flight', async () => {
+    let resolveValidate!: (val: unknown) => void
+    const pendingValidate = new Promise((resolve) => {
+      resolveValidate = resolve
+    })
+    api.get.mockResolvedValueOnce(SAMPLE_RUNS_RESPONSE)
+    api.post.mockReturnValueOnce(pendingValidate)
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    await screen.findByTestId('pdlc-review-config-editor')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    const blockSelect = screen.getByLabelText('Block PR on') as HTMLSelectElement
+    fireEvent.change(blockSelect, { target: { value: 'blocker' } })
+
+    resolveValidate({
+      valid: true,
+      config: {
+        enabled: true,
+        triggers: ['webhook'],
+        lenses: ['correctness', 'appsec'],
+        min_severity: 'minor',
+        block_on: 'none',
+        ignore_paths: [],
+        max_comments: 15,
+        auto_resolve: true,
+        check_name: 'automatos/pr-review',
+      },
+      yaml: 'enabled: true\nblock_on: none\n',
+    })
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Validate & Generate YAML' }) as HTMLButtonElement).disabled).toBe(false)
+    })
+    expect(blockSelect.value).toBe('blocker')
+    expect(screen.queryByTestId('pdlc-review-yaml-preview')).toBeNull()
+  })
+
+  it('invalidates cached detail and refetches when a refreshed expanded run changes state or findings count', async () => {
+    const runningRun = {
+      ...SAMPLE_RUNS_RESPONSE.runs[0],
+      run_id: 'rev-live',
+      state: 'running',
+      outcome: null,
+      findings_count: 0,
+      ended_at: null,
+    }
+    const completedRun = {
+      ...runningRun,
+      state: 'completed',
+      outcome: 'changes_requested',
+      findings_count: 1,
+      ended_at: '2026-12-29T08:05:00Z',
+    }
+    let listCall = 0
+    let detailCall = 0
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/pdlc/reviews/runs?')) {
+        listCall += 1
+        return { ...SAMPLE_RUNS_RESPONSE, runs: [listCall === 1 ? runningRun : completedRun] }
+      }
+      if (path === '/api/v1/pdlc/reviews/runs/rev-live') {
+        detailCall += 1
+        return detailCall === 1
+          ? { ...runningRun, findings: [] }
+          : { ...completedRun, findings: [SAMPLE_DETAIL.findings[0]] }
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    const row = await screen.findByRole('article', { name: 'Review acme/checkout#42' })
+    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
+    expect(await screen.findByText('No structured findings recorded for this review run.')).toBeTruthy()
+    expect(detailCall).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    const findingsBox = await screen.findByTestId('pdlc-review-findings-rev-live')
+    expect(findingsBox.textContent).toContain('Missing idempotency key on charge creation')
+    expect(detailCall).toBe(2)
+  })
 })

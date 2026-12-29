@@ -1,6 +1,8 @@
 """``automatos pdlc review*`` — Sovereign PR Review Bot CLI commands (PRD-323 Wave 2)."""
 from __future__ import annotations
 
+import inspect
+import math
 import re
 import sys
 import time
@@ -64,6 +66,16 @@ def parse_review_target(target: str) -> Dict[str, Any]:
     )
 
 
+def _client_accepts_timeout(client: Any) -> bool:
+    try:
+        sig = inspect.signature(client.request_json)
+    except (TypeError, ValueError):
+        return False
+    return "timeout" in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
 def _poll_review_run(
     client: Any,
     run_id: str,
@@ -72,8 +84,15 @@ def _poll_review_run(
     poll_interval_s: float,
 ) -> Dict[str, Any]:
     deadline = time.monotonic() + timeout_s
+    accepts_timeout = _client_accepts_timeout(client)
     while True:
-        data = client.request_json("GET", f"/api/v1/pdlc/reviews/runs/{run_id}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise WaitTimeoutError(f"Timed out after {timeout_s:g}s waiting for review run {run_id}.")
+        kwargs: Dict[str, Any] = {"timeout": remaining} if accepts_timeout else {}
+        data = client.request_json("GET", f"/api/v1/pdlc/reviews/runs/{run_id}", **kwargs)
+        if time.monotonic() > deadline:
+            raise WaitTimeoutError(f"Timed out after {timeout_s:g}s waiting for review run {run_id}.")
         if not isinstance(data, dict):
             raise WaitTimeoutError(f"Review run {run_id} returned an unexpected payload.")
         state = str(data.get("state") or "").lower()
@@ -142,6 +161,10 @@ def review_start(
     wait_timeout: float,
     poll_interval: float,
 ) -> None:
+    if not math.isfinite(wait_timeout):
+        raise click.BadParameter("must be a finite number.", param_hint="--timeout")
+    if not math.isfinite(poll_interval):
+        raise click.BadParameter("must be a finite number.", param_hint="--poll-interval")
     payload = parse_review_target(target)
     with human_client(ctx) as client:
         data = client.request_json("POST", "/api/v1/pdlc/reviews/start", json_body=payload)

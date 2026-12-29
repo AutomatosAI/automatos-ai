@@ -139,6 +139,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_propose_change",
     "platform_list_scheduled_tasks", "platform_get_schedule", "platform_list_missions", "platform_list_watches",
     "platform_list_workflows", "platform_read_workflow", "platform_try_workflow",  # PRD-320: reads of what a workflow does
+    "platform_list_pr_reviews", "platform_validate_pr_review_config",  # PRD-323 W2: read-only PR review helpers
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",

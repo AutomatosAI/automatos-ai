@@ -170,6 +170,45 @@ def test_review_wait_success_failure_and_timeout(tmp_path: Path) -> None:
     assert timed_out.exit_code == int(ExitCode.TIMEOUT)
 
 
+def test_review_wait_rejects_non_finite_and_late_response(tmp_path: Path) -> None:
+    import time as _time
+
+    from automatos_cli.commands.pdlc_reviews import _poll_review_run
+    from automatos_cli.errors import WaitTimeoutError
+
+    calls: List[str] = []
+
+    def fail_if_called(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        return httpx.Response(500)
+
+    cfg = tmp_path / "config.toml"
+    _save_human(cfg)
+    for flag in ("--timeout", "--poll-interval"):
+        bad = _invoke(
+            ["pdlc", "review", "acme/demo#4", "--wait", flag, "nan"],
+            transport=httpx.MockTransport(fail_if_called),
+            config_path=cfg,
+        )
+        assert bad.exit_code == int(ExitCode.AUTH_OR_USAGE), f"{flag} nan -> {bad.exit_code}: {bad.output}"
+    assert calls == []
+
+    class _SlowClient:
+        def __init__(self) -> None:
+            self.seen_timeouts: List[float] = []
+
+        def request_json(self, _method: str, _path: str, *, timeout: Optional[float] = None) -> Dict[str, Any]:
+            assert timeout is not None
+            self.seen_timeouts.append(timeout)
+            _time.sleep(0.08)
+            return _sample_run("finished")
+
+    slow = _SlowClient()
+    with pytest.raises(WaitTimeoutError):
+        _poll_review_run(slow, RUN_ID, timeout_s=0.05, poll_interval_s=0.01)
+    assert len(slow.seen_timeouts) == 1 and slow.seen_timeouts[0] <= 0.05
+
+
 def test_review_runs_show_and_config_commands(tmp_path: Path) -> None:
     seen: List[Tuple[str, str, Dict[str, List[str]]]] = []
 

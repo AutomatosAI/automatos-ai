@@ -399,6 +399,66 @@ export interface PdlcReviewConfigEditorProps {
   apps?: readonly PdlcApp[]
 }
 
+interface ReviewConfigCallbacks {
+  mountedRef: { current: boolean }
+  draftRevRef: { current: number }
+  applyConfig: (config: PdlcReviewBotConfig, yaml: string, source?: 'repo' | 'default') => void
+  setStatusMsg: (msg: string | null) => void
+  setErrorMsg: (msg: string | null) => void
+}
+
+async function runRepoConfigLoad(
+  repo: string,
+  rev: number,
+  gen: number,
+  genRef: { current: number },
+  setLoading: (v: boolean) => void,
+  cb: ReviewConfigCallbacks,
+) {
+  try {
+    const res = await getPdlcReviewConfig(repo)
+    if (!cb.mountedRef.current || cb.draftRevRef.current !== rev) return
+    cb.applyConfig(res.config, res.yaml, res.source)
+    cb.setStatusMsg(
+      res.source === 'repo'
+        ? `Loaded .automatos-review.yaml from ${res.repo}.`
+        : `No .automatos-review.yaml found in ${res.repo} — loaded defaults.`,
+    )
+  } catch (err) {
+    if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
+      cb.setErrorMsg(extractConfigError(err, 'Could not load review config from repository.'))
+    }
+  } finally {
+    if (cb.mountedRef.current && genRef.current === gen) setLoading(false)
+  }
+}
+
+async function runConfigValidation(
+  payload: PdlcReviewBotConfig,
+  rev: number,
+  gen: number,
+  genRef: { current: number },
+  setValidating: (v: boolean) => void,
+  cb: ReviewConfigCallbacks,
+) {
+  try {
+    const res = await validatePdlcReviewConfig({ config: payload })
+    if (!cb.mountedRef.current || cb.draftRevRef.current !== rev) return
+    if (!res.valid) {
+      cb.setErrorMsg('Review config did not pass validation.')
+      return
+    }
+    cb.applyConfig(res.config, res.yaml)
+    cb.setStatusMsg('Configuration is valid and ready to commit as .automatos-review.yaml.')
+  } catch (err) {
+    if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
+      cb.setErrorMsg(extractConfigError(err, 'Could not validate review configuration.'))
+    }
+  } finally {
+    if (cb.mountedRef.current && genRef.current === gen) setValidating(false)
+  }
+}
+
 /** Interactive `.automatos-review.yaml` posture configurator with repo loading and server-side validation. */
 export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProps) {
   const uniqueRepos = Array.from(new Set(apps.map((a) => a.repository).filter(Boolean)))
@@ -406,6 +466,9 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
   const [repo, setRepo] = useState(firstRepo)
   const repoDirtyRef = useRef(false)
   const mountedRef = useRef(true)
+  const draftRevRef = useRef(0)
+  const loadGenRef = useRef(0)
+  const validateGenRef = useRef(0)
   const [config, setConfig] = useState<PdlcReviewBotConfig>(DEFAULT_CONFIG)
   const [ignorePathsText, setIgnorePathsText] = useState('')
   const [yamlPreview, setYamlPreview] = useState('')
@@ -426,7 +489,22 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
     if (!repoDirtyRef.current && firstRepo) setRepo(firstRepo)
   }, [firstRepo])
 
-  const handleLoadFromRepo = async () => {
+  const applyConfig = (next: PdlcReviewBotConfig, yaml: string, source?: 'repo' | 'default') => {
+    setConfig(next)
+    setIgnorePathsText(next.ignore_paths.join('\n'))
+    setYamlPreview(yaml)
+    if (source) setConfigSource(source)
+  }
+
+  const callbacks: ReviewConfigCallbacks = { mountedRef, draftRevRef, applyConfig, setStatusMsg, setErrorMsg }
+
+  const invalidatePreview = () => {
+    draftRevRef.current += 1
+    setYamlPreview('')
+    setStatusMsg(null)
+  }
+
+  const handleLoadFromRepo = () => {
     const cleanRepo = repo.trim()
     if (!cleanRepo) {
       setErrorMsg('Enter a repository (owner/repo) to load its config.')
@@ -435,26 +513,10 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
     setLoadingRepo(true)
     setErrorMsg(null)
     setStatusMsg(null)
-    try {
-      const res = await getPdlcReviewConfig(cleanRepo)
-      if (!mountedRef.current) return
-      setConfig(res.config)
-      setIgnorePathsText(res.config.ignore_paths.join('\n'))
-      setYamlPreview(res.yaml)
-      setConfigSource(res.source)
-      setStatusMsg(
-        res.source === 'repo'
-          ? `Loaded .automatos-review.yaml from ${res.repo}.`
-          : `No .automatos-review.yaml found in ${res.repo} — loaded defaults.`,
-      )
-    } catch (err) {
-      if (mountedRef.current) setErrorMsg(extractConfigError(err, 'Could not load review config from repository.'))
-    } finally {
-      if (mountedRef.current) setLoadingRepo(false)
-    }
+    void runRepoConfigLoad(cleanRepo, ++draftRevRef.current, ++loadGenRef.current, loadGenRef, setLoadingRepo, callbacks)
   }
 
-  const handleValidate = async (event: FormEvent) => {
+  const handleValidate = (event: FormEvent) => {
     event.preventDefault()
     if (config.lenses.length === 0) {
       setErrorMsg('Select at least one review lens.')
@@ -468,22 +530,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
     setValidating(true)
     setErrorMsg(null)
     setStatusMsg(null)
-    try {
-      const res = await validatePdlcReviewConfig({ config: payload })
-      if (!mountedRef.current) return
-      if (!res.valid) {
-        setErrorMsg('Review config did not pass validation.')
-        return
-      }
-      setConfig(res.config)
-      setIgnorePathsText(res.config.ignore_paths.join('\n'))
-      setYamlPreview(res.yaml)
-      setStatusMsg('Configuration is valid and ready to commit as .automatos-review.yaml.')
-    } catch (err) {
-      if (mountedRef.current) setErrorMsg(extractConfigError(err, 'Could not validate review configuration.'))
-    } finally {
-      if (mountedRef.current) setValidating(false)
-    }
+    void runConfigValidation(payload, draftRevRef.current, ++validateGenRef.current, validateGenRef, setValidating, callbacks)
   }
 
   return (
@@ -501,7 +548,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
           repoDirtyRef.current = true
           setRepo(next)
         }}
-        onLoad={() => void handleLoadFromRepo()}
+        onLoad={handleLoadFromRepo}
       />
       <ReviewConfigForm
         config={config}
@@ -509,9 +556,15 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
         validating={validating}
         statusMsg={statusMsg}
         errorMsg={errorMsg}
-        onConfigChange={setConfig}
-        onIgnorePathsChange={setIgnorePathsText}
-        onSubmit={(e) => void handleValidate(e)}
+        onConfigChange={(updater) => {
+          invalidatePreview()
+          setConfig(updater)
+        }}
+        onIgnorePathsChange={(next) => {
+          invalidatePreview()
+          setIgnorePathsText(next)
+        }}
+        onSubmit={handleValidate}
       />
       {yamlPreview && <ValidatedYamlPreview yaml={yamlPreview} onCopyError={setErrorMsg} />}
     </section>

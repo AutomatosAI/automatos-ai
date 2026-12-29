@@ -247,7 +247,10 @@ async def get_review_config(
     except GitGrantError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     source, cfg = await _fetch_repo_review_config(ctx.workspace_id, clean_repo)
-    cfg_dict, cfg_yaml = serialize_review_config(cfg)
+    try:
+        cfg_dict, cfg_yaml = serialize_review_config(cfg)
+    except ReviewConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return {"repo": clean_repo, "source": source, "config": cfg_dict, "yaml": cfg_yaml}
 
 

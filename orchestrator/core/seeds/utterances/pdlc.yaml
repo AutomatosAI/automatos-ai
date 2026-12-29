@@ -81,3 +81,17 @@ actions:
     source: authored
   - text: register a zero-to-site PDLC app with my Firebase Hosting connection
     source: authored
+  platform_list_pr_reviews:
+  - text: list recent PR review runs
+    source: example
+  - text: show our PR review bot metrics for acme/demo
+    source: example
+  - text: how many blocking PR reviews ran this week
+    source: example
+  platform_validate_pr_review_config:
+  - text: validate this .automatos-review.yaml config
+    source: example
+  - text: check if my PR review bot YAML is valid
+    source: example
+  - text: lint my automatos review config
+    source: example

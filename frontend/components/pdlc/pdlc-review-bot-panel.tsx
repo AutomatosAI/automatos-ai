@@ -456,6 +456,26 @@ const EMPTY_METRICS: PdlcReviewMetrics = {
   total_resolved_stale: 0,
 }
 
+function summaryFingerprint(run: PdlcReviewRunSummary): string {
+  return `${run.state}:${run.outcome ?? ''}:${run.findings_count}:${run.ended_at ?? ''}`
+}
+
+function collectChangedRunIds(
+  prevFps: Record<string, string>,
+  runs: readonly PdlcReviewRunSummary[],
+): { nextFps: Record<string, string>; changedIds: string[] } {
+  const nextFps: Record<string, string> = {}
+  const changedIds: string[] = []
+  for (const run of runs) {
+    const fp = summaryFingerprint(run)
+    nextFps[run.run_id] = fp
+    if (prevFps[run.run_id] !== undefined && prevFps[run.run_id] !== fp) {
+      changedIds.push(run.run_id)
+    }
+  }
+  return { nextFps, changedIds }
+}
+
 /** Studio UI panel for PDLC PR Review Bot metrics, ad-hoc runs, findings drawer, and YAML posture config. */
 export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [runs, setRuns] = useState<readonly PdlcReviewRunSummary[]>([])
@@ -468,11 +488,44 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
   const loadGenRef = useRef(0)
   const mountedRef = useRef(true)
+  const fingerprintsRef = useRef<Record<string, string>>({})
+  const expandedRunIdRef = useRef<string | null>(null)
+  const detailGenRef = useRef<Record<string, number>>({})
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    expandedRunIdRef.current = expandedRunId
+  }, [expandedRunId])
+
+  const fetchRunDetail = useCallback(async (runId: string) => {
+    const gen = (detailGenRef.current[runId] ?? 0) + 1
+    detailGenRef.current[runId] = gen
+    setLoadingDetailId(runId)
+    setDetailErrors((prev) => {
+      const next = { ...prev }
+      delete next[runId]
+      return next
+    })
+    try {
+      const detail = await getPdlcReviewRun(runId)
+      if (!mountedRef.current || detailGenRef.current[runId] !== gen) return
+      setDetailsById((prev) => ({ ...prev, [runId]: detail }))
+    } catch (err) {
+      if (!mountedRef.current || detailGenRef.current[runId] !== gen) return
+      setDetailErrors((prev) => ({
+        ...prev,
+        [runId]: extractReviewApiError(err, 'Could not load review findings.'),
+      }))
+    } finally {
+      if (mountedRef.current && detailGenRef.current[runId] === gen) {
+        setLoadingDetailId((cur) => (cur === runId ? null : cur))
+      }
     }
   }, [])
 
@@ -483,40 +536,34 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
     try {
       const res = await listPdlcReviewRuns({ limit: 25 })
       if (!mountedRef.current || gen !== loadGenRef.current) return
+      const { nextFps, changedIds } = collectChangedRunIds(fingerprintsRef.current, res.runs)
+      fingerprintsRef.current = nextFps
       setRuns(res.runs)
       setMetrics(res.metrics)
+      if (changedIds.length > 0) {
+        setDetailsById((prev) => {
+          const next = { ...prev }
+          for (const id of changedIds) delete next[id]
+          return next
+        })
+        setDetailErrors((prev) => {
+          const next = { ...prev }
+          for (const id of changedIds) delete next[id]
+          return next
+        })
+        const activeId = expandedRunIdRef.current
+        if (activeId && changedIds.includes(activeId)) void fetchRunDetail(activeId)
+      }
     } catch (err) {
       if (mountedRef.current && gen === loadGenRef.current) setError(err)
     } finally {
       if (mountedRef.current && gen === loadGenRef.current) setLoading(false)
     }
-  }, [])
+  }, [fetchRunDetail])
 
   useEffect(() => {
     void loadRuns()
   }, [loadRuns])
-
-  const fetchRunDetail = useCallback(async (runId: string) => {
-    setLoadingDetailId(runId)
-    setDetailErrors((prev) => {
-      const next = { ...prev }
-      delete next[runId]
-      return next
-    })
-    try {
-      const detail = await getPdlcReviewRun(runId)
-      if (!mountedRef.current) return
-      setDetailsById((prev) => ({ ...prev, [runId]: detail }))
-    } catch (err) {
-      if (!mountedRef.current) return
-      setDetailErrors((prev) => ({
-        ...prev,
-        [runId]: extractReviewApiError(err, 'Could not load review findings.'),
-      }))
-    } finally {
-      if (mountedRef.current) setLoadingDetailId((cur) => (cur === runId ? null : cur))
-    }
-  }, [])
 
   const handleToggleRun = (runId: string) => {
     if (expandedRunId === runId) {

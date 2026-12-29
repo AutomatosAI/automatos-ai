@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -89,6 +90,15 @@ class _Yaml12SafeLoader(yaml.SafeLoader):
     def construct_yaml_int(self, node: Any) -> int:
         value = str(self.construct_scalar(node)).replace("_", "")
         return int(value, 10)
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Dict[Any, Any]:
+        mapping: Dict[Any, Any] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise ReviewConfigError(f"Duplicate key '{key}' in .automatos-review.yaml.")
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
 
 
 _Yaml12SafeLoader.add_constructor("tag:yaml.org,2002:int", _Yaml12SafeLoader.construct_yaml_int)
@@ -296,6 +306,8 @@ def serialize_review_config(cfg: ReviewBotConfig) -> Tuple[Dict[str, Any], str]:
         "check_name": str(cfg.check_name),
     }
     normalized_yaml = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+    if len(normalized_yaml.encode("utf-8")) > MAX_CONFIG_BYTES:
+        raise ReviewConfigError(f".automatos-review.yaml exceeds {MAX_CONFIG_BYTES} bytes.")
     return data, normalized_yaml
 
 
@@ -394,10 +406,13 @@ def _coerce_finding(item: Mapping[str, Any]) -> Optional[ReviewFinding]:
     if side not in ("RIGHT", "LEFT"):
         side = "RIGHT"
     raw_line = item.get("line")
-    try:
-        line = int(raw_line) if not isinstance(raw_line, bool) else 0
-    except (TypeError, ValueError):
+    if isinstance(raw_line, bool) or (isinstance(raw_line, float) and not math.isfinite(raw_line)):
         line = 0
+    else:
+        try:
+            line = int(raw_line)
+        except (TypeError, ValueError, OverflowError):
+            line = 0
     severity = normalize_severity(item.get("severity"))
     fp = str(item.get("fingerprint") or "").strip() or compute_finding_fingerprint(path, title or body, side)
     return ReviewFinding(
