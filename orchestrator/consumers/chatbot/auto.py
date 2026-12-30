@@ -335,6 +335,9 @@ _PLATFORM_KEYWORDS = {
     "platform_pdlc_list_clusters": [  # PRD-326 US-206
         "list cluster agents", "pdlc clusters", "connected clusters", "outbound cluster agent",
     ],
+    "platform_pdlc_list_deploy_targets": [  # PRD-327 US-103
+        "list deploy targets", "pdlc deploy targets", "connected deploy targets", "hosting targets",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

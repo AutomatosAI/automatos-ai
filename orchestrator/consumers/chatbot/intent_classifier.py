@@ -434,6 +434,7 @@ class SmartIntentClassifier:
                 "promote to prod", "gitops", "sync composio",
                 "automation blueprint", "compose blueprint", "companion workflow", "ddef_hmac",
                 "cluster agent", "cluster agents", "pdlc clusters", "connected clusters",
+                "deploy target", "deploy targets", "hosting target", "hosting targets",
             )
         ):
             return (
@@ -451,6 +452,7 @@ class SmartIntentClassifier:
                 "platform_pdlc_compose_blueprint",
                 "platform_pdlc_get_blueprint",
                 "platform_pdlc_list_clusters",
+                "platform_pdlc_list_deploy_targets",
             )
         return ()
 

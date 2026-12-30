@@ -267,6 +267,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.pdlc_environments"),
     RouterSpec("api.pdlc_blueprints"),
     RouterSpec("api.pdlc_clusters"),
+    # PRD-327 Wave 1 (US-103) -- Unified PDLC Deploy Targets API (cloud hosting + Cluster Agents).
+    RouterSpec("api.pdlc_deploy_targets"),
     # PRD-326 Wave 1 (US-101 / IDEA-076) -- Human-authenticated Shopify Custom App connect (workspace:manage).
     RouterSpec("api.shopify_custom_app"),
 )

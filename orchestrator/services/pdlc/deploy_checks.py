@@ -17,22 +17,33 @@ from core.models.credentials import Credential, CredentialType
 from core.models.workflow_definitions import WorkflowRun, WorkflowVersion
 from core.services.approval_grants import is_authorising
 from core.workspaces.audit import AuditLog, AuditService
-from services.deploy_targets.firebase_auth import infer_firebase_auth_mode, resolve_firebase_access_token
+from services.deploy_targets.firebase_auth import infer_firebase_auth_mode
 from services.deploy_targets.firebase_errors import (
+    PROJECT_ID_RE,
+    SITE_ID_RE,
     FirebaseHostingError,
     parse_expire_ttl_seconds,
     validate_channel_id,
     validate_project_id,
     validate_site_id,
-    validate_version_name,
 )
 from services.deploy_targets.firebase_hosting import (
     MAX_DEPLOY_FILES,
     MAX_SINGLE_FILE_BYTES,
     MAX_TOTAL_DEPLOY_BYTES,
-    FirebaseHostingDeployExecutor,
     PreviewDeployResult,
     PromotionApproval,
+)
+from services.deploy_targets.protocol import (
+    DeployTargetError,
+    DeployTargetProvider,
+    LivePromoteOutput,
+    PreviewDeployOutput,
+)
+from services.deploy_targets.registry import (
+    get_hosting_provider,
+    is_hosting_provider,
+    list_hosting_provider_ids,
 )
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.checks import github as gh_checks
@@ -174,9 +185,9 @@ async def _fetch_commit_files(
     return files
 
 
-def _load_firebase_credential_sync(
+def _load_hosting_credential_sync(
     workspace_id: UUID, credential_id: int
-) -> Tuple[int, str, Dict[str, Any]]:
+) -> Tuple[int, str, str, Dict[str, Any]]:
     db = SessionLocal()
     try:
         row = (
@@ -189,12 +200,13 @@ def _load_firebase_credential_sync(
             )
             .first()
         )
-        if row is None or row[1] != "google_firebase_hosting":
-            raise CheckFailed("Active google_firebase_hosting credential not found in this workspace.")
+        if row is None or not is_hosting_provider(row[1]):
+            supported = ", ".join(list_hosting_provider_ids()) or "google_firebase_hosting"
+            raise CheckFailed(f"Active hosting deploy credential ({supported}) not found in this workspace.")
         cred = row[0]
         cred_data = resolve_credential_row_sync(db, cred, service_name="pdlc_deploy")
         source_kind = getattr(cred, "source_kind", SOURCE_INTERNAL) or SOURCE_INTERNAL
-        return int(cred.id), source_kind, dict(cred_data)
+        return int(cred.id), str(row[1]), source_kind, dict(cred_data)
     finally:
         db.rollback()
         db.close()
@@ -216,44 +228,175 @@ def _close_session_sync(db: Any) -> None:
         db.close()
 
 
+def _is_transient_deploy_error(exc: Exception) -> bool:
+    if isinstance(exc, DeployTargetError):
+        return exc.transient or (exc.status_code or 0) >= 500
+    if isinstance(exc, FirebaseHostingError):
+        return exc.code in _TRANSIENT_FIREBASE_CODES or (exc.status_code or 0) >= 500
+    return False
+
+
+class _ProviderExecutorAdapter:
+    """Dispatches workflow deploy checks through any registered ``DeployTargetProvider``."""
+
+    def __init__(
+        self,
+        *,
+        provider: DeployTargetProvider,
+        cred_id: int,
+        source_kind: str,
+        cred_data: Dict[str, Any],
+        workspace_id: UUID,
+    ) -> None:
+        self._provider = provider
+        self._cred_id = cred_id
+        self._source_kind = source_kind
+        self._cred_data = cred_data
+        self._workspace_id = workspace_id
+
+    def _needs_oauth_refresh(self) -> bool:
+        return (
+            self._provider.provider_id == "google_firebase_hosting"
+            and infer_firebase_auth_mode(self._cred_data) == "oauth2_pkce"
+            and self._source_kind == SOURCE_INTERNAL
+        )
+
+    async def _open_refresh(self) -> Tuple[Any, Optional[Credential]]:
+        if not self._needs_oauth_refresh():
+            return None, None
+        return await asyncio.to_thread(_open_oauth_refresh_session_sync, self._cred_id)
+
+    async def deploy_preview(
+        self,
+        files: Mapping[str, bytes],
+        *,
+        channel_id: str,
+        expire_ttl: str = "7d",
+        release_message: Optional[str] = None,
+    ) -> PreviewDeployOutput:
+        db_ref, live_cred = await self._open_refresh()
+        try:
+            return await self._provider.deploy_preview(
+                self._cred_data,
+                files,
+                channel_or_branch=channel_id,
+                expire_ttl=expire_ttl,
+                release_message=release_message,
+                db=db_ref,
+                credential=live_cred,
+                workspace_id=self._workspace_id,
+            )
+        finally:
+            if db_ref is not None:
+                await asyncio.to_thread(_close_session_sync, db_ref)
+
+    async def promote_live(
+        self,
+        preview_ref: Any,
+        *,
+        requested_version_name: str,
+        approval_grant: Optional[PromotionApproval],
+    ) -> LivePromoteOutput:
+        if isinstance(preview_ref, PreviewDeployOutput):
+            preview_out = preview_ref
+        else:
+            preview_out = PreviewDeployOutput(
+                provider=self._provider.provider_id,
+                target_ref=str(getattr(preview_ref, "target_ref", None) or getattr(preview_ref, "site_id", "")),
+                channel_or_branch=str(getattr(preview_ref, "channel_or_branch", None) or getattr(preview_ref, "channel_id", "")),
+                version_ref=str(getattr(preview_ref, "version_ref", None) or getattr(preview_ref, "version_name", "")),
+                preview_url=str(getattr(preview_ref, "preview_url", "") or ""),
+                release_ref=str(getattr(preview_ref, "release_ref", None) or getattr(preview_ref, "release_name", "")),
+                file_count=int(getattr(preview_ref, "file_count", 0) or 0),
+                uploaded_count=int(getattr(preview_ref, "uploaded_count", 0) or 0),
+                content_manifest_sha256=str(getattr(preview_ref, "content_manifest_sha256", "") or ""),
+            )
+        db_ref, live_cred = await self._open_refresh()
+        try:
+            return await self._provider.promote_live(
+                self._cred_data,
+                preview_out,
+                requested_version_ref=requested_version_name,
+                approval_grant=approval_grant,
+                db=db_ref,
+                credential=live_cred,
+                workspace_id=self._workspace_id,
+            )
+        finally:
+            if db_ref is not None:
+                await asyncio.to_thread(_close_session_sync, db_ref)
+
+    async def get_channel_release_info(self, channel_id: str) -> Optional[Dict[str, str]]:
+        getter = getattr(self._provider, "get_channel_release_info", None)
+        if getter is None:
+            return None
+        db_ref, live_cred = await self._open_refresh()
+        try:
+            _, info = await getter(
+                self._cred_data,
+                channel_id,
+                db=db_ref,
+                credential=live_cred,
+                workspace_id=self._workspace_id,
+            )
+            return info
+        finally:
+            if db_ref is not None:
+                await asyncio.to_thread(_close_session_sync, db_ref)
+
+    async def get_live_release_info(self) -> Optional[Dict[str, str]]:
+        getter = getattr(self._provider, "get_live_release_info", None)
+        if getter is None:
+            return None
+        db_ref, live_cred = await self._open_refresh()
+        try:
+            _, info = await getter(
+                self._cred_data,
+                db=db_ref,
+                credential=live_cred,
+                workspace_id=self._workspace_id,
+            )
+            return info
+        finally:
+            if db_ref is not None:
+                await asyncio.to_thread(_close_session_sync, db_ref)
+
+
+def _extract_provider_coordinates(cred_type_name: str, cred_id: int, cred_data: Mapping[str, Any]) -> Tuple[str, str]:
+    if cred_type_name == "google_firebase_hosting":
+        try:
+            project_id = validate_project_id(str(cred_data.get("project_id") or ""))
+            site_id = validate_site_id(str(cred_data.get("site_id") or ""), fallback_project_id=project_id)
+            return project_id, site_id
+        except FirebaseHostingError as exc:
+            raise CheckFailed(exc.user_message) from exc
+    scope_ref = str(cred_data.get("project_id") or cred_data.get("region") or cred_type_name).strip()
+    target_ref = str(cred_data.get("site_id") or cred_data.get("app_id") or cred_data.get("target_ref") or cred_id).strip()
+    return scope_ref, target_ref
+
+
 async def _resolve_executor(
     workspace_id: UUID, credential_id: int
-) -> Tuple[FirebaseHostingDeployExecutor, str, str]:
-    cred_id, source_kind, cred_data = await asyncio.to_thread(
-        _load_firebase_credential_sync, workspace_id, credential_id
+) -> Tuple[Any, str, str]:
+    cred_id, cred_type_name, source_kind, cred_data = await asyncio.to_thread(
+        _load_hosting_credential_sync, workspace_id, credential_id
     )
-    auth_mode = infer_firebase_auth_mode(cred_data)
-    use_oauth_refresh = auth_mode == "oauth2_pkce" and source_kind == SOURCE_INTERNAL
-    db_for_refresh, live_cred = (
-        await asyncio.to_thread(_open_oauth_refresh_session_sync, cred_id)
-        if use_oauth_refresh
-        else (None, None)
+    provider = get_hosting_provider(cred_type_name)
+    if provider is None:
+        raise CheckFailed(f"No deploy target provider registered for '{cred_type_name}'.")
+    scope_ref, target_ref = _extract_provider_coordinates(cred_type_name, cred_id, cred_data)
+    adapter = _ProviderExecutorAdapter(
+        provider=provider,
+        cred_id=cred_id,
+        source_kind=source_kind,
+        cred_data=cred_data,
+        workspace_id=workspace_id,
     )
-    try:
-        token, project_id, site_id = await resolve_firebase_access_token(
-            cred_data,
-            db=db_for_refresh,
-            credential=live_cred,
-            workspace_id=workspace_id,
-        )
-    except FirebaseHostingError as exc:
-        if exc.code in _TRANSIENT_FIREBASE_CODES or (exc.status_code or 0) >= 500:
-            raise NoAnswer(exc.user_message) from exc
-        raise CheckFailed(exc.user_message) from exc
-    finally:
-        if db_for_refresh is not None:
-            await asyncio.to_thread(_close_session_sync, db_for_refresh)
-    executor = FirebaseHostingDeployExecutor(
-        access_token=token,
-        project_id=project_id,
-        site_id=site_id,
-        use_user_project_header=(auth_mode == "oauth2_pkce"),
-    )
-    return executor, project_id, site_id
+    return adapter, scope_ref, target_ref
 
 
 async def do_deploy_preview(call: Call) -> Answer:
-    """Read pinned commit files from GitHub and deploy to a Firebase Hosting preview channel."""
+    """Read pinned commit files from GitHub and deploy to a registered hosting preview target."""
     from services.pdlc.site_checks import verify_zero_sandbox_site_app_sync
 
     repo_raw = str(call.inputs.get("repo") or "").strip()
@@ -285,15 +428,15 @@ async def do_deploy_preview(call: Call) -> Answer:
         res = await executor.deploy_preview(
             files, channel_id=channel_id, expire_ttl=expire_ttl, release_message=release_tag
         )
-    except FirebaseHostingError as exc:
-        if exc.code in _TRANSIENT_FIREBASE_CODES or (exc.status_code or 0) >= 500:
+    except (FirebaseHostingError, DeployTargetError) as exc:
+        if _is_transient_deploy_error(exc):
             raise NoAnswer(exc.user_message) from exc
         raise CheckFailed(exc.user_message) from exc
     return {
         "commit_sha": commit_sha,
-        "version_name": res.version_name,
-        "site_id": res.site_id,
-        "channel_id": res.channel_id,
+        "version_name": getattr(res, "version_ref", None) or res.version_name,
+        "site_id": getattr(res, "target_ref", None) or res.site_id,
+        "channel_id": getattr(res, "channel_or_branch", None) or res.channel_id,
         "preview_url": res.preview_url,
         "credential_id": credential_id,
         "content_manifest_sha256": res.content_manifest_sha256,
@@ -555,10 +698,17 @@ def _record_promote_audit_sync(
         db.close()
 
 
+def _validate_generic_ref(raw: Any, *, field_name: str, max_len: int) -> str:
+    cleaned = str(raw or "").strip()
+    if not cleaned or len(cleaned) > max_len or any(ord(c) < 0x20 or ord(c) == 0x7F for c in cleaned):
+        raise CheckFailed(f"{field_name} must be a non-empty identifier (max {max_len} chars).")
+    return cleaned
+
+
 def _parse_promote_inputs(inputs: Mapping[str, Any]) -> Tuple[str, str, str, int]:
     try:
-        site_id = validate_site_id(str(inputs.get("site_id") or ""))
-        version_name = validate_version_name(site_id, str(inputs.get("version_name") or ""))
+        site_id = _validate_generic_ref(inputs.get("site_id"), field_name="site_id", max_len=128)
+        version_name = _validate_generic_ref(inputs.get("version_name"), field_name="version_name", max_len=256)
         commit_sha = validate_commit_sha(str(inputs.get("commit_sha") or "").strip())
         credential_id = int(inputs.get("credential_id") or 0)
     except (SandboxError, FirebaseHostingError, TypeError, ValueError) as exc:
@@ -568,15 +718,27 @@ def _parse_promote_inputs(inputs: Mapping[str, Any]) -> Tuple[str, str, str, int
     return site_id, version_name, commit_sha, credential_id
 
 
-def _build_preview_ref(project_id: str, site_id: str, version_name: str, prereq: Mapping[str, Any]) -> PreviewDeployResult:
+def _build_preview_ref(scope_ref: str, target_ref: str, version_name: str, prereq: Mapping[str, Any]) -> Any:
     channel = str(prereq["channel_id"])
-    return PreviewDeployResult(
-        project_id=validate_project_id(project_id),
-        site_id=site_id,
-        channel_id=channel,
-        version_name=version_name,
-        preview_url=f"https://{site_id}--{channel}.web.app",
-        release_name="",
+    if PROJECT_ID_RE.fullmatch(scope_ref) and SITE_ID_RE.fullmatch(target_ref):
+        return PreviewDeployResult(
+            project_id=scope_ref,
+            site_id=target_ref,
+            channel_id=channel,
+            version_name=version_name,
+            preview_url=f"https://{target_ref}--{channel}.web.app",
+            release_name="",
+            file_count=0,
+            uploaded_count=0,
+            content_manifest_sha256=str(prereq["manifest_sha"]),
+        )
+    return PreviewDeployOutput(
+        provider=scope_ref,
+        target_ref=target_ref,
+        channel_or_branch=channel,
+        version_ref=version_name,
+        preview_url="",
+        release_ref="",
         file_count=0,
         uploaded_count=0,
         content_manifest_sha256=str(prereq["manifest_sha"]),
@@ -584,7 +746,7 @@ def _build_preview_ref(project_id: str, site_id: str, version_name: str, prereq:
 
 
 async def do_promote_preview(call: Call) -> Answer:
-    """Promote the exact previewed Firebase Hosting version to live after strict run + approval verification."""
+    """Promote the exact previewed version to live via the credential's hosting provider after approval verification."""
     site_id, version_name, commit_sha, credential_id = _parse_promote_inputs(call.inputs)
     prereq = await asyncio.to_thread(
         _verify_promote_prerequisites_sync,
@@ -599,18 +761,21 @@ async def do_promote_preview(call: Call) -> Answer:
         credential_id=credential_id,
         commit_sha=commit_sha,
     )
-    executor, project_id, cred_site_id = await _resolve_executor(call.workspace_id, credential_id)
-    if cred_site_id != site_id:
+    executor, scope_ref, cred_target_ref = await _resolve_executor(call.workspace_id, credential_id)
+    if cred_target_ref != site_id:
         raise CheckFailed("Cannot promote: requested site_id does not match the pinned workspace credential.")
-    preview_ref = _build_preview_ref(project_id, cred_site_id, version_name, prereq)
+    preview_ref = _build_preview_ref(scope_ref, cred_target_ref, version_name, prereq)
     approval = PromotionApproval(str(prereq["grant_id"]), True, str(call.workspace_id), str(call.workspace_id))
     try:
         live = await executor.promote_live(preview_ref, requested_version_name=version_name, approval_grant=approval)
-    except FirebaseHostingError as exc:
-        if exc.code in _TRANSIENT_FIREBASE_CODES or (exc.status_code or 0) >= 500:
+    except (FirebaseHostingError, DeployTargetError) as exc:
+        if _is_transient_deploy_error(exc):
             raise NoAnswer(exc.user_message) from exc
         raise CheckFailed(exc.user_message) from exc
 
+    live_site = getattr(live, "target_ref", None) or live.site_id
+    live_ver = getattr(live, "version_ref", None) or live.version_name
+    live_rel = getattr(live, "release_ref", None) or live.release_name
     await asyncio.to_thread(
         _record_promote_audit_sync,
         call.workspace_id,
@@ -618,17 +783,17 @@ async def do_promote_preview(call: Call) -> Answer:
         actor_id=prereq["approver_ref"],
         run_id=call.run_id,
         credential_id=credential_id,
-        site_id=live.site_id,
-        version_name=live.version_name,
+        site_id=live_site,
+        version_name=live_ver,
         commit_sha=commit_sha,
         approval_grant_id=prereq["grant_id"],
         live_url=live.live_url,
     )
     return {
-        "site_id": live.site_id,
-        "version_name": live.version_name,
+        "site_id": live_site,
+        "version_name": live_ver,
         "live_url": live.live_url,
-        "release_name": live.release_name,
+        "release_name": live_rel,
         "approval_grant_id": prereq["grant_id"],
     }
 
@@ -675,7 +840,7 @@ async def already_deploy_preview(call: Call) -> Optional[Answer]:
     executor, _, site_id = await _resolve_executor(call.workspace_id, credential_id)
     try:
         rel = await executor.get_channel_release_info(channel_id)
-    except FirebaseHostingError as exc:
+    except (FirebaseHostingError, DeployTargetError) as exc:
         raise NoAnswer(exc.user_message) from exc
     expected_tag = f"automatos:{call.run_id}:{commit_sha}"
     if rel is None or rel.get("message") != expected_tag or not rel.get("url"):
@@ -730,7 +895,7 @@ async def already_promote_preview(call: Call) -> Optional[Answer]:
         return None
     try:
         live = await executor.get_live_release_info()
-    except FirebaseHostingError as exc:
+    except (FirebaseHostingError, DeployTargetError) as exc:
         raise NoAnswer(exc.user_message) from exc
     if live is None or live.get("version_name") != version_name:
         return None

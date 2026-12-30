@@ -774,6 +774,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
       if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
       if (path === '/api/v1/pdlc/github-link') return { linked: false, github_login: null }
       if (path === '/api/v1/pdlc/clusters') return { clusters: [], total: 0 }
+      if (path.startsWith('/api/v1/pdlc/deploy-targets')) return { targets: [], providers: [] }
       if (path.includes('/environments')) return { environments: [] }
       if (path.includes('/blueprints')) return { blueprints: [] }
       throw new Error(`Unexpected GET ${path}`)

@@ -1327,6 +1327,7 @@
       "compound_learning:rejected"
     ],
     "POST /api/v1/pdlc/context-packets/preview": "reads",
+    "POST /api/v1/pdlc/deploy-targets/{target_id}/probe": "reads",
     "POST /api/v1/pdlc/gitops/reconcile-webhook": [
       "pdlc.gitops.reconciled"
     ],

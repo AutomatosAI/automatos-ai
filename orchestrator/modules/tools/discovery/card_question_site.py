@@ -5,6 +5,7 @@ from typing import Any, Dict, List
 
 from core.models.credentials import Credential, CredentialType
 from modules.tools.discovery.card_question_text import said_line
+from services.deploy_targets.registry import is_hosting_provider
 from services.pdlc.zero_to_site import read_site_approval_posture
 
 
@@ -25,9 +26,9 @@ def _credential_label(db: Any, workspace_id: Any, raw_id: Any) -> str:
         )
         .first()
     )
-    if row is None or row[1] != "google_firebase_hosting":
-        return f"#{cred_id} (not an active Firebase Hosting credential)"
-    return f"{row[0]} (#{cred_id})"
+    if row is None or not is_hosting_provider(row[1]):
+        return f"#{cred_id} (not an active hosting deploy target credential)"
+    return f"{row[0]} (#{cred_id}, {row[1]})"
 
 
 def bootstrap_site_lines(db: Any, workspace_id: Any, _action: str, params: Dict[str, Any]) -> List[str]:
@@ -41,7 +42,7 @@ def bootstrap_site_lines(db: Any, workspace_id: Any, _action: str, params: Dict[
         lines.append(said_line("repository", params.get("repository")))
     if params.get("app_name"):
         lines.append(said_line("app name", params.get("app_name")))
-    lines.append(said_line("Firebase Hosting target", _credential_label(db, workspace_id, params.get("deploy_credential_id"))))
+    lines.append(said_line("hosting deploy target", _credential_label(db, workspace_id, params.get("deploy_credential_id"))))
     lines.append(said_line("sandbox mode", "none (static site only; container workflows blocked)"))
     if db is not None and workspace_id is not None:
         posture = read_site_approval_posture(db, workspace_id)

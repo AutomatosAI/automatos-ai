@@ -266,3 +266,18 @@ actions:
     source: phrase_map
   - text: outbound cluster agent
     source: phrase_map
+  platform_pdlc_list_deploy_targets:
+  - text: list our connected deploy targets
+    source: example
+  - text: show all PDLC deploy targets including cloud hosting and Kubernetes clusters
+    source: example
+  - text: what hosting providers and cluster agents are connected in this workspace
+    source: example
+  - text: list deploy targets
+    source: phrase_map
+  - text: pdlc deploy targets
+    source: phrase_map
+  - text: connected deploy targets
+    source: phrase_map
+  - text: hosting targets
+    source: phrase_map

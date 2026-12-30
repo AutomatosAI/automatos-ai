@@ -166,7 +166,7 @@ CMD_CHILDREN: Tuple[MenuChild, ...] = (
 
 PDLC_CHILDREN: Tuple[MenuChild, ...] = (
     sub_entry(PDLC_ID, "apps", "Apps & Proofs", PDLC_HREF),
-    sub_entry(PDLC_ID, "clusters", "Clusters", f"{PDLC_HREF}/clusters"),
+    sub_entry(PDLC_ID, "targets", "Deploy Targets", f"{PDLC_HREF}/targets"),
     sub_entry(PDLC_ID, "reviews", "PR Review Bot", f"{PDLC_HREF}/reviews"),
     sub_entry(PDLC_ID, "compound", "Compound Learnings", f"{PDLC_HREF}/compound"),
 )
@@ -184,7 +184,7 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),
     MenuEntry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",
               "package", "nav_workspace", ("/deliverables",)),
-    MenuEntry(PDLC_ID, PDLC_LABEL, PDLC_LABEL, "Apps, change proofs, clusters & learnings", PDLC_HREF,
+    MenuEntry(PDLC_ID, PDLC_LABEL, PDLC_LABEL, "Apps, change proofs, deploy targets & learnings", PDLC_HREF,
               "git-pull-request", "nav_pdlc", (PDLC_HREF,), needs=frozenset({NEED_PDLC}), children=PDLC_CHILDREN),
 ))
 

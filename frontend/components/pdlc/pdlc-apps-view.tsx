@@ -29,7 +29,7 @@ import {
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcBlueprintPanel } from './pdlc-blueprint-panel'
-import { PdlcClustersPanel } from './pdlc-clusters-panel'
+import { PdlcDeployTargetsPanel } from './pdlc-deploy-targets-panel'
 import { PdlcEnvironmentsPanel } from './pdlc-environments-panel'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
 import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
@@ -422,7 +422,7 @@ function RecentChangesSection({ changes }: { changes: readonly PdlcChangeSummary
   )
 }
 
-export type PdlcTab = 'apps' | 'clusters' | 'reviews' | 'compound'
+export type PdlcTab = 'apps' | 'targets' | 'clusters' | 'reviews' | 'compound'
 
 export interface PdlcAppsViewProps {
   moduleStatus?: PdlcModuleStatus
@@ -514,19 +514,25 @@ function ConnectedAppsSection({
   )
 }
 
-const VALID_PDLC_TABS = new Set<string>(['apps', 'clusters', 'reviews', 'compound'])
+const VALID_PDLC_TABS = new Set<string>(['apps', 'targets', 'reviews', 'compound'])
 const PDLC_TAB_HREF: Readonly<Record<string, string>> = {
   apps: '/pdlc',
-  clusters: '/pdlc/clusters',
+  targets: '/pdlc/targets',
   reviews: '/pdlc/reviews',
   compound: '/pdlc/compound',
 }
 
+function normalizePdlcTab(tab?: string | null): string | null {
+  if (!tab) return null
+  const mapped = tab === 'clusters' ? 'targets' : tab
+  return VALID_PDLC_TABS.has(mapped) ? mapped : null
+}
+
 function resolveInitialPdlcTab(initialTab?: PdlcTab): string {
-  if (initialTab && VALID_PDLC_TABS.has(initialTab)) return initialTab
+  const fromProp = normalizePdlcTab(initialTab)
+  if (fromProp) return fromProp
   if (typeof window === 'undefined') return 'apps'
-  const tab = new URLSearchParams(window.location.search).get('tab')
-  return tab && VALID_PDLC_TABS.has(tab) ? tab : 'apps'
+  return normalizePdlcTab(new URLSearchParams(window.location.search).get('tab')) ?? 'apps'
 }
 
 function useScrollIntoViewOnOpen(active: boolean, trigger: number, focusSelector?: string) {
@@ -631,7 +637,8 @@ export function PdlcAppsView({
   }
 
   useEffect(() => {
-    if (initialTab && VALID_PDLC_TABS.has(initialTab)) setActiveTab(initialTab)
+    const normalized = normalizePdlcTab(initialTab)
+    if (normalized) setActiveTab(normalized)
   }, [initialTab])
 
   if (loading && apps.length === 0 && !policy) {
@@ -658,7 +665,7 @@ export function PdlcAppsView({
       <Tabs value={activeTab} onValueChange={selectTab} className="space-y-4">
         <TabsList aria-label="PDLC sections">
           <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
-          <TabsTrigger value="clusters">Clusters</TabsTrigger>
+          <TabsTrigger value="targets">Deploy Targets</TabsTrigger>
           <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
           <TabsTrigger value="compound">Compound Learnings</TabsTrigger>
         </TabsList>
@@ -711,8 +718,8 @@ export function PdlcAppsView({
           />
         </TabsContent>
 
-        <TabsContent value="clusters" className="mt-0">
-          {activeTab === 'clusters' && <PdlcClustersPanel canManage={canManage} />}
+        <TabsContent value="targets" className="mt-0">
+          {activeTab === 'targets' && <PdlcDeployTargetsPanel canManage={canManage} />}
         </TabsContent>
 
         <TabsContent value="reviews" className="mt-0">
