@@ -126,12 +126,18 @@ def _workspace_has_active_byok(workspace_id: Any) -> bool:
 
 
 def check_workspace_budget(workspace_id: Any) -> None:
-    """Enforce workspace spending-limit and credit-balance gates for webhook ingress (402 when exhausted)."""
+    """Enforce workspace spending-limit and credit-balance gates for webhook ingress (402/503)."""
     try:
         before_budgeted_call(None, workspace_id)
     except SpendingStop as stop:
-        logger.info("[webhook] Workspace %s blocked by spending limit: %s", workspace_id, stop)
-        raise HTTPException(status_code=402, detail="Workspace spending limit reached") from None
+        status_code = int(getattr(stop, "status_code", 402) or 402)
+        detail = (
+            "Workspace budget check temporarily unavailable"
+            if status_code >= 500
+            else "Workspace spending limit reached"
+        )
+        logger.info("[webhook] Workspace %s blocked by budget gate (%d): %s", workspace_id, status_code, stop)
+        raise HTTPException(status_code=status_code, detail=detail) from None
     if not editions.current().billing:
         return
     if _workspace_has_active_byok(workspace_id):
@@ -143,14 +149,45 @@ def check_workspace_budget(workspace_id: Any) -> None:
         raise HTTPException(status_code=402, detail="Workspace credits exhausted") from None
 
 
-def _resolve_slack_secret_isolated(db: Session, workspace: Workspace) -> Optional[str]:
+def _resolve_slack_secret_isolated(db: Session, workspace_id: Any) -> Optional[str]:
     if not isinstance(db, Session):
-        return _resolve_slack_signing_secret(db, workspace)
+        return _resolve_slack_signing_secret(db, workspace_id)
     fresh_db = SessionLocal()
     try:
-        return _resolve_slack_signing_secret(fresh_db, workspace)
+        return _resolve_slack_signing_secret(fresh_db, workspace_id)
     finally:
         fresh_db.close()
+
+
+async def enforce_workspace_webhook_ingress(
+    db: Session,
+    workspace: Workspace,
+    request: Request,
+) -> None:
+    """Run ingress signature verification (Slack v0 or HMAC-SHA256) and per-workspace rate limiting."""
+    ws_id = workspace.id
+    ws_settings = dict(workspace.settings or {})
+    if isinstance(db, Session):
+        db.rollback()
+    slack_secret = (
+        await run_in_threadpool(_resolve_slack_secret_isolated, db, ws_id)
+        if request.headers.get("x-slack-signature")
+        else None
+    )
+    if slack_secret:
+        await _verify_slack_signature(request, slack_secret)
+    else:
+        webhook_secret = ws_settings.get("webhook_secret") or config.WEBHOOK_SECRET
+        require_hmac = bool(getattr(config, "WORKSPACE_WEBHOOK_REQUIRE_HMAC", False))
+        await _verify_webhook_signature(request, webhook_secret, require_hmac=require_hmac)
+    await enforce_workspace_webhook_rate_limit(ws_id)
+
+
+async def enforce_workspace_webhook_budget(workspace_id: Any, db: Optional[Session] = None) -> None:
+    """Run workspace budget/credit gate off the event loop, releasing any active request connection first."""
+    if isinstance(db, Session):
+        db.rollback()
+    await run_in_threadpool(check_workspace_budget, workspace_id)
 
 
 async def enforce_workspace_webhook_guards(
@@ -159,19 +196,9 @@ async def enforce_workspace_webhook_guards(
     request: Request,
 ) -> None:
     """Run signature verification, per-workspace rate limiting, and budget/credit parity checks."""
-    slack_secret = (
-        await run_in_threadpool(_resolve_slack_secret_isolated, db, workspace)
-        if request.headers.get("x-slack-signature")
-        else None
-    )
-    if slack_secret:
-        await _verify_slack_signature(request, slack_secret)
-    else:
-        webhook_secret = (workspace.settings or {}).get("webhook_secret") or config.WEBHOOK_SECRET
-        require_hmac = bool(getattr(config, "WORKSPACE_WEBHOOK_REQUIRE_HMAC", False))
-        await _verify_webhook_signature(request, webhook_secret, require_hmac=require_hmac)
-    await enforce_workspace_webhook_rate_limit(workspace.id)
-    await run_in_threadpool(check_workspace_budget, workspace.id)
+    ws_id = workspace.id
+    await enforce_workspace_webhook_ingress(db, workspace, request)
+    await enforce_workspace_webhook_budget(ws_id, db=db)
 
 
 # Slack's documented v0 replay window: reject requests whose signing
@@ -179,7 +206,7 @@ async def enforce_workspace_webhook_guards(
 _SLACK_TS_SKEW_SECONDS = 60 * 5
 
 
-def _resolve_slack_signing_secret(db: Session, workspace: Workspace) -> Optional[str]:
+def _resolve_slack_signing_secret(db: Session, workspace: Any) -> Optional[str]:
     """The signing secret collected for this workspace's Slack channel, if any.
 
     Prefers an active ``channel_connections`` row; falls back to any Slack row
@@ -189,10 +216,11 @@ def _resolve_slack_signing_secret(db: Session, workspace: Workspace) -> Optional
     """
     from core.models.channels import ChannelConnection
 
+    workspace_id = getattr(workspace, "id", workspace)
     rows = (
         db.query(ChannelConnection)
         .filter(
-            ChannelConnection.workspace_id == workspace.id,
+            ChannelConnection.workspace_id == workspace_id,
             ChannelConnection.platform == "slack",
         )
         .all()

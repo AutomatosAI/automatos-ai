@@ -17,7 +17,6 @@ from sqlalchemy import func, inspect as sa_inspect, text
 from sqlalchemy.orm import Session
 import yaml
 
-from config import config
 from core import editions
 from core.composio.scope_tiers import SCOPE_TIER_STANDARD, SCOPE_TIER_WRITE_APPROVED
 from core.llm import providers as llm_registry
@@ -305,20 +304,11 @@ def _eval_publish_site(db: Session, workspace_id: UUID) -> Dict[str, Any]:
 
 def _check_sandbox_runner_advisory(db: Session, workspace_id: UUID) -> Optional[Dict[str, Any]]:
     """Surface plain-English readiness guidance on SaaS when neither a sandbox runner nor a cluster sandbox exists."""
-    from core import editions
+    from services.pdlc.workflow_sandbox import has_configured_sandbox_runner
 
     if not editions.current().hosts_automatos_cloud:
         return None
-    hosted_ready = any(
-        bool(str(getattr(config, attr, "") or "").strip())
-        for attr in (
-            "SANDBOX_RUNNER_URL",
-            "SANDBOX_K8S_RUNNER_URL",
-            "SANDBOX_LOCAL_RUNNER_URL",
-            "SANDBOX_AGENTCORE_RUNTIME_ARN",
-        )
-    )
-    if hosted_ready:
+    if has_configured_sandbox_runner():
         return None
     agents = (
         db.query(PdlcClusterAgent)

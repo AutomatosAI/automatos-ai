@@ -263,26 +263,57 @@ def _seed_alex_workspace_prereqs(world) -> None:
         db.add(UserApiKey(workspace_id=world.id, provider="openrouter", encrypted_key="enc_key", is_active=True))
         if db.query(ComposioEntity).filter(ComposioEntity.workspace_id == world.id).first() is None:
             db.add(ComposioEntity(workspace_id=world.id, composio_entity_id=f"ws_{world.id}"))
+        db.commit()
+
+
+@pytest.fixture
+def isolated_gmail_cache(world):
+    """Seed GMAIL_SEND_EMAIL cache for this test and restore prior global cache state on teardown."""
+    created_app = False
+    created_action = False
+    prior_action_params = None
+    with world.sessions() as db:
         if db.query(ComposioAppCache).filter(ComposioAppCache.app_name == "GMAIL").first() is None:
             db.add(ComposioAppCache(app_name="GMAIL", app_slug="gmail", display_name="Gmail"))
-        if db.query(ComposioActionCache).filter(
+            created_app = True
+        existing = db.query(ComposioActionCache).filter(
             ComposioActionCache.app_name == "GMAIL", ComposioActionCache.action_name == "GMAIL_SEND_EMAIL",
-        ).first() is None:
+        ).first()
+        schema = {
+            "type": "object",
+            "properties": {
+                "recipient_email": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"},
+            },
+            "required": ["recipient_email", "subject", "body"],
+        }
+        if existing is None:
             db.add(ComposioActionCache(
                 app_name="GMAIL", action_name="GMAIL_SEND_EMAIL", action_slug="gmail_send_email",
-                display_name="Send Email",
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "recipient_email": {"type": "string"},
-                        "subject": {"type": "string"},
-                        "body": {"type": "string"},
-                    },
-                    "required": ["recipient_email", "subject", "body"],
-                },
+                display_name="Send Email", parameters=schema,
                 action_metadata={"destructiveHint": False, "readOnlyHint": False},
             ))
+            created_action = True
+        else:
+            prior_action_params = existing.parameters
+            existing.parameters = schema
         db.commit()
+    try:
+        yield
+    finally:
+        with world.sessions() as db:
+            if created_action:
+                db.query(ComposioActionCache).filter(
+                    ComposioActionCache.app_name == "GMAIL", ComposioActionCache.action_name == "GMAIL_SEND_EMAIL",
+                ).delete()
+            elif prior_action_params is not None:
+                row = db.query(ComposioActionCache).filter(
+                    ComposioActionCache.app_name == "GMAIL", ComposioActionCache.action_name == "GMAIL_SEND_EMAIL",
+                ).first()
+                if row is not None:
+                    row.parameters = prior_action_params
+            if created_app:
+                db.query(ComposioAppCache).filter(ComposioAppCache.app_name == "GMAIL").delete()
+            db.commit()
 
 
 def _seed_app_and_run(world, *, name: str, repo: str, bridge_mode: str, bridge_config: dict) -> tuple[PdlcApp, uuid.UUID]:
@@ -406,7 +437,7 @@ def _patch_golden_path_externals(monkeypatch) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_us304_alex_full_golden_path_gitops_and_cluster_agent(world, monkeypatch):
+async def test_us304_alex_full_golden_path_gitops_and_cluster_agent(world, isolated_gmail_cache, monkeypatch):
     opened_prs = _patch_golden_path_externals(monkeypatch)
     _seed_alex_workspace_prereqs(world)
     admin_client = _make_client(world, "admin")

@@ -422,16 +422,22 @@ async def cancel_run_agent_sandboxes(
 
 
 def has_configured_sandbox_runner() -> bool:
-    """Return True when a hosted/local sandbox runner URL or runtime is configured via ``config``."""
-    return any(
-        bool(str(getattr(config, attr, "") or "").strip())
-        for attr in (
-            "SANDBOX_RUNNER_URL",
-            "SANDBOX_K8S_RUNNER_URL",
-            "SANDBOX_LOCAL_RUNNER_URL",
-            "SANDBOX_AGENTCORE_RUNTIME_ARN",
-        )
-    )
+    """Return True when a hosted/local sandbox runner URL or runtime is configured via ``config``.
+
+    Matches ``services/sandbox/bootstrap.py`` token requirements for K8s/local runners while
+    also recognizing ``SANDBOX_RUNNER_URL`` and ``SANDBOX_AGENTCORE_RUNTIME_ARN``.
+    """
+    if str(getattr(config, "SANDBOX_RUNNER_URL", "") or "").strip():
+        return True
+    if str(getattr(config, "SANDBOX_AGENTCORE_RUNTIME_ARN", "") or "").strip():
+        return True
+    has_token = bool(str(getattr(config, "SANDBOX_RUNNER_TOKEN", "") or "").strip())
+    if has_token and (
+        str(getattr(config, "SANDBOX_K8S_RUNNER_URL", "") or "").strip()
+        or str(getattr(config, "SANDBOX_LOCAL_RUNNER_URL", "") or "").strip()
+    ):
+        return True
+    return False
 
 
 def find_ephemeral_sandbox_cluster_agent(db: Session, workspace_id: UUID) -> Optional[PdlcClusterAgent]:

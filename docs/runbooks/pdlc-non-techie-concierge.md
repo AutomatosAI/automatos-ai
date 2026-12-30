@@ -89,10 +89,10 @@ Instead of approving a PR merge, workflow activation, secret rotation, and Kuber
 2. Composed the blueprint, or
 3. Staged/activated the companion workflow.
 
-Ask a second workspace admin to click **Approve for Production** (or run `automatos pdlc blueprint approve-prod`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, starts the `prod` rollout, and writes signed audit events.
+Ask a second workspace admin to click **Approve for Production** (or run `automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:... --commit-sha <40-hex> --source-run-id <run_id>`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, starts the `prod` rollout, and writes signed audit events.
 
 ### Step 8 — Production Live Rollout & Multi-Replica Shared-State Checklist
-Production deploys with `replicas: 2` (high availability), a `PodDisruptionBudget`, non-root `SecurityContext`, `ResourceQuota`, and an egress `NetworkPolicy` pinned strictly to the server-derived Automatos webhook host.
+Production deploys with `replicas: 2` (high availability), a `PodDisruptionBudget`, non-root `SecurityContext`, `ResourceQuota`, and an egress `NetworkPolicy` annotated with the server-derived Automatos webhook host. On standard Kubernetes NetworkPolicy without configured `bridge_config.egress_proxy_cidrs`, public HTTPS egress permits TCP port 443; enforce strict FQDN egress via an egress proxy (`egress_proxy_cidrs`) or an FQDN-capable CNI (such as Cilium or Calico).
 
 **Multi-replica (`replicas > 1`) shared-state checklist:**
 Whenever `prod` runs more than one replica, Automatos emits an explicit guardrail in `living_spec@1` and `VerificationScorecard`. Before approving production, verify:
@@ -154,9 +154,11 @@ Choose **`gitops_pr`** if your platform team already standardizes on ArgoCD/Flux
 
 ---
 
-## 5. `.automatos/app.yaml` Reference (`environments` & `deploy_bridge`)
+## 5. `.automatos/app.yaml` Schema & Environment Configuration
 
 `.automatos/app.yaml` is always loaded strictly from your repository's **protected base branch** (`BaseRefFileProvider`). Validation fails closed if any secret values/tokens or arbitrary egress hosts appear in the file (egress hosts are always derived server-side from Automatos configuration).
+
+The schema validates optional `environments` and `deploy_bridge` blocks for policy compliance; **applying** environments and deploy bridges to a connected PDLC app is performed explicitly via the PDLC Environments API (`POST /api/v1/pdlc/apps/{app_id}/environments/preset`), PDLC Studio, or the CLI commands below (app auto-detection does not silently overwrite live environment or bridge bindings):
 
 ```yaml
 version: 1

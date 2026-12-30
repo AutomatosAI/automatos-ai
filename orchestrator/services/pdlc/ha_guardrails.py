@@ -42,13 +42,19 @@ def _extract_state_backend(
     detected = getattr(app, "detected_config", None) if app is not None else None
     if isinstance(detected, Mapping):
         sources.append(detected)
+    # Explicit in-memory deduplication/state declarations take precedence over general state_backend.
+    for src in sources:
+        if src.get("in_memory_dedup") is True or src.get("in_memory_state") is True:
+            return "in_memory"
+        for key in ("dedup_store", "dedup_backend"):
+            raw = src.get(key)
+            if isinstance(raw, str) and raw.strip().lower() in IN_MEMORY_BACKENDS:
+                return raw.strip().lower()
     for src in sources:
         for key in ("shared_state_backend", "state_backend", "dedup_store", "dedup_backend"):
             raw = src.get(key)
             if isinstance(raw, str) and raw.strip():
                 return raw.strip().lower()
-        if src.get("in_memory_dedup") is True or src.get("in_memory_state") is True:
-            return "in_memory"
     return None
 
 

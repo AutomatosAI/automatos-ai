@@ -69,7 +69,7 @@ The command returns:
 - `bootstrap_token` (single-use, expires in 15 minutes; never committed to Git)
 - Ready-to-run `helm_install_command`
 
-Optionally generate a zero-plaintext `values.yaml` file locally for version control:
+Generate a zero-plaintext `values.yaml` file locally (required for the install command below; safe for version control):
 
 ```bash
 automatos pdlc cluster helm-values \
@@ -85,13 +85,26 @@ automatos pdlc cluster helm-values \
 ```
 
 ### Step 2 — Install the chart into your private cluster
-Ensure target namespaces exist (for example `kubectl create namespace automatos-system acme-dev acme-stg acme-prod automatos-sandbox`), then install the OCI Helm chart passing the single-use token only at install time (or via a pre-created `existingBootstrapSecret`):
+By default (`createNamespaces: true`), the Helm chart creates `allowedNamespaces` and `sandboxNamespace` automatically. Install the OCI Helm chart passing the single-use token only at install time (or via a pre-created `existingBootstrapSecret`):
 
 ```bash
 helm install automatos-agent oci://ghcr.io/automatosai/charts/automatos-cluster-agent \
   --namespace automatos-system \
   --create-namespace \
   -f cluster-agent-values.yaml \
+  --set bootstrapToken="<SINGLE_USE_BOOTSTRAP_TOKEN>"
+```
+
+If your cluster policy requires pre-creating namespaces outside Helm, create each namespace individually and pass `--set createNamespaces=false`:
+
+```bash
+for ns in automatos-system acme-dev acme-stg acme-prod automatos-sandbox; do
+  kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f -
+done
+helm install automatos-agent oci://ghcr.io/automatosai/charts/automatos-cluster-agent \
+  --namespace automatos-system \
+  -f cluster-agent-values.yaml \
+  --set createNamespaces=false \
   --set bootstrapToken="<SINGLE_USE_BOOTSTRAP_TOKEN>"
 ```
 
@@ -143,7 +156,7 @@ Requests with missing/invalid signatures, expired credentials, or timestamps out
 ### 3.3 Signed Job Envelopes & Seen-Nonce Replay Cache
 Every dispatched job (`deploy`, `sync_secret`, `rollback`, `ephemeral_sandbox_check`) arrives as a signed `cluster_job_envelope@1` carrying `kid`, unique `nonce`, `issued_at`, and `expires_at` (`<= 300s` TTL). Before executing any job, the agent verifies:
 1. Envelope signature matches the active control-plane key for `kid` and has not expired.
-2. `nonce` has not been seen in the agent's **seen-nonce replay cache** (`replayCacheTtlSeconds >= 360s`, strictly covering the full envelope TTL so retried or crashed `sync_secret` / `rollback` envelopes cannot replay).
+2. `nonce` has not been seen in the agent's **per-process in-memory seen-nonce replay cache** (`replayCacheTtlSeconds >= 360s`, strictly covering the 300s max envelope TTL so retried envelopes within the same process cannot replay; across pod restarts the in-memory cache resets, with exposure bounded by the short 300s envelope expiry and single-lease control-plane dispatch).
 3. `target_namespace` is strictly inside `allowedNamespaces` (or equals `sandboxNamespace` for `ephemeral_sandbox_check`).
 4. Container images are pinned by immutable `@sha256:` digest matching the attested digest and preserve hardened pod security (`runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `readOnlyRootFilesystem: true`).
 
@@ -201,9 +214,10 @@ automatos pdlc timeline <run_id>
 ```
 
 - **Automatic rollback:** During every `deploy` job, the agent watches the target Deployment's readiness conditions for up to `rolloutTimeoutSeconds` (default `180s`). If pods crash-loop, fail readiness probes, or fail to converge within the timeout:
-  1. The agent automatically rolls the Deployment back to the previous healthy `ReplicaSet`.
+  1. The agent automatically rolls the Deployment back to the previous `ReplicaSet` revision (by revision number).
   2. The agent reports `status: rolled_back` with diagnostic pod/event summaries over PoP-signed `/report`.
   3. `change_timeline@1` updates to `rolled_back` and records a signed audit event so operators see the exact cause without SSHing into the cluster.
+  4. **Rollback limits & manual recovery:** On a failed **first** deployment (no earlier `ReplicaSet` exists) or if the previous `ReplicaSet` is itself unhealthy, the Deployment may remain degraded even after reporting `rolled_back`. Inspect `kubectl -n <ns> rollout history deploy/<app>` and `kubectl -n <ns> describe pods` and either deploy a fixed attested digest or run `kubectl -n <ns> rollout undo deploy/<app> --to-revision=<known-good-rev>`.
 
 ### 4.3 Immediate Revocation & Decommissioning
 If a cluster is decommissioned or an agent pod is suspected compromised, revoke it immediately:

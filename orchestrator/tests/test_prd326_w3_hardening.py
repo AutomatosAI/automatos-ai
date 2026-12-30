@@ -278,7 +278,8 @@ def test_us301_workspace_webhook_hmac_rate_limit_and_budget_parity(monkeypatch):
     monkeypatch.setattr(config, "WORKSPACE_WEBHOOK_REQUIRE_HMAC", True)
     monkeypatch.setattr(config, "WORKSPACE_WEBHOOK_RATE_LIMIT_PER_MINUTE", 2)
     monkeypatch.setattr(config, "WEBHOOK_SECRET", None)
-    monkeypatch.setattr(webhooks_api, "process_inbound_message", _async_ok)
+    monkeypatch.setattr(webhooks_api, "route_inbound", _async_ok)
+    monkeypatch.setattr(webhooks_api, "record_inbound_activity", _async_ok)
 
     payload = json.dumps({"text": "ping"}).encode("utf-8")
 
@@ -334,6 +335,18 @@ def test_us301_workspace_webhook_hmac_rate_limit_and_budget_parity(monkeypatch):
         headers={"content-type": "application/json", "X-Automatos-Signature-256": sig},
     )
     assert r_budget.status_code == 402
+
+    from services.budgets.errors import BudgetCheckUnavailableError
+
+    monkeypatch.setattr(
+        webhook_signatures, "before_budgeted_call",
+        lambda *_a, **_kw: (_ for _ in ()).throw(BudgetCheckUnavailableError("DB unavailable")),
+    )
+    assert client.post(
+        f"/api/webhooks/ws/{signed_key}",
+        content=payload,
+        headers={"content-type": "application/json", "X-Automatos-Signature-256": sig},
+    ).status_code == 503
 
     monkeypatch.setattr(webhook_signatures, "before_budgeted_call", lambda *_a, **_kw: None)
     saas_caps = SimpleNamespace(**{**editions.current().__dict__, "billing": True})
@@ -391,7 +404,7 @@ def test_us301_server_derived_notification_allowed_hosts_and_ssrf_guardrail(monk
     assert prod_cm["data"]["NOTIFICATION_ALLOWED_HOSTS"] == "hooks.automatos.app"
     assert prod_np["metadata"]["annotations"]["automatos.ai/allowed-egress-hosts"] == "hooks.automatos.app"
 
-    # Local/Enterprise falls back to cluster-internal service DNS when public host is unset
+    # Local/Enterprise falls back to cluster-internal service DNS (destination-restricted port 8000, NOT open 443)
     monkeypatch.setattr(config, "AUTOMATOS_PUBLIC_WEBHOOK_HOST", "")
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     assert derive_server_egress_hosts(GUARDRAIL_ALLOWLIST) == [LOCAL_CLUSTER_WEBHOOK_HOST]
@@ -401,6 +414,12 @@ def test_us301_server_derived_notification_allowed_hosts_and_ssrf_guardrail(monk
         secret_sync_mode=SECRET_SYNC_EXTERNAL_SECRETS,
     )
     assert yaml.safe_load(stg_files["configmap.yaml"])["data"]["NOTIFICATION_ALLOWED_HOSTS"] == LOCAL_CLUSTER_WEBHOOK_HOST
+    stg_np = yaml.safe_load(stg_files["networkpolicy.yaml"])
+    non_dns_rules = [r for r in stg_np["spec"]["egress"] if all(p["port"] != 53 for p in r.get("ports", []))]
+    assert len(non_dns_rules) == 1
+    assert non_dns_rules[0]["ports"] == [{"protocol": "TCP", "port": 8000}]
+    assert non_dns_rules[0]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "automatos"
+    assert non_dns_rules[0]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "automatos-api"
 
     # Blueprint YAML + approval card include explicit ssrf_no_redirect & server-derived allowed_webhook_host
     monkeypatch.setattr(config, "AUTOMATOS_PUBLIC_WEBHOOK_HOST", "https://hooks.automatos.app")
@@ -651,6 +670,12 @@ def test_us303_multi_replica_advisory_traceability_and_timeline_learnings():
         sc_warn = build_verification_scorecard(db, ws.id, run, app=app)
         assert ADVISORY_CODE_MULTI_REPLICA in sc_warn["warnings"]
         assert any(a["code"] == ADVISORY_CODE_MULTI_REPLICA for a in sc_warn["advisories"])
+
+        # Explicit in_memory_dedup=True keeps warning even when general state_backend=postgres is set
+        app.detected_config = {"state_backend": "postgres", "in_memory_dedup": True}
+        db.flush()
+        sc_mixed = build_verification_scorecard(db, ws.id, run, app=app)
+        assert ADVISORY_CODE_MULTI_REPLICA in sc_mixed["warnings"]
 
         # Declaring Redis shared state clears the advisory
         app.detected_config = {"shared_state_backend": "redis"}
