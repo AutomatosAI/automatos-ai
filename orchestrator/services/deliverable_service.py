@@ -568,6 +568,15 @@ class DeliverableService:
         """Compute the content fields for include_content=True, to merge into the result."""
         if data["artifact_type"] == "blog_post":
             return self._blog_post_content_fields(deliverable_id, data)
+        if data["storage_type"] == "inline":
+            extra = data.get("extra") if isinstance(data.get("extra"), dict) else {}
+            inline_md = extra.get("inline_markdown")
+            if isinstance(inline_md, str):
+                raw = inline_md.encode("utf-8")
+                truncated = len(raw) > MAX_INLINE_CONTENT_BYTES
+                content = raw[:MAX_INLINE_CONTENT_BYTES].decode("utf-8", errors="ignore") if truncated else inline_md
+                return {"content_url": None, "content": content, "content_truncated": truncated}
+            return {}
         if data["storage_type"] == "workspace" and data["file_path"]:
             return await self._workspace_file_content_fields(data)
         return {}

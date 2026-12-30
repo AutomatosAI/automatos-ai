@@ -112,7 +112,7 @@ def _format_ac_coverage(ac: Any) -> str:
     verified = ac.get("verified") if isinstance(ac.get("verified"), list) else []
     missing = ac.get("missing") if isinstance(ac.get("missing"), list) else []
     if not expected:
-        return f"{len(verified)}/0 (n/a)"
+        return "0/0 (n/a)"
     ratio = ac.get("coverage_ratio")
     pct = f" ({round(float(ratio) * 100)}%)" if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) else ""
     base = f"{len(verified)}/{len(expected)}{pct}"

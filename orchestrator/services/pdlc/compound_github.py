@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from services.pdlc.base_ref_files import (
+    MAX_BASE_FILE_BYTES,
     BaseRefError,
     InMemoryBaseRefProvider,
     _decode_github_blob,
@@ -72,6 +73,10 @@ async def _fetch_tree_paths(workspace_id: UUID, owner: str, name: str, base_ref:
             raise BaseRefError(f"Could not resolve protected branch '{base_ref}' commit SHA.")
         tree_res = await ask(_GET_TREE_ACTION, {"owner": owner, "repo": name, "tree_sha": commit_sha, "recursive": "1"})
     tree = unwrap_github_payload(tree_res)
+    if isinstance(tree, Mapping) and tree.get("truncated") is True:
+        raise BaseRefError(
+            f"GitHub tree listing at '{base_ref}' was truncated; refusing partial repository inventory."
+        )
     entries = tree.get("tree") if isinstance(tree, Mapping) else None
     if not isinstance(entries, list):
         raise BaseRefError("GitHub tree listing returned an unreadable response.")
@@ -119,6 +124,24 @@ async def fetch_single_base_file(
                 return "", None
             raise CompoundGitHubError(f"Failed to read '{clean}' from '{safe_ref}': {exc}") from None
     payload = unwrap_github_payload(res)
+    if isinstance(payload, Mapping):
+        reported_size = payload.get("size")
+        if isinstance(reported_size, int) and not isinstance(reported_size, bool) and reported_size > MAX_BASE_FILE_BYTES:
+            raise CompoundGitHubError(
+                f"Refusing to patch '{clean}' because file size ({reported_size} bytes) exceeds safe limit ({MAX_BASE_FILE_BYTES} bytes)."
+            )
+        raw_content = payload.get("content")
+        if isinstance(raw_content, str):
+            enc = str(payload.get("encoding") or "").lower()
+            raw_bytes = (
+                base64.b64decode(raw_content.encode("ascii"), validate=False)
+                if enc == "base64"
+                else raw_content.encode("utf-8")
+            )
+            if len(raw_bytes) > MAX_BASE_FILE_BYTES:
+                raise CompoundGitHubError(
+                    f"Refusing to patch '{clean}' because decoded size ({len(raw_bytes)} bytes) exceeds safe limit ({MAX_BASE_FILE_BYTES} bytes)."
+                )
     content = _decode_github_blob(payload) or ""
     blob_sha = str(payload.get("sha") or "") or None if isinstance(payload, Mapping) else None
     return content, blob_sha

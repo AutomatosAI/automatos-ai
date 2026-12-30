@@ -292,8 +292,11 @@ describe('PdlcScorecardPanel', () => {
       test_integrity: {
         verdict: 'ERROR',
         passed: false,
-        escalated: true,
+        escalates_to_sensitive: true,
         pr_attempted_harness_override: false,
+        base_check_cmd: null,
+        base_config_sha256: null,
+        elapsed_ms: 0,
         finding_codes: ['missing_test_integrity'],
         findings: [],
       },

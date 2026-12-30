@@ -209,3 +209,57 @@ async def test_persist_spec_uses_inline_only_on_worker_unavailable_and_502_on_wr
                 db, ws, spec, user_id=1, source_type="pdlc", audit_action="living_spec:compiled",
             )
         assert exc_info.value.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_compound_github_rejects_truncated_trees_and_oversized_patch_targets() -> None:
+    from services.pdlc.base_ref_files import MAX_BASE_FILE_BYTES, BaseRefError
+
+    ws = uuid4()
+    sha = "d8e844148b68816f37db2f735ee74e74acd16a56"
+
+    async def fake_truncated_ask(action: str, _params: Mapping[str, Any]) -> Dict[str, Any]:
+        if action == "GITHUB_GET_A_BRANCH":
+            return {"name": "main", "commit": {"sha": sha}}
+        if action == "GITHUB_GET_A_TREE":
+            return {"sha": sha, "truncated": True, "tree": [{"path": "CLAUDE.md", "type": "blob"}]}
+        raise AssertionError(action)
+
+    @asynccontextmanager
+    async def fake_trunc_reading(_ws: Any):
+        yield fake_truncated_ask
+
+    with patch("services.workflow_engine.checks.github.reading", side_effect=fake_trunc_reading):
+        with pytest.raises(BaseRefError, match="truncated"):
+            await compound_github.fetch_protected_base_snapshot(ws, "DDEF-Studios", "ddef-factory-sim", "main")
+
+    oversized_b64 = base64.b64encode(b"x" * (MAX_BASE_FILE_BYTES + 16)).decode("ascii")
+
+    async def fake_oversized_ask(_action: str, _params: Mapping[str, Any]) -> Dict[str, Any]:
+        return {"path": "CLAUDE.md", "sha": "blobbig", "size": MAX_BASE_FILE_BYTES + 16, "encoding": "base64", "content": oversized_b64}
+
+    @asynccontextmanager
+    async def fake_big_reading(_ws: Any):
+        yield fake_oversized_ask
+
+    with patch("services.workflow_engine.checks.github.reading", side_effect=fake_big_reading):
+        with pytest.raises(compound_github.CompoundGitHubError, match="exceeds safe limit"):
+            await compound_github.fetch_single_base_file(ws, "DDEF-Studios", "ddef-factory-sim", "main", "CLAUDE.md")
+
+
+@pytest.mark.asyncio
+async def test_generic_deliverable_readers_support_inline_living_specs() -> None:
+    from services.deliverable_file import deliverable_bytes
+    from services.deliverable_service import DeliverableService
+
+    ws = uuid4()
+    md = "# Living Spec\n\n- REQ-1\n"
+    raw = await deliverable_bytes(ws, "inline", "specs/spec_t1_v1.md", extra={"inline_markdown": md})
+    assert raw == md.encode("utf-8")
+
+    svc = DeliverableService(MagicMock(), ws)
+    loaded = await svc._load_deliverable_content(
+        {"artifact_type": "living_spec", "storage_type": "inline", "file_path": "specs/spec_t1_v1.md", "extra": {"inline_markdown": md}},
+        str(uuid4()),
+    )
+    assert loaded == {"content_url": None, "content": md, "content_truncated": False}

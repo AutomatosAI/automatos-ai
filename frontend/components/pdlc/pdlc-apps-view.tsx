@@ -458,6 +458,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   const [changes, setChanges] = useState<PdlcChangeSummary[]>([])
   const [policy, setPolicy] = useState<PdlcApprovalPolicy | null>(null)
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
+  const [githubLinkUnavailable, setGithubLinkUnavailable] = useState<string | null>(null)
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
   const [activeTab, setActiveTab] = useState('apps')
   const [loading, setLoading] = useState(true)
@@ -469,17 +470,25 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
     setLoading(true)
     setError(null)
     try {
+      let linkUnavailableMsg: string | null = null
       const [appRes, changeRes, polRes, linkRes] = await Promise.all([
         listPdlcApps(),
         listPdlcChanges(20),
         getPdlcApprovalPolicy(),
-        getPdlcGithubLink().catch((err) => ((err as { status?: number })?.status === 403 ? null : Promise.reject(err))),
+        getPdlcGithubLink().catch((err) => {
+          if ((err as { status?: number })?.status === 403) {
+            linkUnavailableMsg = extractApiError(err, 'Pair this browser to link your GitHub account.')
+            return null
+          }
+          return Promise.reject(err)
+        }),
       ])
       if (gen !== loadGenRef.current) return
       setApps(appRes.items)
       setChanges(changeRes.items)
       setPolicy(polRes)
       setGithubLink(linkRes)
+      setGithubLinkUnavailable(linkUnavailableMsg)
       const protPairs = await Promise.all(
         appRes.items.map(async (item) => {
           try {
@@ -590,6 +599,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
           <PdlcSettingsPanel
             policy={policy}
             githubLink={githubLink}
+            githubLinkUnavailable={githubLinkUnavailable}
             canManage={canManage}
             onPolicyChange={setPolicy}
             onGithubLinkChange={setGithubLink}

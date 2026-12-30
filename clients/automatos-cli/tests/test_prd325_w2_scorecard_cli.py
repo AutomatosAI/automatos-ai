@@ -185,12 +185,12 @@ def test_scorecard_json_yaml_and_table_happy_path(tmp_path: Path) -> None:
     ):
         assert expected in out, f"Missing '{expected}' in:\n{out}"
 
-    # Verify empty expected ACs render as 0/0 (n/a) rather than 0/0 (100%)
+    # Verify empty expected ACs render as 0/0 (n/a) even if unmatched verified IDs exist
     empty_ac_tr = httpx.MockTransport(
         lambda _req: httpx.Response(
             200,
             json=_sample_scorecard(
-                ac_coverage={"expected": [], "verified": [], "failed": [], "missing": [], "coverage_ratio": 1.0, "complete": True},
+                ac_coverage={"expected": [], "verified": ["AC-EXTRA"], "failed": [], "missing": [], "coverage_ratio": 1.0, "complete": True},
             ),
         )
     )

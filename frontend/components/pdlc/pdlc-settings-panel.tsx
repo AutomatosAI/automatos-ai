@@ -40,6 +40,7 @@ const POLICY_OPTIONS: ReadonlyArray<{
 export interface PdlcSettingsPanelProps {
   policy: PdlcApprovalPolicy | null
   githubLink: PdlcGithubLinkResponse | null
+  githubLinkUnavailable?: string | null
   canManage: boolean
   onPolicyChange: (next: PdlcApprovalPolicy) => void
   onGithubLinkChange: (next: PdlcGithubLinkResponse) => void
@@ -56,6 +57,7 @@ function readError(err: unknown, fallback: string): string {
 export function PdlcSettingsPanel({
   policy,
   githubLink,
+  githubLinkUnavailable = null,
   canManage,
   onPolicyChange,
   onGithubLinkChange,
@@ -156,34 +158,42 @@ export function PdlcSettingsPanel({
       <section aria-label="GitHub account link" className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold text-foreground">Your GitHub account</h3>
-          <StatusBadge status={githubLink?.linked ? 'success' : 'warning'}>
-            {githubLink?.linked ? `@${githubLink.link?.github_login}` : 'Not linked'}
+          <StatusBadge status={githubLinkUnavailable ? 'neutral' : githubLink?.linked ? 'success' : 'warning'}>
+            {githubLinkUnavailable ? 'Unavailable' : githubLink?.linked ? `@${githubLink.link?.github_login}` : 'Not linked'}
           </StatusBadge>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Link your GitHub login so Automatos recognizes when you opened a pull request or pushed commits under Separate policy.
-        </p>
-        <form onSubmit={(e) => void handleSaveGithub(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <div className="flex-1 space-y-1">
-            <Label htmlFor="pdlc-github-login">GitHub username</Label>
-            <Input
-              id="pdlc-github-login"
-              placeholder="octocat"
-              value={loginInput}
-              onChange={(e) => setLoginInput(e.target.value)}
-              disabled={savingLink}
-            />
-          </div>
-          <Button type="submit" disabled={savingLink || !loginInput.trim()}>
-            {githubLink?.linked ? 'Update link' : 'Link GitHub'}
-          </Button>
-          {githubLink?.linked && (
-            <Button type="button" variant="outline" disabled={savingLink} onClick={() => void handleUnlinkGithub()}>
-              Unlink
-            </Button>
-          )}
-        </form>
-        {linkError && <p role="alert" className="text-sm text-destructive">{linkError}</p>}
+        {githubLinkUnavailable ? (
+          <p data-testid="pdlc-github-link-unavailable" className="text-xs text-muted-foreground">
+            {githubLinkUnavailable}
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-muted-foreground">
+              Link your GitHub login so Automatos recognizes when you opened a pull request or pushed commits under Separate policy.
+            </p>
+            <form onSubmit={(e) => void handleSaveGithub(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="pdlc-github-login">GitHub username</Label>
+                <Input
+                  id="pdlc-github-login"
+                  placeholder="octocat"
+                  value={loginInput}
+                  onChange={(e) => setLoginInput(e.target.value)}
+                  disabled={savingLink}
+                />
+              </div>
+              <Button type="submit" disabled={savingLink || !loginInput.trim()}>
+                {githubLink?.linked ? 'Update link' : 'Link GitHub'}
+              </Button>
+              {githubLink?.linked && (
+                <Button type="button" variant="outline" disabled={savingLink} onClick={() => void handleUnlinkGithub()}>
+                  Unlink
+                </Button>
+              )}
+            </form>
+            {linkError && <p role="alert" className="text-sm text-destructive">{linkError}</p>}
+          </>
+        )}
       </section>
     </div>
   )

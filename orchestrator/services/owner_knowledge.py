@@ -305,7 +305,12 @@ async def add_deliverable(db: Any, workspace_id: Any, deliverable_id: Any, *, by
         extension = os.path.splitext(row.file_name or row.file_path or "")[1].lower()
         if extension not in KNOWLEDGE_EXTENSIONS:
             raise Refused(NOT_A_DOCUMENT)
-        data = await deliverable_bytes(workspace_id, row.storage_type, row.file_path)
+        if row.storage_type == "inline":
+            extra = row.extra if isinstance(row.extra, dict) else {}
+            inline_md = extra.get("inline_markdown")
+            data = inline_md.encode("utf-8") if isinstance(inline_md, str) and inline_md else None
+        else:
+            data = await deliverable_bytes(workspace_id, row.storage_type, row.file_path)
         if not data:
             raise Refused(FILE_UNREADABLE)
         tags = [_tag(DELIVERABLE_TAG, did), *party_tags(row.extra)]

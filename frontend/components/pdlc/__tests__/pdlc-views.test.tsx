@@ -623,7 +623,9 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
 
     render(<PdlcAppsView />)
     expect(await screen.findByText(APP_CHECKABLE.name)).toBeTruthy()
-    expect(screen.getByText('Not linked')).toBeTruthy()
+    expect(screen.getByText('Unavailable')).toBeTruthy()
+    expect(screen.getByTestId('pdlc-github-link-unavailable').textContent).toContain('Forbidden')
+    expect(screen.queryByRole('button', { name: 'Link GitHub' })).toBeNull()
   })
 
   it('renders agreement, rounds, container build digest, and merge status on ticket-to-merge proof while leading with risk', async () => {

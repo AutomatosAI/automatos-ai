@@ -244,7 +244,7 @@ describe('PdlcSpecManifestPanel', () => {
         {
           step_id: 'plan',
           packet_sha256: 'f'.repeat(64),
-          total_tokens: 1420,
+          total_tokens: 4820,
           token_budget: 12000,
           included: [{ id: 'orders.py', tier: 'touched_files', path: 'src/orders.py', tokens: 1420 }],
         },
@@ -256,8 +256,11 @@ describe('PdlcSpecManifestPanel', () => {
     expect(specSection.textContent).toContain('REQ-1')
     expect(specSection.textContent).toContain('AC-1')
     const manifestCard = screen.getByTestId('pdlc-context-manifest-plan')
-    expect(manifestCard.textContent).toContain('Touched files')
-    expect(manifestCard.textContent).toContain('1,420')
+    const itemRow = manifestCard.querySelector('tbody tr')
+    expect(itemRow).not.toBeNull()
+    expect(itemRow?.textContent).toContain('Touched files')
+    expect(itemRow?.textContent).toContain('src/orders.py')
+    expect(itemRow?.textContent).toContain('1,420')
   })
 })
 
