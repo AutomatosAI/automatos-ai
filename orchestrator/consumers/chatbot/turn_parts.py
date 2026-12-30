@@ -520,8 +520,9 @@ def _validate_site_card(raw: Any) -> Optional[Part]:
             card["scope_tier"] = str(raw["scope_tier"])
         if raw.get("forceReauth") is True:
             card["forceReauth"] = True
-        if raw.get("setup_card_hint") == "shopify_pcd_guide":
-            card["setup_card_hint"] = "shopify_pcd_guide"
+        hint = str(raw.get("setup_card_hint") or "").strip()
+        if hint and re.fullmatch(r"[a-z0-9_]{1,64}", hint):
+            card["setup_card_hint"] = hint
         return card
     return None
 

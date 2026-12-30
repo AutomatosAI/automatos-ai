@@ -436,12 +436,21 @@ def _eval_connect_automation(
     }
 
 
+def _is_ghcr_repository(image_repository: Optional[str]) -> bool:
+    """Return True when ``image_repository`` is an OCI reference hosted on ``ghcr.io``."""
+    raw = (image_repository or "").strip().lower()
+    if not raw or "://" in raw or "?" in raw or "#" in raw or "@" in raw:
+        return False
+    parts = raw.split("/")
+    return len(parts) >= 3 and parts[0] == "ghcr.io" and all(bool(p.strip()) for p in parts[:3])
+
+
 def _eval_deploy_service(db: Session, workspace_id: UUID) -> Dict[str, Any]:
     gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
     apps = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id).all()
     reg_apps = [
         a for a in apps
-        if (a.image_repository or "").strip().lower().startswith("ghcr.io/")
+        if _is_ghcr_repository(a.image_repository)
         and a.provenance_mode in PROVENANCE_MODES
     ]
     reg_ok = bool(reg_apps)

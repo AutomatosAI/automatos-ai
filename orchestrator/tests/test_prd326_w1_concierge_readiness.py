@@ -337,11 +337,37 @@ async def test_us101_start_change_validation_and_list_changes():
         )
         assert bad_spec["success"] is False
 
+        spec_id = str(uuid4())
+        from sqlalchemy import inspect as sa_inspect
+        from services.deliverable_service import DeliverableService
+        if db.bind is not None and sa_inspect(db.bind).has_table("deliverables"):
+            missing_spec = await PDLC_CONCIERGE_HANDLERS["platform_pdlc_start_change"](
+                db, ws.id, {
+                    "app_id": str(app.id), "ticket_id": ticket.id,
+                    "spec_deliverable_id": spec_id, "_driving_user_id": users["owner"].id,
+                },
+            )
+            assert missing_spec["success"] is False
+            made = DeliverableService(db, ws.id).register(
+                file_path="pdlc/specs/spec_concierge_v1.md",
+                title="Living Spec: Concierge Test",
+                source_type="living_spec",
+                source_id="spec_concierge",
+                artifact_type="living_spec",
+                file_type="md",
+                storage_type="inline",
+                file_size_bytes=32,
+                created_by_user_id=users["owner"].id,
+            )
+            assert made.get("success") is True
+            spec_id = str(made.get("deliverable_id") or made.get("id"))
+            db.commit()
+
         with patch("modules.tools.discovery.handlers_pdlc_concierge.start_ticket_to_merge_run", return_value=fake_run):
             started = await PDLC_CONCIERGE_HANDLERS["platform_pdlc_start_change"](
                 db, ws.id, {
                     "app_id": str(app.id), "ticket_id": ticket.id,
-                    "spec_deliverable_id": str(uuid4()), "blueprint_id": str(uuid4()),
+                    "spec_deliverable_id": spec_id, "blueprint_id": str(uuid4()),
                     "title": "Add shipment webhook email", "_driving_user_id": users["owner"].id,
                 },
             )
