@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { FolderGit2, GitPullRequest } from 'lucide-react'
 
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
@@ -514,6 +515,12 @@ function ConnectedAppsSection({
 }
 
 const VALID_PDLC_TABS = new Set<string>(['apps', 'clusters', 'reviews', 'compound'])
+const PDLC_TAB_HREF: Readonly<Record<string, string>> = {
+  apps: '/pdlc',
+  clusters: '/pdlc/clusters',
+  reviews: '/pdlc/reviews',
+  compound: '/pdlc/compound',
+}
 
 function resolveInitialPdlcTab(initialTab?: PdlcTab): string {
   if (initialTab && VALID_PDLC_TABS.has(initialTab)) return initialTab
@@ -529,7 +536,7 @@ function useScrollIntoViewOnOpen(active: boolean, trigger: number, focusSelector
     const el = containerRef.current
     if (!el) return
     if (typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
     const target = focusSelector ? el.querySelector<HTMLElement>(focusSelector) : null
     if (target && typeof target.focus === 'function') {
@@ -539,37 +546,16 @@ function useScrollIntoViewOnOpen(active: boolean, trigger: number, focusSelector
   return containerRef
 }
 
-export function PdlcAppsView({
-  moduleStatus,
-  baselinePollMs = DEFAULT_BASELINE_POLL_MS,
-  initialTab,
-}: PdlcAppsViewProps) {
-  const wsCtx = useWorkspaceOptional()
-  const role = wsCtx?.workspace?.role ?? 'viewer'
-  const canManage = role === 'owner' || role === 'admin'
-
+function usePdlcAppsData() {
   const [apps, setApps] = useState<PdlcApp[]>([])
   const [protections, setProtections] = useState<Record<string, PdlcBranchProtection>>({})
   const [changes, setChanges] = useState<PdlcChangeSummary[]>([])
   const [policy, setPolicy] = useState<PdlcApprovalPolicy | null>(null)
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
   const [githubLinkUnavailable, setGithubLinkUnavailable] = useState<string | null>(null)
-  const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
-  const [editorFocusTick, setEditorFocusTick] = useState(0)
-  const [activeTab, setActiveTab] = useState<string>(() => resolveInitialPdlcTab(initialTab))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const loadGenRef = useRef(0)
-  const editorRef = useScrollIntoViewOnOpen(Boolean(editing), editorFocusTick, '#pdlc-app-name')
-  const openEditor = (target: PdlcApp | 'new') => {
-    setActiveTab('apps')
-    setEditing(target)
-    setEditorFocusTick((n) => n + 1)
-  }
-
-  useEffect(() => {
-    if (initialTab && VALID_PDLC_TABS.has(initialTab)) setActiveTab(initialTab)
-  }, [initialTab])
 
   const loadAll = useCallback(async () => {
     const gen = ++loadGenRef.current
@@ -577,10 +563,7 @@ export function PdlcAppsView({
     setError(null)
     try {
       const [appRes, changeRes, polRes, linkResult] = await Promise.all([
-        listPdlcApps(),
-        listPdlcChanges(20),
-        getPdlcApprovalPolicy(),
-        fetchOptionalGithubLink(),
+        listPdlcApps(), listPdlcChanges(20), getPdlcApprovalPolicy(), fetchOptionalGithubLink(),
       ])
       if (gen !== loadGenRef.current) return
       setApps(appRes.items)
@@ -610,6 +593,47 @@ export function PdlcAppsView({
     void loadAll()
   }, [loadAll])
 
+  return {
+    apps, protections, changes, policy, setPolicy, githubLink, setGithubLink,
+    githubLinkUnavailable, loading, error, loadAll,
+  }
+}
+
+export function PdlcAppsView({
+  moduleStatus,
+  baselinePollMs = DEFAULT_BASELINE_POLL_MS,
+  initialTab,
+}: PdlcAppsViewProps) {
+  const router = useRouter()
+  const wsCtx = useWorkspaceOptional()
+  const role = wsCtx?.workspace?.role ?? 'viewer'
+  const canManage = role === 'owner' || role === 'admin'
+  const {
+    apps, protections, changes, policy, setPolicy, githubLink, setGithubLink,
+    githubLinkUnavailable, loading, error, loadAll,
+  } = usePdlcAppsData()
+
+  const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
+  const [editorFocusTick, setEditorFocusTick] = useState(0)
+  const [activeTab, setActiveTab] = useState<string>(() => resolveInitialPdlcTab(initialTab))
+  const editorRef = useScrollIntoViewOnOpen(Boolean(editing), editorFocusTick, '#pdlc-app-name')
+  const selectTab = (nextTab: string) => {
+    setActiveTab(nextTab)
+    const targetHref = PDLC_TAB_HREF[nextTab]
+    if (targetHref && typeof window !== 'undefined' && window.location.pathname !== targetHref) {
+      router.replace(targetHref as never)
+    }
+  }
+  const openEditor = (target: PdlcApp | 'new') => {
+    selectTab('apps')
+    setEditing(target)
+    setEditorFocusTick((n) => n + 1)
+  }
+
+  useEffect(() => {
+    if (initialTab && VALID_PDLC_TABS.has(initialTab)) setActiveTab(initialTab)
+  }, [initialTab])
+
   if (loading && apps.length === 0 && !policy) {
     return <LoadingState variant="page" label="Loading PDLC apps" />
   }
@@ -631,7 +655,7 @@ export function PdlcAppsView({
         }
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      <Tabs value={activeTab} onValueChange={selectTab} className="space-y-4">
         <TabsList aria-label="PDLC sections">
           <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
           <TabsTrigger value="clusters">Clusters</TabsTrigger>

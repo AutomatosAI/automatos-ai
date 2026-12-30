@@ -36,7 +36,7 @@ export function PdlcClustersPanel({
     const el = formAnchorRef.current
     if (!el) return
     if (typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
     const firstInput = el.querySelector<HTMLElement>('input')
     if (firstInput && typeof firstInput.focus === 'function') {
