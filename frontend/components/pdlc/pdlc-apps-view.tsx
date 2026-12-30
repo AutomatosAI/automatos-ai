@@ -448,6 +448,20 @@ function PdlcStatusBanners({
   )
 }
 
+async function fetchOptionalGithubLink(): Promise<{
+  link: PdlcGithubLinkResponse | null
+  unavailable: string | null
+}> {
+  try {
+    return { link: await getPdlcGithubLink(), unavailable: null }
+  } catch (err) {
+    if ((err as { status?: number })?.status === 403) {
+      return { link: null, unavailable: extractApiError(err, 'Pair this browser to link your GitHub account.') }
+    }
+    throw err
+  }
+}
+
 export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
@@ -470,25 +484,18 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
     setLoading(true)
     setError(null)
     try {
-      let linkUnavailableMsg: string | null = null
-      const [appRes, changeRes, polRes, linkRes] = await Promise.all([
+      const [appRes, changeRes, polRes, linkResult] = await Promise.all([
         listPdlcApps(),
         listPdlcChanges(20),
         getPdlcApprovalPolicy(),
-        getPdlcGithubLink().catch((err) => {
-          if ((err as { status?: number })?.status === 403) {
-            linkUnavailableMsg = extractApiError(err, 'Pair this browser to link your GitHub account.')
-            return null
-          }
-          return Promise.reject(err)
-        }),
+        fetchOptionalGithubLink(),
       ])
       if (gen !== loadGenRef.current) return
       setApps(appRes.items)
       setChanges(changeRes.items)
       setPolicy(polRes)
-      setGithubLink(linkRes)
-      setGithubLinkUnavailable(linkUnavailableMsg)
+      setGithubLink(linkResult.link)
+      setGithubLinkUnavailable(linkResult.unavailable)
       const protPairs = await Promise.all(
         appRes.items.map(async (item) => {
           try {
