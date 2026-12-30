@@ -144,6 +144,14 @@ def _ensure_credential_type(db: Session, manifest: SetupManifest) -> CredentialT
         return db.query(CredentialType).filter(CredentialType.name == manifest.credential_type).one()
 
 
+def _validate_aws_amplify_fields(cleaned: Dict[str, str], *, require_auth_material: bool = True) -> Dict[str, str]:
+    from services.deploy_targets.aws_amplify_errors import AwsAmplifyHostingError, validate_aws_amplify_setup_fields
+    try:
+        return validate_aws_amplify_setup_fields(cleaned, require_auth_material=require_auth_material)
+    except AwsAmplifyHostingError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.user_message) from exc
+
+
 def _validate_local_fields(manifest: SetupManifest, raw_fields: Dict[str, str]) -> Dict[str, str]:
     allowed_names = {f.name for f in manifest.fields}
     unknown = sorted(set(raw_fields) - allowed_names)
@@ -182,6 +190,8 @@ def _validate_local_fields(manifest: SetupManifest, raw_fields: Dict[str, str]) 
         cleaned["project_id"] = project_id
         cleaned["site_id"] = site_id
         cleaned["auth_mode"] = "service_account"
+    elif manifest.credential_type == "aws_amplify_hosting":
+        cleaned = _validate_aws_amplify_fields(cleaned, require_auth_material=True)
     return cleaned
 
 
@@ -205,6 +215,9 @@ def _validate_external_plain_urls(manifest: SetupManifest, validated_ext: Dict[s
         updated_plain["project_id"] = pid
         updated_plain["site_id"] = sid
         updated_plain.setdefault("auth_mode", "service_account")
+    elif manifest.credential_type == "aws_amplify_hosting":
+        str_plain = {k: str(v) for k, v in updated_plain.items() if v is not None}
+        updated_plain = {**updated_plain, **_validate_aws_amplify_fields(str_plain, require_auth_material=False)}
     return {**validated_ext, "plain_fields": updated_plain} if updated_plain else validated_ext
 
 
@@ -283,6 +296,9 @@ def _update_existing_guided_credential(
                 "client_secret", "authorize_url", "token_url", "scopes", "required_scope",
             ):
                 merged.pop(stale_oauth_key, None)
+        elif cred_type.name == "aws_amplify_hosting":
+            from services.deploy_targets.aws_amplify_errors import prune_aws_amplify_credential_data
+            prune_aws_amplify_credential_data(merged, payload.credential_data or {})
         merged.update(payload.credential_data or {})
         store._validate_credential_data(merged, cred_type.schema_definition)
         existing.encrypted_data = store.encryption_service.encrypt_dict(merged)

@@ -89,6 +89,7 @@ def test_server_pinned_manifests_and_anti_phishing():
         "github_app",
         "jira_api_token",
         "google_firebase_hosting",
+        "aws_amplify_hosting",
     }
     for key, manifest in SETUP_MANIFESTS.items():
         assert is_allowed_deep_link(manifest.deep_link_url), f"{key} deep link not allowlisted"

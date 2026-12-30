@@ -166,6 +166,7 @@ function DeployTargetsCard({
   readonly canManage: boolean
 }) {
   const credentialsHref = settingsSectionHref('credentials')
+  const amplifyConnectHref = `${credentialsHref}?connect=aws_amplify_hosting`
   return (
     <div
       className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-3"
@@ -177,7 +178,23 @@ function DeployTargetsCard({
           <h3 className="text-sm font-semibold text-foreground">Deploy targets</h3>
           <Badge variant="secondary" className="text-xs">{deployTargets.length}</Badge>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && deployTargets.length > 0 && (
+            <>
+              <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs">
+                <Link href={credentialsHref}>
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  Connect Firebase Hosting
+                </Link>
+              </Button>
+              <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs">
+                <Link href={amplifyConnectHref}>
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  Connect AWS Amplify
+                </Link>
+              </Button>
+            </>
+          )}
           <Link
             href="/pdlc/targets"
             className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
@@ -197,15 +214,23 @@ function DeployTargetsCard({
       {deployTargets.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border/70 bg-background/40 px-3.5 py-3">
           <p className="text-xs text-muted-foreground max-w-xl">
-            No hosting targets connected yet. Connect Google Firebase Hosting ($0 Spark tier) to publish preview and live releases from site publish workflows.
+            No hosting targets connected yet. Connect Google Firebase Hosting ($0 Spark tier) or AWS Amplify to publish preview and live releases from site publish workflows.
           </p>
           {canManage && (
-            <Button asChild size="sm" variant="secondary" className="gap-1.5 shrink-0">
-              <Link href={credentialsHref}>
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                Connect Firebase Hosting
-              </Link>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button asChild size="sm" variant="secondary" className="gap-1.5">
+                <Link href={credentialsHref}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Connect Firebase Hosting
+                </Link>
+              </Button>
+              <Button asChild size="sm" variant="outline" className="gap-1.5">
+                <Link href={amplifyConnectHref}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Connect AWS Amplify
+                </Link>
+              </Button>
+            </div>
           )}
         </div>
       ) : (

@@ -59,6 +59,31 @@ export interface ListPdlcDeployTargetsParams {
   readonly kind?: string
 }
 
+export interface AwsAmplifySetupMetaResponse {
+  readonly provider: string
+  readonly external_id: string
+  readonly quick_create_available: boolean
+  readonly quick_create_url: string | null
+  readonly default_region: string
+  readonly recommended_regions: readonly string[]
+  readonly template_download_url: string
+  readonly cli_deploy_command: string
+}
+
+export interface DeployTargetDnsRecord {
+  readonly type: string
+  readonly name: string
+  readonly target: string
+  readonly purpose: string
+}
+
+export interface DeployTargetCustomDomainResponse {
+  readonly target_id: string
+  readonly domain_name: string
+  readonly domain_status: string
+  readonly records: readonly DeployTargetDnsRecord[]
+}
+
 export async function listPdlcDeployTargets(
   params?: ListPdlcDeployTargetsParams,
 ): Promise<ListPdlcDeployTargetsResponse> {
@@ -75,5 +100,28 @@ export async function probePdlcDeployTarget(
   return apiClient.post<ProbePdlcDeployTargetResponse>(
     `/api/v1/pdlc/deploy-targets/${encodeURIComponent(targetId)}/probe`,
     {},
+  )
+}
+
+export async function getAwsAmplifySetupMeta(): Promise<AwsAmplifySetupMetaResponse> {
+  return apiClient.get<AwsAmplifySetupMetaResponse>(
+    '/api/v1/pdlc/deploy-targets/aws-amplify/setup-meta',
+  )
+}
+
+export async function downloadAwsAmplifyCfnTemplate(
+  endpoint = '/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template',
+): Promise<Blob> {
+  const safeEndpoint = endpoint.startsWith('/') && !endpoint.startsWith('//')
+    ? endpoint
+    : '/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template'
+  return apiClient.requestBlob(safeEndpoint, { method: 'GET' })
+}
+
+export async function getDeployTargetCustomDomain(
+  targetId: string,
+): Promise<DeployTargetCustomDomainResponse> {
+  return apiClient.get<DeployTargetCustomDomainResponse>(
+    `/api/v1/pdlc/deploy-targets/${encodeURIComponent(targetId)}/custom-domain`,
   )
 }

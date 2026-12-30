@@ -209,6 +209,9 @@ class CredentialStore:
                 from core.credentials.drivers.oauth2_pkce import FIREBASE_OAUTH_PROTECTED_FIELDS
                 for protected_key in FIREBASE_OAUTH_PROTECTED_FIELDS:
                     payload_data.pop(protected_key, None)
+            elif cred_type.name == "aws_amplify_hosting":
+                from services.deploy_targets.aws_amplify_errors import prune_aws_amplify_credential_data
+                prune_aws_amplify_credential_data(payload_data)
             self._validate_credential_data(payload_data, cred_type.schema_definition)
             try:
                 encrypted_data = self.encryption_service.encrypt_dict(payload_data)
@@ -488,6 +491,9 @@ class CredentialStore:
                 for stale_key in ("access_token", "refresh_token", "expires_at", "owner_user_id"):
                     merged_data.pop(stale_key, None)
                 merged_data["auth_mode"] = "service_account"
+        elif cred_type.name == "aws_amplify_hosting":
+            from services.deploy_targets.aws_amplify_errors import prune_aws_amplify_credential_data
+            prune_aws_amplify_credential_data(merged_data, incoming_data)
         self._validate_credential_data(merged_data, cred_type.schema_definition)
         credential.encrypted_data = self.encryption_service.encrypt_dict(merged_data)
         credential.test_status = 'not_tested'  # Reset test status
@@ -804,6 +810,8 @@ class CredentialStore:
                         details={"code": exc.code, "source_kind": source_kind},
                         tested_at=datetime.utcnow(),
                     )
+        if cred_type_name == "aws_amplify_hosting" and cred_workspace_id is not None:
+            decrypted_data = {**decrypted_data, "_workspace_id": str(cred_workspace_id)}
         return await self._perform_credential_test(cred_type, decrypted_data)
 
     async def test_credential(

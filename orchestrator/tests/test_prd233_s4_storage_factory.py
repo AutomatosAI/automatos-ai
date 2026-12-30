@@ -57,6 +57,9 @@ BOTO_CLIENT_ALLOWLIST = frozenset({
     "scripts/recreate_s3_index.py",
     # PRD-309 Wave 1: AWS Secrets Manager + STS AssumeRole external secret source provider.
     "core/credentials/providers/aws_sm.py",
+    # PRD-327 Wave 2: AWS Amplify Hosting deploy target (STS AssumeRole + Amplify control plane, zero S3).
+    "services/deploy_targets/aws_amplify_auth.py",
+    "services/deploy_targets/aws_amplify_hosting.py",
 })
 SKIP_DIRS = frozenset({"tests", "__pycache__", "node_modules", ".venv", "venv"})
 BOTO_CLIENT_CALL = re.compile(r"\bboto3\.client\(")

@@ -5,7 +5,7 @@
  * Shows provider badge, kind, status badge, region/endpoint, and live "Test connection" probe.
  */
 import { useState } from 'react'
-import { Activity, Cloud, ExternalLink, Server } from 'lucide-react'
+import { Activity, Cloud, ExternalLink, Globe, Server } from 'lucide-react'
 
 import { StatusBadge, type StatusVariant } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +16,7 @@ import {
   type PdlcDeployTargetRecord,
   type ProbePdlcDeployTargetResponse,
 } from '@/lib/api/pdlc-deploy-targets'
+import { PdlcCustomDomainDrawer } from './pdlc-custom-domain-drawer'
 
 const FALLBACK_PROVIDER_NAMES: Readonly<Record<string, string>> = {
   google_firebase_hosting: 'Google Firebase Hosting',
@@ -71,6 +72,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbePdlcDeployTargetResponse | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
+  const [showDns, setShowDns] = useState(false)
 
   const handleProbe = async () => {
     setProbing(true)
@@ -90,6 +92,12 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
   const isCluster = target.kind === 'cluster_agent'
   const Icon = isCluster ? Server : Cloud
   const isHealthyStatus = target.status === 'active' || target.status === 'online'
+  const customDomain =
+    target.provider === 'aws_amplify_hosting' &&
+    typeof target.metadata?.custom_domain === 'string' &&
+    target.metadata.custom_domain.trim().length > 0
+      ? target.metadata.custom_domain.trim()
+      : null
 
   return (
     <article
@@ -133,17 +141,35 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
           </div>
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={probing}
-          onClick={() => void handleProbe()}
-        >
-          <Activity className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
-          {probing ? 'Testing…' : 'Test connection'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {customDomain && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-expanded={showDns}
+              onClick={() => setShowDns((prev) => !prev)}
+            >
+              <Globe className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+              DNS / CNAMEs
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={probing}
+            onClick={() => void handleProbe()}
+          >
+            <Activity className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+            {probing ? 'Testing…' : 'Test connection'}
+          </Button>
+        </div>
       </div>
+
+      {showDns && customDomain && (
+        <PdlcCustomDomainDrawer targetId={target.id} customDomain={customDomain} />
+      )}
 
       {probeResult && (
         <div

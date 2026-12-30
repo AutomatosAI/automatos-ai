@@ -55,6 +55,7 @@ REAL_TESTABLE_TYPES = frozenset({
     "xai_api",
     "linkedInCommunityManagementOAuth2Api",
     "google_firebase_hosting",
+    "aws_amplify_hosting",
 })
 TELEMETRY_CREDENTIAL_TYPES = frozenset({
     "telemetry_bearer_token",
@@ -156,6 +157,7 @@ class CredentialTester:
             'xai_api': self._test_xai,
             'linkedInCommunityManagementOAuth2Api': self._test_linkedin_community,
             'google_firebase_hosting': self._test_google_firebase_hosting,
+            'aws_amplify_hosting': self._test_aws_amplify_hosting,
         }
 
         if credential_type not in test_methods:
@@ -806,6 +808,18 @@ class CredentialTester:
             'success': True,
             'message': f"Connected to Firebase Hosting site '{info['site_id']}' ({info['default_url']}).",
             'details': info,
+        }
+
+    async def _test_aws_amplify_hosting(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Verify AWS Amplify Hosting auth, app, and preview/live branches (PRD-327 US-203)."""
+        from services.deploy_targets.aws_amplify_hosting import AwsAmplifyHostingProvider
+
+        workspace_id = data.get("_workspace_id") or data.get("workspace_id")
+        result = await AwsAmplifyHostingProvider().validate_credential(data, workspace_id=workspace_id)
+        return {
+            'success': result.ok,
+            'message': result.message,
+            'details': dict(result.details),
         }
 
 

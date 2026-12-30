@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, ExternalLink, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { AwsAmplifySetupSection } from '@/components/onboarding/aws-amplify-setup-section'
 import { FirebaseOAuthSection } from '@/components/onboarding/firebase-oauth-section'
 import { stepUpRefusalOf } from '@/components/shared/credentials/use-credential-requests'
 import { Button } from '@/components/ui/button'
@@ -26,25 +27,33 @@ import type { TurnSetupConnection, TurnSetupField } from '@/types'
 
 const ALLOWED_DEEP_LINK_URLS = new Set([
   'https://app.docker.com/settings/personal-access-tokens',
+  'https://console.aws.amazon.com/amplify/',
+  'https://console.aws.amazon.com/amplify/home',
+  'https://console.aws.amazon.com/cloudformation/',
+  'https://console.aws.amazon.com/cloudformation/home',
   'https://console.firebase.google.com/',
   'https://dash.cloudflare.com/profile/api-tokens',
   'https://github.com/settings/apps',
   'https://id.atlassian.com/manage-profile/security/api-tokens',
 ])
 
+const ALLOWED_AWS_CONSOLE_PREFIXES = ['/amplify/', '/cloudformation/']
+
 export function isAllowedSetupDeepLink(url: string): boolean {
   const cleaned = (url || '').trim()
-  if (!ALLOWED_DEEP_LINK_URLS.has(cleaned)) return false
+  if (!cleaned) return false
   try {
     const parsed = new URL(cleaned)
-    return (
-      parsed.protocol === 'https:' &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.port &&
-      !parsed.search &&
-      !parsed.hash
-    )
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+      return false
+    }
+    if (
+      parsed.hostname === 'console.aws.amazon.com' &&
+      ALLOWED_AWS_CONSOLE_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix))
+    ) {
+      return true
+    }
+    return ALLOWED_DEEP_LINK_URLS.has(cleaned) && !parsed.search && !parsed.hash
   } catch {
     return false
   }
@@ -351,6 +360,31 @@ async function postGuidedSetup(payload: Record<string, unknown>): Promise<Guided
   })
 }
 
+function ProviderSetupExtras({
+  setup,
+  values,
+  sourceKind,
+}: {
+  readonly setup: TurnSetupConnection
+  readonly values: Record<string, string>
+  readonly sourceKind: SourceKind
+}) {
+  if (sourceKind !== 'local') return null
+  if (setup.credentialType === 'google_firebase_hosting') {
+    return (
+      <FirebaseOAuthSection
+        projectId={values.project_id ?? ''}
+        siteId={values.site_id ?? ''}
+        slotName={setup.slotName}
+      />
+    )
+  }
+  if (setup.credentialType === 'aws_amplify_hosting') {
+    return <AwsAmplifySetupSection />
+  }
+  return null
+}
+
 export function SetupConnectionCard({
   setup,
   canManage,
@@ -438,13 +472,7 @@ export function SetupConnectionCard({
       ) : (
         <>
           <SetupGuideHeader setup={setup} safeLink={safeLink} />
-          {setup.credentialType === 'google_firebase_hosting' && sourceKind === 'local' && (
-            <FirebaseOAuthSection
-              projectId={values.project_id ?? ''}
-              siteId={values.site_id ?? ''}
-              slotName={setup.slotName}
-            />
-          )}
+          <ProviderSetupExtras setup={setup} values={values} sourceKind={sourceKind} />
           {isEnterprise && setup.supportsVaultRef && (
             <div className="space-y-1">
               <Label htmlFor={`${idPrefix}-source-${setup.credentialType}`} className="text-xs">Secret storage</Label>

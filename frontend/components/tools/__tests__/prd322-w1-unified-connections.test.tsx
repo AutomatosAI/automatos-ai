@@ -94,6 +94,7 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     const deployCard = within(section).getByTestId('deploy-targets-card')
     expect(within(deployCard).getByText('DDEF Firebase')).toBeInTheDocument()
     expect(within(deployCard).getByText('Manage credentials')).toBeInTheDocument()
+    expect(within(deployCard).getByRole('link', { name: /Connect AWS Amplify/i })).toBeInTheDocument()
     expect(within(deployCard).getByText('Deploy target')).toBeInTheDocument()
 
     // Under "All", non-deploy connections appear below Deploy targets without duplicating DDEF Firebase
@@ -140,6 +141,7 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     const section = await screen.findByTestId('unified-connections-overview')
     const deployCard = within(section).getByTestId('deploy-targets-card')
     expect(within(deployCard).getByRole('link', { name: /Connect Firebase Hosting/i })).toBeInTheDocument()
+    expect(within(deployCard).getByRole('link', { name: /Connect AWS Amplify/i })).toBeInTheDocument()
     expect(within(section).getByText('ddef-studios-github-app')).toBeInTheDocument()
   })
 

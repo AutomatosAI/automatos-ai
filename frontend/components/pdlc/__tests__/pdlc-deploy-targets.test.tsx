@@ -87,10 +87,10 @@ const TARGET_AMPLIFY: PdlcDeployTargetRecord = {
   kind: 'cloud_hosting',
   name: 'Marketing Amplify',
   status: 'pending',
-  region_or_location: 'us-east-1',
+  region_or_location: 'eu-north-1',
   url_or_endpoint: 'https://main.d1234.amplifyapp.com',
   capabilities: ['deploy_target'],
-  metadata: {},
+  metadata: { custom_domain: 'ddefstudios.com' },
 }
 
 const TARGET_CLUSTER: PdlcDeployTargetRecord = {
@@ -153,9 +153,11 @@ describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
     expect(await screen.findByTestId('pdlc-clusters-panel')).toBeInTheDocument()
     expect(screen.getByTestId(`cluster-row-${CLUSTER_ID}`)).toBeInTheDocument()
 
-    // Quick connect Firebase Hosting CTA points to provider connect_href
+    // Quick connect Firebase Hosting & AWS Amplify CTAs point to provider connect_href
     const fbLink = screen.getByRole('link', { name: /Connect Firebase Hosting/i })
     expect(fbLink).toHaveAttribute('href', '/tools?category=deploy_target&connect=google_firebase_hosting')
+    const amplifyLink = screen.getByRole('link', { name: /Connect AWS Amplify/i })
+    expect(amplifyLink).toHaveAttribute('href', '/tools?category=deploy_target&connect=aws_amplify_hosting')
 
     // Filter to Cloud Hosting: hides cluster targets and embedded cluster panel
     fireEvent.click(screen.getByRole('button', { name: /Cloud Hosting/i }))
@@ -237,6 +239,66 @@ describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect Private Cluster' }))
     expect(await screen.findByTestId('pdlc-cluster-bootstrap-form')).toBeInTheDocument()
+  })
+
+  it('fetches and displays copyable ACM & subdomain CNAME records for AWS Amplify targets with custom_domain', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/deploy-targets') {
+        return { targets: [TARGET_FIREBASE, TARGET_AMPLIFY], providers: PROVIDERS }
+      }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
+      if (path === `/api/v1/pdlc/deploy-targets/${encodeURIComponent(AMPLIFY_ID)}/custom-domain`) {
+        return {
+          target_id: AMPLIFY_ID,
+          domain_name: 'ddefstudios.com',
+          domain_status: 'PENDING_VERIFICATION',
+          records: [
+            {
+              type: 'CNAME',
+              name: '_abc123.ddefstudios.com',
+              target: '_xyz789.acm-validations.aws.',
+              purpose: 'acm_verification',
+            },
+            {
+              type: 'CNAME',
+              name: 'www.ddefstudios.com',
+              target: 'd1234.cloudfront.net',
+              purpose: 'subdomain_routing',
+            },
+          ],
+        }
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcDeployTargetsPanel canManage />)
+
+    const amplifyRow = await screen.findByTestId(`deploy-target-row-${AMPLIFY_ID}`)
+    const fbRow = screen.getByTestId(`deploy-target-row-${FIREBASE_ID}`)
+    expect(within(fbRow).queryByRole('button', { name: /DNS \/ CNAMEs/i })).not.toBeInTheDocument()
+
+    const dnsToggle = within(amplifyRow).getByRole('button', { name: /DNS \/ CNAMEs/i })
+    fireEvent.click(dnsToggle)
+
+    const drawer = await screen.findByTestId(`deploy-target-dns-${AMPLIFY_ID}`)
+    expect(drawer.textContent).toContain('ddefstudios.com')
+    expect(drawer.textContent).toContain('PENDING_VERIFICATION')
+    expect(drawer.textContent).toContain('_abc123.ddefstudios.com')
+    expect(drawer.textContent).toContain('_xyz789.acm-validations.aws.')
+    expect(drawer.textContent).toContain('www.ddefstudios.com')
+    expect(drawer.textContent).toContain('d1234.cloudfront.net')
+
+    const copyBtn = within(drawer).getByRole('button', {
+      name: /Copy CNAME target for _abc123\.ddefstudios\.com/i,
+    })
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('_xyz789.acm-validations.aws.'))
   })
 })
 

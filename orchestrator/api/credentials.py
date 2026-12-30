@@ -91,6 +91,12 @@ _FIREBASE_REDACTED_FIELDS = frozenset({
     "client_secret",
     "private_key",
 })
+_AWS_AMPLIFY_REDACTED_FIELDS = frozenset({
+    "secret_access_key",
+    "session_token",
+    "aws_secret_access_key",
+    "aws_session_token",
+})
 
 
 def _redact_credential_data(cred_type_name: str, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -105,6 +111,8 @@ def _redact_credential_data(cred_type_name: str, data: Dict[str, Any]) -> Dict[s
         return {k: v for k, v in data.items() if k != "private_key_pem"}
     if cred_type_name == "google_firebase_hosting":
         return {k: v for k, v in data.items() if k not in _FIREBASE_REDACTED_FIELDS}
+    if cred_type_name == "aws_amplify_hosting":
+        return {k: v for k, v in data.items() if k not in _AWS_AMPLIFY_REDACTED_FIELDS}
     return data
 
 

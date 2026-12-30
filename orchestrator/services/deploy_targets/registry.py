@@ -21,6 +21,7 @@ from core.models.pdlc_clusters import (
     CLUSTER_STATUS_ONLINE,
     PdlcClusterAgent,
 )
+from services.deploy_targets.aws_amplify_hosting import AwsAmplifyHostingProvider
 from services.deploy_targets.firebase_provider import FirebaseHostingProvider
 from services.deploy_targets.protocol import (
     CLUSTER_AGENT_PROVIDER_ID,
@@ -344,6 +345,7 @@ async def probe_workspace_deploy_target(
 
 # Auto-register built-in cloud hosting providers at import time.
 register_hosting_provider(FirebaseHostingProvider())
+register_hosting_provider(AwsAmplifyHostingProvider())
 
 __all__ = [
     "CLUSTER_AGENT_CONNECT_HREF",
