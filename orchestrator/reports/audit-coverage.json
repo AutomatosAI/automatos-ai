@@ -620,6 +620,9 @@
     "POST /api/composio/connect/{app_name}/callback": [
       "app_connection:updated"
     ],
+    "POST /api/composio/connections/sync": [
+      "app_connection:created"
+    ],
     "POST /api/composio/triggers/subscribe": [
       "app_trigger:created"
     ],
