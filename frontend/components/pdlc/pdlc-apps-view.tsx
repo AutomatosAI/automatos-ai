@@ -421,9 +421,12 @@ function RecentChangesSection({ changes }: { changes: readonly PdlcChangeSummary
   )
 }
 
+export type PdlcTab = 'apps' | 'clusters' | 'reviews' | 'compound'
+
 export interface PdlcAppsViewProps {
   moduleStatus?: PdlcModuleStatus
   baselinePollMs?: number
+  initialTab?: PdlcTab
 }
 
 /** Main PDLC Apps page: connect/configure apps, prove a PR, inspect recent changes, and manage policy/GitHub link. */
@@ -510,15 +513,37 @@ function ConnectedAppsSection({
   )
 }
 
-const VALID_PDLC_TABS = new Set(['apps', 'clusters', 'reviews', 'compound'])
+const VALID_PDLC_TABS = new Set<string>(['apps', 'clusters', 'reviews', 'compound'])
 
-function initialPdlcTab(): string {
+function resolveInitialPdlcTab(initialTab?: PdlcTab): string {
+  if (initialTab && VALID_PDLC_TABS.has(initialTab)) return initialTab
   if (typeof window === 'undefined') return 'apps'
   const tab = new URLSearchParams(window.location.search).get('tab')
   return tab && VALID_PDLC_TABS.has(tab) ? tab : 'apps'
 }
 
-export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
+function useScrollIntoViewOnOpen(active: boolean, trigger: number, focusSelector?: string) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!active) return
+    const el = containerRef.current
+    if (!el) return
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+    const target = focusSelector ? el.querySelector<HTMLElement>(focusSelector) : null
+    if (target && typeof target.focus === 'function') {
+      target.focus({ preventScroll: true })
+    }
+  }, [active, trigger, focusSelector])
+  return containerRef
+}
+
+export function PdlcAppsView({
+  moduleStatus,
+  baselinePollMs = DEFAULT_BASELINE_POLL_MS,
+  initialTab,
+}: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
   const canManage = role === 'owner' || role === 'admin'
@@ -530,10 +555,21 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
   const [githubLinkUnavailable, setGithubLinkUnavailable] = useState<string | null>(null)
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
-  const [activeTab, setActiveTab] = useState<string>(initialPdlcTab)
+  const [editorFocusTick, setEditorFocusTick] = useState(0)
+  const [activeTab, setActiveTab] = useState<string>(() => resolveInitialPdlcTab(initialTab))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const loadGenRef = useRef(0)
+  const editorRef = useScrollIntoViewOnOpen(Boolean(editing), editorFocusTick, '#pdlc-app-name')
+  const openEditor = (target: PdlcApp | 'new') => {
+    setActiveTab('apps')
+    setEditing(target)
+    setEditorFocusTick((n) => n + 1)
+  }
+
+  useEffect(() => {
+    if (initialTab && VALID_PDLC_TABS.has(initialTab)) setActiveTab(initialTab)
+  }, [initialTab])
 
   const loadAll = useCallback(async () => {
     const gen = ++loadGenRef.current
@@ -589,12 +625,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
         titleAccent="Change Proofs"
         subtitle="Connect repositories, verify branch protection, and prove pull requests in isolated sandboxes."
         actions={
-          <Button
-            onClick={() => {
-              setActiveTab('apps')
-              setEditing('new')
-            }}
-          >
+          <Button onClick={() => openEditor('new')}>
             Connect app
           </Button>
         }
@@ -615,30 +646,32 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
             onRetry={() => void loadAll()}
           />
 
+          {editing && (
+            <div ref={editorRef} data-testid="pdlc-app-editor-anchor">
+              <PdlcAppEditor
+                key={editing === 'new' ? 'new' : editing.id}
+                existing={editing === 'new' ? null : editing}
+                canManage={canManage}
+                onCancel={() => setEditing(null)}
+                onSaved={() => {
+                  setEditing(null)
+                  void loadAll()
+                }}
+              />
+            </div>
+          )}
+
           <div className="grid gap-4 xl:grid-cols-2">
             <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
             <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
           </div>
-
-          {editing && (
-            <PdlcAppEditor
-              key={editing === 'new' ? 'new' : editing.id}
-              existing={editing === 'new' ? null : editing}
-              canManage={canManage}
-              onCancel={() => setEditing(null)}
-              onSaved={() => {
-                setEditing(null)
-                void loadAll()
-              }}
-            />
-          )}
 
           <ConnectedAppsSection
             apps={apps}
             protections={protections}
             canManage={canManage}
             baselinePollMs={baselinePollMs}
-            onEdit={(app) => setEditing(app)}
+            onEdit={(app) => openEditor(app)}
             onBaselineDone={() => void loadAll()}
           />
 

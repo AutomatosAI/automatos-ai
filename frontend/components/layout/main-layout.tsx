@@ -148,6 +148,7 @@ const PAGE_BY_ROUTE: ReadonlyArray<readonly [string, string]> = [
   ['/playbooks', 'playbooks'],
   ['/workspace', 'workspace'],
   ['/deliverables', 'workspace'],
+  ['/pdlc', 'pdlc'],
   ['/settings', 'settings'],
   ['/team', 'team'],
   ['/chat', 'chat'],

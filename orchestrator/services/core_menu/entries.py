@@ -53,6 +53,7 @@ NEED_ALL_WORKSPACES_ADMIN = "all_workspaces_admin"  # the edition's Workspace Ad
 NEED_SYSTEM_ADMIN = "system_admin"              # caller_is_admin(ctx.user)
 NEED_ROOMS = "rooms"                            # the install has rooms switched on (config.ROOMS_ENABLED)
 NEED_DASHBOARDS = "dashboards"                  # dashboards switched on (config.DASHBOARDS_ENABLED)
+NEED_PDLC = "pdlc"                              # workspace has PDLC enabled (services.pdlc.prove_pr.is_pdlc_enabled)
 
 # PRD-289: the Rooms entry's name in the menu (the web page's heading is frontend/lib/rooms/constants.ts).
 ROOMS_LABEL = "Rooms"
@@ -62,6 +63,11 @@ ROOMS_HREF = "/rooms"
 DASHBOARDS_ID = "dashboards"
 DASHBOARDS_LABEL = "Dashboards"
 DASHBOARDS_HREF = "/dashboards"
+
+# PRD-321 / PRD-326: the PDLC Studio entry and its section sub-entries.
+PDLC_ID = "pdlc"
+PDLC_LABEL = "PDLC"
+PDLC_HREF = "/pdlc"
 
 # The exposure ``nav`` keys a plan may hide an entry by (services/plan_tiers._nav_exposure).
 PLAN_KEY_TEAM = "team"
@@ -158,6 +164,13 @@ CMD_CHILDREN: Tuple[MenuChild, ...] = (
     sub_entry(CMD_ID, "governance", "Governance", f"{CMD_HREF}/governance"),
 )
 
+PDLC_CHILDREN: Tuple[MenuChild, ...] = (
+    sub_entry(PDLC_ID, "apps", "Apps & Proofs", PDLC_HREF),
+    sub_entry(PDLC_ID, "clusters", "Clusters", f"{PDLC_HREF}/clusters"),
+    sub_entry(PDLC_ID, "reviews", "PR Review Bot", f"{PDLC_HREF}/reviews"),
+    sub_entry(PDLC_ID, "compound", "Compound Learnings", f"{PDLC_HREF}/compound"),
+)
+
 OPERATIONS = MenuSection("operations", "OPERATIONS", (
     MenuEntry("chat", "Chat", "Chat", "Your AI workspace", "/chat",
               "messages-square", "nav_chat", ("/chat",)),
@@ -171,6 +184,8 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),
     MenuEntry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",
               "package", "nav_workspace", ("/deliverables",)),
+    MenuEntry(PDLC_ID, PDLC_LABEL, PDLC_LABEL, "Apps, change proofs, clusters & learnings", PDLC_HREF,
+              "git-pull-request", "nav_pdlc", (PDLC_HREF,), needs=frozenset({NEED_PDLC}), children=PDLC_CHILDREN),
 ))
 
 AGENTS_CHILDREN: Tuple[MenuChild, ...] = (
