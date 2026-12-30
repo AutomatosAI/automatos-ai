@@ -162,9 +162,12 @@ def resolve_control_plane_signing_key() -> Tuple[ed25519.Ed25519PrivateKey, str]
     if configured:
         priv = _load_configured_signing_key(configured)
     else:
-        edition = str(getattr(config, "AUTH_EDITION", "saas") or "saas").strip().lower()
-        if edition == "saas":
-            raise ClusterCryptoError("PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64 must be configured in SaaS edition.")
+        from core import editions
+
+        if not editions.current().generates_first_run_credential_key:
+            raise ClusterCryptoError(
+                "PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64 must be configured in SaaS and enterprise editions."
+            )
         ikm = _resolve_local_dev_ikm()
         derived_seed = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_LOCAL_DERIVE_CONTEXT).derive(ikm)
         priv = ed25519.Ed25519PrivateKey.from_private_bytes(derived_seed)
