@@ -33,6 +33,7 @@ from services.pdlc.change_proof_spec import (
     _parse_json_list,
     extract_spec_projection,
 )
+from services.pdlc.ha_guardrails import evaluate_app_multi_replica_advisories
 from services.pdlc.merge_policy import _repo_is_listed
 from services.pdlc.review_attestation import (
     ATTESTATION_ACTION,
@@ -517,6 +518,7 @@ def _assemble_scorecard_payload(
     rule_opted_in: bool,
     rule_name: Optional[str],
     telemetry_gaps: List[str],
+    advisories: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     return {
         "run_id": str(run.id), "repo": repo or None, "pull": pull,
@@ -530,6 +532,8 @@ def _assemble_scorecard_payload(
         "merge_blocked": bool(block_reasons), "block_reasons": block_reasons,
         "routing_decision": routing, "standing_rule_opted_in": rule_opted_in,
         "standing_rule_name": rule_name, "telemetry_gaps": telemetry_gaps,
+        "advisories": advisories,
+        "warnings": [str(a["code"]) for a in advisories if isinstance(a, Mapping) and a.get("code")],
     }
 
 
@@ -549,15 +553,14 @@ def build_verification_scorecard(
     if app is None:
         app_ref = str((run.facts or {}).get("app") or repo or "")
         app = find_pdlc_app(db, workspace_id, app_ref) if app_ref else None
-    check_outcome = _resolve_check_outcome(run)
-    ac_coverage = _compute_ac_coverage(run, head_sha)
+    check_outcome, ac_coverage = _resolve_check_outcome(run), _compute_ac_coverage(run, head_sha)
     integrity = _resolve_test_integrity(run, base_sha, head_sha, test_integrity)
     review_att, att_at, rev_run_id, att_body = _evaluate_review_attestation(db, workspace_id, run, repo, pull, head_sha)
     speed = compute_speed_metrics(run, attestation_recorded_at=att_at)
     cost = compute_cost_metrics(db, workspace_id, run, review_run_id=rev_run_id, attestation=att_body)
     telemetry_gaps = list(dict.fromkeys([*speed["gaps"], *cost["gaps"]]))
-    base_tier = str(_step_answer(run, "risk").get("tier") or TIER_STANDARD).strip().lower()
-    base_tier = base_tier if base_tier in _TIER_RANK else TIER_STANDARD
+    raw_base = str(_step_answer(run, "risk").get("tier") or TIER_STANDARD).strip().lower()
+    base_tier = raw_base if raw_base in _TIER_RANK else TIER_STANDARD
     sec08_tier = TIER_SENSITIVE if integrity.get("escalates_to_sensitive") else TIER_ROUTINE
     escalation_reasons: List[str] = []
     block_reasons: List[str] = []
@@ -571,12 +574,13 @@ def build_verification_scorecard(
         review_att=review_att, speed=speed, cost=cost, telemetry_gaps=telemetry_gaps,
         merge_policy_ok=_merge_policy_allows_sync(app, repo), rule_opted_in=rule_opted_in,
     )
+    advisories = evaluate_app_multi_replica_advisories(db, workspace_id, app, spec_extra=extract_spec_projection(run))
     return _assemble_scorecard_payload(
         run=run, repo=repo, pull=pull, base_sha=base_sha, head_sha=head_sha, check_outcome=check_outcome,
         ac_coverage=ac_coverage, integrity=integrity, review_att=review_att, speed=speed, cost=cost,
         base_tier=base_tier, final_tier=final_tier, escalation_reasons=escalation_reasons,
         block_reasons=block_reasons, routing=routing, rule_opted_in=rule_opted_in, rule_name=rule_name,
-        telemetry_gaps=telemetry_gaps,
+        telemetry_gaps=telemetry_gaps, advisories=advisories,
     )
 
 

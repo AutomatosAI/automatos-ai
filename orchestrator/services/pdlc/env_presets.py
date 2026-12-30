@@ -33,6 +33,11 @@ from core.models.pdlc_environments import (
 )
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
+from services.pdlc.ha_guardrails import (
+    ADVISORY_CODE_MULTI_REPLICA as ADVISORY_CODE_MULTI_REPLICA,
+    evaluate_app_multi_replica_advisories as evaluate_app_multi_replica_advisories,
+    evaluate_multi_replica_advisories as evaluate_multi_replica_advisories,
+)
 from services.pdlc.k8s_manifest_renderer import (
     ALLOWED_SECRET_SYNC_MODES,
     SECRET_SYNC_EXTERNAL_SECRETS,

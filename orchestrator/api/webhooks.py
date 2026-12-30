@@ -26,9 +26,10 @@ from sqlalchemy.orm import Session
 
 from api.webhook_routing import FAILED_REPLY, InboundActions, InboundMessage, route_inbound
 from api.webhook_signatures import (
-    _resolve_slack_signing_secret,
-    _verify_slack_signature,
-    _verify_webhook_signature,
+    _resolve_slack_signing_secret,  # noqa: F401
+    _verify_slack_signature,  # noqa: F401
+    _verify_webhook_signature,  # noqa: F401
+    enforce_workspace_webhook_guards,
 )
 from channels.inbound_activity import record_inbound_activity
 from channels.slack_app.connections import connection_in_workspace
@@ -886,17 +887,17 @@ async def general_workspace_webhook(
     """
     import json as _json
 
-    # Parse body from any content type
+    # Cache raw body bytes BEFORE form parsing so multipart/form-data HMAC verification hashes exact raw bytes
+    raw = await request.body()
     content_type = request.headers.get("content-type", "")
     try:
         if "application/json" in content_type:
-            body = await request.json()
+            body = _json.loads(raw) if raw else {}
         elif "form" in content_type:
             form = await request.form()
             payload_str = form.get("payload", "{}")
             body = _json.loads(payload_str) if isinstance(payload_str, str) else {}
         else:
-            raw = await request.body()
             try:
                 body = _json.loads(raw) if raw else {}
             except (ValueError, _json.JSONDecodeError):
@@ -917,24 +918,9 @@ async def general_workspace_webhook(
     if not workspace:
         raise HTTPException(status_code=404, detail="Unknown webhook")
 
-    # 1b. Verify inbound authenticity. Slack signs with its own v0 scheme
-    # (X-Slack-Signature), so when a Slack signing secret has been collected
-    # the request verifies against it. Every other request goes through the
-    # generic HMAC, which is mandatory once a webhook secret is configured —
-    # including requests that *carry* an x-slack-signature header when no
-    # Slack secret was ever collected. Branching on the header alone would
-    # let any caller bypass the mandatory generic check by adding a garbage
-    # Slack header (P2-13, fail closed).
-    slack_secret = (
-        _resolve_slack_signing_secret(db, workspace)
-        if request.headers.get("x-slack-signature")
-        else None
-    )
-    if slack_secret:
-        await _verify_slack_signature(request, slack_secret)
-    else:
-        webhook_secret = (workspace.settings or {}).get("webhook_secret") or config.WEBHOOK_SECRET
-        await _verify_webhook_signature(request, webhook_secret)
+    # 1b. Defense-in-depth authenticity (Slack v0 or HMAC-SHA256), per-workspace
+    # rate limiting, and workspace budget/credit parity checks.
+    await enforce_workspace_webhook_guards(db, workspace, request)
 
     # 1c. Replay guard + event dedup (PRD-194 S2, P2-13). This lane executes
     # the agent synchronously inside the HTTP request; a slow run triggers

@@ -325,6 +325,28 @@ def _env_stage(
     }
 
 
+def _learnings_stage(run_id: str, learnings: List[PdlcCompoundLearning]) -> Dict[str, Any]:
+    items = [
+        {
+            "id": str(item.id),
+            "title": str(item.title),
+            "kind": str(item.kind),
+            "status": str(item.status),
+            "href": f"/pdlc?tab=compound&learning={item.id}",
+        }
+        for item in learnings[:20]
+    ]
+    count = len(learnings)
+    return {
+        "key": "learnings",
+        "label": "Compound Learnings",
+        "status": "completed" if count > 0 else "pending",
+        "count": count,
+        "href": f"/pdlc/changes/{run_id}#learnings",
+        "items": items,
+    }
+
+
 def _assemble_stages(
     run_id: str,
     run: WorkflowRun,
@@ -333,7 +355,7 @@ def _assemble_stages(
     envs: Mapping[str, PdlcAppEnvironment],
     promos: Mapping[str, Optional[PdlcEnvironmentPromotion]],
     prod_grant: Optional[ApprovalGrant],
-    learnings_count: int,
+    learnings: List[PdlcCompoundLearning],
     blueprint: Optional[PdlcAutomationBlueprint] = None,
 ) -> List[Dict[str, Any]]:
     blueprint_id = (
@@ -351,12 +373,7 @@ def _assemble_stages(
         _env_stage("stg", "Staging (Allowlist)", envs.get("stg"), promos["stg"]),
         _approval_stage(prod_grant, promos["prod"], promos["stg"], blueprint_id, blueprint),
         _env_stage("prod", "Production (Live)", envs.get("prod"), promos["prod"]),
-        {
-            "key": "learnings",
-            "label": "Compound Learnings",
-            "status": "completed" if learnings_count > 0 else "pending",
-            "count": learnings_count,
-        },
+        _learnings_stage(run_id, learnings),
     ]
 
 
@@ -408,11 +425,16 @@ def build_change_timeline(db: Session, workspace_id: UUID, run: WorkflowRun) -> 
     envs, promos = _load_env_and_promo_context(db, workspace_id, run.id, app)
     blueprint = _load_blueprint_for_run(db, workspace_id, run.id, facts, promos["prod"])
     prod_grant = _find_prod_approval_grant(db, workspace_id, run_id_str, promos["prod"], blueprint)
-    learnings_count = db.query(PdlcCompoundLearning).filter(
-        PdlcCompoundLearning.workspace_id == workspace_id,
-        PdlcCompoundLearning.source_run_id == run.id,
-    ).count()
-    stages = _assemble_stages(run_id_str, run, facts, scorecard, envs, promos, prod_grant, learnings_count, blueprint)
+    learnings = (
+        db.query(PdlcCompoundLearning)
+        .filter(
+            PdlcCompoundLearning.workspace_id == workspace_id,
+            PdlcCompoundLearning.source_run_id == run.id,
+        )
+        .order_by(PdlcCompoundLearning.created_at.desc())
+        .all()
+    )
+    stages = _assemble_stages(run_id_str, run, facts, scorecard, envs, promos, prod_grant, learnings, blueprint)
     overall, summary = _overall_and_summary(stages, promos["prod"], str(run.state or ""))
     latest_pr = next((p.gitops_pr_url for p in (promos["prod"], promos["stg"], promos["dev"]) if p and p.gitops_pr_url), None)
     cluster_agent_id = _resolve_cluster_agent_id(db, workspace_id, envs, promos)

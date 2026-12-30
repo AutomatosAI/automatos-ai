@@ -260,6 +260,15 @@ export interface TurnBlueprintApproval {
   readonly connect_app_needed?: boolean
 }
 
+/** PRD-326 Wave 3 (US-303): one post-deploy Compound Learning badge/link on a timeline stage. */
+export interface TurnChangeTimelineStageItem {
+  readonly id: string
+  readonly title: string
+  readonly kind?: string
+  readonly status?: string
+  readonly href?: string | null
+}
+
 /** PRD-326: unified live PDLC Change Timeline (`change_timeline@1`) rendered inline in chat and PDLC Studio. */
 export interface TurnChangeTimelineStage {
   readonly key: string
@@ -271,6 +280,7 @@ export interface TurnChangeTimelineStage {
   readonly approval_grant_id?: number | null
   readonly blueprint_id?: string | null
   readonly count?: number | null
+  readonly items?: readonly TurnChangeTimelineStageItem[]
 }
 
 export interface TurnChangeTimeline {

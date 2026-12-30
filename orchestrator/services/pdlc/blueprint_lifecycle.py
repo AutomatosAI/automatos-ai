@@ -305,6 +305,7 @@ def _persist_stage_state_and_audit(
         webhook_profile=bp.webhook_profile, connector_action=str(stg["connector_action"]),
         redact_fields=list(stg.get("redact_fields") or ()), secret_delivery_mode=delivery_mode,
         stg_status="active", prod_status="staged_pending_approval", prod_approval_grant_id=bp.prod_approval_grant_id,
+        multi_replica_advisories=list(meta.get("advisories") or ()),
     )
     assert_no_plaintext_secrets(bp.blueprint_yaml, (stg_secret,))
     assert_no_plaintext_secrets(bp.secret_metadata, (stg_secret,))
@@ -604,6 +605,7 @@ def _finalize_prod_state_and_audit(
         spec_deliverable_id=bp.spec_deliverable_id or bp.id, trigger_event=bp.trigger_event,
         webhook_profile=bp.webhook_profile, connector_action=connector_action, redact_fields=redact_fields,
         secret_delivery_mode=delivery_mode, stg_status="active", prod_status="active", prod_approval_grant_id=grant.id,
+        multi_replica_advisories=list(meta.get("advisories") or ()),
     )
     assert_no_plaintext_secrets(bp.blueprint_yaml, (prod_secret,))
     assert_no_plaintext_secrets(bp.secret_metadata, (prod_secret,))

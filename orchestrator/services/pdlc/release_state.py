@@ -39,6 +39,7 @@ from services.changes import states
 from services.changes.executors import active_executors, is_quiet
 from services.changes.hello import template_named
 from services.changes.records import ChangeProblem, change_in, utc_now
+from services.pdlc.alert_rules import DEFAULT_ALERT_RULES_PATH, DEFAULT_RUNBOOK_PATH
 from services.pdlc.build_provenance import ProvenanceVerificationError, validate_cosign_public_key_pem
 from services.workflow_engine.checks.base import CheckFailed
 
@@ -519,6 +520,33 @@ def _resolve_bridge_readiness(
     return BRIDGE_MODE_GITOPS_PR, ok, reasons
 
 
+def build_traceability_artifact_checks(
+    app: PdlcApp,
+    result: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build non-breaking Day-2 traceability check summary for ``docs/runbook.md`` & ``ops/alerts.yml``."""
+    rb_configured = (app.runbook_path or "").strip()
+    ar_configured = (app.alert_rules_path or "").strip()
+    rb_path = rb_configured or DEFAULT_RUNBOOK_PATH
+    ar_path = ar_configured or DEFAULT_ALERT_RULES_PATH
+    res = result if isinstance(result, Mapping) else {}
+    rules_checked = int(res.get("rules_checked") or 0)
+    runbook_present = bool(res.get("runbook_found"))
+    alerts_valid = bool(res.get("passed")) and not bool(res.get("skipped")) and rules_checked > 0
+    return {
+        "runbook_path": rb_path,
+        "runbook_configured": bool(rb_configured),
+        "runbook_present": runbook_present,
+        "alert_rules_path": ar_path,
+        "alert_rules_configured": bool(ar_configured),
+        "alert_rules_valid": alerts_valid,
+        "rules_checked": rules_checked,
+        "default_runbook_path": DEFAULT_RUNBOOK_PATH,
+        "default_alert_rules_path": DEFAULT_ALERT_RULES_PATH,
+        "verified": bool(rb_configured and ar_configured and runbook_present and alerts_valid),
+    }
+
+
 def verify_releasable_readiness(
     db: Session, workspace_id: UUID, *, app_id: UUID, actor_id: Optional[int],
 ) -> Dict[str, Any]:
@@ -533,35 +561,28 @@ def verify_releasable_readiness(
     )
     if row is None:
         raise ReleaseNotFoundError("PDLC app not found.")
-    reasons: List[str] = []
     level_ok = row.level in (PDLC_LEVEL_CHECKABLE, PDLC_LEVEL_TRACEABLE, PDLC_LEVEL_RELEASABLE)
-    if not level_ok:
-        reasons.append("App must reach at least 'checkable' level before verifying releasable status.")
+    reasons = [] if level_ok else ["App must reach at least 'checkable' level before verifying releasable status."]
     prov_ok, prov_reasons = _check_provenance_config(row)
     bridge_mode, bridge_ok, bridge_reasons = _resolve_bridge_readiness(db, workspace_id, row, now=utc_now())
     reasons.extend(prov_reasons + bridge_reasons)
-    verified = level_ok and prov_ok and bridge_ok
-    level_before = row.level
+    verified, level_before = (level_ok and prov_ok and bridge_ok), row.level
     if verified and row.level in PROMOTABLE_LEVELS:
         row.level = PDLC_LEVEL_RELEASABLE
     _record_releasable_audit(
         db, workspace_id, actor_id, row, verified=verified, level_before=level_before, reasons=reasons,
     )
     db.flush()
+    trace_ok = bool((row.runbook_path or "").strip() and (row.alert_rules_path or "").strip())
     return {
-        "app_row": row,
-        "verified": verified,
-        "promoted": row.level != level_before,
-        "deploy_bridge_mode": bridge_mode,
-        "reasons": reasons,
-        "missing": reasons,
+        "app_row": row, "verified": verified, "promoted": row.level != level_before,
+        "deploy_bridge_mode": bridge_mode, "reasons": reasons, "missing": reasons,
         "human_checks": translate_readiness_reasons(reasons),
         "checks": {
-            "level_eligible": level_ok,
-            "provenance_configured": prov_ok,
-            "executor_ready": bridge_ok,
-            "bridge_ready": bridge_ok,
-            "rollback_enforced_by_contract": True,
+            "level_eligible": level_ok, "provenance_configured": prov_ok,
+            "executor_ready": bridge_ok, "bridge_ready": bridge_ok,
+            "rollback_enforced_by_contract": True, "traceability_configured": trace_ok,
+            "default_runbook_path": DEFAULT_RUNBOOK_PATH, "default_alert_rules_path": DEFAULT_ALERT_RULES_PATH,
         },
     }
 

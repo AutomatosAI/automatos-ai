@@ -31,6 +31,7 @@ from core.models.pdlc_environments import GUARDRAIL_SANDBOX
 SECRET_SYNC_EXTERNAL_SECRETS = "external_secrets"
 SECRET_SYNC_SEALED_SECRETS = "sealed_secrets"
 SECRET_SYNC_CLUSTER_AGENT = "cluster_agent"
+LOCAL_CLUSTER_WEBHOOK_HOST = "automatos-orchestrator.automatos.svc.cluster.local"
 ALLOWED_SECRET_SYNC_MODES = frozenset({
     SECRET_SYNC_EXTERNAL_SECRETS,
     SECRET_SYNC_SEALED_SECRETS,
@@ -67,17 +68,24 @@ def sanitize_dns_slug(raw: str, *, fallback: str = "app", max_len: int = 48) -> 
 
 
 def derive_server_egress_hosts(guardrail_mode: str) -> List[str]:
-    """Derive allowed HTTPS egress hosts strictly from server config (empty for sandbox)."""
+    """Derive allowed HTTPS egress hosts strictly from server config (empty for sandbox).
+
+    Uses ``config.AUTOMATOS_PUBLIC_WEBHOOK_HOST`` when set (required on SaaS), or
+    falls back to the cluster-internal service DNS on ``local``/``enterprise``.
+    Never reads user-controlled values from ``.automatos/app.yaml``.
+    """
     if guardrail_mode == GUARDRAIL_SANDBOX:
         return []
     raw = str(getattr(config, "AUTOMATOS_PUBLIC_WEBHOOK_HOST", "") or "").strip()
-    if not raw:
-        return []
-    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-    host = (parsed.hostname or "").strip().lower()
-    if not host or any(ch.isspace() for ch in host):
-        return []
-    return [host]
+    if raw:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").strip().lower()
+        return [host] if (host and not any(ch.isspace() for ch in host)) else []
+    from core import editions
+
+    if not editions.current().hosts_automatos_cloud:
+        return [LOCAL_CLUSTER_WEBHOOK_HOST]
+    return []
 
 
 def _dump_yaml(doc: Mapping[str, Any]) -> str:
@@ -158,7 +166,9 @@ def _service_doc(app_slug: str, namespace: str, env_name: str) -> Dict[str, Any]
     }
 
 
-def _configmap_doc(app_slug: str, namespace: str, env_name: str, guardrail_mode: str) -> Dict[str, Any]:
+def _configmap_doc(
+    app_slug: str, namespace: str, env_name: str, guardrail_mode: str, egress_hosts: Sequence[str],
+) -> Dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -166,6 +176,7 @@ def _configmap_doc(app_slug: str, namespace: str, env_name: str, guardrail_mode:
         "data": {
             "APP_ENV": env_name,
             "EMAIL_MODE": guardrail_mode,
+            "NOTIFICATION_ALLOWED_HOSTS": ",".join(egress_hosts),
         },
     }
 
@@ -347,7 +358,7 @@ def render_environment_manifests(
     files: Dict[str, str] = {
         "deployment.yaml": _dump_yaml(_deployment_doc(clean_app, clean_ns, env_name, image_ref, replicas)),
         "service.yaml": _dump_yaml(_service_doc(clean_app, clean_ns, env_name)),
-        "configmap.yaml": _dump_yaml(_configmap_doc(clean_app, clean_ns, env_name, guardrail_mode)),
+        "configmap.yaml": _dump_yaml(_configmap_doc(clean_app, clean_ns, env_name, guardrail_mode, egress_hosts)),
         "networkpolicy.yaml": _dump_yaml(
             _network_policy_doc(
                 clean_app, clean_ns, env_name, guardrail_mode, egress_hosts, egress_cidrs=egress_cidrs,

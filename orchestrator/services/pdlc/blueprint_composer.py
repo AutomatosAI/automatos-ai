@@ -35,6 +35,8 @@ from core.models.pdlc_blueprints import (
 )
 from core.models.pdlc_environments import ENV_STATUS_ARCHIVED, PdlcAppEnvironment
 from core.models.workflow_definitions import WorkflowRun
+from services.pdlc.ha_guardrails import evaluate_app_multi_replica_advisories
+from services.pdlc.k8s_manifest_renderer import derive_server_egress_hosts
 from services.pdlc.living_spec import ARTIFACT_TYPE_LIVING_SPEC
 from services.pdlc.secret_bridge import assert_no_plaintext_secrets, validate_delivery_mode
 from services.workflow_engine import webhook_profiles
@@ -259,6 +261,29 @@ def _companion_spec_entry(
     }
 
 
+def _blueprint_guardrails(
+    *,
+    multi_replica_advisories: Sequence[Mapping[str, Any]] = (),
+) -> Dict[str, Any]:
+    hosts = derive_server_egress_hosts("live")
+    guardrails: Dict[str, Any] = {
+        "ssrf_no_redirect": True,
+        "allowed_webhook_host": hosts[0] if hosts else None,
+        "allowed_webhook_hosts": list(hosts),
+    }
+    if multi_replica_advisories:
+        first = dict(multi_replica_advisories[0])
+        guardrails["multi_replica_shared_state"] = {
+            "replicas": first.get("replicas"),
+            "recommended_backends": list(first.get("recommended_backends") or ("redis", "postgres")),
+            "recommended_dedup_headers": list(
+                first.get("recommended_dedup_headers") or ("X-Ddef-Delivery-Id", "X-Shopify-Webhook-Id")
+            ),
+            "advisory": first.get("message"),
+        }
+    return guardrails
+
+
 def render_blueprint_yaml(
     *,
     blueprint_short_id: str,
@@ -273,6 +298,7 @@ def render_blueprint_yaml(
     stg_status: str = "draft",
     prod_status: str = "staged_pending_approval",
     prod_approval_grant_id: Optional[int] = None,
+    multi_replica_advisories: Sequence[Mapping[str, Any]] = (),
 ) -> Tuple[str, str]:
     """Render sanitized ``automation_blueprint@1`` YAML (zero secrets, zero raw allowlists)."""
     doc: Dict[str, Any] = {
@@ -282,6 +308,7 @@ def render_blueprint_yaml(
         "spec_deliverable_id": str(spec_deliverable_id),
         "trigger_event": trigger_event,
         "webhook_profile": webhook_profile,
+        "guardrails": _blueprint_guardrails(multi_replica_advisories=multi_replica_advisories),
         "companion_workflows": [
             _companion_spec_entry("stg", app_slug, blueprint_short_id, connector_action, redact_fields, stg_status),
             _companion_spec_entry("prod", app_slug, blueprint_short_id, connector_action, redact_fields, prod_status),
@@ -498,6 +525,8 @@ def build_approval_card(
     prod_ns, prod_replicas = _prod_env_summary(db, workspace_id, app)
     wf_ids = bp.companion_workflow_ids if isinstance(bp.companion_workflow_ids, Mapping) else {}
     staging_verified = bool(wf_ids.get("stg")) or bp.status in ("staged", "awaiting_prod_approval", "active")
+    advisories = evaluate_app_multi_replica_advisories(db, workspace_id, app)
+    guardrails = _blueprint_guardrails(multi_replica_advisories=advisories)
     return {
         "type": BLUEPRINT_APPROVAL_SCHEMA_VERSION, "schema_version": BLUEPRINT_APPROVAL_SCHEMA_VERSION,
         "blueprint_id": str(bp.id), "app_id": str(app.id), "app_name": app.name, "status": bp.status,
@@ -508,6 +537,7 @@ def build_approval_card(
         "secret_delivery_mode": delivery_mode, "per_env_isolated": True, "plaintext_in_git": False,
         "stg_verified": staging_verified, "scorecard_verified": bool(scorecard_verified_good),
         "prod_namespace": prod_ns, "prod_replicas": prod_replicas, "image_digest": image_digest,
+        "guardrails": guardrails, "advisories": advisories,
         "source_run_id": str(bp.source_run_id) if bp.source_run_id else None,
         "approval_grant_id": bp.prod_approval_grant_id, "digest_sha256": bp.digest_sha256,
         "plain_english_summary": (
@@ -577,11 +607,21 @@ def _build_initial_blueprint_row(
 
 
 def _build_initial_metadata(
-    delivery_mode: str, action: str, prof: str, clean_redact: List[str], allow_hash: str, allow_count: int,
+    delivery_mode: str,
+    action: str,
+    prof: str,
+    clean_redact: List[str],
+    allow_hash: str,
+    allow_count: int,
+    *,
+    guardrails: Optional[Mapping[str, Any]] = None,
+    advisories: Sequence[Mapping[str, Any]] = (),
 ) -> Dict[str, Any]:
     meta = {
         "secret_delivery_mode": delivery_mode,
         "plaintext_in_git": False,
+        "guardrails": dict(guardrails or _blueprint_guardrails()),
+        "advisories": [dict(a) for a in advisories],
         "stg_preview": {
             "env_name": "stg", "connector_action": action, "webhook_profile": prof,
             "redact_fields": clean_redact, "allowlist_sha256": allow_hash,
@@ -605,24 +645,31 @@ def _validate_optional_source_run(db: Session, workspace_id: UUID, source_run_id
         raise BlueprintError("source_run_id not found in this workspace.", status_code=404)
 
 
+def _build_stg_preview(
+    action: str, prof: str, clean_redact: List[str], clean_allowlist: List[str], allow_hash: str,
+) -> Dict[str, Any]:
+    return {
+        "env_name": "stg", "connector_action": action, "webhook_profile": prof, "redact_fields": clean_redact,
+        "allowlist": clean_allowlist, "allowlist_sha256": allow_hash, "subject_prefix": "[STG] ",
+    }
+
+
 def compose_blueprint(
-    db: Session, workspace_id: UUID, *, app: PdlcApp, spec_deliverable_id: UUID,
-    source_run_id: Optional[UUID], trigger_event: str, webhook_profile: str, connector_action: str,
-    redact_fields: Optional[Sequence[str]] = None, stg_allowlist: Sequence[str] = (),
-    secret_delivery_mode: str = SECRET_DELIVERY_EXTERNAL_SECRETS,
+    db: Session, workspace_id: UUID, *, app: PdlcApp, spec_deliverable_id: UUID, source_run_id: Optional[UUID],
+    trigger_event: str, webhook_profile: str, connector_action: str, redact_fields: Optional[Sequence[str]] = None,
+    stg_allowlist: Sequence[str] = (), secret_delivery_mode: str = SECRET_DELIVERY_EXTERNAL_SECRETS,
     actor_id: Optional[int] = None, extra_inputs: Optional[Mapping[str, Any]] = None,
 ) -> ComposeBlueprintResult:
     """Compose and persist a sanitized ``automation_blueprint@1`` draft from trusted inputs only."""
     _reject_untrusted_inputs(extra_inputs)
-    validate_locked_living_spec(db, workspace_id, spec_deliverable_id)
+    spec_info = validate_locked_living_spec(db, workspace_id, spec_deliverable_id)
     _validate_optional_source_run(db, workspace_id, source_run_id)
     ev, prof, action, delivery_mode = _validate_compose_fields(
         trigger_event, webhook_profile, connector_action, secret_delivery_mode,
     )
-    clean_redact = normalize_redact_fields(redact_fields)
-    clean_allowlist = normalize_allowlist(stg_allowlist)
-    allow_hash = allowlist_sha256(clean_allowlist)
-    conn_check = inspect_write_connection(db, workspace_id, action)
+    clean_redact, clean_allowlist = normalize_redact_fields(redact_fields), normalize_allowlist(stg_allowlist)
+    allow_hash, conn_check = allowlist_sha256(clean_allowlist), inspect_write_connection(db, workspace_id, action)
+    advisories = evaluate_app_multi_replica_advisories(db, workspace_id, app, spec_extra=spec_info.get("extra"))
     bp = _build_initial_blueprint_row(
         db, workspace_id, app, spec_deliverable_id=spec_deliverable_id,
         source_run_id=source_run_id, trigger_event=ev, webhook_profile=prof, actor_id=actor_id,
@@ -631,16 +678,14 @@ def compose_blueprint(
         blueprint_short_id=f"bp_{bp.id.hex[:8]}", app_id=app.id, app_slug=slugify(app.name),
         spec_deliverable_id=spec_deliverable_id, trigger_event=ev, webhook_profile=prof,
         connector_action=action, redact_fields=clean_redact, secret_delivery_mode=delivery_mode,
+        multi_replica_advisories=advisories,
     )
     bp.secret_metadata = _build_initial_metadata(
         delivery_mode, action, prof, clean_redact, allow_hash, len(clean_allowlist),
+        guardrails=_blueprint_guardrails(multi_replica_advisories=advisories), advisories=advisories,
     )
     db.flush()
-    stg_preview = {
-        "env_name": "stg", "connector_action": action, "webhook_profile": prof,
-        "redact_fields": clean_redact, "allowlist": clean_allowlist,
-        "allowlist_sha256": allow_hash, "subject_prefix": "[STG] ",
-    }
+    stg_preview = _build_stg_preview(action, prof, clean_redact, clean_allowlist, allow_hash)
     return ComposeBlueprintResult(
         bp, conn_check.connect_app_card, stg_preview, build_approval_card(db, workspace_id, app, bp, conn_check=conn_check),
     )

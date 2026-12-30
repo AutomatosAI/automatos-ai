@@ -667,6 +667,7 @@ class Config:
     SANDBOX_MAX_TTL_SECONDS: int = int(os.getenv("SANDBOX_MAX_TTL_SECONDS", "3600"))
     SANDBOX_MAX_CONCURRENT_PER_WORKSPACE: int = int(os.getenv("SANDBOX_MAX_CONCURRENT_PER_WORKSPACE", "3"))
     SANDBOX_PACKAGE_MIRROR_URL: str = (os.getenv("SANDBOX_PACKAGE_MIRROR_URL") or "").strip().rstrip("/")
+    SANDBOX_RUNNER_URL: str = (os.getenv("SANDBOX_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_LOCAL_RUNNER_URL: str = (os.getenv("SANDBOX_LOCAL_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_K8S_RUNNER_URL: str = (os.getenv("SANDBOX_K8S_RUNNER_URL") or "").strip().rstrip("/")
     SANDBOX_RUNNER_TOKEN: str = (os.getenv("SANDBOX_RUNNER_TOKEN") or "").strip()
@@ -683,6 +684,13 @@ class Config:
     # PRD-326 Wave 1: Server-derived webhook host for K8s NetworkPolicy egress pinning & GitOps reconcile HMAC secret.
     AUTOMATOS_PUBLIC_WEBHOOK_HOST: str = (os.getenv("AUTOMATOS_PUBLIC_WEBHOOK_HOST", "") or "").strip()
     PDLC_GITOPS_RECONCILE_SECRET: str = (os.getenv("PDLC_GITOPS_RECONCILE_SECRET", "") or "").strip()
+    # PRD-326 Wave 3: Defense-in-depth workspace webhook HMAC enforcement & per-workspace rate limit.
+    WORKSPACE_WEBHOOK_REQUIRE_HMAC: bool = (
+        os.getenv("WORKSPACE_WEBHOOK_REQUIRE_HMAC", "false").strip().lower() in ("1", "true", "yes", "on")
+    )
+    WORKSPACE_WEBHOOK_RATE_LIMIT_PER_MINUTE: int = _positive_whole_number(
+        "WORKSPACE_WEBHOOK_RATE_LIMIT_PER_MINUTE", 60,
+    )
     # PRD-326 Wave 2B: Outbound Cluster Agent signing key and credential/job TTL bounds.
     PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64: str = (os.getenv("PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64", "") or "").strip()
     PDLC_CLUSTER_JOB_TTL_SECONDS: int = max(30, min(300, int(os.getenv("PDLC_CLUSTER_JOB_TTL_SECONDS", "300"))))
