@@ -1278,6 +1278,7 @@
     ],
     "POST /api/v1/pdlc/blueprints/{blueprint_id}/approve-prod": [
       "pdlc.blueprint.prod_approved",
+      "pdlc.blueprint.grant_renewed",
       "pdlc.secret.minted",
       "pdlc.promotion.started"
     ],

@@ -300,6 +300,34 @@ def render_blueprint_yaml(
     return full_yaml, digest
 
 
+_RECIPIENT_KEYS = frozenset({"recipient_email", "to", "recipient"})
+_SUBJECT_KEYS = frozenset({"subject", "title"})
+_BODY_KEYS = frozenset({"body", "message", "text", "content"})
+_SEMANTIC_STRING_KEYS = _RECIPIENT_KEYS | _SUBJECT_KEYS | _BODY_KEYS
+
+
+def _bind_string_action_field(field_name: str) -> str:
+    low = field_name.strip().lower()
+    if low in _RECIPIENT_KEYS or low.endswith("_email"):
+        return "${format-event.recipient_email}"
+    if low in _SUBJECT_KEYS or "subject" in low:
+        return "${format-event.subject}"
+    if low in _BODY_KEYS:
+        return "${format-event.body}"
+    return "${format-event.summary}"
+
+
+def _bind_schema_field(key: str, prop_spec: Any) -> str:
+    ptype = str(prop_spec.get("type") or "string") if isinstance(prop_spec, Mapping) else "string"
+    if ptype == "string":
+        return _bind_string_action_field(key)
+    if ptype in ("integer", "number"):
+        return "${format-event.event_count}"
+    if ptype == "boolean":
+        return "${format-event.is_live}"
+    return "${payload}"
+
+
 def _composio_check_inputs(db: Session, connector_action: str) -> Optional[Dict[str, str]]:
     parsed = parse_composio_check_name(connector_action)
     if parsed is None:
@@ -318,21 +346,12 @@ def _composio_check_inputs(db: Session, connector_action: str) -> Optional[Dict[
     if cached is None:
         return None
     schema = cached.input_schema if isinstance(cached.input_schema, Mapping) else {}
-    required = schema.get("required") if isinstance(schema.get("required"), list) else []
+    required = [k for k in (schema.get("required") or []) if isinstance(k, str)]
     props = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
-    out: Dict[str, str] = {}
-    for key in required:
-        if not isinstance(key, str):
-            continue
-        ptype = str((props.get(key) or {}).get("type") or "string") if isinstance(props.get(key), Mapping) else "string"
-        if ptype == "string":
-            out[key] = "${format-event.subject}" if "subject" in key.lower() else "${format-event.summary}"
-        elif ptype in ("integer", "number"):
-            out[key] = "${format-event.event_count}"
-        elif ptype == "boolean":
-            out[key] = "${format-event.is_live}"
-        else:
-            out[key] = "${payload}"
+    out: Dict[str, str] = {key: _bind_schema_field(key, props.get(key)) for key in required}
+    for key, prop_spec in props.items():
+        if isinstance(key, str) and key not in out and key.strip().lower() in _SEMANTIC_STRING_KEYS:
+            out[key] = _bind_schema_field(key, prop_spec)
     return out
 
 
@@ -366,23 +385,32 @@ def _build_companion_steps(
     *,
     env_name: str,
     trigger_event: str,
+    webhook_profile: str,
     connector_action: str,
     account_alias: Optional[str],
     use_composio_step: bool,
 ) -> List[Dict[str, Any]]:
     prefix = "[STG] " if env_name == "stg" else ""
+    is_shopify = webhook_profile == webhook_profiles.SHOPIFY_HMAC
+    id_expr = "to_text(coalesce(get(payload, 'id'), get(payload, 'order_number'), 'unknown'))" if is_shopify else "event_id"
     format_step: Dict[str, Any] = {
         "id": "format-event",
         "title": f"Format {env_name.upper()} event",
         "transform": {
             "sets": {
-                "subject": f"concat('{prefix}{trigger_event}: ', event_id)",
-                "summary": f"concat('{prefix}', event_id, ' (', '{trigger_event}', ')')",
+                "event_id": id_expr,
+                "recipient_email": "to_text(coalesce(get(payload, 'recipient_email'), get(payload, 'email'), ''))",
+                "subject": f"concat('{prefix}{trigger_event}: ', {id_expr})",
+                "body": f"concat('{prefix}', {id_expr}, ' (', '{trigger_event}', ')')",
+                "summary": f"concat('{prefix}', {id_expr}, ' (', '{trigger_event}', ')')",
                 "event_count": "1",
                 "is_live": "true" if env_name == "prod" else "false",
             }
         },
-        "gives": {"subject": "text", "summary": "text", "event_count": "number", "is_live": "yes/no"},
+        "gives": {
+            "event_id": "text", "recipient_email": "text", "subject": "text",
+            "body": "text", "summary": "text", "event_count": "number", "is_live": "yes/no",
+        },
     }
     second = (
         _build_prod_composio_step(db, connector_action, account_alias)
@@ -413,19 +441,23 @@ def render_companion_workflow_yaml(
 ) -> str:
     """Render a deterministic ``PRD-324`` companion workflow (0 LLM tokens, mandatory PII redaction)."""
     steps = _build_companion_steps(
-        db, env_name=env_name, trigger_event=trigger_event,
+        db, env_name=env_name, trigger_event=trigger_event, webhook_profile=webhook_profile,
         connector_action=connector_action, account_alias=account_alias, use_composio_step=use_composio_step,
     )
+    is_shopify = webhook_profile == webhook_profiles.SHOPIFY_HMAC
+    facts = {"payload": "json"} if is_shopify else {"event_id": "text", "payload": "json"}
+    starts_with = {"payload": "${body}"} if is_shopify else {"event_id": "${body.event_id}", "payload": "${body}"}
+    about = f"{trigger_event} (Shopify webhook)" if is_shopify else f"{trigger_event} (${{event_id}})"
     doc = {
         "name": slugify(workflow_slug, fallback="bp", limit=60),
         "title": title[:120],
-        "about": f"{trigger_event} (${{event_id}})",
-        "facts": {"event_id": "text", "payload": "json"},
+        "about": about,
+        "facts": facts,
         "starts": {
             "by": "webhook",
             "profile": webhook_profile,
             "redact_fields": list(redact_fields),
-            "with": {"event_id": "${body.event_id}", "payload": "${body}"},
+            "with": starts_with,
         },
         "steps": steps,
     }
@@ -574,20 +606,11 @@ def _validate_optional_source_run(db: Session, workspace_id: UUID, source_run_id
 
 
 def compose_blueprint(
-    db: Session,
-    workspace_id: UUID,
-    *,
-    app: PdlcApp,
-    spec_deliverable_id: UUID,
-    source_run_id: Optional[UUID],
-    trigger_event: str,
-    webhook_profile: str,
-    connector_action: str,
-    redact_fields: Optional[Sequence[str]] = None,
-    stg_allowlist: Sequence[str] = (),
+    db: Session, workspace_id: UUID, *, app: PdlcApp, spec_deliverable_id: UUID,
+    source_run_id: Optional[UUID], trigger_event: str, webhook_profile: str, connector_action: str,
+    redact_fields: Optional[Sequence[str]] = None, stg_allowlist: Sequence[str] = (),
     secret_delivery_mode: str = SECRET_DELIVERY_EXTERNAL_SECRETS,
-    actor_id: Optional[int] = None,
-    extra_inputs: Optional[Mapping[str, Any]] = None,
+    actor_id: Optional[int] = None, extra_inputs: Optional[Mapping[str, Any]] = None,
 ) -> ComposeBlueprintResult:
     """Compose and persist a sanitized ``automation_blueprint@1`` draft from trusted inputs only."""
     _reject_untrusted_inputs(extra_inputs)
@@ -618,4 +641,6 @@ def compose_blueprint(
         "redact_fields": clean_redact, "allowlist": clean_allowlist,
         "allowlist_sha256": allow_hash, "subject_prefix": "[STG] ",
     }
-    return ComposeBlueprintResult(bp, conn_check.connect_app_card, stg_preview, build_approval_card(db, workspace_id, app, bp, conn_check=conn_check))
+    return ComposeBlueprintResult(
+        bp, conn_check.connect_app_card, stg_preview, build_approval_card(db, workspace_id, app, bp, conn_check=conn_check),
+    )

@@ -66,6 +66,7 @@ from services.pdlc.gitops_bridge import (
 )
 from services.pdlc.scorecard import _run_author_user_ids, build_verification_scorecard
 from services.pdlc.secret_bridge import (
+    SecretBridgeError,
     assert_no_plaintext_secrets,
     build_secret_metadata_entry,
     dispatch_secret_sync,
@@ -325,11 +326,14 @@ def stage_blueprint(
     stg_secret, stg_fp = mint_env_webhook_secret(bp.webhook_profile)
     delivery_mode = str((bp.secret_metadata or {}).get("secret_delivery_mode") or SECRET_DELIVERY_EXTERNAL_SECRETS)
     stg_env = _load_env_row(db, workspace_id, app.id, "stg")
-    dispatch = dispatch_secret_sync(
-        delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="stg",
-        secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=stg_secret,
-        bridge_config=stg_env.bridge_config if stg_env else None,
-    )
+    try:
+        dispatch = dispatch_secret_sync(
+            delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="stg",
+            secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=stg_secret,
+            bridge_config=stg_env.bridge_config if stg_env else None,
+        )
+    except SecretBridgeError as exc:
+        raise BlueprintError(str(exc), status_code=422) from None
     try:
         stg_def_id, stg_start_id = _register_and_activate_companion(
             db, workspace_id, app=app, bp=bp, env_name="stg", connector_action=str(stg["connector_action"]),
@@ -495,8 +499,8 @@ def _verify_prod_prerequisites(
     release_id: Optional[UUID],
     approval_grant_id: Optional[int],
 ) -> Tuple[WorkflowRun, PdlcAppEnvironment, Any, str, str, str, str, list[str]]:
-    if bp.status not in (BLUEPRINT_STATUS_STAGED, BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL):
-        raise BlueprintError(f"Blueprint must be staged before prod approval (current status: '{bp.status}').", status_code=409)
+    if bp.status not in (BLUEPRINT_STATUS_STAGED, BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL, BLUEPRINT_STATUS_ACTIVE):
+        raise BlueprintError(f"Blueprint must be staged or active before prod approval (current status: '{bp.status}').", status_code=409)
     run = _load_and_verify_source_run(db, workspace_id, app, source_run_id or bp.source_run_id)
     try:
         digest, full_ref = validate_immutable_image_ref(app, image_digest, image_ref)
@@ -600,10 +604,13 @@ def _activate_prod_companion(
 ) -> Tuple[UUID, UUID, str, str, str, Dict[str, Any]]:
     prod_secret, prod_fp = _mint_distinct_prod_secret(bp)
     delivery_mode = str((bp.secret_metadata or {}).get("secret_delivery_mode") or SECRET_DELIVERY_EXTERNAL_SECRETS)
-    dispatch = dispatch_secret_sync(
-        delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="prod",
-        secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=prod_secret, bridge_config=prod_env.bridge_config,
-    )
+    try:
+        dispatch = dispatch_secret_sync(
+            delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="prod",
+            secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=prod_secret, bridge_config=prod_env.bridge_config,
+        )
+    except SecretBridgeError as exc:
+        raise BlueprintError(str(exc), status_code=422) from None
     try:
         prod_def_id, prod_start_id = _register_and_activate_companion(
             db, workspace_id, app=app, bp=bp, env_name="prod", connector_action=connector_action,
@@ -616,12 +623,72 @@ def _activate_prod_companion(
     return prod_def_id, prod_start_id, prod_secret, prod_fp, delivery_mode, dispatch
 
 
+def _load_live_prod_workflow(db: Session, workspace_id: UUID, bp: PdlcAutomationBlueprint) -> UUID:
+    raw_prod_wf = str((bp.companion_workflow_ids or {}).get("prod") or "").strip()
+    if not raw_prod_wf:
+        raise BlueprintError("Active blueprint is missing its live prod companion workflow ID.", status_code=409)
+    prod_wf_uuid = UUID(raw_prod_wf)
+    existing_def = (
+        db.query(WorkflowDefinition)
+        .filter(WorkflowDefinition.id == prod_wf_uuid, WorkflowDefinition.workspace_id == workspace_id)
+        .first()
+    )
+    if existing_def is None:
+        raise BlueprintError("Live prod companion workflow not found in this workspace.", status_code=409)
+    return prod_wf_uuid
+
+
+def _renew_active_prod_grant(
+    db: Session, workspace_id: UUID, app: PdlcApp, bp: PdlcAutomationBlueprint, *,
+    actor_id: int, run: WorkflowRun, grant: ApprovalGrant, conn_check: Any,
+    connector_action: str, redact_fields: Sequence[str], digest: str,
+) -> Dict[str, Any]:
+    prod_wf_uuid = _load_live_prod_workflow(db, workspace_id, bp)
+    prev_grant_id = bp.prod_approval_grant_id
+    grant.details = {**dict(grant.details or {}), "prod_workflow_id": str(prod_wf_uuid)}
+    bp.prod_approval_grant_id = grant.id
+    bp.source_run_id = run.id
+    delivery_mode = str((bp.secret_metadata or {}).get("secret_delivery_mode") or SECRET_DELIVERY_EXTERNAL_SECRETS)
+    bp.blueprint_yaml, bp.digest_sha256 = render_blueprint_yaml(
+        blueprint_short_id=f"bp_{bp.id.hex[:8]}", app_id=app.id, app_slug=slugify(app.name),
+        spec_deliverable_id=bp.spec_deliverable_id or bp.id, trigger_event=bp.trigger_event,
+        webhook_profile=bp.webhook_profile, connector_action=connector_action, redact_fields=redact_fields,
+        secret_delivery_mode=delivery_mode, stg_status="active", prod_status="active", prod_approval_grant_id=grant.id,
+    )
+    AuditService(db).add(
+        workspace_id, actor_id, "pdlc.blueprint.grant_renewed",
+        resource_type="pdlc_automation_blueprint", resource_id=str(bp.id),
+        details={
+            "app_id": str(app.id), "prod_workflow_id": str(prod_wf_uuid),
+            "previous_grant_id": prev_grant_id, "approval_grant_id": grant.id, "image_digest": digest,
+        },
+    )
+    db.flush()
+    active_start = by_itself.on(db, prod_wf_uuid)
+    latest_promo = (
+        db.query(PdlcEnvironmentPromotion)
+        .filter(PdlcEnvironmentPromotion.workspace_id == workspace_id, PdlcEnvironmentPromotion.blueprint_id == bp.id)
+        .order_by(PdlcEnvironmentPromotion.created_at.desc())
+        .first()
+    )
+    prod_fp = str(((bp.secret_metadata or {}).get("envs") or {}).get("prod", {}).get("fingerprint_sha256") or "")
+    return {
+        "prod_workflow_id": str(prod_wf_uuid), "prod_webhook_start_id": str(active_start.id) if active_start else None,
+        "approval_grant_id": grant.id, "renewed": True,
+        "promotion": serialize_promotion(latest_promo, env_name="prod") if latest_promo else None,
+        "secret_fingerprint_sha256": prod_fp,
+        "approval_card": build_approval_card(
+            db, workspace_id, app, bp, conn_check=conn_check, scorecard_verified_good=True, image_digest=digest,
+        ),
+    }
+
+
 def approve_prod_blueprint(
     db: Session, workspace_id: UUID, app: PdlcApp, bp: PdlcAutomationBlueprint, *,
     actor_id: int, image_digest: str, commit_sha: str, image_ref: Optional[str] = None,
     source_run_id: Optional[UUID] = None, release_id: Optional[UUID] = None, approval_grant_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Atomically approve blueprint for prod: verify gates, mint prod secret, activate workflow, promote."""
+    """Atomically approve blueprint for prod (or renew grant when already active)."""
     bp = _lock_blueprint(db, workspace_id, bp.id)
     run, prod_env, conn_check, digest, full_ref, clean_sha, connector_action, redact_fields = _verify_prod_prerequisites(
         db, workspace_id, app, bp, actor_id=actor_id, image_digest=image_digest, commit_sha=commit_sha,
@@ -632,6 +699,11 @@ def approve_prod_blueprint(
         connector_action=connector_action, app_upper=conn_check.app_upper,
         account_alias=conn_check.account_alias, digest=digest, commit_sha=clean_sha,
     )
+    if bp.status == BLUEPRINT_STATUS_ACTIVE:
+        return _renew_active_prod_grant(
+            db, workspace_id, app, bp, actor_id=actor_id, run=run, grant=grant,
+            conn_check=conn_check, connector_action=connector_action, redact_fields=redact_fields, digest=digest,
+        )
     prod_def_id, prod_start_id, prod_secret, prod_fp, delivery_mode, dispatch = _activate_prod_companion(
         db, workspace_id, app, bp, prod_env, source_run=run, actor_id=actor_id,
         connector_action=connector_action, redact_fields=redact_fields, account_alias=conn_check.account_alias,
@@ -647,7 +719,8 @@ def approve_prod_blueprint(
     )
     return {
         "prod_workflow_id": str(prod_def_id), "prod_webhook_start_id": str(prod_start_id),
-        "approval_grant_id": grant.id, "promotion": serialize_promotion(promo, env_name="prod"),
+        "approval_grant_id": grant.id, "renewed": False,
+        "promotion": serialize_promotion(promo, env_name="prod"),
         "secret_fingerprint_sha256": prod_fp,
         "approval_card": build_approval_card(
             db, workspace_id, app, bp, conn_check=conn_check, scorecard_verified_good=True, image_digest=digest,

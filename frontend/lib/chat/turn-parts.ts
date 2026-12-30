@@ -128,12 +128,19 @@ function connectAppOfPart(value: unknown): TurnConnectApp | undefined {
         .map((s) => s.trim().slice(0, 120))
         .slice(0, 8)
     : undefined
-  const reconnectReason = trimmedTextOf(part.reconnect_reason)?.slice(0, 200)
+  const reconnectReason = trimmedTextOf(part.reconnect_reason ?? part.reason)?.slice(0, 200)
+  const rawTier = trimmedTextOf(part.scope_tier)?.toLowerCase()
+  const scopeTier = rawTier === 'read_only' || rawTier === 'write_approved' ? rawTier : undefined
+  const forceReauth = part.forceReauth === true || part.force_reauth === true
+  const setupCardHint = trimmedTextOf(part.setup_card_hint)?.slice(0, 120)
   return {
     appName: appName.trim().toUpperCase(),
     displayName: displayName.trim(),
     ...(missingScopes !== undefined ? { missingScopes } : {}),
     ...(reconnectReason ? { reconnectReason } : {}),
+    ...(scopeTier ? { scopeTier } : {}),
+    ...(forceReauth ? { forceReauth: true } : {}),
+    ...(setupCardHint ? { setupCardHint } : {}),
   }
 }
 

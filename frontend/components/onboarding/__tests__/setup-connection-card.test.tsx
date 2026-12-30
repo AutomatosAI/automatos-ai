@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   isEnterprise: false,
-  connectedApps: [] as Array<{ app_name: string; status: string }>,
+  connectedApps: [] as Array<{ app_name: string; status: string; scope_tier?: string; connection_id?: string }>,
   connectFn: vi.fn(),
   lastConnectOpts: null as Record<string, unknown> | null,
 }))
@@ -208,5 +208,36 @@ describe('Track B setup_connection@1 and scope-mismatch connect_app@1', () => {
     expect(btn.textContent).toContain('Reconnect Gmail')
     fireEvent.click(btn)
     expect(mocks.connectFn).toHaveBeenCalledWith('GMAIL', 'Gmail')
+  })
+
+  it('offers write-tier upgrade CTA instead of collapsing when forceReauth/write_approved is requested on an active read_only connection', async () => {
+    mocks.connectedApps = [{ app_name: 'GMAIL', status: 'active', scope_tier: 'read_only', connection_id: 'conn-ro-1' }]
+    render(
+      <ConnectAppCard
+        appName="GMAIL"
+        displayName="Gmail"
+        scopeTier="write_approved"
+        forceReauth
+        reconnectReason="Upgrade Gmail from read_only to write_approved to run 'composio.gmail.gmail_send_email'."
+      />,
+    )
+    expect(screen.queryByTestId('connect-app-done')).toBeNull()
+    expect(mocks.lastConnectOpts?.forceReauth).toBe(true)
+    expect(mocks.lastConnectOpts?.scopeTier).toBe('write_approved')
+    const btn = screen.getByTestId('connect-app-button')
+    expect(btn.textContent).toContain('Upgrade Gmail to Write Access')
+
+    const checkConnected = mocks.lastConnectOpts?.checkConnected as ((app: string) => Promise<boolean>)
+    expect(await checkConnected('GMAIL')).toBe(false)
+
+    fireEvent.click(btn)
+    expect(mocks.connectFn).toHaveBeenCalledWith('GMAIL', 'Gmail')
+
+    // Once backend reports an active write_approved connection, checkConnected resolves true
+    mocks.connectedApps = [
+      { app_name: 'GMAIL', status: 'active', scope_tier: 'read_only', connection_id: 'conn-ro-1' },
+      { app_name: 'GMAIL', status: 'active', scope_tier: 'write_approved', connection_id: 'conn-wa-2' },
+    ]
+    expect(await checkConnected('GMAIL')).toBe(true)
   })
 })

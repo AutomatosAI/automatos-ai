@@ -416,6 +416,12 @@ export interface TurnConnectApp {
   /** Track B (IDEA-068): missing OAuth scopes reported on HTTP 403 insufficient scope errors. */
   missingScopes?: readonly string[]
   reconnectReason?: string | null
+  /** PRD-326 Wave 2A: requested Composio scope tier (`read_only` or `write_approved`). */
+  scopeTier?: 'read_only' | 'write_approved'
+  /** PRD-326 Wave 2A: force OAuth re-authorization even when an active read-only connection exists. */
+  forceReauth?: boolean
+  /** PRD-326: optional setup card hint accompanying a connect card. */
+  setupCardHint?: string
 }
 
 /**

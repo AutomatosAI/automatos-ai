@@ -31,11 +31,12 @@ from core.models.pdlc_apps import PdlcApp
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from core.security.server_key_excluded import A_PERSON_ONLY, EXCLUDED
 from core.services.approval_grants import ApprovedOnItsBlueprint, approval_values, create_grant, grant_grant
+from core.workspaces.audit import AuditLog
 from modules.tools.discovery.action_registry import get_action_registry
 from modules.tools.discovery.handlers_pdlc_concierge import PDLC_CONCIERGE_HANDLERS
 from modules.tools.discovery.owner_only import OWNER_ONLY_ACTIONS, VERBS
 from modules.tools.discovery.platform_executor import ASKS_EVEN_UNDER_FULL_AUTONOMY
-from services.pdlc.blueprint_composer import BlueprintError, compose_blueprint
+from services.pdlc.blueprint_composer import BlueprintError, compose_blueprint, render_companion_workflow_yaml
 from services.pdlc.env_presets import apply_env_preset
 from services.pdlc.living_spec import (
     TicketContext,
@@ -44,8 +45,9 @@ from services.pdlc.living_spec import (
     register_living_spec_deliverable,
     render_living_spec,
 )
+from services.pdlc.secret_bridge import SecretBridgeError, dispatch_secret_sync
 from services.pdlc.timeline import build_change_timeline
-from services.workflow_engine import start
+from services.workflow_engine import start, store, webhook_deliveries
 from services.workflow_engine.checks.base import Call
 from services.workflow_engine.checks.composio_actions import ScopeTierViolation, resolve_composio_check
 
@@ -110,7 +112,10 @@ def _seed_app_and_envs(world, name: str = "acme-factory-sim", repo: str = "acme/
         )
         db.add(app)
         db.flush()
-        apply_env_preset(db, world.id, app, preset="three_stage_k8s", actor_id=world.people["admin"])
+        apply_env_preset(
+            db, world.id, app, preset="three_stage_k8s",
+            bridge_config={"secret_store_name": "automatos-secrets"}, actor_id=world.people["admin"],
+        )
         db.commit()
         db.refresh(app)
         return app
@@ -589,3 +594,129 @@ def test_github_pr_author_sod_snapshot_and_cross_workspace_source_run(world, mon
         json={"image_digest": VALID_DIGEST, "commit_sha": VALID_SHA, "source_run_id": str(run_id), "confirm_approve": True},
     )
     assert r_author.status_code == 403
+
+
+def test_explicit_action_field_binding_for_composio_prod_step(world):
+    import yaml
+
+    _seed_gmail_connection(world, scope_tier="write_approved", alias="ops-sender")
+    slug = f"gmail_send_bind_{uuid.uuid4().hex[:6]}"
+    with world.sessions() as db:
+        action = ComposioActionCache(
+            app_name="GMAIL", action_name=slug.upper(), action_slug=slug, display_name="Send Bind Test",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "recipient_email": {"type": "string"}, "subject": {"type": "string"},
+                    "body": {"type": "string"}, "correlation_note": {"type": "string"},
+                },
+                "required": ["recipient_email", "correlation_note"],
+            },
+            action_metadata={"destructiveHint": False, "readOnlyHint": False},
+        )
+        db.add(action)
+        db.commit()
+        try:
+            prod_src = render_companion_workflow_yaml(
+                db, workflow_slug="acme-prod-bind", title="Prod Bind", trigger_event="shipment.received",
+                webhook_profile="ddef_hmac", redact_fields=["recipient_email", "customer_email", "shipping_address"],
+                env_name="prod", connector_action=f"composio.gmail.{slug}",
+                account_alias="ops-sender", use_composio_step=True,
+            )
+            dispatch_with = yaml.safe_load(prod_src)["steps"][1]["with"]
+            assert dispatch_with["recipient_email"] == "${format-event.recipient_email}"
+            assert dispatch_with["subject"] == "${format-event.subject}"
+            assert dispatch_with["body"] == "${format-event.body}"
+            assert dispatch_with["correlation_note"] == "${format-event.summary}"
+        finally:
+            db.delete(action)
+            db.commit()
+
+
+def test_shopify_hmac_companion_workflow_executes_without_event_id(world):
+    import yaml
+
+    with world.sessions() as db:
+        shop_src = render_companion_workflow_yaml(
+            db, workflow_slug="acme-shop-stg", title="Shopify Stg", trigger_event="orders.fulfilled",
+            webhook_profile="shopify_hmac", redact_fields=["recipient_email", "customer_email", "shipping_address"],
+            env_name="stg", connector_action="composio.gmail.gmail_send_email",
+            account_alias=None, use_composio_step=False,
+        )
+        assert "event_id" not in yaml.safe_load(shop_src)["facts"]
+        saved = store.create(db, world.id, shop_src, saved_by=world.people["admin"])
+        db.commit()
+        sim = webhook_deliveries.test_webhook(
+            db, world.id, saved.definition_id, payload={"id": "ship-1", "currency": "USD"},
+        )
+        assert sim["ok"] is True
+        assert sim["transformed"]["format-event"]["event_id"] == "ship-1"
+        assert sim["transformed"]["format-event"]["subject"] == "[STG] orders.fulfilled: ship-1"
+
+
+def test_active_blueprint_grant_renewal_reuses_prod_workflow_and_audits(world, monkeypatch):
+    app = _seed_app_and_envs(world)
+    spec_id = _seed_locked_spec(world, app)
+    run_id = _seed_pdlc_run(world, app, started_by=world.people["editor"])
+    _seed_gmail_connection(world, scope_tier="write_approved", alias="ops-sender")
+    _patch_scorecard_and_provenance(monkeypatch, verified_good=True)
+    with world.sessions() as db:
+        db.add(PdlcApprovalSetting(workspace_id=world.id, policy="separate", updated_by=world.people["admin"]))
+        db.commit()
+    composed, _ = _compose_and_stage(_make_client(world, "admin"), app, spec_id, run_id)
+    bp_id = composed["blueprint"]["id"]
+    body = {"image_digest": VALID_DIGEST, "commit_sha": VALID_SHA, "source_run_id": str(run_id)}
+    first = _make_client(world, "admin2").post(f"/api/v1/pdlc/blueprints/{bp_id}/approve-prod", json=body).json()
+    assert first["renewed"] is False
+    # Revoke first grant, then renew via approve-prod (self-renewal by admin still 403!)
+    with world.sessions() as db:
+        g1 = db.get(ApprovalGrant, first["approval_grant_id"])
+        g1.status, g1.revoked_at = GrantStatus.REVOKED.value, datetime.now(timezone.utc)
+        db.commit()
+    assert _make_client(world, "admin").post(f"/api/v1/pdlc/blueprints/{bp_id}/approve-prod", json=body).status_code == 403
+    renewed = _make_client(world, "admin2").post(f"/api/v1/pdlc/blueprints/{bp_id}/approve-prod", json=body)
+    assert renewed.status_code == 200, renewed.text
+    rdata = renewed.json()
+    assert rdata["renewed"] is True
+    assert rdata["prod_workflow_id"] == first["prod_workflow_id"]
+    assert rdata["approval_grant_id"] != first["approval_grant_id"]
+    with world.sessions() as db:
+        audit_row = db.query(AuditLog).filter(
+            AuditLog.workspace_id == world.id, AuditLog.action == "pdlc.blueprint.grant_renewed",
+        ).first()
+        assert audit_row is not None and audit_row.details["previous_grant_id"] == first["approval_grant_id"]
+
+
+def test_secret_bridge_fail_closed_and_accurate_statuses():
+    sample_val = "test-" + "a" * 20
+    with pytest.raises(SecretBridgeError, match="secret_store_name"):
+        dispatch_secret_sync("external_secrets", workspace_slug="ws", app_slug="app", env_name="prod",
+                             secret_env_key="K", secret_value=sample_val, bridge_config={})
+    eso = dispatch_secret_sync("external_secrets", workspace_slug="ws", app_slug="app", env_name="prod",
+                               secret_env_key="K", secret_value=sample_val,
+                               bridge_config={"secret_store_name": "vault-prod"})
+    assert eso["status"] == "external_secret_ref_recorded" and eso["store_ref"] == "vault-prod"
+
+    with pytest.raises(SecretBridgeError):
+        dispatch_secret_sync("sealed_secrets", workspace_slug="ws", app_slug="app", env_name="prod",
+                             secret_env_key="K", secret_value=sample_val, bridge_config={})
+    with pytest.raises(SecretBridgeError, match="private key"):
+        dispatch_secret_sync("sealed_secrets", workspace_slug="ws", app_slug="app", env_name="prod",
+                             secret_env_key="K", secret_value=sample_val,
+                             bridge_config={"sealed_secret_cert_pem": "-----BEGIN PRIVATE KEY-----"})
+    bare = dispatch_secret_sync("sealed_secrets", workspace_slug="ws", app_slug="app", env_name="stg",
+                                secret_env_key="K", secret_value=sample_val,
+                                bridge_config={"sealed_secret_cert_pem": "-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----"})
+    assert bare["status"] == "sealed_secret_manifest_required" and bare["pre_sealed"] is False
+    sealed = dispatch_secret_sync("sealed_secrets", workspace_slug="ws", app_slug="app", env_name="prod",
+                                  secret_env_key="K", secret_value=sample_val,
+                                  bridge_config={"encrypted_data": {"NOTIFICATION_WEBHOOK_SECRET": "AgA_cipher"}})
+    assert sealed["status"] == "pre_sealed_verified" and sealed["pre_sealed"] is True
+
+    with pytest.raises(SecretBridgeError, match="cluster_slug"):
+        dispatch_secret_sync("cluster_agent", workspace_slug="ws", app_slug="app", env_name="prod",
+                             secret_env_key="K", secret_value=sample_val, bridge_config={})
+    agent = dispatch_secret_sync("cluster_agent", workspace_slug="ws", app_slug="app", env_name="prod",
+                                 secret_env_key="K", secret_value=sample_val,
+                                 bridge_config={"cluster_slug": "k3s-private-01"})
+    assert agent["status"] == "queued_for_cluster_agent_wave2b" and agent["cluster_slug"] == "k3s-private-01"

@@ -27,6 +27,7 @@ from services.workflow_engine import webhook_profiles
 
 SECRET_BYTES = 32
 _SLUG_RE = re.compile(r"[^a-z0-9-]+")
+_SAFE_K8S_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,62}$")
 _SECRET_SHAPE_RE = re.compile(r"(?:ddef_whsec_|whsec_|shpss_|sk-[A-Za-z0-9_-]{12,})[A-Za-z0-9_=-]{8,}")
 
 
@@ -93,7 +94,13 @@ def _dispatch_external_secrets(
     fingerprint_sha256: str,
     bridge_config: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    store_ref = str(bridge_config.get("external_secret_store") or "automatos-secret-store").strip()
+    store_ref = str(
+        bridge_config.get("secret_store_name") or bridge_config.get("external_secret_store") or ""
+    ).strip()
+    if not store_ref or not _SAFE_K8S_NAME_RE.fullmatch(store_ref):
+        raise SecretBridgeError(
+            "external_secrets mode requires a valid 'secret_store_name' in environment bridge_config."
+        )
     remote_key = f"automatos/{workspace_slug}/{app_slug}/{env_name}/webhook"
     return {
         "mode": SECRET_DELIVERY_EXTERNAL_SECRETS,
@@ -101,9 +108,15 @@ def _dispatch_external_secrets(
         "remote_key": remote_key,
         "secret_env_key": secret_env_key,
         "fingerprint_sha256": fingerprint_sha256,
-        "status": "external_secret_ref_ready",
+        "status": "external_secret_ref_recorded",
         "plaintext_in_git": False,
     }
+
+
+def _has_valid_encrypted_data(raw: Any) -> bool:
+    if not isinstance(raw, Mapping) or not raw:
+        return False
+    return all(isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in raw.items())
 
 
 def _dispatch_sealed_secrets(
@@ -113,14 +126,28 @@ def _dispatch_sealed_secrets(
     fingerprint_sha256: str,
     bridge_config: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    has_cert = bool(str(bridge_config.get("sealed_secrets_cert_pem") or "").strip())
+    cert_pem = str(
+        bridge_config.get("sealed_secret_cert_pem") or bridge_config.get("sealed_secrets_cert_pem") or ""
+    ).strip()
+    if cert_pem and "PRIVATE KEY" in cert_pem.upper():
+        raise SecretBridgeError("SealedSecret configuration must never contain a private key.")
+    has_cert = bool(cert_pem) and ("BEGIN CERTIFICATE" in cert_pem or "BEGIN PUBLIC KEY" in cert_pem)
+    raw_enc = bridge_config.get("encrypted_data")
+    if raw_enc is not None and not _has_valid_encrypted_data(raw_enc):
+        raise SecretBridgeError("sealed_secrets 'encrypted_data' must be a non-empty map of string ciphertexts.")
+    pre_sealed = _has_valid_encrypted_data(raw_enc) or (has_cert and bridge_config.get("pre_sealed_verified") is True)
+    if not has_cert and not pre_sealed:
+        raise SecretBridgeError(
+            "sealed_secrets mode requires pre-sealed 'encrypted_data' or a valid public 'sealed_secret_cert_pem'."
+        )
     return {
         "mode": SECRET_DELIVERY_SEALED_SECRETS,
         "target_secret_name": f"{app_slug}-{env_name}-webhook-secret",
         "public_cert_configured": has_cert,
+        "pre_sealed": pre_sealed,
         "secret_env_key": secret_env_key,
         "fingerprint_sha256": fingerprint_sha256,
-        "status": "sealed_secret_ready" if has_cert else "awaiting_sealed_secrets_cert",
+        "status": "pre_sealed_verified" if pre_sealed else "sealed_secret_manifest_required",
         "plaintext_in_git": False,
     }
 
@@ -132,14 +159,16 @@ def _dispatch_cluster_agent(
     fingerprint_sha256: str,
     bridge_config: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    cluster_slug = str(bridge_config.get("cluster_slug") or "").strip() or None
+    cluster_slug = str(bridge_config.get("cluster_slug") or "").strip()
+    if not cluster_slug or not _SAFE_K8S_NAME_RE.fullmatch(cluster_slug):
+        raise SecretBridgeError("cluster_agent mode requires a valid 'cluster_slug' in environment bridge_config.")
     return {
         "mode": SECRET_DELIVERY_CLUSTER_AGENT,
         "cluster_slug": cluster_slug,
         "target_secret_name": f"{app_slug}-{env_name}-webhook-secret",
         "secret_env_key": secret_env_key,
         "fingerprint_sha256": fingerprint_sha256,
-        "status": "queued_for_cluster_agent_hook",
+        "status": "queued_for_cluster_agent_wave2b",
         "plaintext_in_git": False,
     }
 

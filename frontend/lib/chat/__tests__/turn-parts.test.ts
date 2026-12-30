@@ -185,3 +185,48 @@ describe('onceEach deduplication', () => {
     expect(elapsedMs).toBeLessThan(500)
   })
 })
+
+describe('connect_app@1 write-tier upgrade fields (PRD-326 Wave 2A)', () => {
+  it('preserves scope_tier, forceReauth, setup_card_hint, and reason on connect_app@1 parts', () => {
+    const parsed = turnPartsOf([
+      {
+        type: 'connect_app@1',
+        app_name: 'gmail',
+        display_name: 'Gmail',
+        scope_tier: 'write_approved',
+        forceReauth: true,
+        setup_card_hint: 'blueprint_write_oauth',
+        reason: 'Upgrade Gmail from read_only to write_approved to send shipment emails.',
+      },
+    ])
+    expect(parsed.connectApps).toEqual([
+      {
+        appName: 'GMAIL',
+        displayName: 'Gmail',
+        scopeTier: 'write_approved',
+        forceReauth: true,
+        setupCardHint: 'blueprint_write_oauth',
+        reconnectReason: 'Upgrade Gmail from read_only to write_approved to send shipment emails.',
+      },
+    ])
+  })
+
+  it('drops invalid scope_tier values while keeping valid connect_app@1 fields', () => {
+    const parsed = turnPartsOf([
+      {
+        type: 'connect_app@1',
+        app_name: 'GMAIL',
+        display_name: 'Gmail',
+        scope_tier: 'full_write',
+        force_reauth: true,
+      },
+    ])
+    expect(parsed.connectApps).toEqual([
+      {
+        appName: 'GMAIL',
+        displayName: 'Gmail',
+        forceReauth: true,
+      },
+    ])
+  })
+})
