@@ -263,9 +263,10 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-322 Wave 1 (US-103) -- Read-only unified workspace connections projection (GET /api/v1/connections);
     # NO_KEY + playbooks:read, PRD-318 D8/D12 role redaction, zero DB writes.
     RouterSpec("api.connections_registry"),
-    # PRD-326 Wave 1 (US-102, US-103) -- PDLC 3-stage environments, promotions, GitOps PR bridge & reconcile webhook.
+    # PRD-326 Wave 1/2A/2B -- PDLC 3-stage environments, blueprints, GitOps bridge & outbound Cluster Agent control plane.
     RouterSpec("api.pdlc_environments"),
     RouterSpec("api.pdlc_blueprints"),
+    RouterSpec("api.pdlc_clusters"),
     # PRD-326 Wave 1 (US-101 / IDEA-076) -- Human-authenticated Shopify Custom App connect (workspace:manage).
     RouterSpec("api.shopify_custom_app"),
 )

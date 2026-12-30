@@ -51,6 +51,7 @@ updates:
       - /.oss-scanner
       - /frontend
       - /orchestrator
+      - /services/cluster-agent
       - /services/media-render
       - /services/sandbox-runner
       - /services/sandbox-runner/agentcore

@@ -152,25 +152,82 @@ def _dispatch_sealed_secrets(
     }
 
 
+def _enqueue_cluster_secret_job(
+    db: Any,
+    workspace_id: Any,
+    *,
+    cluster_slug: str,
+    target_namespace: str,
+    target_secret_name: str,
+    secret_env_key: str,
+    secret_value: str,
+    fingerprint_sha256: str,
+    actor_id: Optional[int],
+    rollout_restart_annotation: Optional[str] = None,
+) -> Dict[str, Any]:
+    from core.models.pdlc_clusters import CLUSTER_JOB_TYPE_SYNC_SECRET
+    from services.pdlc.cluster_agent_service import ClusterAgentError, enqueue_cluster_job, find_online_cluster_agent
+
+    payload: Dict[str, Any] = {
+        "secret_name": target_secret_name,
+        "fingerprint_sha256": fingerprint_sha256,
+        "secret_fingerprint_sha256": fingerprint_sha256,
+    }
+    if rollout_restart_annotation:
+        payload["rollout_restart_annotation"] = rollout_restart_annotation
+    try:
+        agent = find_online_cluster_agent(db, workspace_id, cluster_slug=cluster_slug, target_namespace=target_namespace)
+        job = enqueue_cluster_job(
+            db, workspace_id, agent=agent, job_type=CLUSTER_JOB_TYPE_SYNC_SECRET,
+            target_namespace=target_namespace, payload=payload,
+            secret_data={secret_env_key: secret_value}, actor_id=actor_id,
+        )
+    except ClusterAgentError as exc:
+        raise SecretBridgeError(str(exc)) from None
+    return {"cluster_agent_id": str(agent.id), "cluster_job_id": str(job.id), "key_id": agent.key_id, "status": "cluster_secret_job_queued"}
+
+
 def _dispatch_cluster_agent(
     app_slug: str,
     env_name: str,
     secret_env_key: str,
+    secret_value: str,
     fingerprint_sha256: str,
     bridge_config: Mapping[str, Any],
+    *,
+    db: Any = None,
+    workspace_id: Any = None,
+    target_namespace: Optional[str] = None,
+    actor_id: Optional[int] = None,
+    rollout_restart_annotation: Optional[str] = None,
 ) -> Dict[str, Any]:
     cluster_slug = str(bridge_config.get("cluster_slug") or "").strip()
+    target_secret_name = str(bridge_config.get("secret_name") or f"{app_slug}-webhook-secret").strip().lower()
     if not cluster_slug or not _SAFE_K8S_NAME_RE.fullmatch(cluster_slug):
         raise SecretBridgeError("cluster_agent mode requires a valid 'cluster_slug' in environment bridge_config.")
-    return {
+    if not target_namespace:
+        raise SecretBridgeError(
+            "cluster_agent secret delivery requires both bridge_config.cluster_slug and target_namespace."
+        )
+    if db is None or workspace_id is None:
+        raise SecretBridgeError(
+            "cluster_agent secret delivery requires an active DB session and workspace_id to enqueue a sealed job."
+        )
+    base = {
         "mode": SECRET_DELIVERY_CLUSTER_AGENT,
         "cluster_slug": cluster_slug,
-        "target_secret_name": f"{app_slug}-{env_name}-webhook-secret",
+        "target_secret_name": target_secret_name,
         "secret_env_key": secret_env_key,
         "fingerprint_sha256": fingerprint_sha256,
-        "status": "queued_for_cluster_agent_wave2b",
         "plaintext_in_git": False,
     }
+    enqueued = _enqueue_cluster_secret_job(
+        db, workspace_id, cluster_slug=cluster_slug, target_namespace=target_namespace,
+        target_secret_name=target_secret_name, secret_env_key=secret_env_key,
+        secret_value=secret_value, fingerprint_sha256=fingerprint_sha256, actor_id=actor_id,
+        rollout_restart_annotation=rollout_restart_annotation,
+    )
+    return {**base, **enqueued}
 
 
 def dispatch_secret_sync(
@@ -182,6 +239,11 @@ def dispatch_secret_sync(
     secret_env_key: str,
     secret_value: str,
     bridge_config: Optional[Mapping[str, Any]] = None,
+    db: Any = None,
+    workspace_id: Any = None,
+    target_namespace: Optional[str] = None,
+    actor_id: Optional[int] = None,
+    rollout_restart_annotation: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Dispatch a minted env secret through the configured non-Git bridge. Never returns plaintext."""
     mode = validate_delivery_mode(delivery_mode)
@@ -194,7 +256,32 @@ def dispatch_secret_sync(
         return _dispatch_external_secrets(ws_s, app_s, env_s, secret_env_key, fp, cfg)
     if mode == SECRET_DELIVERY_SEALED_SECRETS:
         return _dispatch_sealed_secrets(app_s, env_s, secret_env_key, fp, cfg)
-    return _dispatch_cluster_agent(app_s, env_s, secret_env_key, fp, cfg)
+    return _dispatch_cluster_agent(
+        app_s, env_s, secret_env_key, secret_value, fp, cfg,
+        db=db, workspace_id=workspace_id, target_namespace=target_namespace, actor_id=actor_id,
+        rollout_restart_annotation=rollout_restart_annotation,
+    )
+
+
+def restaging_rollout_annotation(
+    db: Any, workspace_id: Any, app_id: Any, env: Any, delivery_mode: str, fingerprint_sha256: str,
+) -> Optional[str]:
+    """Return a pod rollout annotation when restaging a ``cluster_agent`` secret with an existing promotion."""
+    if delivery_mode != SECRET_DELIVERY_CLUSTER_AGENT or env is None:
+        return None
+    from core.models.pdlc_environments import PdlcEnvironmentPromotion
+
+    exists = (
+        db.query(PdlcEnvironmentPromotion.id)
+        .filter(
+            PdlcEnvironmentPromotion.workspace_id == workspace_id,
+            PdlcEnvironmentPromotion.app_id == app_id,
+            PdlcEnvironmentPromotion.environment_id == env.id,
+        )
+        .first()
+        is not None
+    )
+    return f"automatos.ai/secret-fp={fingerprint_sha256[:12]}" if exists else None
 
 
 def assert_no_plaintext_secrets(payload: Any, known_secrets: Sequence[str] = ()) -> None:

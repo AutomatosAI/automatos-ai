@@ -1,0 +1,132 @@
+{{- include "automatos-cluster-agent.validateManagedSecrets" . -}}
+{{- include "automatos-cluster-agent.validateSandboxNamespace" . -}}
+{{- range $ns := .Values.allowedNamespaces }}
+{{- if and $.Values.createNamespaces (ne $ns $.Release.Namespace) }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" $ | nindent 4 }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" $ }}-deployer
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  {{- if gt (len $.Values.managedSecretNames) 0 }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      {{- range $secretName := $.Values.managedSecretNames }}
+      - {{ $secretName | quote }}
+      {{- end }}
+    verbs: ["get", "update", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" $ }}-deployer
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" $ | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "automatos-cluster-agent.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "automatos-cluster-agent.fullname" $ }}-deployer
+{{- if and $.Values.createManagedSecretPlaceholders (gt (len $.Values.managedSecretNames) 0) }}
+{{- range $secretName := $.Values.managedSecretNames }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    app.kubernetes.io/managed-by: automatos-cluster-agent
+    automatos.ai/managed-secret: "true"
+    {{- include "automatos-cluster-agent.selectorLabels" $ | nindent 4 }}
+type: Opaque
+data: {}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.sandboxNamespace }}
+{{- if and .Values.createNamespaces (ne .Values.sandboxNamespace .Release.Namespace) }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.sandboxNamespace | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}-sandbox
+  namespace: {{ .Values.sandboxNamespace | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}-sandbox
+  namespace: {{ .Values.sandboxNamespace | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "automatos-cluster-agent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "automatos-cluster-agent.fullname" . }}-sandbox
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}-sandbox-deny-all
+  namespace: {{ .Values.sandboxNamespace | quote }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+{{- end }}

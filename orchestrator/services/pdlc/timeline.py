@@ -24,8 +24,10 @@ from core.models.pdlc_blueprints import (
     BLUEPRINT_STATUS_STAGED,
     PdlcAutomationBlueprint,
 )
+from core.models.pdlc_clusters import CLUSTER_STATUS_ONLINE, PdlcClusterAgent, PdlcClusterJob
 from core.models.pdlc_compound import PdlcCompoundLearning
 from core.models.pdlc_environments import (
+    BRIDGE_MODE_CLUSTER_AGENT,
     BRIDGE_MODE_GITOPS_PR,
     ENV_STATUS_ARCHIVED,
     PROMOTION_STATUS_AWAITING_APPROVAL,
@@ -358,6 +360,45 @@ def _assemble_stages(
     ]
 
 
+def _resolve_cluster_agent_id(
+    db: Session,
+    workspace_id: UUID,
+    envs: Mapping[str, PdlcAppEnvironment],
+    promos: Mapping[str, Optional[PdlcEnvironmentPromotion]],
+) -> Optional[str]:
+    for promo in (promos.get("prod"), promos.get("stg"), promos.get("dev")):
+        if promo is None:
+            continue
+        health = promo.health_summary if isinstance(promo.health_summary, Mapping) else {}
+        if health.get("cluster_agent_id"):
+            return str(health["cluster_agent_id"])
+        if promo.cluster_job_id is not None:
+            job = (
+                db.query(PdlcClusterJob.cluster_agent_id)
+                .filter(PdlcClusterJob.workspace_id == workspace_id, PdlcClusterJob.id == promo.cluster_job_id)
+                .first()
+            )
+            if job is not None:
+                return str(job[0])
+    for env_name in ("prod", "stg", "dev"):
+        env = envs.get(env_name)
+        cfg = env.bridge_config if (env is not None and isinstance(env.bridge_config, Mapping)) else {}
+        slug = str(cfg.get("cluster_slug") or "").strip().lower()
+        if slug:
+            row = (
+                db.query(PdlcClusterAgent.id)
+                .filter(
+                    PdlcClusterAgent.workspace_id == workspace_id,
+                    PdlcClusterAgent.cluster_slug == slug,
+                    PdlcClusterAgent.status == CLUSTER_STATUS_ONLINE,
+                )
+                .first()
+            )
+            if row is not None:
+                return str(row[0])
+    return None
+
+
 def build_change_timeline(db: Session, workspace_id: UUID, run: WorkflowRun) -> Dict[str, Any]:
     """Build the strictly read-only ``change_timeline@1`` payload for one PDLC workflow run."""
     run_id_str = str(run.id)
@@ -374,6 +415,10 @@ def build_change_timeline(db: Session, workspace_id: UUID, run: WorkflowRun) -> 
     stages = _assemble_stages(run_id_str, run, facts, scorecard, envs, promos, prod_grant, learnings_count, blueprint)
     overall, summary = _overall_and_summary(stages, promos["prod"], str(run.state or ""))
     latest_pr = next((p.gitops_pr_url for p in (promos["prod"], promos["stg"], promos["dev"]) if p and p.gitops_pr_url), None)
+    cluster_agent_id = _resolve_cluster_agent_id(db, workspace_id, envs, promos)
+    bridge_mode = app.deploy_bridge_mode if (app and app.deploy_bridge_mode) else BRIDGE_MODE_GITOPS_PR
+    if cluster_agent_id and bridge_mode == BRIDGE_MODE_GITOPS_PR and not latest_pr:
+        bridge_mode = BRIDGE_MODE_CLUSTER_AGENT
     updated_dt = run.ended_at or run.started_at or datetime.now(timezone.utc)
     return {
         "schema_version": CHANGE_TIMELINE_SCHEMA_VERSION,
@@ -385,9 +430,9 @@ def build_change_timeline(db: Session, workspace_id: UUID, run: WorkflowRun) -> 
         "plain_english_summary": summary,
         "stages": stages,
         "deploy_bridge": {
-            "mode": (app.deploy_bridge_mode if app and app.deploy_bridge_mode else BRIDGE_MODE_GITOPS_PR),
+            "mode": bridge_mode,
             "gitops_pr_url": latest_pr,
-            "cluster_agent_id": None,
+            "cluster_agent_id": cluster_agent_id,
         },
         "updated_at": updated_dt.isoformat() if hasattr(updated_dt, "isoformat") else str(updated_dt),
     }

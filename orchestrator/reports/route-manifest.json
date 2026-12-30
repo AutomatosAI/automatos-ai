@@ -1,5 +1,5 @@
 {
-  "route_count": 1342,
+  "route_count": 1350,
   "routes": [
     {
       "method": "GET",
@@ -4084,6 +4084,38 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/changes/{run_id}/timeline"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/clusters"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/bootstrap-token"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/register"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/clusters/{cluster_id}/jobs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/{cluster_id}/jobs/{job_id}/report"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/{cluster_id}/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/{cluster_id}/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/clusters/{cluster_id}/rotate-keys"
     },
     {
       "method": "GET",

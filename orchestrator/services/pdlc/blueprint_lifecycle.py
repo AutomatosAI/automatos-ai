@@ -32,6 +32,7 @@ from core.models.pdlc_blueprints import (
     SECRET_DELIVERY_EXTERNAL_SECRETS,
 )
 from core.models.pdlc_environments import (
+    BRIDGE_MODE_CLUSTER_AGENT,
     BRIDGE_MODE_GITOPS_PR,
     ENV_STATUS_ARCHIVED,
     PROMOTION_STATUS_PENDING,
@@ -56,6 +57,7 @@ from services.pdlc.blueprint_composer import (
     slugify,
 )
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
+from services.pdlc.cluster_agent_service import ClusterAgentError, enqueue_promotion_deploy_job
 from services.pdlc.env_presets import serialize_promotion
 from services.pdlc.gitops_bridge import (
     GitOpsBridgeError,
@@ -71,6 +73,7 @@ from services.pdlc.secret_bridge import (
     build_secret_metadata_entry,
     dispatch_secret_sync,
     mint_env_webhook_secret,
+    restaging_rollout_annotation,
 )
 from services.workflow_engine import by_itself, confirm, people, store
 from services.workflow_engine.approval_independence import stricter_org_lock
@@ -326,11 +329,14 @@ def stage_blueprint(
     stg_secret, stg_fp = mint_env_webhook_secret(bp.webhook_profile)
     delivery_mode = str((bp.secret_metadata or {}).get("secret_delivery_mode") or SECRET_DELIVERY_EXTERNAL_SECRETS)
     stg_env = _load_env_row(db, workspace_id, app.id, "stg")
+    rollout_ann = restaging_rollout_annotation(db, workspace_id, app.id, stg_env, delivery_mode, stg_fp)
     try:
         dispatch = dispatch_secret_sync(
             delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="stg",
             secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=stg_secret,
             bridge_config=stg_env.bridge_config if stg_env else None,
+            db=db, workspace_id=workspace_id, target_namespace=stg_env.namespace if stg_env else None,
+            actor_id=actor_id, rollout_restart_annotation=rollout_ann,
         )
     except SecretBridgeError as exc:
         raise BlueprintError(str(exc), status_code=422) from None
@@ -482,6 +488,14 @@ def _create_prod_promotion(
     )
     db.add(promo)
     db.flush()
+    if prod_env.deploy_bridge_mode == BRIDGE_MODE_CLUSTER_AGENT:
+        try:
+            enqueue_promotion_deploy_job(
+                db, workspace_id, app=app, env=prod_env, promo=promo,
+                image_digest=digest, image_ref=full_ref, commit_sha=commit_sha, actor_id=actor_id,
+            )
+        except ClusterAgentError as exc:
+            raise BlueprintError(str(exc), status_code=exc.status_code) from None
     return promo
 
 
@@ -608,6 +622,7 @@ def _activate_prod_companion(
         dispatch = dispatch_secret_sync(
             delivery_mode, workspace_slug=str(workspace_id)[:12], app_slug=slugify(app.name), env_name="prod",
             secret_env_key=SECRET_ENV_KEY_DEFAULT, secret_value=prod_secret, bridge_config=prod_env.bridge_config,
+            db=db, workspace_id=workspace_id, target_namespace=prod_env.namespace, actor_id=actor_id,
         )
     except SecretBridgeError as exc:
         raise BlueprintError(str(exc), status_code=422) from None

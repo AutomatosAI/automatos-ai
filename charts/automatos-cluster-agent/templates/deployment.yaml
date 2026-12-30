@@ -1,0 +1,103 @@
+{{- include "automatos-cluster-agent.validateControlPlaneUrl" . -}}
+{{- include "automatos-cluster-agent.validateManagedSecrets" . -}}
+{{- include "automatos-cluster-agent.validateSandboxNamespace" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "automatos-cluster-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "automatos-cluster-agent.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "automatos-cluster-agent.serviceAccountName" . }}
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: cluster-agent
+          image: {{ include "automatos-cluster-agent.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: AUTOMATOS_CONTROL_PLANE_URL
+              value: {{ .Values.controlPlaneUrl | quote }}
+            - name: AUTOMATOS_CLUSTER_SLUG
+              value: {{ .Values.clusterSlug | quote }}
+            - name: AUTOMATOS_AGENT_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: AUTOMATOS_ALLOWED_NAMESPACES
+              value: {{ join "," .Values.allowedNamespaces | quote }}
+            - name: AUTOMATOS_MANAGED_SECRET_NAMES
+              value: {{ join "," .Values.managedSecretNames | quote }}
+            - name: AUTOMATOS_ROLLOUT_TIMEOUT_SECONDS
+              value: {{ .Values.rolloutTimeoutSeconds | quote }}
+            - name: AUTOMATOS_POLL_INTERVAL_SECONDS
+              value: {{ .Values.pollIntervalSeconds | quote }}
+            - name: AUTOMATOS_REPLAY_CACHE_TTL_SECONDS
+              value: {{ .Values.replayCacheTtlSeconds | quote }}
+            {{- if .Values.allowInsecureHttp }}
+            - name: AUTOMATOS_ALLOW_INSECURE_HTTP
+              value: "true"
+            {{- end }}
+            {{- if .Values.sandboxNamespace }}
+            - name: AUTOMATOS_SANDBOX_NAMESPACE
+              value: {{ .Values.sandboxNamespace | quote }}
+            {{- end }}
+            {{- if .Values.controlPlanePublicKeyEd25519 }}
+            - name: AUTOMATOS_CONTROL_PLANE_PUBLIC_KEY_ED25519
+              value: {{ .Values.controlPlanePublicKeyEd25519 | quote }}
+            {{- end }}
+            {{- $token := include "automatos-cluster-agent.bootstrapToken" . }}
+            {{- if or $token .Values.existingBootstrapSecret }}
+            - name: AUTOMATOS_BOOTSTRAP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "automatos-cluster-agent.bootstrapSecretName" . }}
+                  key: {{ .Values.bootstrapTokenSecretKey }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

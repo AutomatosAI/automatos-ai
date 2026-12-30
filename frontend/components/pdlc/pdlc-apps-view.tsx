@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcBlueprintPanel } from './pdlc-blueprint-panel'
+import { PdlcClustersPanel } from './pdlc-clusters-panel'
 import { PdlcEnvironmentsPanel } from './pdlc-environments-panel'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
 import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
@@ -466,6 +467,49 @@ async function fetchOptionalGithubLink(): Promise<{
   }
 }
 
+function ConnectedAppsSection({
+  apps,
+  protections,
+  canManage,
+  baselinePollMs,
+  onEdit,
+  onBaselineDone,
+}: {
+  apps: PdlcApp[]
+  protections: Record<string, PdlcBranchProtection>
+  canManage: boolean
+  baselinePollMs: number
+  onEdit: (app: PdlcApp) => void
+  onBaselineDone: () => void
+}) {
+  return (
+    <section aria-label="Connected apps" className="space-y-3">
+      <h2 className="text-lg font-semibold text-foreground">Connected apps</h2>
+      {apps.length === 0 ? (
+        <EmptyState
+          icon={FolderGit2}
+          title="No apps connected yet"
+          description="Connect a repository to detect setup and check commands from its protected branch."
+        />
+      ) : (
+        <div className="space-y-3">
+          {apps.map((app) => (
+            <AppCard
+              key={app.id}
+              app={app}
+              protection={protections[app.id]}
+              canManage={canManage}
+              baselinePollMs={baselinePollMs}
+              onEdit={() => onEdit(app)}
+              onBaselineDone={onBaselineDone}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
@@ -551,6 +595,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList aria-label="PDLC sections">
           <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
+          <TabsTrigger value="clusters">Clusters</TabsTrigger>
           <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
           <TabsTrigger value="compound">Compound Learnings</TabsTrigger>
         </TabsList>
@@ -580,30 +625,14 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
             />
           )}
 
-          <section aria-label="Connected apps" className="space-y-3">
-            <h2 className="text-lg font-semibold text-foreground">Connected apps</h2>
-            {apps.length === 0 ? (
-              <EmptyState
-                icon={FolderGit2}
-                title="No apps connected yet"
-                description="Connect a repository to detect setup and check commands from its protected branch."
-              />
-            ) : (
-              <div className="space-y-3">
-                {apps.map((app) => (
-                  <AppCard
-                    key={app.id}
-                    app={app}
-                    protection={protections[app.id]}
-                    canManage={canManage}
-                    baselinePollMs={baselinePollMs}
-                    onEdit={() => setEditing(app)}
-                    onBaselineDone={() => void loadAll()}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+          <ConnectedAppsSection
+            apps={apps}
+            protections={protections}
+            canManage={canManage}
+            baselinePollMs={baselinePollMs}
+            onEdit={(app) => setEditing(app)}
+            onBaselineDone={() => void loadAll()}
+          />
 
           <RecentChangesSection changes={changes} />
 
@@ -615,6 +644,10 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
             onPolicyChange={setPolicy}
             onGithubLinkChange={setGithubLink}
           />
+        </TabsContent>
+
+        <TabsContent value="clusters" className="mt-0">
+          {activeTab === 'clusters' && <PdlcClustersPanel canManage={canManage} />}
         </TabsContent>
 
         <TabsContent value="reviews" className="mt-0">

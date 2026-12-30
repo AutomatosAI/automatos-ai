@@ -1,0 +1,96 @@
+# Default values for automatos-cluster-agent (PRD-326 Wave 2B / US-205).
+# Outbound-only: opens ZERO listening ports, Services, or Ingresses.
+
+controlPlaneUrl: "https://app.automatos.ai"
+clusterSlug: "my-private-cluster"
+allowInsecureHttp: false
+
+# Provide either a single-use bootstrapToken (or auth.bootstrapToken) to create
+# a Secret, or an existingBootstrapSecret holding key `bootstrap_token`.
+bootstrapToken: ""
+auth:
+  bootstrapToken: ""
+existingBootstrapSecret: ""
+bootstrapTokenSecretKey: "bootstrap_token"
+
+# Explicit allowlist of namespaces this agent may deploy to.
+# Creates strictly namespace-scoped Role + RoleBinding per entry (NEVER ClusterRole).
+allowedNamespaces: []
+
+# Create Namespace resources for each allowedNamespaces entry and sandboxNamespace
+# (always skips .Release.Namespace). Set false when namespaces are pre-provisioned.
+createNamespaces: true
+
+# Explicit allowlist of automatos-managed Secret names the agent may get/update/patch.
+# NEVER wildcard `*`/`?`, NEVER `automatos-agent-identity`, NEVER `sh.helm.release.*`.
+managedSecretNames: []
+
+# Pre-create empty automatos-managed placeholder Secrets in each allowed namespace so
+# namespace-scoped Roles (get/update/patch with explicit resourceNames, zero wildcard
+# create) can sync secrets immediately without 403 on first sync_secret.
+createManagedSecretPlaceholders: true
+
+# Optional isolated namespace (e.g. "automatos-sandbox") for ephemeral_sandbox_check jobs.
+# Must not overlap allowedNamespaces; receives default-deny egress & zero secret access.
+sandboxNamespace: ""
+
+rolloutTimeoutSeconds: 180
+pollIntervalSeconds: 5
+replayCacheTtlSeconds: 360
+
+# Optional pinned control-plane Ed25519 public key (base64 or PEM).
+controlPlanePublicKeyEd25519: ""
+
+image:
+  repository: ghcr.io/automatosai/automatos-cluster-agent
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+networkPolicy:
+  enabled: true
+  # Optional explicit CIDR blocks for kube-apiserver and SaaS control plane.
+  kubeApiCidrs: []
+  kubeApiPorts:
+    - 443
+    - 6443
+  controlPlaneCidrs: []
+  controlPlanePort: 443
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -57,6 +57,7 @@ HANDLER_MODULES = (
     "services.connector_signals",  # connectors.process_webhook (PRD-295 S2.4)
     "services.connector_poller",  # connectors.poll_reconcile (PRD-295 S2.4)
     "services.sandbox.reaper",  # sandbox.reap_expired (PRD-296 S2.1)
+    "services.pdlc.cluster_job_reaper",  # pdlc.cluster_job_reap_expired (PRD-326 W2B)
     "services.slack_events",  # slack.event: a message to the shared Slack app (PRD-314)
     "services.slack_replies",  # slack.reply: a reply Slack did not take, sent again (PRD-314)
     "services.dashboards.feed_scheduler",  # dashboards.feeds (PRD-300 US-111)

@@ -683,6 +683,11 @@ class Config:
     # PRD-326 Wave 1: Server-derived webhook host for K8s NetworkPolicy egress pinning & GitOps reconcile HMAC secret.
     AUTOMATOS_PUBLIC_WEBHOOK_HOST: str = (os.getenv("AUTOMATOS_PUBLIC_WEBHOOK_HOST", "") or "").strip()
     PDLC_GITOPS_RECONCILE_SECRET: str = (os.getenv("PDLC_GITOPS_RECONCILE_SECRET", "") or "").strip()
+    # PRD-326 Wave 2B: Outbound Cluster Agent signing key and credential/job TTL bounds.
+    PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64: str = (os.getenv("PDLC_CLUSTER_SIGNING_PRIVATE_KEY_B64", "") or "").strip()
+    PDLC_CLUSTER_JOB_TTL_SECONDS: int = max(30, min(300, int(os.getenv("PDLC_CLUSTER_JOB_TTL_SECONDS", "300"))))
+    PDLC_CLUSTER_BOOTSTRAP_TTL_SECONDS: int = max(60, min(3600, int(os.getenv("PDLC_CLUSTER_BOOTSTRAP_TTL_SECONDS", "900"))))
+    PDLC_CLUSTER_POLL_TTL_SECONDS: int = max(300, min(604800, int(os.getenv("PDLC_CLUSTER_POLL_TTL_SECONDS", "86400"))))
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()

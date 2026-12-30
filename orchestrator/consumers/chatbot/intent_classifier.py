@@ -433,6 +433,7 @@ class SmartIntentClassifier:
                 "pdlc app", "pdlc apps", "pdlc change", "change timeline", "compile spec",
                 "promote to prod", "gitops", "sync composio",
                 "automation blueprint", "compose blueprint", "companion workflow", "ddef_hmac",
+                "cluster agent", "cluster agents", "pdlc clusters", "connected clusters",
             )
         ):
             return (
@@ -449,6 +450,7 @@ class SmartIntentClassifier:
                 "platform_sync_composio_connections",
                 "platform_pdlc_compose_blueprint",
                 "platform_pdlc_get_blueprint",
+                "platform_pdlc_list_clusters",
             )
         return ()
 

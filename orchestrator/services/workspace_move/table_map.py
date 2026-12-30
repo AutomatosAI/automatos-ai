@@ -204,6 +204,21 @@ _NOT_MOVED = (
         "Cross-island automation blueprints bind install-local companion workflows, approval grants, and secret fingerprints; holds no raw secrets (PRD-326 W2A).",
         secret_columns=("secret_metadata",),
     ),
+    not_moved(
+        "pdlc_cluster_agents",
+        "Outbound Cluster Agent identities, token hashes, and namespace/secret allowlists are bound to this install (PRD-326 W2B).",
+        secret_columns=(
+            "bootstrap_token_hash",
+            "poll_credential_hash",
+            "managed_secret_names",
+            "secret_encryption_public_key_x25519",
+        ),
+    ),
+    not_moved(
+        "pdlc_cluster_jobs",
+        "Short-lived signed Cluster Agent jobs and sealed-secret envelopes belong to this install and purge ciphertext on completion (PRD-326 W2B).",
+        secret_columns=("signed_envelope",),
+    ),
     not_moved("workspace_invitations", _PEOPLE, secret_columns=("token",)),
     not_moved("workspace_shares", _PEOPLE),
     not_moved("workspace_models", "The models this install offers; the target keeps its own (§8-Q7)."),
