@@ -143,7 +143,7 @@ def find_by_delivery_key(
     delivery_key: str,
     now: Optional[datetime] = None,
 ) -> Optional[WorkflowWebhookDelivery]:
-    """Return the latest accepted/rejected delivery matching ``(workspace_id, start_id, delivery_key)`` (unbounded)."""
+    """Return the latest accepted delivery matching ``(workspace_id, start_id, delivery_key)`` (unbounded)."""
     del now  # aligned with unbounded WorkflowRun.start_key dedup so >7d body mismatches still 409
     return (
         db.query(WorkflowWebhookDelivery)
@@ -152,7 +152,7 @@ def find_by_delivery_key(
             WorkflowWebhookDelivery.start_id == start_id,
             WorkflowWebhookDelivery.delivery_key == delivery_key,
             WorkflowWebhookDelivery.payload_sha256.isnot(None),
-            WorkflowWebhookDelivery.outcome.in_(DEDUP_OUTCOMES),
+            WorkflowWebhookDelivery.outcome == OUTCOME_ACCEPTED,
         )
         .order_by(WorkflowWebhookDelivery.received_at.desc())
         .first()
