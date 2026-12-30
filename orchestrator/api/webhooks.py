@@ -894,20 +894,21 @@ async def general_workspace_webhook(
     import json as _json
 
     # Cache raw body bytes BEFORE form parsing so multipart/form-data HMAC verification hashes exact raw bytes
-    raw = await request.body()
+    raw: Optional[bytes] = await request.body() if hasattr(request, "body") else None
     content_type = request.headers.get("content-type", "")
     try:
         if "application/json" in content_type:
-            body = _json.loads(raw) if raw else {}
+            body = (_json.loads(raw) if raw else {}) if raw is not None else await request.json()
         elif "form" in content_type:
             form = await request.form()
             payload_str = form.get("payload", "{}")
             body = _json.loads(payload_str) if isinstance(payload_str, str) else {}
         else:
+            raw_bytes = raw if raw is not None else b""
             try:
-                body = _json.loads(raw) if raw else {}
+                body = _json.loads(raw_bytes) if raw_bytes else {}
             except (ValueError, _json.JSONDecodeError):
-                body = {"raw": raw.decode("utf-8", errors="replace")}
+                body = {"raw": raw_bytes.decode("utf-8", errors="replace")}
     except Exception:
         body = {}
 
