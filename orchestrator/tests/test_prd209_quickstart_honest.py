@@ -170,3 +170,16 @@ def test_compose_forwards_both_composio_key_names():
         assert re.search(rf"^\s*{var}:\s*\$\{{{var}", compose, re.MULTILINE), (
             f"docker-compose.yml does not forward {var} — a .env line for it would be inert"
         )
+
+
+def test_env_example_points_to_root_quickstart_and_names_cli_runtime_enabled():
+    text = _ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert "docs/QUICKSTART.md" not in text, (
+        ".env.example still references docs/QUICKSTART.md instead of root QUICKSTART.md"
+    )
+    assert "See QUICKSTART.md" in text, (
+        ".env.example should reference QUICKSTART.md at the repository root"
+    )
+    assert re.search(r"^#\s*CLI_RUNTIME_ENABLED=true\b", text, re.MULTILINE), (
+        ".env.example should include a commented CLI_RUNTIME_ENABLED=true option"
+    )
