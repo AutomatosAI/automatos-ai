@@ -90,7 +90,17 @@ def _extract_pod_spec(manifest: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _all_template_containers(manifest: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     pod_spec = _extract_pod_spec(manifest)
-    return list(pod_spec.get("containers") or []) + list(pod_spec.get("initContainers") or [])
+    raw_containers = pod_spec.get("containers")
+    raw_inits = pod_spec.get("initContainers")
+    if raw_containers is not None and not isinstance(raw_containers, list):
+        raise JobRejectedError("spec.template.spec.containers must be a list")
+    if raw_inits is not None and not isinstance(raw_inits, list):
+        raise JobRejectedError("spec.template.spec.initContainers must be a list")
+    combined = list(raw_containers or []) + list(raw_inits or [])
+    for entry in combined:
+        if not isinstance(entry, Mapping):
+            raise JobRejectedError("Every container entry must be a mapping")
+    return combined
 
 
 def validate_pod_security_baseline(manifest: Mapping[str, Any]) -> None:
@@ -141,6 +151,84 @@ def _validate_manifest_images(
             matched_expected = True
     if not matched_expected:
         raise ImageAttestationError("No container in manifest matches attested expected_digest")
+
+
+def _assert_no_secret_refs(manifest: Mapping[str, Any]) -> None:
+    """Reject any Kubernetes Secret envFrom, secretKeyRef, or volume mount inside a sandbox Job."""
+    pod_spec = _extract_pod_spec(manifest)
+    volumes = pod_spec.get("volumes")
+    if volumes is not None and not isinstance(volumes, list):
+        raise JobRejectedError("ephemeral_sandbox_check spec.template.spec.volumes must be a list")
+    for vol in volumes or ():
+        if not isinstance(vol, Mapping):
+            raise JobRejectedError("ephemeral_sandbox_check volume entries must be mappings")
+        if vol.get("secret"):
+            raise SecretNotAllowedError("ephemeral_sandbox_check forbids Secret volume mounts")
+        _assert_no_projected_secrets(vol.get("projected"))
+    for container in _all_template_containers(manifest):
+        _assert_container_no_secret_refs(container)
+
+
+def _assert_no_projected_secrets(proj: Any) -> None:
+    if proj is None:
+        return
+    if not isinstance(proj, Mapping):
+        raise JobRejectedError("ephemeral_sandbox_check projected volume must be a mapping")
+    sources = proj.get("sources")
+    if sources is not None and not isinstance(sources, list):
+        raise JobRejectedError("ephemeral_sandbox_check projected.sources must be a list")
+    for src in sources or ():
+        if not isinstance(src, Mapping):
+            raise JobRejectedError("ephemeral_sandbox_check projected.sources entries must be mappings")
+        if src.get("secret"):
+            raise SecretNotAllowedError("ephemeral_sandbox_check forbids projected Secret volume mounts")
+
+
+def _assert_container_no_secret_refs(container: Mapping[str, Any]) -> None:
+    env_from = container.get("envFrom")
+    if env_from is not None and not isinstance(env_from, list):
+        raise JobRejectedError("ephemeral_sandbox_check container envFrom must be a list")
+    for entry in env_from or ():
+        if not isinstance(entry, Mapping):
+            raise JobRejectedError("ephemeral_sandbox_check envFrom entries must be mappings")
+        if entry.get("secretRef"):
+            raise SecretNotAllowedError("ephemeral_sandbox_check forbids envFrom.secretRef")
+    env_list = container.get("env")
+    if env_list is not None and not isinstance(env_list, list):
+        raise JobRejectedError("ephemeral_sandbox_check container env must be a list")
+    for env_item in env_list or ():
+        if not isinstance(env_item, Mapping):
+            raise JobRejectedError("ephemeral_sandbox_check env entries must be mappings")
+        value_from = env_item.get("valueFrom")
+        if isinstance(value_from, Mapping) and value_from.get("secretKeyRef"):
+            raise SecretNotAllowedError("ephemeral_sandbox_check forbids env.valueFrom.secretKeyRef")
+
+
+def _validate_sandbox_job_spec(namespace: str, job_spec: Mapping[str, Any]) -> None:
+    """Enforce strict Job kind, namespace isolation, non-automounted SA, read-only rootfs, and no sidecars/pullSecrets."""
+    if job_spec.get("kind") != "Job":
+        raise JobRejectedError(f"ephemeral_sandbox_check requires kind='Job', got {job_spec.get('kind')!r}")
+    meta = job_spec.get("metadata")
+    if meta is not None and not isinstance(meta, Mapping):
+        raise JobRejectedError("ephemeral_sandbox_check metadata must be a mapping")
+    meta_ns = meta.get("namespace") if isinstance(meta, Mapping) else None
+    if meta_ns not in (None, namespace):
+        raise NamespaceNotAllowedError(
+            f"ephemeral_sandbox_check metadata.namespace {meta_ns!r} must match {namespace!r}"
+        )
+    pod_spec = _extract_pod_spec(job_spec)
+    if pod_spec.get("automountServiceAccountToken") is not False:
+        raise JobRejectedError("ephemeral_sandbox_check must set automountServiceAccountToken: false")
+    if pod_spec.get("ephemeralContainers"):
+        raise JobRejectedError("ephemeral_sandbox_check forbids ephemeralContainers")
+    if pod_spec.get("imagePullSecrets"):
+        raise JobRejectedError("ephemeral_sandbox_check forbids imagePullSecrets")
+    for container in _all_template_containers(job_spec):
+        sc = container.get("securityContext")
+        if not isinstance(sc, Mapping) or sc.get("readOnlyRootFilesystem") is not True:
+            raise SecurityContextViolationError(
+                f"Sandbox container {container.get('name')!r} must set readOnlyRootFilesystem: true"
+            )
 
 
 def _encode_secret_entries(plaintext_buf: bytearray, default_key: str) -> dict[str, str]:
@@ -388,8 +476,10 @@ class K8sJobApplier:
         job_spec = payload.get("job_spec")
         if not isinstance(job_spec, Mapping):
             raise JobRejectedError("ephemeral_sandbox_check payload requires job_spec")
+        _validate_sandbox_job_spec(namespace, job_spec)
         _validate_manifest_images(job_spec, expected_digest=None)
         validate_pod_security_baseline(job_spec)
+        _assert_no_secret_refs(job_spec)
         timeout = int(payload.get("timeout_seconds") or self._config.rollout_timeout_seconds)
         result = self._k8s.run_sandbox_job(namespace, dict(job_spec), timeout_seconds=timeout)
         return JobApplyResult(status="succeeded", summary=result)

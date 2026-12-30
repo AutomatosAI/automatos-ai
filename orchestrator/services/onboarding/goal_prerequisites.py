@@ -24,6 +24,7 @@ from core.models.composio import ComposioConnection, ComposioEntity
 from core.models.core import UserApiKey
 from core.models.credentials import Credential, CredentialType
 from core.models.pdlc_apps import PdlcApp, PROVENANCE_MODES
+from core.models.pdlc_clusters import CLUSTER_STATUS_ONLINE, PdlcClusterAgent
 from core.models.pdlc_environments import PdlcAppEnvironment
 from core.models.workflow_definitions import WorkflowDefinition
 from modules.tools.execution.key_card import key_card_part
@@ -301,6 +302,43 @@ def _eval_publish_site(db: Session, workspace_id: UUID) -> Dict[str, Any]:
     }
 
 
+def _check_sandbox_runner_advisory(db: Session, workspace_id: UUID) -> Optional[Dict[str, Any]]:
+    """Surface plain-English readiness guidance on SaaS when neither a sandbox runner nor a cluster sandbox exists."""
+    from services.pdlc.workflow_sandbox import has_configured_sandbox_runner
+
+    if not editions.current().hosts_automatos_cloud:
+        return None
+    if has_configured_sandbox_runner():
+        return None
+    agents = (
+        db.query(PdlcClusterAgent)
+        .filter(
+            PdlcClusterAgent.workspace_id == workspace_id,
+            PdlcClusterAgent.status == CLUSTER_STATUS_ONLINE,
+            PdlcClusterAgent.revoked_at.is_(None),
+        )
+        .all()
+    )
+    has_cluster_sandbox = any(
+        bool(str(a.sandbox_namespace or "").strip())
+        and str(a.sandbox_namespace or "").strip().lower() not in {str(n).lower() for n in (a.allowed_namespaces or [])}
+        for a in agents
+    )
+    if has_cluster_sandbox:
+        return None
+    return {
+        "code": "sandbox_runner_missing",
+        "severity": "warning",
+        "title": "Configure an isolated test sandbox",
+        "plain_english": (
+            "Automated code checks need an isolated sandbox runner on Automatos SaaS. "
+            "Configure SANDBOX_RUNNER_URL or connect an online Cluster Agent with a dedicated "
+            "sandbox_namespace (such as automatos-sandbox) so checks run safely off the host."
+        ),
+        "setup_card_hint": "cluster_agent",
+    }
+
+
 def _eval_add_feature(db: Session, workspace_id: UUID) -> Dict[str, Any]:
     llm_ok, llm_details, llm_card = _check_llm_key(db, workspace_id)
     gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
@@ -337,6 +375,7 @@ def _eval_add_feature(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         }), "platform_pdlc_list_apps"
     elif not spec_ok:
         next_step, next_card, rec = "living_spec", None, "platform_ask_interview"
+    sandbox_advisory = _check_sandbox_runner_advisory(db, workspace_id)
     return {
         "goal": GOAL_ADD_FEATURE,
         "ready": llm_ok and gh_ok and app_ok and spec_ok,
@@ -346,6 +385,7 @@ def _eval_add_feature(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         "next_step": next_step,
         "next_card": next_card,
         "recommended_action": rec,
+        "readiness_advisories": [sandbox_advisory] if sandbox_advisory else [],
     }
 
 
@@ -483,6 +523,7 @@ def _eval_deploy_service(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         next_step, next_card, rec = "env_preset", None, "platform_pdlc_get_app"
     elif not bridge_ok:
         next_step, next_card, rec = "deploy_bridge", None, "platform_pdlc_get_app"
+    sandbox_advisory = _check_sandbox_runner_advisory(db, workspace_id)
     return {
         "goal": GOAL_DEPLOY_SERVICE,
         "ready": gh_ok and reg_ok and env_ok and bridge_ok,
@@ -492,6 +533,7 @@ def _eval_deploy_service(db: Session, workspace_id: UUID) -> Dict[str, Any]:
         "next_step": next_step,
         "next_card": next_card,
         "recommended_action": rec,
+        "readiness_advisories": [sandbox_advisory] if sandbox_advisory else [],
     }
 
 

@@ -26,9 +26,12 @@ from sqlalchemy.orm import Session
 
 from api.webhook_routing import FAILED_REPLY, InboundActions, InboundMessage, route_inbound
 from api.webhook_signatures import (
-    _resolve_slack_signing_secret,
-    _verify_slack_signature,
-    _verify_webhook_signature,
+    _resolve_slack_signing_secret,  # noqa: F401
+    _verify_slack_signature,  # noqa: F401
+    _verify_webhook_signature,  # noqa: F401
+    enforce_workspace_webhook_budget,
+    enforce_workspace_webhook_guards,  # noqa: F401
+    enforce_workspace_webhook_ingress,
 )
 from channels.inbound_activity import record_inbound_activity
 from channels.slack_app.connections import connection_in_workspace
@@ -739,6 +742,10 @@ async def process_inbound_message(
     if held is not None:
         return held
 
+    # Enforce workspace AI budget/credit gates before billable routing (never blocks dedup or question answers).
+    ws_id = workspace.id
+    await enforce_workspace_webhook_budget(ws_id, db=db)
+
     # PRD-293 US-209: the message is accepted; count it on its channel, off the event loop.
     connection_id = reply_ctx.get("connection_id")
     named = (connection_id,) if connection_id else ()
@@ -886,21 +893,22 @@ async def general_workspace_webhook(
     """
     import json as _json
 
-    # Parse body from any content type
+    # Cache raw body bytes BEFORE form parsing so multipart/form-data HMAC verification hashes exact raw bytes
+    raw: Optional[bytes] = await request.body() if hasattr(request, "body") else None
     content_type = request.headers.get("content-type", "")
     try:
         if "application/json" in content_type:
-            body = await request.json()
+            body = (_json.loads(raw) if raw else {}) if raw is not None else await request.json()
         elif "form" in content_type:
             form = await request.form()
             payload_str = form.get("payload", "{}")
             body = _json.loads(payload_str) if isinstance(payload_str, str) else {}
         else:
-            raw = await request.body()
+            raw_bytes = raw if raw is not None else b""
             try:
-                body = _json.loads(raw) if raw else {}
+                body = _json.loads(raw_bytes) if raw_bytes else {}
             except (ValueError, _json.JSONDecodeError):
-                body = {"raw": raw.decode("utf-8", errors="replace")}
+                body = {"raw": raw_bytes.decode("utf-8", errors="replace")}
     except Exception:
         body = {}
 
@@ -917,24 +925,12 @@ async def general_workspace_webhook(
     if not workspace:
         raise HTTPException(status_code=404, detail="Unknown webhook")
 
-    # 1b. Verify inbound authenticity. Slack signs with its own v0 scheme
-    # (X-Slack-Signature), so when a Slack signing secret has been collected
-    # the request verifies against it. Every other request goes through the
-    # generic HMAC, which is mandatory once a webhook secret is configured —
-    # including requests that *carry* an x-slack-signature header when no
-    # Slack secret was ever collected. Branching on the header alone would
-    # let any caller bypass the mandatory generic check by adding a garbage
-    # Slack header (P2-13, fail closed).
-    slack_secret = (
-        _resolve_slack_signing_secret(db, workspace)
-        if request.headers.get("x-slack-signature")
-        else None
-    )
-    if slack_secret:
-        await _verify_slack_signature(request, slack_secret)
-    else:
-        webhook_secret = (workspace.settings or {}).get("webhook_secret") or config.WEBHOOK_SECRET
-        await _verify_webhook_signature(request, webhook_secret)
+    # 1b. Defense-in-depth authenticity (Slack v0 or HMAC-SHA256) and per-workspace
+    # rate limiting at ingress (releases request DB connection before isolated lookups;
+    # budget/credit checks run after dedup and no-cost answer correlation).
+    ws_id = workspace.id
+    ws_settings = dict(workspace.settings or {})
+    await enforce_workspace_webhook_ingress(db, workspace, request)
 
     # 1c. Replay guard + event dedup (PRD-194 S2, P2-13). This lane executes
     # the agent synchronously inside the HTTP request; a slow run triggers
@@ -951,21 +947,21 @@ async def general_workspace_webhook(
     if isinstance(body, dict):
         dedup_event_id = body.get("update_id") or body.get("event_id")
     dedup_event_id = dedup_event_id or request.headers.get("webhook-id")
-    if await webhook_dedup.seen_before(f"ws:{workspace.id}", dedup_event_id):
+    if await webhook_dedup.seen_before(f"ws:{ws_id}", dedup_event_id):
         logger.info(
             "[webhook/ws] Duplicate event %s for workspace %s — no-op ack",
-            dedup_event_id, workspace.id,
+            dedup_event_id, ws_id,
         )
         return {"status": "duplicate_ignored", "event_id": str(dedup_event_id)}
 
     # 2. Detect platform and extract reply context
     platform = _detect_platform(body) if isinstance(body, dict) else None
     reply_ctx = _extract_reply_context(body, platform) if platform else {}
-    integrations = (workspace.settings or {}).get("integrations", {})
+    integrations = ws_settings.get("integrations", {})
 
     logger.info(
         "[webhook/ws] workspace=%s platform=%s has_integrations=%s",
-        workspace.id, platform, bool(integrations),
+        ws_id, platform, bool(integrations),
     )
 
     # 2b. Persist platform-specific IDs for reuse (heartbeat, notifications)

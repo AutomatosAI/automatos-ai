@@ -47,6 +47,7 @@ from services.pdlc.approvals import get_approval_policy, policy_rules
 from services.pdlc.blueprint_composer import (
     BlueprintError,
     SECRET_ENV_KEY_DEFAULT,
+    _blueprint_guardrails,
     allowlist_sha256,
     build_approval_card,
     inspect_write_connection,
@@ -56,6 +57,7 @@ from services.pdlc.blueprint_composer import (
     render_companion_workflow_yaml,
     slugify,
 )
+from services.pdlc.ha_guardrails import evaluate_app_multi_replica_advisories
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.cluster_agent_service import ClusterAgentError, enqueue_promotion_deploy_job
 from services.pdlc.env_presets import serialize_promotion
@@ -294,7 +296,10 @@ def _persist_stage_state_and_audit(
         "stg", secret_env_key=SECRET_ENV_KEY_DEFAULT, fingerprint_sha256=stg_fp,
         delivery_mode=delivery_mode, dispatch=dispatch,
     )
+    advisories = evaluate_app_multi_replica_advisories(db, workspace_id, app)
     meta["envs"] = envs_meta
+    meta["advisories"] = advisories
+    meta["guardrails"] = _blueprint_guardrails(multi_replica_advisories=advisories)
     bp.secret_metadata = meta
     bp.companion_workflow_ids = {**dict(bp.companion_workflow_ids or {}), "stg": str(stg_def_id)}
     bp.staged_by = actor_id
@@ -305,6 +310,7 @@ def _persist_stage_state_and_audit(
         webhook_profile=bp.webhook_profile, connector_action=str(stg["connector_action"]),
         redact_fields=list(stg.get("redact_fields") or ()), secret_delivery_mode=delivery_mode,
         stg_status="active", prod_status="staged_pending_approval", prod_approval_grant_id=bp.prod_approval_grant_id,
+        multi_replica_advisories=advisories,
     )
     assert_no_plaintext_secrets(bp.blueprint_yaml, (stg_secret,))
     assert_no_plaintext_secrets(bp.secret_metadata, (stg_secret,))
@@ -591,7 +597,10 @@ def _finalize_prod_state_and_audit(
         "prod", secret_env_key=SECRET_ENV_KEY_DEFAULT, fingerprint_sha256=prod_fp,
         delivery_mode=delivery_mode, dispatch=dispatch,
     )
+    advisories = evaluate_app_multi_replica_advisories(db, workspace_id, app)
     meta["envs"] = envs_meta
+    meta["advisories"] = advisories
+    meta["guardrails"] = _blueprint_guardrails(multi_replica_advisories=advisories)
     wf_ids = {**dict(bp.companion_workflow_ids or {}), "prod": str(prod_def_id)}
     grant.details = {**dict(grant.details or {}), "prod_workflow_id": str(prod_def_id)}
     bp.secret_metadata = meta
@@ -604,6 +613,7 @@ def _finalize_prod_state_and_audit(
         spec_deliverable_id=bp.spec_deliverable_id or bp.id, trigger_event=bp.trigger_event,
         webhook_profile=bp.webhook_profile, connector_action=connector_action, redact_fields=redact_fields,
         secret_delivery_mode=delivery_mode, stg_status="active", prod_status="active", prod_approval_grant_id=grant.id,
+        multi_replica_advisories=advisories,
     )
     assert_no_plaintext_secrets(bp.blueprint_yaml, (prod_secret,))
     assert_no_plaintext_secrets(bp.secret_metadata, (prod_secret,))

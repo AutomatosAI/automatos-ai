@@ -39,6 +39,7 @@ from agent.crypto import (
 )
 from agent.k8s_applier import (
     ImageAttestationError,
+    JobRejectedError,
     K8sJobApplier,
     NamespaceNotAllowedError,
     SecretNotAllowedError,
@@ -110,6 +111,48 @@ def _hardened_deployment(
         "kind": "Deployment",
         "metadata": {"name": "factory-sim", "annotations": {"deployment.kubernetes.io/revision": "3"}},
         "spec": {"replicas": 1, "template": {"spec": pod_spec}},
+    }
+
+
+def _hardened_sandbox_job(
+    image: str = VALID_IMAGE,
+    *,
+    namespace: str = "automatos-sandbox",
+    kind: str = "Job",
+    automount_sa: bool = False,
+    read_only_root_fs: bool = True,
+    init_image: Optional[str] = None,
+) -> dict[str, Any]:
+    pod_spec: dict[str, Any] = {
+        "automountServiceAccountToken": automount_sa,
+        "securityContext": {"runAsNonRoot": True},
+        "containers": [{
+            "name": "sandbox-check",
+            "image": image,
+            "securityContext": {
+                "runAsNonRoot": True,
+                "readOnlyRootFilesystem": read_only_root_fs,
+                "allowPrivilegeEscalation": False,
+                "capabilities": {"drop": ["ALL"]},
+            },
+        }],
+    }
+    if init_image is not None:
+        pod_spec["initContainers"] = [{
+            "name": "init",
+            "image": init_image,
+            "securityContext": {
+                "runAsNonRoot": True,
+                "readOnlyRootFilesystem": read_only_root_fs,
+                "allowPrivilegeEscalation": False,
+                "capabilities": {"drop": ["ALL"]},
+            },
+        }]
+    return {
+        "apiVersion": "batch/v1",
+        "kind": kind,
+        "metadata": {"name": "sbx-check", "namespace": namespace},
+        "spec": {"template": {"spec": pod_spec}},
     }
 
 
@@ -410,15 +453,43 @@ def test_applier_rejects_unallowed_namespace_and_enforces_sandbox_isolation() ->
     mutable_sandbox = _make_envelope(
         job_type="ephemeral_sandbox_check",
         target_namespace="automatos-sandbox",
-        payload={"job_spec": _hardened_deployment(init_image="busybox:latest")},
+        payload={"job_spec": _hardened_sandbox_job(init_image="busybox:latest")},
     )
     with pytest.raises(ImageAttestationError):
         applier.apply_job(mutable_sandbox)
 
+    # Sandbox check rejects non-Job kind, mismatched metadata.namespace, automountSA, writable rootfs, sidecars/pullSecrets, non-mappings
+    for bad_spec, exc_cls in (
+        (_hardened_sandbox_job(kind="Deployment"), JobRejectedError),
+        (_hardened_sandbox_job(namespace="acme-prod"), NamespaceNotAllowedError),
+        (_hardened_sandbox_job(automount_sa=True), JobRejectedError),
+        (_hardened_sandbox_job(read_only_root_fs=False), SecurityContextViolationError),
+    ):
+        with pytest.raises(exc_cls):
+            applier.apply_job(_make_envelope(
+                job_type="ephemeral_sandbox_check",
+                target_namespace="automatos-sandbox",
+                payload={"job_spec": bad_spec},
+            ))
+
+    for field, bad_val in (
+        ("ephemeralContainers", [{"name": "dbg", "image": VALID_IMAGE}]),
+        ("imagePullSecrets", [{"name": "regcred"}]),
+        ("volumes", ["not-a-mapping"]),
+    ):
+        mutated = _hardened_sandbox_job()
+        mutated["spec"]["template"]["spec"][field] = bad_val
+        with pytest.raises(JobRejectedError):
+            applier.apply_job(_make_envelope(
+                job_type="ephemeral_sandbox_check",
+                target_namespace="automatos-sandbox",
+                payload={"job_spec": mutated},
+            ))
+
     ok_sandbox = _make_envelope(
         job_type="ephemeral_sandbox_check",
         target_namespace="automatos-sandbox",
-        payload={"job_spec": _hardened_deployment(init_image=VALID_IMAGE)},
+        payload={"job_spec": _hardened_sandbox_job(init_image=VALID_IMAGE)},
     )
     res = applier.apply_job(ok_sandbox)
     assert res.status == "succeeded"

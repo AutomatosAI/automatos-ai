@@ -61,6 +61,7 @@ CUSTOMER_PURPOSES = frozenset({
     "socials_plan_draft",     # modules/socials/plan_draft
     "web_search",             # services/web_search — a tool inside an ask
     "workspace_prompt_test",  # services/workspace_prompts/runner — a workspace tests its own prompt (PRD-307 §4.3)
+    "workspace_webhook",      # api/webhook_signatures — inbound workspace webhook credit gate (PRD-326 W3)
 })
 
 

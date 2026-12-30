@@ -197,6 +197,116 @@ describe('PdlcChangeTimeline (PDLC Studio)', () => {
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Timeline endpoint unreachable'))
   })
+
+  it('renders clickable Compound Learnings links in PdlcChangeTimeline and drops unsafe href schemes', () => {
+    const timelineWithLearnings: ChangeTimelinePayload = {
+      ...SAMPLE_TIMELINE,
+      overall_status: 'live',
+      stages: SAMPLE_TIMELINE.stages.map((s) =>
+        s.key === 'learnings'
+          ? {
+              ...s,
+              status: 'completed',
+              count: 4,
+              items: [
+                {
+                  id: 'lrn-rel',
+                  title: 'Require Redis dedup when prod replicas > 1',
+                  kind: 'invariant',
+                  status: 'merged',
+                  href: '/pdlc?tab=learnings&learning=lrn-rel',
+                },
+                {
+                  id: 'lrn-ext',
+                  title: 'Pin egress NetworkPolicy host',
+                  kind: 'pitfall',
+                  status: 'applied_to_memory',
+                  href: 'https://github.com/acme/factory-sim/pull/11',
+                },
+                {
+                  id: 'lrn-js',
+                  title: 'Blocked javascript link',
+                  kind: 'pitfall',
+                  status: 'pending',
+                  href: 'javascript:alert(1)',
+                },
+                {
+                  id: 'lrn-data',
+                  title: 'Blocked data link',
+                  kind: 'spec_delta',
+                  status: 'pending',
+                  href: 'data:text/html,<script>alert(1)</script>',
+                },
+                {
+                  id: 'lrn-proto-rel',
+                  title: 'Blocked protocol-relative link',
+                  href: '//evil.example/steal',
+                },
+                {
+                  id: 'lrn-bslash',
+                  title: 'Blocked backslash-relative link',
+                  href: '/\\evil.example/steal',
+                },
+              ],
+            }
+          : s,
+      ),
+    }
+
+    render(<PdlcChangeTimeline runId={SAMPLE_TIMELINE.run_id} initialTimeline={timelineWithLearnings} />)
+
+    const itemsBox = screen.getByTestId('timeline-learnings-items')
+    const relLink = within(itemsBox).getByTestId('timeline-learning-item-lrn-rel')
+    expect(relLink.tagName).toBe('A')
+    expect(relLink).toHaveAttribute('href', '/pdlc?tab=learnings&learning=lrn-rel')
+    expect(relLink.textContent).toContain('Require Redis dedup when prod replicas > 1')
+
+    const extLink = within(itemsBox).getByTestId('timeline-learning-item-lrn-ext')
+    expect(extLink.tagName).toBe('A')
+    expect(extLink).toHaveAttribute('href', 'https://github.com/acme/factory-sim/pull/11')
+    expect(extLink).toHaveAttribute('target', '_blank')
+
+    for (const unsafeId of ['lrn-js', 'lrn-data', 'lrn-proto-rel', 'lrn-bslash']) {
+      const el = within(itemsBox).getByTestId(`timeline-learning-item-${unsafeId}`)
+      expect(el.tagName).toBe('SPAN')
+      expect(el).not.toHaveAttribute('href')
+    }
+  })
+
+  it('renders compact Compound Learnings count and safe link in ChangeTimelineCard and sanitizes wire parts', () => {
+    const rawPart = {
+      type: 'change_timeline@1',
+      ...SAMPLE_TIMELINE,
+      stages: SAMPLE_TIMELINE.stages.map((s) =>
+        s.key === 'learnings'
+          ? {
+              ...s,
+              status: 'completed',
+              count: 2,
+              items: [
+                { id: 'bad-1', title: 'Bad', href: 'javascript:alert(1)' },
+                { id: 'bad-2', title: 'Bad data', href: 'data:text/plain,hi' },
+                { id: 'good-1', title: 'Dedup invariant', kind: 'invariant', status: 'merged', href: '/pdlc#learnings' },
+              ],
+            }
+          : s,
+      ),
+    }
+
+    const parsed = turnPartsOf([rawPart])
+    const learningsStage = parsed.changeTimeline?.stages.find((s) => s.key === 'learnings')
+    expect(learningsStage?.items).toHaveLength(3)
+    expect(learningsStage?.items?.[0]?.href).toBeNull()
+    expect(learningsStage?.items?.[1]?.href).toBeNull()
+    expect(learningsStage?.items?.[2]?.href).toBe('/pdlc#learnings')
+
+    render(<ChangeTimelineCard timeline={parsed.changeTimeline!} />)
+    const stageRow = screen.getByTestId('timeline-stage-learnings')
+    expect(stageRow.textContent).toContain('2')
+    const link = within(stageRow).getByRole('link', { name: /View learnings/i })
+    expect(link).toHaveAttribute('href', '/pdlc#learnings')
+    expect(screen.queryByTestId('timeline-learnings-items')).not.toBeInTheDocument()
+  })
 })
 
 describe('PdlcEnvironmentsPanel', () => {

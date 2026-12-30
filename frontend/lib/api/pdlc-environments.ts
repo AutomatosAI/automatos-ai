@@ -99,6 +99,14 @@ export type ChangeTimelineStageStatus =
   | 'failed'
   | 'rolled_back'
 
+export interface ChangeTimelineStageItem {
+  readonly id: string
+  readonly title: string
+  readonly kind?: string
+  readonly status?: string
+  readonly href?: string | null
+}
+
 export interface ChangeTimelineStage {
   readonly key: string
   readonly label: string
@@ -109,6 +117,7 @@ export interface ChangeTimelineStage {
   readonly approval_grant_id?: number | null
   readonly blueprint_id?: string | null
   readonly count?: number | null
+  readonly items?: readonly ChangeTimelineStageItem[]
 }
 
 export interface ChangeTimelineDeployBridge {

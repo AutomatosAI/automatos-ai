@@ -510,6 +510,14 @@ function ConnectedAppsSection({
   )
 }
 
+const VALID_PDLC_TABS = new Set(['apps', 'clusters', 'reviews', 'compound'])
+
+function initialPdlcTab(): string {
+  if (typeof window === 'undefined') return 'apps'
+  const tab = new URLSearchParams(window.location.search).get('tab')
+  return tab && VALID_PDLC_TABS.has(tab) ? tab : 'apps'
+}
+
 export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
@@ -522,7 +530,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
   const [githubLinkUnavailable, setGithubLinkUnavailable] = useState<string | null>(null)
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
-  const [activeTab, setActiveTab] = useState('apps')
+  const [activeTab, setActiveTab] = useState<string>(initialPdlcTab)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const loadGenRef = useRef(0)

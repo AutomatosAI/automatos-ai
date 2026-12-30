@@ -7,7 +7,7 @@ strictly within repository code-shape bounds.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
@@ -48,6 +48,7 @@ from core.models.pdlc_environments import (
 )
 from core.workspaces.audit import AuditService
 from services.pdlc.cluster_agent_policy import (
+    ATTESTED_DIGEST_RE,
     CAPABILITY_KEY_ROTATION_REQUESTED,
     ClusterPolicyError,
     OVERLAP_WINDOW_SECONDS,
@@ -57,7 +58,12 @@ from services.pdlc.cluster_agent_policy import (
     validate_deploy_payload,
     validate_managed_secret_name,
 )
-from services.pdlc.k8s_manifest_renderer import _configmap_doc, _deployment_doc, sanitize_dns_slug
+from services.pdlc.k8s_manifest_renderer import (
+    _configmap_doc,
+    _deployment_doc,
+    derive_server_egress_hosts,
+    sanitize_dns_slug,
+)
 from services.pdlc.cluster_job_signer import (
     ClusterCryptoError,
     purged_envelope_stub,
@@ -89,6 +95,103 @@ class ClusterAgentError(ValueError):
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _assert_sandbox_container_safe(container: Any) -> None:
+    if not isinstance(container, Mapping):
+        raise ClusterPolicyError("Sandbox job container entries must be mappings.")
+    image = str(container.get("image") or "").strip()
+    if not ATTESTED_DIGEST_RE.search(image.lower()):
+        raise ClusterPolicyError("Sandbox job container image must be pinned with '@sha256:<64-hex>'.")
+    sc = container.get("securityContext")
+    if not isinstance(sc, Mapping):
+        raise ClusterPolicyError("Sandbox job container must declare securityContext.")
+    caps = sc.get("capabilities")
+    raw_drop = caps.get("drop") if isinstance(caps, Mapping) else None
+    if not isinstance(raw_drop, (list, tuple)):
+        raise ClusterPolicyError("Sandbox job container securityContext.capabilities.drop must be a list.")
+    drops = [str(item).upper() for item in raw_drop]
+    if (
+        sc.get("runAsNonRoot") is not True
+        or sc.get("readOnlyRootFilesystem") is not True
+        or sc.get("allowPrivilegeEscalation") is not False
+        or "ALL" not in drops
+    ):
+        raise ClusterPolicyError("Sandbox job container violates hardened non-root read-only SecurityContext.")
+    _assert_sandbox_container_no_secrets(container)
+
+
+def _assert_sandbox_container_no_secrets(container: Mapping[str, Any]) -> None:
+    env_from = container.get("envFrom")
+    if env_from is not None and not isinstance(env_from, list):
+        raise ClusterPolicyError("Sandbox job container envFrom must be a list.")
+    for entry in env_from or ():
+        if not isinstance(entry, Mapping):
+            raise ClusterPolicyError("Sandbox job container envFrom entries must be mappings.")
+        if entry.get("secretRef"):
+            raise ClusterPolicyError("Sandbox job must not mount Secret envFrom/secretRef.")
+    env_list = container.get("env")
+    if env_list is not None and not isinstance(env_list, list):
+        raise ClusterPolicyError("Sandbox job container env must be a list.")
+    for env_item in env_list or ():
+        if not isinstance(env_item, Mapping):
+            raise ClusterPolicyError("Sandbox job container env entries must be mappings.")
+        val_from = env_item.get("valueFrom")
+        if isinstance(val_from, Mapping) and val_from.get("secretKeyRef"):
+            raise ClusterPolicyError("Sandbox job must not reference Secret env.valueFrom.secretKeyRef.")
+
+
+def _assert_sandbox_projected_safe(proj: Any) -> None:
+    if proj is None:
+        return
+    if not isinstance(proj, Mapping):
+        raise ClusterPolicyError("Sandbox job projected volume must be a mapping.")
+    sources = proj.get("sources")
+    if sources is not None and not isinstance(sources, list):
+        raise ClusterPolicyError("Sandbox job projected.sources must be a list.")
+    for src in sources or ():
+        if not isinstance(src, Mapping):
+            raise ClusterPolicyError("Sandbox job projected.sources entries must be mappings.")
+        if src.get("secret"):
+            raise ClusterPolicyError("Sandbox job must not mount projected Secret volumes.")
+
+
+def _assert_sandbox_volumes_safe(volumes: Any) -> None:
+    if volumes is None:
+        return
+    if not isinstance(volumes, list):
+        raise ClusterPolicyError("Sandbox job volumes must be a list.")
+    for vol in volumes:
+        if not isinstance(vol, Mapping):
+            raise ClusterPolicyError("Sandbox job volume entries must be mappings.")
+        if vol.get("secret"):
+            raise ClusterPolicyError("Sandbox job must not mount Kubernetes Secret volumes.")
+        _assert_sandbox_projected_safe(vol.get("projected"))
+
+
+def _assert_sandbox_job_spec_safe(job_spec: Mapping[str, Any]) -> None:
+    if job_spec.get("kind") != "Job":
+        raise ClusterPolicyError("Sandbox job_spec must declare kind='Job'.")
+    spec = job_spec.get("spec") if isinstance(job_spec.get("spec"), Mapping) else {}
+    template = spec.get("template") if isinstance(spec.get("template"), Mapping) else {}
+    pod_spec = template.get("spec") if isinstance(template.get("spec"), Mapping) else {}
+    if pod_spec.get("automountServiceAccountToken") is not False:
+        raise ClusterPolicyError("Sandbox job must set automountServiceAccountToken: false.")
+    if pod_spec.get("ephemeralContainers"):
+        raise ClusterPolicyError("Sandbox job must not declare ephemeralContainers.")
+    if pod_spec.get("imagePullSecrets"):
+        raise ClusterPolicyError("Sandbox job must not declare imagePullSecrets.")
+    _assert_sandbox_volumes_safe(pod_spec.get("volumes"))
+    raw_c, raw_i = pod_spec.get("containers"), pod_spec.get("initContainers")
+    if raw_c is not None and not isinstance(raw_c, list):
+        raise ClusterPolicyError("Sandbox job containers must be a list.")
+    if raw_i is not None and not isinstance(raw_i, list):
+        raise ClusterPolicyError("Sandbox job initContainers must be a list.")
+    containers = list(raw_c or ()) + list(raw_i or ())
+    if not containers:
+        raise ClusterPolicyError("Sandbox job_spec must define at least one container.")
+    for container in containers:
+        _assert_sandbox_container_safe(container)
 
 
 def _prepare_sync_secret_payload(
@@ -127,14 +230,19 @@ def _prepare_job_payload(
     payload: Mapping[str, Any],
     secret_data: Optional[Mapping[str, str]],
 ) -> Dict[str, Any]:
+    allowed = {str(n).strip().lower() for n in (agent.allowed_namespaces or [])}
     if job_type == CLUSTER_JOB_TYPE_EPHEMERAL_SANDBOX_CHECK:
-        if not agent.sandbox_namespace or target_namespace != agent.sandbox_namespace:
+        if not agent.sandbox_namespace or target_namespace != agent.sandbox_namespace or target_namespace in allowed:
             raise ClusterAgentError(
                 "ephemeral_sandbox_check jobs may execute only in the agent's isolated sandbox_namespace.",
                 status_code=403,
             )
+        job_spec = payload.get("job_spec")
+        if not isinstance(job_spec, Mapping):
+            raise ClusterPolicyError("ephemeral_sandbox_check payload requires a mapping job_spec.")
+        _assert_sandbox_job_spec_safe(job_spec)
         return dict(payload)
-    if target_namespace not in set(agent.allowed_namespaces or []):
+    if target_namespace not in allowed:
         raise ClusterAgentError(
             f"Target namespace '{target_namespace}' is not in cluster '{agent.cluster_slug}' allowed_namespaces.",
             status_code=403,
@@ -504,7 +612,8 @@ def enqueue_promotion_deploy_job(
     deployment_name = sanitize_dns_slug(app.name)
     pinned_image = image_ref if "@sha256:" in image_ref.lower() else f"{image_ref}@{image_digest}"
     manifest = _deployment_doc(deployment_name, env.namespace, env.env_name, pinned_image, env.replicas)
-    configmap_manifest = _configmap_doc(deployment_name, env.namespace, env.env_name, env.guardrail_mode)
+    egress_hosts = derive_server_egress_hosts(env.guardrail_mode)
+    configmap_manifest = _configmap_doc(deployment_name, env.namespace, env.env_name, env.guardrail_mode, egress_hosts)
     job = enqueue_cluster_job(
         db, workspace_id, agent=agent, job_type=CLUSTER_JOB_TYPE_DEPLOY,
         target_namespace=env.namespace, promotion_id=promo.id, actor_id=actor_id,
@@ -526,6 +635,97 @@ def enqueue_promotion_deploy_job(
     }
     db.flush()
     return agent, job
+
+
+def _sandbox_container_spec(clean_image: str, argv: List[str]) -> Dict[str, Any]:
+    return {
+        "name": "sandbox-check",
+        "image": clean_image,
+        "command": argv,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "readOnlyRootFilesystem": True,
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": {
+            "requests": {"cpu": "100m", "memory": "128Mi"},
+            "limits": {"cpu": "500m", "memory": "512Mi"},
+        },
+    }
+
+
+def build_ephemeral_sandbox_job_spec(
+    *, job_name: str, namespace: str, image_ref: str, command: Sequence[str],
+) -> Dict[str, Any]:
+    """Build a hardened, zero-Secret K8s Job spec for ``ephemeral_sandbox_check``."""
+    clean_name = sanitize_dns_slug(job_name, fallback="sandbox-check", max_len=48)
+    clean_image = str(image_ref or "").strip()
+    if not ATTESTED_DIGEST_RE.search(clean_image.lower()):
+        raise ClusterPolicyError("Ephemeral sandbox check requires an immutable '@sha256:<64-hex>' image_ref.")
+    argv = [str(arg) for arg in command if str(arg).strip()]
+    if not argv:
+        raise ClusterPolicyError("Ephemeral sandbox check requires a non-empty command.")
+    labels = {"automatos.ai/job-type": CLUSTER_JOB_TYPE_EPHEMERAL_SANDBOX_CHECK}
+    return {
+        "apiVersion": "batch/v1", "kind": "Job",
+        "metadata": {"name": clean_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "backoffLimit": 0,
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "restartPolicy": "Never",
+                    "automountServiceAccountToken": False,
+                    "securityContext": {
+                        "runAsNonRoot": True, "runAsUser": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [_sandbox_container_spec(clean_image, argv)],
+                },
+            },
+        },
+    }
+
+
+def enqueue_ephemeral_sandbox_check_job(
+    db: Session,
+    workspace_id: UUID,
+    *,
+    agent: PdlcClusterAgent,
+    target_namespace: Optional[str] = None,
+    image_ref: str,
+    command: Sequence[str],
+    timeout_seconds: int = 300,
+    actor_id: Optional[int] = None,
+) -> PdlcClusterJob:
+    """Enqueue an isolated ``ephemeral_sandbox_check`` job strictly in ``agent.sandbox_namespace``."""
+    ns = str(target_namespace or agent.sandbox_namespace or "").strip().lower()
+    allowed = {str(n).strip().lower() for n in (agent.allowed_namespaces or [])}
+    if not agent.sandbox_namespace or ns != agent.sandbox_namespace or ns in allowed:
+        raise ClusterAgentError(
+            "ephemeral_sandbox_check must target the agent's isolated sandbox_namespace (never dev/stg/prod).",
+            status_code=403,
+        )
+    try:
+        job_spec = build_ephemeral_sandbox_job_spec(
+            job_name=f"sbx-{uuid4().hex[:10]}", namespace=ns, image_ref=image_ref, command=command,
+        )
+    except ClusterPolicyError as exc:
+        raise ClusterAgentError(str(exc), status_code=422) from None
+    return enqueue_cluster_job(
+        db,
+        workspace_id,
+        agent=agent,
+        job_type=CLUSTER_JOB_TYPE_EPHEMERAL_SANDBOX_CHECK,
+        target_namespace=ns,
+        payload={
+            "job_spec": job_spec,
+            "timeout_seconds": max(30, min(900, int(timeout_seconds or 300))),
+            "egress_policy": "default_deny",
+        },
+        actor_id=actor_id,
+    )
 
 
 def list_cluster_jobs(db: Session, workspace_id: UUID, cluster_id: UUID, *, limit: int = 50) -> List[Dict[str, Any]]:

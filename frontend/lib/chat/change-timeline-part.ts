@@ -3,7 +3,11 @@
  * as ./turn-parts.ts reads the other parts. Malformed parts are dropped cleanly.
  */
 import { recordOf } from '@/lib/proactive/wire'
-import type { TurnChangeTimeline, TurnChangeTimelineStage } from '@/types'
+import type {
+  TurnChangeTimeline,
+  TurnChangeTimelineStage,
+  TurnChangeTimelineStageItem,
+} from '@/types'
 
 export const CHANGE_TIMELINE_PART = 'change_timeline@1'
 
@@ -16,19 +20,39 @@ const VALID_STAGE_STATUSES = new Set<TurnChangeTimelineStage['status']>([
   'rolled_back',
 ])
 
+const MAX_STAGE_ITEMS = 20
+
 function optText(value: unknown, maxLen: number): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim().slice(0, maxLen) : null
 }
 
-function safeHref(value: unknown): string | null {
+/** Allow only same-origin relative paths (blocking `//` and `/\`) or `https:` URLs. */
+export function safeHref(value: unknown): string | null {
   const raw = optText(value, 512)
-  if (!raw) return null
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null
   if (raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\')) return raw
   try {
     const parsed = new URL(raw)
     return parsed.protocol === 'https:' ? parsed.toString() : null
   } catch {
     return null
+  }
+}
+
+function stageItemOf(value: unknown): TurnChangeTimelineStageItem | undefined {
+  const rec = recordOf(value)
+  if (!rec) return undefined
+  const id = optText(rec.id, 128)
+  const title = optText(rec.title, 200)
+  if (!id || !title) return undefined
+  const kind = optText(rec.kind, 64)
+  const status = optText(rec.status, 64)
+  return {
+    id,
+    title,
+    ...(kind ? { kind } : {}),
+    ...(status ? { status } : {}),
+    href: safeHref(rec.href),
   }
 }
 
@@ -41,6 +65,12 @@ function stageOf(value: unknown): TurnChangeTimelineStage | undefined {
     ? (rec.status as TurnChangeTimelineStage['status'])
     : undefined
   if (!key || !label || !status) return undefined
+  const items = Array.isArray(rec.items)
+    ? rec.items
+        .map(stageItemOf)
+        .filter((item): item is TurnChangeTimelineStageItem => item !== undefined)
+        .slice(0, MAX_STAGE_ITEMS)
+    : undefined
   return {
     key,
     label,
@@ -53,6 +83,7 @@ function stageOf(value: unknown): TurnChangeTimelineStage | undefined {
       : null,
     blueprint_id: optText(rec.blueprint_id, 64),
     count: typeof rec.count === 'number' && Number.isFinite(rec.count) ? rec.count : null,
+    ...(items && items.length > 0 ? { items } : {}),
   }
 }
 

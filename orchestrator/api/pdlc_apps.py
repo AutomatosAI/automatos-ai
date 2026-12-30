@@ -44,7 +44,9 @@ from services.pdlc.build_provenance import ProvenanceVerificationError, normaliz
 from services.pdlc.detect import DetectionError, detect_app_from_github
 from services.pdlc.env_presets import seed_default_environments_for_app
 from services.pdlc.github_checks import check_branch_protection
-from services.pdlc.release_state import ReleaseNotFoundError, verify_releasable_readiness
+from services.pdlc.release_state import (
+    ReleaseNotFoundError, build_traceability_artifact_checks, verify_releasable_readiness,
+)
 from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate_commit_sha, validate_package_mirror_url
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.checks.github_pr import _fetch_branch_head_raw
@@ -811,12 +813,9 @@ async def verify_pdlc_app_traceable(
         return {"status": "running", "run_id": str(run_id), "app_id": str(app_id), "commit": commit}
     locked_row, verified, promoted = _record_traceable_verification(db, ctx, app_id, commit, expected_fp, result)
     return {
-        "status": "completed",
-        "run_id": str(run_id),
-        "verified": verified,
-        "promoted": promoted,
-        "app": _serialize_app(locked_row),
-        "check": result,
+        "status": "completed", "run_id": str(run_id), "verified": verified, "promoted": promoted,
+        "app": _serialize_app(locked_row), "check": result,
+        "traceability_checks": build_traceability_artifact_checks(locked_row, result),
     }
 
 

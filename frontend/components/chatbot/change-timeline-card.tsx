@@ -9,7 +9,13 @@ import Link from 'next/link'
 import { AlertTriangle, CheckCircle2, Circle, Clock, ExternalLink, RotateCcw, XCircle } from 'lucide-react'
 
 import { StatusBadge, type StatusVariant } from '@/components/shared'
-import type { ChangeTimelinePayload, ChangeTimelineStage, ChangeTimelineStageStatus } from '@/lib/api/pdlc-environments'
+import type {
+  ChangeTimelinePayload,
+  ChangeTimelineStage,
+  ChangeTimelineStageItem,
+  ChangeTimelineStageStatus,
+} from '@/lib/api/pdlc-environments'
+import { safeHref } from '@/lib/chat/change-timeline-part'
 
 const STAGE_STATUS_META: Record<ChangeTimelineStageStatus, { label: string; badge: StatusVariant }> = {
   completed: { label: 'Done', badge: 'success' },
@@ -29,6 +35,15 @@ function overallBadgeOf(status: string): StatusVariant {
   return 'neutral'
 }
 
+function learningStatusBadgeOf(status?: string): StatusVariant {
+  const s = (status ?? '').toLowerCase()
+  if (s === 'merged' || s === 'applied_to_memory') return 'success'
+  if (s === 'patch_proposed') return 'info'
+  if (s === 'rejected') return 'error'
+  if (s === 'superseded') return 'warning'
+  return 'neutral'
+}
+
 function StageIcon({ status }: { readonly status: ChangeTimelineStageStatus }) {
   if (status === 'completed') return <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
   if (status === 'in_progress') return <Clock className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
@@ -39,10 +54,12 @@ function StageIcon({ status }: { readonly status: ChangeTimelineStageStatus }) {
 }
 
 function StageHrefLink({ href, label }: { readonly href: string; readonly label: string }) {
-  if (href.startsWith('https://')) {
+  const cleaned = safeHref(href)
+  if (!cleaned) return null
+  if (cleaned.startsWith('https://')) {
     return (
       <a
-        href={href}
+        href={cleaned}
         target="_blank"
         rel="noreferrer"
         className="inline-flex items-center gap-1 text-xs text-primary underline underline-offset-2"
@@ -52,38 +69,120 @@ function StageHrefLink({ href, label }: { readonly href: string; readonly label:
       </a>
     )
   }
-  if (href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/\\')) {
+  return (
+    <Link href={cleaned} className="text-xs text-primary underline underline-offset-2">
+      {label}
+    </Link>
+  )
+}
+
+function LearningItemBadge({ item }: { readonly item: ChangeTimelineStageItem }) {
+  const cleaned = safeHref(item.href)
+  const content = (
+    <>
+      {item.kind && (
+        <span className="font-mono text-[11px] text-muted-foreground">{item.kind.replace(/_/g, ' ')}</span>
+      )}
+      <span className="font-medium">{item.title}</span>
+      {item.status && (
+        <StatusBadge status={learningStatusBadgeOf(item.status)}>
+          {item.status.replace(/_/g, ' ')}
+        </StatusBadge>
+      )}
+    </>
+  )
+  const baseClass =
+    'inline-flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs'
+
+  if (!cleaned) {
     return (
-      <Link href={href} className="text-xs text-primary underline underline-offset-2">
-        {label}
-      </Link>
+      <span data-testid={`timeline-learning-item-${item.id}`} className={`${baseClass} text-foreground`}>
+        {content}
+      </span>
     )
+  }
+  if (cleaned.startsWith('https://')) {
+    return (
+      <a
+        href={cleaned}
+        target="_blank"
+        rel="noreferrer"
+        data-testid={`timeline-learning-item-${item.id}`}
+        className={`${baseClass} text-primary hover:bg-muted/50`}
+      >
+        {content}
+        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+      </a>
+    )
+  }
+  return (
+    <Link
+      href={cleaned}
+      data-testid={`timeline-learning-item-${item.id}`}
+      className={`${baseClass} text-primary hover:bg-muted/50`}
+    >
+      {content}
+    </Link>
+  )
+}
+
+function firstSafeItemHref(items?: readonly ChangeTimelineStageItem[]): string | null {
+  if (!items) return null
+  for (const item of items) {
+    const cleaned = safeHref(item.href)
+    if (cleaned) return cleaned
   }
   return null
 }
 
-function StageRow({ stage }: { readonly stage: ChangeTimelineStage }) {
+function StageRow({
+  stage,
+  showLearningItems,
+}: {
+  readonly stage: ChangeTimelineStage
+  readonly showLearningItems: boolean
+}) {
   const meta = STAGE_STATUS_META[stage.status] ?? STAGE_STATUS_META.pending
+  const items = stage.key === 'learnings' ? stage.items : undefined
+  const badgeCount = typeof stage.count === 'number' ? stage.count : items?.length
+  const compactHref = safeHref(stage.href) ?? (showLearningItems ? null : firstSafeItemHref(items))
+  const compactLabel = safeHref(stage.href)
+    ? 'Open'
+    : items && items.length === 1
+      ? 'View learning'
+      : 'View learnings'
+
   return (
     <li
       data-testid={`timeline-stage-${stage.key}`}
       data-status={stage.status}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs"
+      className="space-y-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <StageIcon status={stage.status} />
-        <div className="min-w-0">
-          <p className="font-medium text-foreground">{stage.label}</p>
-          {stage.ref && <p className="text-muted-foreground">{stage.ref}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <StageIcon status={stage.status} />
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">{stage.label}</p>
+            {stage.ref && <p className="text-muted-foreground">{stage.ref}</p>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {typeof badgeCount === 'number' && <StatusBadge status="neutral">{badgeCount}</StatusBadge>}
+          {compactHref && <StageHrefLink href={compactHref} label={compactLabel} />}
+          <StatusBadge status={meta.badge}>{meta.label}</StatusBadge>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {typeof stage.count === 'number' && (
-          <StatusBadge status="neutral">{stage.count}</StatusBadge>
-        )}
-        {stage.href && <StageHrefLink href={stage.href} label="Open" />}
-        <StatusBadge status={meta.badge}>{meta.label}</StatusBadge>
-      </div>
+
+      {showLearningItems && items && items.length > 0 && (
+        <div
+          data-testid="timeline-learnings-items"
+          className="flex flex-wrap gap-1.5 border-t border-border/60 pt-2"
+        >
+          {items.map((item) => (
+            <LearningItemBadge key={item.id} item={item} />
+          ))}
+        </div>
+      )}
     </li>
   )
 }
@@ -91,9 +190,14 @@ function StageRow({ stage }: { readonly stage: ChangeTimelineStage }) {
 export interface ChangeTimelineCardProps {
   readonly timeline: ChangeTimelinePayload
   readonly showStudioLink?: boolean
+  readonly showLearningItems?: boolean
 }
 
-export function ChangeTimelineCard({ timeline, showStudioLink = true }: ChangeTimelineCardProps) {
+export function ChangeTimelineCard({
+  timeline,
+  showStudioLink = true,
+  showLearningItems = false,
+}: ChangeTimelineCardProps) {
   const actionStages = timeline.stages.filter((s) => s.status === 'action_required')
   const studioHref = `/pdlc/changes/${encodeURIComponent(timeline.run_id)}`
   const bridge = timeline.deploy_bridge
@@ -143,7 +247,7 @@ export function ChangeTimelineCard({ timeline, showStudioLink = true }: ChangeTi
 
       <ol className="space-y-1.5">
         {timeline.stages.map((stage) => (
-          <StageRow key={stage.key} stage={stage} />
+          <StageRow key={stage.key} stage={stage} showLearningItems={showLearningItems} />
         ))}
       </ol>
 

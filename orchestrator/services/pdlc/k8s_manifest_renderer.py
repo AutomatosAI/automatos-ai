@@ -31,6 +31,8 @@ from core.models.pdlc_environments import GUARDRAIL_SANDBOX
 SECRET_SYNC_EXTERNAL_SECRETS = "external_secrets"
 SECRET_SYNC_SEALED_SECRETS = "sealed_secrets"
 SECRET_SYNC_CLUSTER_AGENT = "cluster_agent"
+LOCAL_CLUSTER_WEBHOOK_HOST = "automatos-api.automatos.svc.cluster.local"
+LOCAL_CLUSTER_WEBHOOK_PORT = 8000
 ALLOWED_SECRET_SYNC_MODES = frozenset({
     SECRET_SYNC_EXTERNAL_SECRETS,
     SECRET_SYNC_SEALED_SECRETS,
@@ -67,17 +69,24 @@ def sanitize_dns_slug(raw: str, *, fallback: str = "app", max_len: int = 48) -> 
 
 
 def derive_server_egress_hosts(guardrail_mode: str) -> List[str]:
-    """Derive allowed HTTPS egress hosts strictly from server config (empty for sandbox)."""
+    """Derive allowed HTTPS egress hosts strictly from server config (empty for sandbox).
+
+    Uses ``config.AUTOMATOS_PUBLIC_WEBHOOK_HOST`` when set (required on SaaS), or
+    falls back to the cluster-internal service DNS on ``local``/``enterprise``.
+    Never reads user-controlled values from ``.automatos/app.yaml``.
+    """
     if guardrail_mode == GUARDRAIL_SANDBOX:
         return []
     raw = str(getattr(config, "AUTOMATOS_PUBLIC_WEBHOOK_HOST", "") or "").strip()
-    if not raw:
-        return []
-    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
-    host = (parsed.hostname or "").strip().lower()
-    if not host or any(ch.isspace() for ch in host):
-        return []
-    return [host]
+    if raw:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").strip().lower()
+        return [host] if (host and not any(ch.isspace() for ch in host)) else []
+    from core import editions
+
+    if not editions.current().hosts_automatos_cloud:
+        return [LOCAL_CLUSTER_WEBHOOK_HOST]
+    return []
 
 
 def _dump_yaml(doc: Mapping[str, Any]) -> str:
@@ -158,7 +167,9 @@ def _service_doc(app_slug: str, namespace: str, env_name: str) -> Dict[str, Any]
     }
 
 
-def _configmap_doc(app_slug: str, namespace: str, env_name: str, guardrail_mode: str) -> Dict[str, Any]:
+def _configmap_doc(
+    app_slug: str, namespace: str, env_name: str, guardrail_mode: str, egress_hosts: Sequence[str],
+) -> Dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -166,6 +177,7 @@ def _configmap_doc(app_slug: str, namespace: str, env_name: str, guardrail_mode:
         "data": {
             "APP_ENV": env_name,
             "EMAIL_MODE": guardrail_mode,
+            "NOTIFICATION_ALLOWED_HOSTS": ",".join(egress_hosts),
         },
     }
 
@@ -189,6 +201,24 @@ def _validate_egress_cidrs(bridge_config: Mapping[str, Any]) -> List[str]:
     return cidrs
 
 
+def _parse_cluster_local_service(host: str) -> Optional[tuple[str, str]]:
+    """Parse ``<service>.<namespace>.svc.cluster.local`` into ``(service, namespace)``."""
+    parts = host.strip().lower().split(".")
+    if len(parts) == 5 and parts[2:] == ["svc", "cluster", "local"] and parts[0] and parts[1]:
+        return parts[0], parts[1]
+    return None
+
+
+def _internal_service_egress_rule(service: str, namespace: str, port: int = LOCAL_CLUSTER_WEBHOOK_PORT) -> Dict[str, Any]:
+    return {
+        "to": [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": service}},
+        }],
+        "ports": [{"protocol": "TCP", "port": int(port)}],
+    }
+
+
 def _network_policy_doc(
     app_slug: str,
     namespace: str,
@@ -204,8 +234,12 @@ def _network_policy_doc(
     egress: List[Dict[str, Any]] = [dns_rule]
     annotations: Dict[str, str] = {"automatos.ai/guardrail-mode": guardrail_mode}
     if guardrail_mode != GUARDRAIL_SANDBOX and (egress_hosts or egress_cidrs):
+        internal_svcs = [p for h in egress_hosts if (p := _parse_cluster_local_service(h)) is not None]
+        public_hosts = [h for h in egress_hosts if _parse_cluster_local_service(h) is None]
         if egress_hosts:
             annotations["automatos.ai/allowed-egress-hosts"] = ",".join(egress_hosts)
+        for svc, svc_ns in internal_svcs:
+            egress.append(_internal_service_egress_rule(svc, svc_ns))
         if egress_cidrs:
             annotations["automatos.ai/egress-policy-note"] = (
                 "HTTPS egress pinned to configured egress_proxy_cidrs/webhook_egress_cidrs; "
@@ -215,12 +249,16 @@ def _network_policy_doc(
                 "to": [{"ipBlock": {"cidr": cidr}} for cidr in egress_cidrs],
                 "ports": [{"protocol": "TCP", "port": 443}],
             })
-        else:
+        elif public_hosts:
             annotations["automatos.ai/egress-policy-note"] = (
                 "Standard Kubernetes NetworkPolicy cannot pin DNS hostnames; configure "
                 "bridge_config.egress_proxy_cidrs or enforce FQDN egress via Cilium/Calico."
             )
             egress.append({"ports": [{"protocol": "TCP", "port": 443}]})
+        else:
+            annotations["automatos.ai/egress-policy-note"] = (
+                "Egress restricted to the cluster-internal Automatos API Service namespace/pod selector."
+            )
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -347,7 +385,7 @@ def render_environment_manifests(
     files: Dict[str, str] = {
         "deployment.yaml": _dump_yaml(_deployment_doc(clean_app, clean_ns, env_name, image_ref, replicas)),
         "service.yaml": _dump_yaml(_service_doc(clean_app, clean_ns, env_name)),
-        "configmap.yaml": _dump_yaml(_configmap_doc(clean_app, clean_ns, env_name, guardrail_mode)),
+        "configmap.yaml": _dump_yaml(_configmap_doc(clean_app, clean_ns, env_name, guardrail_mode, egress_hosts)),
         "networkpolicy.yaml": _dump_yaml(
             _network_policy_doc(
                 clean_app, clean_ns, env_name, guardrail_mode, egress_hosts, egress_cidrs=egress_cidrs,

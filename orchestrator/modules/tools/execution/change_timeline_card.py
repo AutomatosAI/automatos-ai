@@ -20,9 +20,9 @@ START_CHANGE_ACTION = "platform_pdlc_start_change"
 
 _MAX_STAGES = 16
 _MAX_TEXT = 280
-_ALLOWED_STAGE_STATUSES = frozenset({"pending", "in_progress", "completed", "failed", "action_required"})
-_ALLOWED_OVERALL = frozenset({"pending", "in_progress", "awaiting_prod_approval", "live", "failed"})
-_SAFE_URL_RE = re.compile(r"^(?:/(?!/|\\)[A-Za-z0-9._/#?-]*|https://github\.com/[A-Za-z0-9._/-]+)$")
+_ALLOWED_STAGE_STATUSES = frozenset({"pending", "in_progress", "completed", "failed", "rolled_back", "action_required"})
+_ALLOWED_OVERALL = frozenset({"pending", "in_progress", "awaiting_prod_approval", "live", "failed", "rolled_back"})
+_SAFE_URL_RE = re.compile(r"^(?:/(?!/|\\)[A-Za-z0-9._/#?&=-]*|https://github\.com/[A-Za-z0-9._/-]+)$")
 
 
 def _clean_text(raw: Any, limit: int = _MAX_TEXT) -> Optional[str]:
@@ -43,6 +43,49 @@ def _clean_href(raw: Any) -> Optional[str]:
     return cleaned
 
 
+def _sanitize_learning_items(raw_items: Any) -> Optional[List[Dict[str, Any]]]:
+    if not isinstance(raw_items, list):
+        return None
+    out: List[Dict[str, Any]] = []
+    for raw in raw_items[:20]:
+        if not isinstance(raw, Mapping):
+            continue
+        item_id = _clean_text(raw.get("id"), 64)
+        title = _clean_text(raw.get("title"), 200)
+        if not item_id or not title:
+            continue
+        entry: Dict[str, Any] = {
+            "id": item_id,
+            "title": title,
+            "kind": _clean_text(raw.get("kind"), 32) or "invariant",
+            "status": _clean_text(raw.get("status"), 32) or "pending",
+        }
+        href = _clean_href(raw.get("href"))
+        if href is not None:
+            entry["href"] = href
+        out.append(entry)
+    return out
+
+
+def _apply_optional_stage_fields(stage: Dict[str, Any], raw: Mapping[str, Any]) -> None:
+    for field, limit in (("ref", 160), ("environment", 32), ("blueprint_id", 64)):
+        val = _clean_text(raw.get(field), limit)
+        if val is not None:
+            stage[field] = val
+    href = _clean_href(raw.get("href"))
+    if href is not None:
+        stage["href"] = href
+    grant_id = raw.get("approval_grant_id")
+    if isinstance(grant_id, int) and not isinstance(grant_id, bool) and grant_id > 0:
+        stage["approval_grant_id"] = grant_id
+    count = raw.get("count")
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        stage["count"] = count
+    items = _sanitize_learning_items(raw.get("items"))
+    if items is not None:
+        stage["items"] = items
+
+
 def _sanitize_stage(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return None
@@ -54,24 +97,7 @@ def _sanitize_stage(raw: Any) -> Optional[Dict[str, Any]]:
     if status not in _ALLOWED_STAGE_STATUSES:
         status = "pending"
     stage: Dict[str, Any] = {"key": key, "label": label, "status": status}
-    ref = _clean_text(raw.get("ref"), 160)
-    if ref is not None:
-        stage["ref"] = ref
-    href = _clean_href(raw.get("href"))
-    if href is not None:
-        stage["href"] = href
-    env = _clean_text(raw.get("environment"), 32)
-    if env is not None:
-        stage["environment"] = env
-    grant_id = raw.get("approval_grant_id")
-    if isinstance(grant_id, int) and not isinstance(grant_id, bool) and grant_id > 0:
-        stage["approval_grant_id"] = grant_id
-    bp_id = _clean_text(raw.get("blueprint_id"), 64)
-    if bp_id is not None:
-        stage["blueprint_id"] = bp_id
-    count = raw.get("count")
-    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-        stage["count"] = count
+    _apply_optional_stage_fields(stage, raw)
     return stage
 
 

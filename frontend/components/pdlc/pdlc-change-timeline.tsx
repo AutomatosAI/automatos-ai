@@ -82,7 +82,7 @@ export function PdlcChangeTimeline({ runId, initialTimeline = null }: PdlcChange
       )}
 
       {timeline ? (
-        <ChangeTimelineCard timeline={timeline} showStudioLink={false} />
+        <ChangeTimelineCard timeline={timeline} showStudioLink={false} showLearningItems />
       ) : !loading && !error ? (
         <p data-testid="pdlc-change-timeline-empty" className="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
           Change timeline data is not available for this run yet.

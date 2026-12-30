@@ -18,13 +18,15 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core.database.database import SessionLocal
 from core.models.pdlc_apps import DEFAULT_TIMEOUT_SECONDS
+from core.models.pdlc_clusters import CLUSTER_STATUS_ONLINE, PdlcClusterAgent, PdlcClusterJob
 from core.models.sandbox_git_grants import SandboxGitGrant
 from core.models.sandbox_sessions import (
     OWNER_KIND_WORKFLOW_AGENT,
@@ -43,6 +45,7 @@ from services.pdlc.app_check import (
     find_pdlc_app,
 )
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
+from services.pdlc.cluster_job_service import enqueue_ephemeral_sandbox_check_job
 from services.sandbox.manager import SandboxManager
 from services.sandbox.protocol import SandboxError, SandboxPolicyError
 
@@ -416,6 +419,72 @@ async def cancel_run_agent_sandboxes(
     finally:
         await asyncio.to_thread(db.close)
     return destroyed
+
+
+def has_configured_sandbox_runner() -> bool:
+    """Return True when a hosted/local sandbox runner URL or runtime is configured via ``config``.
+
+    Matches ``services/sandbox/bootstrap.py`` token requirements for K8s/local runners while
+    also recognizing ``SANDBOX_RUNNER_URL`` and ``SANDBOX_AGENTCORE_RUNTIME_ARN``.
+    """
+    if str(getattr(config, "SANDBOX_RUNNER_URL", "") or "").strip():
+        return True
+    if str(getattr(config, "SANDBOX_AGENTCORE_RUNTIME_ARN", "") or "").strip():
+        return True
+    has_token = bool(str(getattr(config, "SANDBOX_RUNNER_TOKEN", "") or "").strip())
+    if has_token and (
+        str(getattr(config, "SANDBOX_K8S_RUNNER_URL", "") or "").strip()
+        or str(getattr(config, "SANDBOX_LOCAL_RUNNER_URL", "") or "").strip()
+    ):
+        return True
+    return False
+
+
+def find_ephemeral_sandbox_cluster_agent(db: Session, workspace_id: UUID) -> Optional[PdlcClusterAgent]:
+    """Return an online Cluster Agent with an isolated ``sandbox_namespace`` (outside ``allowed_namespaces``)."""
+    agents = (
+        db.query(PdlcClusterAgent)
+        .filter(
+            PdlcClusterAgent.workspace_id == workspace_id,
+            PdlcClusterAgent.status == CLUSTER_STATUS_ONLINE,
+            PdlcClusterAgent.revoked_at.is_(None),
+        )
+        .order_by(PdlcClusterAgent.last_heartbeat_at.desc().nullslast(), PdlcClusterAgent.created_at.desc())
+        .all()
+    )
+    for agent in agents:
+        ns = str(agent.sandbox_namespace or "").strip().lower()
+        allowed = {str(item).strip().lower() for item in (agent.allowed_namespaces or [])}
+        if ns and ns not in allowed:
+            return agent
+    return None
+
+
+def maybe_enqueue_cluster_sandbox_check(
+    db: Session,
+    workspace_id: UUID,
+    *,
+    image_ref: str,
+    command: Sequence[str],
+    timeout_seconds: int = 300,
+    actor_id: Optional[int] = None,
+) -> Optional[PdlcClusterJob]:
+    """Opt-in fallback when ``SANDBOX_RUNNER_URL`` is unset: dispatch check to isolated Cluster Agent sandbox."""
+    if has_configured_sandbox_runner():
+        return None
+    agent = find_ephemeral_sandbox_cluster_agent(db, workspace_id)
+    if agent is None:
+        return None
+    return enqueue_ephemeral_sandbox_check_job(
+        db,
+        workspace_id,
+        agent=agent,
+        target_namespace=agent.sandbox_namespace,
+        image_ref=image_ref,
+        command=command,
+        timeout_seconds=timeout_seconds,
+        actor_id=actor_id,
+    )
 
 
 async def cancel_all_run_sandboxes(
