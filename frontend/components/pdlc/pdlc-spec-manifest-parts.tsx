@@ -38,7 +38,11 @@ function buildTraceRows(spec: PdlcChangeProofSpec): readonly PdlcTraceabilityRow
   const acs = spec.acceptance_criteria ?? []
   const rows: PdlcTraceabilityRow[] = []
   for (const req of reqs) {
-    const linked = acs.filter((ac) => ac.req_ids.includes(req.id))
+    const linked = acs.filter((ac) => {
+      if (Array.isArray(ac.req_ids)) return ac.req_ids.includes(req.id)
+      const single = (ac as { req_id?: unknown }).req_id
+      return typeof single === 'string' && single === req.id
+    })
     if (linked.length === 0) {
       rows.push({ req_id: req.id, ac_id: null, statement: req.statement, verifier_status: 'missing' })
     } else {
@@ -143,7 +147,7 @@ function ManifestEntriesTable({
   return (
     <details className="rounded-lg border border-border bg-background p-2.5">
       <summary className="cursor-pointer text-xs font-medium text-foreground">
-        Manifest items ({combined.length})
+        {`Manifest items (${combined.length})`}
       </summary>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left text-xs">
@@ -156,14 +160,23 @@ function ManifestEntriesTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {combined.map(({ bucket, entry }, idx) => (
-              <tr key={`${bucket}-${entry.item_id ?? entry.id ?? entry.path ?? idx}`}>
-                <td className="py-1 pr-3 text-muted-foreground">{bucket}</td>
-                <td className="py-1 pr-3 font-mono text-muted-foreground">{entry.tier ?? '—'}</td>
-                <td className="py-1 pr-3 font-mono text-foreground">{entry.path ?? entry.item_id ?? entry.id ?? '—'}</td>
-                <td className="py-1 font-mono text-foreground">{entry.tokens ?? entry.kept_tokens ?? entry.original_tokens ?? '—'}</td>
-              </tr>
-            ))}
+            {combined.map(({ bucket, entry }, idx) => {
+              const rawTokens = entry.tokens ?? entry.kept_tokens ?? entry.original_tokens
+              const tokenText =
+                typeof rawTokens === 'number' && Number.isFinite(rawTokens)
+                  ? rawTokens.toLocaleString()
+                  : '—'
+              return (
+                <tr key={`${bucket}-${entry.item_id ?? entry.id ?? entry.path ?? idx}`}>
+                  <td className="py-1 pr-3 text-muted-foreground">{bucket}</td>
+                  <td className="py-1 pr-3 text-muted-foreground">
+                    {entry.tier ? (TIER_LABELS[entry.tier] ?? entry.tier) : '—'}
+                  </td>
+                  <td className="py-1 pr-3 font-mono text-foreground">{entry.path ?? entry.item_id ?? entry.id ?? '—'}</td>
+                  <td className="py-1 font-mono text-foreground">{tokenText}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

@@ -185,6 +185,19 @@ def test_scorecard_json_yaml_and_table_happy_path(tmp_path: Path) -> None:
     ):
         assert expected in out, f"Missing '{expected}' in:\n{out}"
 
+    # Verify empty expected ACs render as 0/0 (n/a) even if unmatched verified IDs exist
+    empty_ac_tr = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            json=_sample_scorecard(
+                ac_coverage={"expected": [], "verified": ["AC-EXTRA"], "failed": [], "missing": [], "coverage_ratio": 1.0, "complete": True},
+            ),
+        )
+    )
+    res_empty_ac = _invoke(["pdlc", "scorecard", RUN_ID, "--table"], transport=empty_ac_tr, config_path=cfg)
+    assert res_empty_ac.exit_code == 0, res_empty_ac.output
+    assert "0/0 (n/a)" in res_empty_ac.stdout
+
 
 def test_scorecard_null_speed_and_cost_show_unavailable_never_zero(tmp_path: Path) -> None:
     payload = _sample_scorecard(

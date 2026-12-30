@@ -196,8 +196,25 @@ def test_spec_compile_show_amend_and_l0_bypass(tmp_path: Path) -> None:
             "summary": "Fix typo in error message",
             "files_count": 1,
             "lines_count": 4,
+            "risk_tier": "routine",
         },
     )
+
+    bypass_std = _invoke(
+        [
+            "pdlc", "spec", "l0-bypass",
+            "--ticket-id", "42",
+            "--summary", "Attempt standard tier",
+            "--files-count", "1",
+            "--lines-count", "4",
+            "--risk-tier", "standard",
+            "--json",
+        ],
+        transport=tr,
+        config_path=cfg,
+    )
+    assert bypass_std.exit_code == 0, bypass_std.output
+    assert seen[-1][2]["risk_tier"] == "standard"
 
 
 def test_context_packet_preview_json_and_table(tmp_path: Path) -> None:

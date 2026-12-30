@@ -611,6 +611,23 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     })
   })
 
+  it('degrades gracefully when /api/v1/pdlc/github-link returns 403 on unpaired local installs', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path === '/api/v1/pdlc/github-link') throw Object.assign(new Error('Forbidden'), { status: 403 })
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcAppsView />)
+    expect(await screen.findByText(APP_CHECKABLE.name)).toBeTruthy()
+    expect(screen.getByText('Unavailable')).toBeTruthy()
+    expect(screen.getByTestId('pdlc-github-link-unavailable').textContent).toContain('Forbidden')
+    expect(screen.queryByRole('button', { name: 'Link GitHub' })).toBeNull()
+  })
+
   it('renders agreement, rounds, container build digest, and merge status on ticket-to-merge proof while leading with risk', async () => {
     const digest = `sha256:${'f'.repeat(64)}`
     api.get.mockResolvedValueOnce(

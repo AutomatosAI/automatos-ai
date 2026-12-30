@@ -90,17 +90,30 @@ export function PdlcCompoundQueuePanel({
 
   const activeError = error || localError
   const hasMore = typeof total === 'number' && items.length < total && Boolean(onLoadMore)
+  const displayCount = typeof total === 'number' ? total : filtered.length
 
   return (
     <section aria-label="Compound Learning Queue" data-testid="pdlc-compound-queue-panel" className="rounded-xl border border-border bg-card p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <h2 className="text-base font-semibold text-foreground">Compound Learning Queue</h2>
-          <p className="text-xs text-muted-foreground">Review Stage B1/B2 decisions, resolve rule conflicts, and propose artifact PRs.</p>
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-foreground">Compound Learning Queue</h2>
+            <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              {displayCount}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">Review Stage B1/B2 decisions, resolve rule conflicts, and propose rule PRs.</p>
         </div>
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by decision">
           {DECISION_FILTERS.map((filter) => (
-            <Button key={filter} type="button" size="sm" variant={activeFilter === filter ? 'default' : 'outline'} onClick={() => handleFilterClick(filter)}>
+            <Button
+              key={filter}
+              type="button"
+              size="sm"
+              aria-pressed={activeFilter === filter}
+              variant={activeFilter === filter ? 'default' : 'outline'}
+              onClick={() => handleFilterClick(filter)}
+            >
               {filter === 'ALL' ? 'All' : filter}
             </Button>
           ))}

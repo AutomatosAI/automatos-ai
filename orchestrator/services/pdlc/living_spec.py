@@ -58,6 +58,11 @@ logger = logging.getLogger(__name__)
 
 SPECS_FOLDER = "specs"
 LIVING_SPEC_SUMMARY = "Canonical PRD-325 living_spec@1 artifact."
+MAX_INLINE_LIVING_SPEC_BYTES = 256 * 1024
+
+
+class WorkspaceWorkerUnavailableError(RuntimeError):
+    """Raised when workspace-worker is unreachable so callers may opt into DB-inline fallback."""
 
 
 class SpecVersionConflictError(ValueError):
@@ -70,9 +75,14 @@ def living_spec_file_path(spec_id: str, version: int) -> str:
     return f"{SPECS_FOLDER}/{safe_id}_v{int(version)}.md"
 
 
-def living_spec_extra(spec: LivingSpec, *, target_task_id: Optional[int] = None) -> Dict[str, Any]:
+def living_spec_extra(
+    spec: LivingSpec,
+    *,
+    target_task_id: Optional[int] = None,
+    inline_markdown: Optional[str] = None,
+) -> Dict[str, Any]:
     """Lightweight immutable metadata stored in ``deliverables.extra`` (no raw ``other_text``)."""
-    return {
+    out: Dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "spec_id": spec.spec_id,
         "version": spec.version,
@@ -88,6 +98,10 @@ def living_spec_extra(spec: LivingSpec, *, target_task_id: Optional[int] = None)
         "l0_bypass": spec.l0_bypass,
         "target_task_id": target_task_id if target_task_id is not None else spec.ticket_id,
     }
+    if inline_markdown is not None:
+        out["inline_markdown"] = inline_markdown
+        out["storage_mode"] = "database_inline"
+    return out
 
 
 def workflow_spec_pointer(spec: LivingSpec, deliverable_id: str) -> Dict[str, Any]:
@@ -143,13 +157,27 @@ def assert_spec_version_available(
         raise SpecVersionConflictError(conflict)
 
 
-async def write_living_spec_file(workspace_id: UUID | str, spec: LivingSpec) -> Optional[str]:
+def _is_worker_unavailable(written: Mapping[str, Any]) -> bool:
+    if written.get("status_code") == 503:
+        return True
+    err = str(written.get("error") or "").lower()
+    return "not running or unreachable" in err or "all connection attempts failed" in err
+
+
+async def write_living_spec_file(
+    workspace_id: UUID | str,
+    spec: LivingSpec,
+    *,
+    raise_on_unavailable: bool = False,
+) -> Optional[str]:
     """Write the rendered GDPR-safe Living Spec file to workspace storage (no DB lock held)."""
     path = living_spec_file_path(spec.spec_id, spec.version)
     written = await WorkspaceClient(str(workspace_id)).write_file(path, render_living_spec(spec))
     if written.get("success"):
         return path
     logger.warning("[living_spec] failed to write %s for %s: %s", path, spec.spec_id, written.get("error"))
+    if raise_on_unavailable and isinstance(written, Mapping) and _is_worker_unavailable(written):
+        raise WorkspaceWorkerUnavailableError(str(written.get("error") or "Workspace worker unavailable"))
     return None
 
 
@@ -162,9 +190,12 @@ def register_living_spec_deliverable(
     user_id: Optional[int] = None,
     source_type: str = "pdlc",
     target_task_id: Optional[int] = None,
+    storage_type: str = "workspace",
+    inline_markdown: Optional[str] = None,
 ) -> Optional[str]:
-    """Register a written Living Spec Markdown file via ``DeliverableService``; return deliverable ID."""
-    content_bytes = len(render_living_spec(spec).encode("utf-8"))
+    """Register a Living Spec Markdown artifact via ``DeliverableService``; return deliverable ID."""
+    rendered = inline_markdown if inline_markdown is not None else render_living_spec(spec)
+    content_bytes = len(rendered.encode("utf-8"))
     made = DeliverableService(db, workspace_id).register(
         file_path=path,
         title=f"Living Spec: {spec.title} (v{spec.version})",
@@ -172,10 +203,15 @@ def register_living_spec_deliverable(
         source_id=spec.source_interview_id or spec.spec_id,
         artifact_type=ARTIFACT_TYPE_LIVING_SPEC,
         file_type="md",
+        storage_type=storage_type,
         file_size_bytes=content_bytes,
         summary=LIVING_SPEC_SUMMARY,
         created_by_user_id=user_id,
-        extra=living_spec_extra(spec, target_task_id=target_task_id),
+        extra=living_spec_extra(
+            spec,
+            target_task_id=target_task_id,
+            inline_markdown=rendered if storage_type == "inline" else None,
+        ),
     )
     if made.get("success") is not True:
         logger.warning("[living_spec] deliverable registration failed for %s: %s", spec.spec_id, made.get("error"))
@@ -229,6 +265,31 @@ def _find_latest_spec_row_by_spec_id(
     }
 
 
+async def _read_spec_content(workspace_id: UUID | str, row: Mapping[str, Any]) -> str:
+    """Read Living Spec markdown strictly according to ``row['storage_type']``."""
+    extra = row.get("extra") if isinstance(row.get("extra"), Mapping) else {}
+    if row.get("storage_type") == "inline":
+        inline_md = extra.get("inline_markdown")
+        return inline_md if isinstance(inline_md, str) else ""
+    file_path = str(row.get("file_path") or "")
+    if not file_path:
+        return ""
+    file_res = await WorkspaceClient(str(workspace_id)).read_file(file_path)
+    if not file_res.get("success"):
+        return ""
+    return str(file_res.get("content") or "")
+
+
+def _parse_and_pin_spec(content: str, row: Mapping[str, Any], *, verify_digest: bool) -> LivingSpec:
+    parsed = parse_living_spec(content, verify_digest=verify_digest)
+    if verify_digest:
+        extra = row.get("extra") if isinstance(row.get("extra"), Mapping) else {}
+        expected_digest = str(extra.get("digest_sha256") or "").strip()
+        if expected_digest and parsed.digest_sha256 != expected_digest:
+            raise SpecParseError("Living spec digest does not match Deliverable metadata digest.")
+    return parsed
+
+
 async def load_living_spec_deliverable(
     db: Session,
     workspace_id: UUID | str,
@@ -239,15 +300,12 @@ async def load_living_spec_deliverable(
     """Read and parse a workspace-scoped ``living_spec`` Deliverable without holding a DB txn across I/O."""
     row = _fetch_spec_row_sync(db, workspace_id, str(deliverable_id))
     db.rollback()  # release DB transaction BEFORE async workspace file I/O
-    if row is None or not row["file_path"]:
+    if row is None:
         return None
-    file_res = await WorkspaceClient(str(workspace_id)).read_file(row["file_path"])
-    if not file_res.get("success"):
-        return None
-    content = str(file_res.get("content") or "")
+    content = await _read_spec_content(workspace_id, row)
     if not content.strip():
         return None
-    return parse_living_spec(content, verify_digest=verify_digest), row
+    return _parse_and_pin_spec(content, row, verify_digest=verify_digest), row
 
 
 async def find_living_spec_deliverable(
@@ -266,11 +324,10 @@ async def find_living_spec_deliverable(
     except ValueError:
         row = _find_latest_spec_row_by_spec_id(db, workspace_id, raw)
         db.rollback()
-        if row is None or not row["file_path"]:
+        if row is None:
             return None
-        file_res = await WorkspaceClient(str(workspace_id)).read_file(row["file_path"])
-        content = str(file_res.get("content") or "") if file_res.get("success") else ""
-        return (parse_living_spec(content, verify_digest=verify_digest), row) if content.strip() else None
+        content = await _read_spec_content(workspace_id, row)
+        return (_parse_and_pin_spec(content, row, verify_digest=verify_digest), row) if content.strip() else None
     return await load_living_spec_deliverable(db, workspace_id, raw, verify_digest=verify_digest)
 
 
@@ -337,6 +394,7 @@ __all__ = [
     "CEREMONY_TIERS",
     "L0_MAX_CHANGED_FILES",
     "L0_MAX_LINES_CHANGED",
+    "MAX_INLINE_LIVING_SPEC_BYTES",
     "RISK_RANK",
     "RISK_TIERS",
     "SCHEMA_VERSION",
@@ -351,6 +409,7 @@ __all__ = [
     "SpecVersionConflictError",
     "TicketContext",
     "TraceabilityReport",
+    "WorkspaceWorkerUnavailableError",
     "amend_spec",
     "assert_spec_version_available",
     "caller_can_read_message",

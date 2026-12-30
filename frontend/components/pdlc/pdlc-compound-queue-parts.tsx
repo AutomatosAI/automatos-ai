@@ -35,6 +35,19 @@ export function isProposePrDisabled(item: PdlcCompoundLearning, busy: boolean): 
   return busy || !canProposePr(item)
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  pending: 'Pending',
+  patch_proposed: 'Patch proposed',
+  applied_to_memory: 'Applied to memory',
+  merged: 'Merged',
+  rejected: 'Rejected',
+  superseded: 'Superseded',
+}
+
+function formatStatusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.replace(/_/g, ' ')
+}
+
 function canSupersedeAction(item: PdlcCompoundLearning): boolean {
   return item.decision === 'SUPERSEDE_REQUIRED' && !TERMINAL_STATUSES.has(item.status)
 }
@@ -81,14 +94,20 @@ export function CompoundQueueCard({
       data-testid={`compound-card-${item.id}`}
       className="rounded-lg border border-border bg-background/60 p-4 space-y-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-0.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-1">
           <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
-          <p className="text-xs font-mono text-muted-foreground">
-            {item.kind} · {item.target_artifact} · status: {item.status}
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-muted-foreground">
+            <span className="rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground">
+              {item.kind}
+            </span>
+            <span>·</span>
+            <span>{item.target_artifact}</span>
+            <span>·</span>
+            <span>{formatStatusLabel(item.status)}</span>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           <StatusBadge size="sm" status={DECISION_VARIANT[item.decision] ?? 'neutral'}>{item.decision}</StatusBadge>
           <StatusBadge size="sm" status={stageBVariant(item)}>{formatStageBLabel(item)}</StatusBadge>
         </div>
@@ -119,7 +138,7 @@ export function CompoundQueueCard({
         <Input
           aria-label={`Reason for ${item.title}`}
           data-testid={`compound-reason-${item.id}`}
-          placeholder="Human reason (required for supersede or reject)"
+          placeholder={showSupersede ? 'Human reason (required for supersede or reject)' : 'Human reason (required to reject)'}
           value={reason}
           onChange={(e) => {
             setReason(e.target.value)
@@ -134,7 +153,7 @@ export function CompoundQueueCard({
               {supersedeLabel}
             </Button>
           )}
-          <Button type="button" size="sm" disabled={isProposePrDisabled(item, busy)} onClick={() => void onProposePr(item.id)}>
+          <Button type="button" variant="secondary" size="sm" disabled={isProposePrDisabled(item, busy)} onClick={() => void onProposePr(item.id)}>
             Propose PR
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={busy || TERMINAL_STATUSES.has(item.status)} onClick={() => handleReasonAction('reject')}>

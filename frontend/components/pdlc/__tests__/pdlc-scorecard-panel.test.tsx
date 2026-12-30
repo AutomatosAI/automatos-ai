@@ -273,8 +273,39 @@ describe('PdlcScorecardPanel', () => {
     const gaps = screen.getByTestId('pdlc-scorecard-telemetry-gaps')
     expect(gaps.textContent).toContain('missing_review_attestation_ts')
     expect(gaps.textContent).toContain('missing_sandbox_cost')
+    expect(speedCost.textContent).toContain('Telemetry incomplete (2 fields missing)')
 
     expect(screen.getByTestId('pdlc-scorecard-attestation').textContent).toContain('missing')
+  })
+
+  it('renders n/a when no expected ACs exist and shows SEC-08 recovery hint on ERROR', () => {
+    const scorecard = makeScorecard({
+      ac_coverage: {
+        expected: [],
+        verified: [],
+        failed: [],
+        missing: [],
+        coverage_ratio: 1,
+        complete: true,
+        warnings: ['no_living_spec'],
+      },
+      test_integrity: {
+        verdict: 'ERROR',
+        passed: false,
+        escalates_to_sensitive: true,
+        pr_attempted_harness_override: false,
+        base_check_cmd: null,
+        base_config_sha256: null,
+        elapsed_ms: 0,
+        finding_codes: ['missing_test_integrity'],
+        findings: [],
+      },
+    })
+    render(<PdlcScorecardPanel proof={{ ...BASE_PROOF, scorecard }} />)
+    expect(screen.getByTestId('pdlc-scorecard-ac').textContent).toContain('0/0')
+    expect(screen.getByTestId('pdlc-scorecard-ac').textContent).toContain('n/a')
+    expect(screen.getByTestId('pdlc-scorecard-ac').textContent).not.toContain('100%')
+    expect(screen.getByTestId('pdlc-scorecard-sec08').textContent).toContain('Run a sandbox check')
   })
 
   it('renders unverified (not tampered) when signature_status is key_unknown or not_signed', () => {

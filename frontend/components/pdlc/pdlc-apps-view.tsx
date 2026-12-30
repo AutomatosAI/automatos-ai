@@ -448,6 +448,20 @@ function PdlcStatusBanners({
   )
 }
 
+async function fetchOptionalGithubLink(): Promise<{
+  link: PdlcGithubLinkResponse | null
+  unavailable: string | null
+}> {
+  try {
+    return { link: await getPdlcGithubLink(), unavailable: null }
+  } catch (err) {
+    if ((err as { status?: number })?.status === 403) {
+      return { link: null, unavailable: extractApiError(err, 'Pair this browser to link your GitHub account.') }
+    }
+    throw err
+  }
+}
+
 export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_POLL_MS }: PdlcAppsViewProps) {
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
@@ -458,6 +472,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
   const [changes, setChanges] = useState<PdlcChangeSummary[]>([])
   const [policy, setPolicy] = useState<PdlcApprovalPolicy | null>(null)
   const [githubLink, setGithubLink] = useState<PdlcGithubLinkResponse | null>(null)
+  const [githubLinkUnavailable, setGithubLinkUnavailable] = useState<string | null>(null)
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
   const [activeTab, setActiveTab] = useState('apps')
   const [loading, setLoading] = useState(true)
@@ -469,17 +484,18 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
     setLoading(true)
     setError(null)
     try {
-      const [appRes, changeRes, polRes, linkRes] = await Promise.all([
+      const [appRes, changeRes, polRes, linkResult] = await Promise.all([
         listPdlcApps(),
         listPdlcChanges(20),
         getPdlcApprovalPolicy(),
-        getPdlcGithubLink(),
+        fetchOptionalGithubLink(),
       ])
       if (gen !== loadGenRef.current) return
       setApps(appRes.items)
       setChanges(changeRes.items)
       setPolicy(polRes)
-      setGithubLink(linkRes)
+      setGithubLink(linkResult.link)
+      setGithubLinkUnavailable(linkResult.unavailable)
       const protPairs = await Promise.all(
         appRes.items.map(async (item) => {
           try {
@@ -590,6 +606,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
           <PdlcSettingsPanel
             policy={policy}
             githubLink={githubLink}
+            githubLinkUnavailable={githubLinkUnavailable}
             canManage={canManage}
             onPolicyChange={setPolicy}
             onGithubLinkChange={setGithubLink}

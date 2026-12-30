@@ -112,9 +112,12 @@ export function ScorecardAlerts({ scorecard }: { scorecard: PdlcVerificationScor
 
 function AcCoverageCard({ scorecard }: { scorecard: PdlcVerificationScorecard }) {
   const ac = scorecard.ac_coverage
-  const pct = typeof ac.coverage_ratio === 'number' && Number.isFinite(ac.coverage_ratio)
-    ? `${Math.round(ac.coverage_ratio * 100)}%`
-    : null
+  const hasExpected = ac.expected.length > 0
+  const pct = !hasExpected
+    ? 'n/a'
+    : typeof ac.coverage_ratio === 'number' && Number.isFinite(ac.coverage_ratio)
+      ? `${Math.round(ac.coverage_ratio * 100)}%`
+      : null
   const badge: StatusVariant = ac.complete ? 'success' : ac.failed.length > 0 ? 'error' : 'warning'
 
   return (
@@ -125,7 +128,7 @@ function AcCoverageCard({ scorecard }: { scorecard: PdlcVerificationScorecard })
       </div>
       <p className="font-mono text-lg font-semibold text-foreground">
         {ac.verified.length}/{ac.expected.length}
-        {pct && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{pct}</span>}
+        {pct && <span className="ml-2 text-xs font-normal text-muted-foreground">· {pct}</span>}
       </p>
       {ac.missing.length > 0 && (
         <p className="text-[11px] font-mono text-muted-foreground">Missing: {ac.missing.join(', ')}</p>
@@ -155,6 +158,11 @@ function TestIntegrityCard({ scorecard }: { scorecard: PdlcVerificationScorecard
       )}
       {ti.finding_codes.length > 0 && (
         <p className="text-[11px] font-mono text-muted-foreground">{ti.finding_codes.join(', ')}</p>
+      )}
+      {ti.verdict === 'ERROR' && (
+        <p className="text-[11px] text-muted-foreground">
+          Run a sandbox check on the latest PR commit to record SEC-08 integrity evidence.
+        </p>
       )}
     </div>
   )
@@ -208,11 +216,16 @@ function SpeedAndCostCard({ scorecard }: { scorecard: PdlcVerificationScorecard 
         </div>
       </div>
       {gaps.length > 0 && (
-        <ul data-testid="pdlc-scorecard-telemetry-gaps" className="list-disc pl-4 text-[11px] text-muted-foreground">
-          {gaps.map((gap) => (
-            <li key={gap}>{gap}</li>
-          ))}
-        </ul>
+        <details className="pt-1">
+          <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
+            {`Telemetry incomplete (${gaps.length} ${gaps.length === 1 ? 'field' : 'fields'} missing)`}
+          </summary>
+          <ul data-testid="pdlc-scorecard-telemetry-gaps" className="mt-1 list-disc pl-4 text-[11px] font-mono text-muted-foreground space-y-0.5">
+            {gaps.map((gap) => (
+              <li key={gap}>{gap}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   )

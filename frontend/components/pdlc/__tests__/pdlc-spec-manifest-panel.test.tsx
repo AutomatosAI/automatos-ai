@@ -222,6 +222,46 @@ describe('PdlcSpecManifestPanel', () => {
     expect(manifestCard.textContent).toContain('preview')
     expect(manifestCard.textContent).toContain('0 / 0 tok')
   })
+
+  it('guards missing ac.req_ids without crashing and formats manifest item tiers and tokens', () => {
+    const proof: PdlcChangeProof = {
+      ...BASE_PROOF,
+      spec: {
+        spec_id: 'spec_legacy',
+        version: 1,
+        requirements: [{ id: 'REQ-1', statement: 'Verify webhook signature' }],
+        acceptance_criteria: [
+          // Legacy / partial payload missing req_ids array (single req_id fallback)
+          { id: 'AC-1', req_id: 'REQ-1', statement: 'Returns 401 on bad signature', status: 'passed' } as unknown as {
+            id: string
+            req_ids: readonly string[]
+            statement: string
+            status: string
+          },
+        ],
+      },
+      context_manifests: [
+        {
+          step_id: 'plan',
+          packet_sha256: 'f'.repeat(64),
+          total_tokens: 4820,
+          token_budget: 12000,
+          included: [{ id: 'orders.py', tier: 'touched_files', path: 'src/orders.py', tokens: 1420 }],
+        },
+      ],
+    }
+
+    render(<PdlcSpecManifestPanel proof={proof} />)
+    const specSection = screen.getByTestId('pdlc-living-spec-section')
+    expect(specSection.textContent).toContain('REQ-1')
+    expect(specSection.textContent).toContain('AC-1')
+    const manifestCard = screen.getByTestId('pdlc-context-manifest-plan')
+    const itemRow = manifestCard.querySelector('tbody tr')
+    expect(itemRow).not.toBeNull()
+    expect(itemRow?.textContent).toContain('Touched files')
+    expect(itemRow?.textContent).toContain('src/orders.py')
+    expect(itemRow?.textContent).toContain('1,420')
+  })
 })
 
 describe('pdlc-specs API helpers', () => {

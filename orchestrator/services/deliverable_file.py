@@ -81,9 +81,17 @@ async def _read_workspace(workspace_id: str, file_path: str) -> Optional[bytes]:
     return got.get("content") or None
 
 
-async def deliverable_bytes(workspace_id: Any, storage_type: Optional[str], file_path: Optional[str]) -> Optional[bytes]:
+async def deliverable_bytes(
+    workspace_id: Any,
+    storage_type: Optional[str],
+    file_path: Optional[str],
+    extra: Optional[dict] = None,
+) -> Optional[bytes]:
     """The file's bytes, or None when it cannot be read. The caller has checked that the
     Deliverable is in ``workspace_id``; every read here is under that workspace."""
+    if storage_type == "inline":
+        inline_md = extra.get("inline_markdown") if isinstance(extra, dict) else None
+        return inline_md.encode("utf-8") if isinstance(inline_md, str) and inline_md else None
     ws = str(workspace_id)
     if not file_path:
         return None
