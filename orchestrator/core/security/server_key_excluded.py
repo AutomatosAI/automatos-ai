@@ -44,6 +44,11 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_get_verification_scorecard": A_PERSON_ONLY,  # PRD-325 W2: /api/v1/pdlc/** routes are person-only
     "platform_list_compound_learnings": A_PERSON_ONLY,  # PRD-325 W3: /api/v1/pdlc/** routes are person-only
     "platform_get_compound_learning": A_PERSON_ONLY,  # PRD-325 W3: /api/v1/pdlc/** routes are person-only
+    "platform_pdlc_list_apps": A_PERSON_ONLY,  # PRD-326 W1: /api/v1/pdlc/** routes are person-only
+    "platform_pdlc_get_app": A_PERSON_ONLY,  # PRD-326 W1: /api/v1/pdlc/** routes are person-only
+    "platform_pdlc_compile_spec": A_PERSON_ONLY,  # PRD-326 W1: compiles human-locked interview into living_spec@1
+    "platform_pdlc_start_change": A_PERSON_ONLY,  # PRD-326 W1: human-confirmed governed PDLC change run
+    "platform_pdlc_list_changes": A_PERSON_ONLY,  # PRD-326 W1: /api/v1/pdlc/** routes are person-only
     "platform_check_site_setup": A_PERSON_ONLY,  # PRD-322 US-304: returns inline setup cards for the asking person
     # platform-admin: every admin_only and super_admin_only action (D9), and one read of the install's own settings.
     "platform_change_module_page": PLATFORM_ADMIN,
@@ -70,6 +75,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_show_key_card": PLATFORM_ADMIN,
     "platform_show_setup_card": PLATFORM_ADMIN,
     "platform_bootstrap_site_pdlc": PLATFORM_ADMIN,
+    "platform_sync_composio_connections": PLATFORM_ADMIN,  # PRD-326 W1: admin_only=True, workspace:manage Composio sync
     "platform_start_channel": PLATFORM_ADMIN,
     "platform_stop_channel": PLATFORM_ADMIN,
     "platform_uninstall_plugin": PLATFORM_ADMIN,

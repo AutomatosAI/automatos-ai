@@ -33,6 +33,8 @@ export const APP_NOT_FOUND = 'App not found'
 export const LAST_SYNCED = 'Last synced'
 export const SYNC = 'Sync'
 export const SYNCING = 'Syncing…'
+export const SYNC_FROM_COMPOSIO = 'Sync from Composio'
+export const SYNCING_COMPOSIO = 'Syncing…'
 
 /** PRD-318 US-101 (D4, D5, Q3): app action switches copy. */
 export const LEGACY_SWITCHES_REVIEW = 'These switches were saved before they had any effect. Agents can use every action. Review and save.'

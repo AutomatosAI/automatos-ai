@@ -308,6 +308,24 @@ _PLATFORM_KEYWORDS = {
     "platform_bootstrap_site_pdlc": [  # PRD-322 US-304
         "bootstrap site", "create site repo", "link site repo", "setup site pdlc",
     ],
+    "platform_pdlc_list_apps": [  # PRD-326 US-101
+        "list pdlc apps", "pdlc apps", "registered apps", "pdlc studio apps",
+    ],
+    "platform_pdlc_get_app": [  # PRD-326 US-101
+        "inspect pdlc app", "app environments", "app readiness", "env promotion chain",
+    ],
+    "platform_pdlc_compile_spec": [  # PRD-326 US-101
+        "compile spec", "compile living spec", "lock living spec",
+    ],
+    "platform_pdlc_start_change": [  # PRD-326 US-101
+        "start pdlc change", "launch pdlc change", "start feature delivery",
+    ],
+    "platform_pdlc_list_changes": [  # PRD-326 US-101
+        "list pdlc changes", "pdlc changes", "change timeline", "feature rollout status",
+    ],
+    "platform_sync_composio_connections": [  # PRD-326 US-101
+        "sync composio", "sync composio connections", "reconcile composio",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

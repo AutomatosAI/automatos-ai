@@ -194,6 +194,8 @@ function ToolsSections({ model, variant }: { model: ToolsPageModel; variant: Too
             onRetry={lists.retryWorkspace}
             searching={searching}
             onOpen={dialogs.openDetails}
+            canSyncComposio={canManage}
+            onSynced={lists.retryWorkspace}
             sort={<SortControl variant={variant} sortBy={controls.sortBy} onSort={controls.setSortBy} />}
           />
         </>

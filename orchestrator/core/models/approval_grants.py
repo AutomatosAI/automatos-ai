@@ -58,6 +58,10 @@ SUBJECT_CHANGE_PROPOSAL = "change_proposal"
 SUBJECT_WORKFLOW_STEP = "workflow_step"
 # PRD-325 Wave 3: human approval required to supersede conflicting rules in Compound Learning.
 SUBJECT_COMPOUND_LEARNING = "compound_learning"
+# PRD-326 Wave 1: human approval required to promote a verified build to an approval-gated environment (e.g. prod).
+SUBJECT_PDLC_PROMOTION = "pdlc_promotion"
+# PRD-326 Wave 2A: unified human approval for cross-island Automation Blueprint + prod rollout.
+SUBJECT_PDLC_BLUEPRINT = "pdlc_blueprint"
 
 # PRD-225: a grant's ``kind`` — the classic boolean approval, or a free-text ask.
 # A question is a grant whose decision is words instead of yes/no; the status

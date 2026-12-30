@@ -562,6 +562,7 @@
     {"match": "GET /api/settings/attention", "reason": "a-person-only"},
     {"match": "GET /api/settings/edition", "reason": "plumbing"},
     {"match": "POST /api/shopify/connect", "reason": "inbound"},
+    {"match": "POST /api/shopify/custom-app-connect", "reason": "a-person-only"},
     {"match": "POST /api/shopify/deactivate", "reason": "inbound"},
     {"match": "POST /api/shopify/provision", "reason": "inbound"},
     {"match": "POST /api/shopify/sync", "reason": "inbound"},

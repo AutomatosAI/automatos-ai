@@ -43,6 +43,23 @@ ALLOWED_KEYS = frozenset({
     "living_spec",
     "context_packet",
     "compound_learning",
+    "environments",
+    "deploy_bridge",
+})
+ALLOWED_ENV_KEYS = frozenset({"preset", "stages"})
+ALLOWED_ENV_STAGE_KEYS = frozenset({
+    "name", "namespace", "guardrail_mode", "replicas", "auto_promote", "require_human_approval",
+})
+ALLOWED_DEPLOY_BRIDGE_KEYS = frozenset({
+    "mode", "gitops_repository", "gitops_branch", "secret_sync", "cluster_slug",
+})
+ALLOWED_ENV_PRESETS = frozenset({"three_stage_k8s", "single_stage", "custom"})
+ALLOWED_GUARDRAIL_MODES = frozenset({"sandbox", "allowlist", "live"})
+ALLOWED_BRIDGE_MODES = frozenset({"gitops_pr", "cluster_agent", "custom_executor"})
+ALLOWED_SECRET_SYNCS = frozenset({"external_secrets", "sealed_secrets", "cluster_agent"})
+_FORBIDDEN_ENV_OR_BRIDGE_KEYS = frozenset({
+    "secret", "secrets", "password", "token", "api_key", "private_key", "stringdata", "data",
+    "egress", "egress_hosts", "network_policy_egress_hosts", "allowed_hosts", "webhook_host",
 })
 ALLOWED_LIVING_SPEC_KEYS = frozenset({"commit_to_repo", "default_ceremony"})
 ALLOWED_CONTEXT_PACKET_KEYS = frozenset({"mode", "budget_tokens", "max_neighbors_share", "max_neighbor_tokens"})
@@ -131,6 +148,8 @@ class AppYamlConfig:
     compound_learning_allow_capability_specs: bool = False
     compound_learning_require_nli: bool = False
     compound_learning_emit_academy_drills: bool = False
+    environments: Optional[dict[str, Any]] = None
+    deploy_bridge: Optional[dict[str, Any]] = None
 
 
 def _reject_control_chars(value: str, field: str) -> None:
@@ -518,6 +537,112 @@ def _parse_sensitive_paths(raw: Any) -> Tuple[str, ...]:
     return validate_sensitive_paths(raw)
 
 
+def _reject_forbidden_yaml_keys(mapping: Mapping[str, Any], prefix: str) -> None:
+    for key, val in mapping.items():
+        low = str(key).strip().lower()
+        if low in _FORBIDDEN_ENV_OR_BRIDGE_KEYS or "secret_value" in low or "private_key" in low:
+            raise AppYamlError(f"{prefix}.{key} is forbidden in app.yaml (no secrets or egress overrides allowed).")
+        if isinstance(val, str):
+            _reject_secret_like(val, f"{prefix}.{key}")
+
+
+def _validate_yaml_slug(raw: Any, *, field: str, max_len: int) -> str:
+    val = validate_safe_field_text(raw, field=field, max_len=max_len)
+    if not val or ".." in val or "/" in val or "\\" in val:
+        raise AppYamlError(f"{field} must be a simple slug without '/', '\\', or '..'.")
+    return val
+
+
+def _parse_env_stage(raw: Any, idx: int) -> dict[str, Any]:
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError(f"environments.stages[{idx}] must be a YAML mapping.")
+    _reject_forbidden_yaml_keys(raw, f"environments.stages[{idx}]")
+    unknown = sorted(set(raw) - ALLOWED_ENV_STAGE_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in environments.stages[{idx}]: {', '.join(unknown)}.")
+    name = _validate_yaml_slug(raw.get("name"), field=f"environments.stages[{idx}].name", max_len=32)
+    guardrail = str(raw.get("guardrail_mode") or "sandbox").strip().lower()
+    if guardrail not in ALLOWED_GUARDRAIL_MODES:
+        raise AppYamlError(f"environments.stages[{idx}].guardrail_mode must be sandbox, allowlist, or live.")
+    replicas = raw.get("replicas", 1)
+    if isinstance(replicas, bool) or not isinstance(replicas, int) or not 1 <= replicas <= 50:
+        raise AppYamlError(f"environments.stages[{idx}].replicas must be an integer in 1..50.")
+    out: dict[str, Any] = {"name": name, "guardrail_mode": guardrail, "replicas": replicas}
+    if raw.get("namespace") is not None:
+        out["namespace"] = _validate_yaml_slug(raw["namespace"], field=f"environments.stages[{idx}].namespace", max_len=63)
+    for flag in ("auto_promote", "require_human_approval"):
+        if flag in raw:
+            if not isinstance(raw[flag], bool):
+                raise AppYamlError(f"environments.stages[{idx}].{flag} must be a boolean.")
+            out[flag] = raw[flag]
+    return out
+
+
+def _parse_environments_block(raw: Any) -> Optional[dict[str, Any]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("environments must be a YAML mapping with string keys.")
+    _reject_forbidden_yaml_keys(raw, "environments")
+    unknown = sorted(set(raw) - ALLOWED_ENV_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in environments: {', '.join(unknown)}.")
+    preset = raw.get("preset", "three_stage_k8s")
+    if not isinstance(preset, str) or preset not in ALLOWED_ENV_PRESETS:
+        raise AppYamlError(f"environments.preset must be one of: {', '.join(sorted(ALLOWED_ENV_PRESETS))}.")
+    stages_raw = raw.get("stages")
+    stages: list[dict[str, Any]] = []
+    if stages_raw is not None:
+        if not isinstance(stages_raw, list) or len(stages_raw) > 10:
+            raise AppYamlError("environments.stages must be a list of at most 10 stages.")
+        stages = [_parse_env_stage(item, idx) for idx, item in enumerate(stages_raw)]
+    return {"preset": preset, "stages": stages}
+
+
+_GITOPS_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _validate_gitops_repo_yaml(raw: Any) -> Optional[str]:
+    val = validate_safe_field_text(raw, field="deploy_bridge.gitops_repository", max_len=200)
+    if val is None:
+        return None
+    if not _GITOPS_REPO_SLUG_RE.match(val) or ".." in val:
+        raise AppYamlError("deploy_bridge.gitops_repository must be a valid 'owner/repo' slug without '..'.")
+    owner, name = val.split("/", 1)
+    if owner in (".", "..") or name in (".", ".."):
+        raise AppYamlError("deploy_bridge.gitops_repository has invalid owner or repository name.")
+    return val
+
+
+def _parse_deploy_bridge_block(raw: Any) -> Optional[dict[str, Any]]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not all(isinstance(k, str) for k in raw):
+        raise AppYamlError("deploy_bridge must be a YAML mapping with string keys.")
+    _reject_forbidden_yaml_keys(raw, "deploy_bridge")
+    unknown = sorted(set(raw) - ALLOWED_DEPLOY_BRIDGE_KEYS)
+    if unknown:
+        raise AppYamlError(f"Unknown key(s) in deploy_bridge: {', '.join(unknown)}.")
+    mode = raw.get("mode", "gitops_pr")
+    if not isinstance(mode, str) or mode not in ALLOWED_BRIDGE_MODES:
+        raise AppYamlError(f"deploy_bridge.mode must be one of: {', '.join(sorted(ALLOWED_BRIDGE_MODES))}.")
+    secret_sync = raw.get("secret_sync")
+    if secret_sync is not None and (not isinstance(secret_sync, str) or secret_sync not in ALLOWED_SECRET_SYNCS):
+        raise AppYamlError(f"deploy_bridge.secret_sync must be one of: {', '.join(sorted(ALLOWED_SECRET_SYNCS))}.")
+    cluster_slug = (
+        _validate_yaml_slug(raw["cluster_slug"], field="deploy_bridge.cluster_slug", max_len=63)
+        if raw.get("cluster_slug") is not None
+        else None
+    )
+    return {
+        "mode": mode,
+        "gitops_repository": _validate_gitops_repo_yaml(raw.get("gitops_repository")),
+        "gitops_branch": validate_branch_name(raw["gitops_branch"], field="deploy_bridge.gitops_branch") if raw.get("gitops_branch") is not None else None,
+        "secret_sync": secret_sync,
+        "cluster_slug": cluster_slug,
+    }
+
+
 def parse_app_yaml(source: str) -> AppYamlConfig:
     """Parse and strictly validate `.automatos/app.yaml` content."""
     if not isinstance(source, str) or len(source.encode("utf-8")) > MAX_YAML_BYTES:
@@ -542,6 +667,8 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
     lspec = _parse_living_spec_block(loaded.get("living_spec"))
     cpkt = _parse_context_packet_block(loaded.get("context_packet"))
     cmpl = _parse_compound_learning_block(loaded.get("compound_learning"))
+    envs_cfg = _parse_environments_block(loaded.get("environments"))
+    bridge_cfg = _parse_deploy_bridge_block(loaded.get("deploy_bridge"))
     return AppYamlConfig(
         version=version,
         name=_parse_optional_name(loaded.get("name")),
@@ -561,4 +688,6 @@ def parse_app_yaml(source: str) -> AppYamlConfig:
         **lspec,
         **cpkt,
         **cmpl,
+        environments=envs_cfg,
+        deploy_bridge=bridge_cfg,
     )

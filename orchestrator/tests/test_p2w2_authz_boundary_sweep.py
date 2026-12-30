@@ -146,6 +146,9 @@ OWN_AUTH_ROUTES = {
     # tolerance, fail-closed 400/503), NOT the shared hybrid dependency: Stripe is
     # not a signed-in person.
     ("POST", "/api/v1/billing/webhooks/stripe"),
+    # PRD-326 W1 (US-103): ArgoCD/Flux GitOps reconcile callback — HMAC-SHA256 verified
+    # (X-Automatos-Signature-256 against PDLC_GITOPS_RECONCILE_SECRET), workspace-scoped.
+    ("POST", "/api/v1/pdlc/gitops/reconcile-webhook"),
     # Shopify machine lane — _verify_internal_key shared-secret auth
     # (api/verticals.py provisioning + GDPR forwarding rides the same key).
     ("POST", "/api/verticals/{vertical}/gdpr/erase"),

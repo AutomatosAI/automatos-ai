@@ -50,6 +50,7 @@ import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
 import {
+  changeTimelineOfMessage,
   connectAppsOfMessage,
   dashboardCardOfMessage,
   deliverableCardsOfMessage,
@@ -67,6 +68,7 @@ import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
 import { useRenderedMessage } from '@/components/proactive/newest-message'
 import { ThreadCards } from '@/components/proactive/thread-cards'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
+import type { ThreadChangeTimelineProps } from '@/components/proactive/thread-change-timeline'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
 import type { ThreadDashboardCardProps } from '@/components/proactive/thread-dashboard-card'
 import type { ThreadWorkflowProps } from '@/components/proactive/thread-workflow'
@@ -142,6 +144,12 @@ function threadWorkflow({ message }: MessageProps, saved: LiveTurnParts): Thread
   return card ? { card } : undefined
 }
 
+/** PRD-326: the PDLC Change Timeline card under a reply (`change_timeline@1`). */
+function threadChangeTimeline({ message }: MessageProps, saved: LiveTurnParts): ThreadChangeTimelineProps | undefined {
+  const timeline = changeTimelineOfMessage(message, saved)
+  return timeline ? { timeline } : undefined
+}
+
 /** The interview a message asked, with its chat; none when it asked none. */
 function threadGrillMe({ chatId, message }: MessageProps): ThreadGrillMeProps | undefined {
   const card = grillMeCardOfMessage(message)
@@ -178,6 +186,7 @@ export const MessageWithReceipts = memo(function MessageWithReceipts(props: Mess
         deliverables={threadDeliverables(props, savedTurnParts)}
         dashboardCard={threadDashboardCard(props, savedTurnParts)}
         workflow={threadWorkflow(props, savedTurnParts)}
+        changeTimeline={threadChangeTimeline(props, savedTurnParts)}
         grillMe={threadGrillMe(props)}
       />
       {props.message.dashboardDraft && (

@@ -230,6 +230,38 @@ export type ChatMessage = {
   /** PRD-320: the workflow Auto drafted or offers to start under this reply, live from its `turn_parts` frame (saved as a
    * `workflow_card@1` part; lib/chat/workflow-card-part.ts). */
   workflowCard?: TurnWorkflowCard
+  /** PRD-326: the live PDLC Change Timeline card under this reply (`change_timeline@1`; lib/chat/change-timeline-part.ts). */
+  changeTimeline?: TurnChangeTimeline
+}
+
+/** PRD-326: unified live PDLC Change Timeline (`change_timeline@1`) rendered inline in chat and PDLC Studio. */
+export interface TurnChangeTimelineStage {
+  readonly key: string
+  readonly label: string
+  readonly status: 'completed' | 'in_progress' | 'action_required' | 'pending' | 'failed' | 'rolled_back'
+  readonly ref?: string | null
+  readonly href?: string | null
+  readonly environment?: string | null
+  readonly approval_grant_id?: number | null
+  readonly blueprint_id?: string | null
+  readonly count?: number | null
+}
+
+export interface TurnChangeTimeline {
+  readonly schema_version: 'change_timeline@1'
+  readonly run_id: string
+  readonly app_id: string | null
+  readonly app_name: string | null
+  readonly title: string
+  readonly overall_status: string
+  readonly plain_english_summary: string
+  readonly stages: readonly TurnChangeTimelineStage[]
+  readonly deploy_bridge?: {
+    readonly mode?: string | null
+    readonly gitops_pr_url?: string | null
+    readonly cluster_agent_id?: string | null
+  } | null
+  readonly updated_at: string
 }
 
 /** PRD-320: a workflow under a reply, by its id: a draft to look at, or the form that starts one with the facts Auto knew. */

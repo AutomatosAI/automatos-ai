@@ -1,9 +1,11 @@
-"""Server-driven goal prerequisite evaluator for Zero-to-Site onboarding (PRD-322 Wave 3 US-301).
+"""Server-driven multi-goal prerequisite evaluator (PRD-322 Wave 3 + PRD-326 Wave 1 US-101).
 
 Pure read-only inspection over persisted workspace state (zero DB mutations, zero secrets).
-Reload-idempotent: calling ``check_goal_prerequisites`` on any turn returns the exact next
-missing server-pinned A2UI card (``model_key@1``, ``connect_app@1``, or ``setup_connection@1``)
-or signals that the workspace is ready to bootstrap / launch ``draft-site-to-deploy``.
+Reload-idempotent across all four canonical goals:
+  - ``publish_site``       (LLM key -> GitHub -> Firebase Hosting -> Site PDLC app -> workflow)
+  - ``add_feature``        (LLM key -> GitHub -> PDLC app -> Locked living_spec@1)
+  - ``connect_automation`` (LLM key -> Composio connection & write scope_tier -> Companion workflow)
+  - ``deploy_service``     (GitHub -> Container registry GHCR + attestations -> Env preset -> Deploy Bridge)
 """
 from __future__ import annotations
 
@@ -11,15 +13,18 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
+from sqlalchemy import func, inspect as sa_inspect, text
 from sqlalchemy.orm import Session
 import yaml
 
 from core import editions
+from core.composio.scope_tiers import SCOPE_TIER_STANDARD, SCOPE_TIER_WRITE_APPROVED
 from core.llm import providers as llm_registry
 from core.models.composio import ComposioConnection, ComposioEntity
 from core.models.core import UserApiKey
 from core.models.credentials import Credential, CredentialType
-from core.models.pdlc_apps import PdlcApp
+from core.models.pdlc_apps import PdlcApp, PROVENANCE_MODES
+from core.models.pdlc_environments import PdlcAppEnvironment
 from core.models.workflow_definitions import WorkflowDefinition
 from modules.tools.execution.key_card import key_card_part
 from modules.tools.execution.setup_card import setup_card_part
@@ -27,7 +32,17 @@ from services import provider_access
 from services.workflow_engine import drafts as wf_drafts
 
 GOAL_PUBLISH_SITE = "publish_site"
+GOAL_ADD_FEATURE = "add_feature"
+GOAL_CONNECT_AUTOMATION = "connect_automation"
+GOAL_DEPLOY_SERVICE = "deploy_service"
+SUPPORTED_GOALS = (
+    GOAL_PUBLISH_SITE,
+    GOAL_ADD_FEATURE,
+    GOAL_CONNECT_AUTOMATION,
+    GOAL_DEPLOY_SERVICE,
+)
 WORKFLOW_DRAFT_SITE = "draft-site-to-deploy"
+
 _GOAL_ALIASES: Mapping[str, str] = {
     "publish_site": GOAL_PUBLISH_SITE,
     "publish-site": GOAL_PUBLISH_SITE,
@@ -37,12 +52,29 @@ _GOAL_ALIASES: Mapping[str, str] = {
     "draft-site": GOAL_PUBLISH_SITE,
     "website": GOAL_PUBLISH_SITE,
     "site": GOAL_PUBLISH_SITE,
+    "add_feature": GOAL_ADD_FEATURE,
+    "add-feature": GOAL_ADD_FEATURE,
+    "build_feature": GOAL_ADD_FEATURE,
+    "new_feature": GOAL_ADD_FEATURE,
+    "connect_automation": GOAL_CONNECT_AUTOMATION,
+    "connect-automation": GOAL_CONNECT_AUTOMATION,
+    "setup_automation": GOAL_CONNECT_AUTOMATION,
+    "automation": GOAL_CONNECT_AUTOMATION,
+    "deploy_service": GOAL_DEPLOY_SERVICE,
+    "deploy-service": GOAL_DEPLOY_SERVICE,
+    "deploy_app": GOAL_DEPLOY_SERVICE,
+    "service_deploy": GOAL_DEPLOY_SERVICE,
 }
-
 
 _SITE_TARGET_WORDS = frozenset({"site", "website"})
 _SITE_PUBLISH_WORDS = frozenset({"publish", "publishing", "deploy", "deploying", "launch", "draft", "firebase"})
 _NON_PUBLISH_WORDS = frozenset({"audit", "pentest", "scan", "delete", "remove", "teardown", "destroy"})
+_WRITE_TIERS = frozenset({SCOPE_TIER_WRITE_APPROVED, SCOPE_TIER_STANDARD, "full_write"})
+_DIRECT_PAYS = frozenset({
+    provider_access.PAYS_OWN_KEY,
+    provider_access.PAYS_INSTALL_KEY,
+    provider_access.PAYS_OWN_SERVER,
+})
 
 
 def normalize_goal(raw: Optional[str]) -> str:
@@ -55,14 +87,8 @@ def normalize_goal(raw: Optional[str]) -> str:
     words = set(re.findall(r"[a-z0-9]+", cleaned))
     if (words & _SITE_TARGET_WORDS) and (words & _SITE_PUBLISH_WORDS) and not (words & _NON_PUBLISH_WORDS):
         return GOAL_PUBLISH_SITE
-    raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {GOAL_PUBLISH_SITE}.")
-
-
-_DIRECT_PAYS = frozenset({
-    provider_access.PAYS_OWN_KEY,
-    provider_access.PAYS_INSTALL_KEY,
-    provider_access.PAYS_OWN_SERVER,
-})
+    supported = ", ".join(SUPPORTED_GOALS)
+    raise ValueError(f"Unsupported onboarding goal '{raw}'. Supported goals: {supported}.")
 
 
 def _check_llm_key(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any], Optional[Dict[str, Any]]]:
@@ -88,7 +114,7 @@ def _check_llm_key(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any
         "provider": "openrouter",
         "label": "OpenRouter",
         "needs_address": False,
-        "reason": "Add an AI provider key so Auto can power your site workflow.",
+        "reason": "Add an AI provider key so Auto can power your workflow.",
     })
     return False, {"providers": [], "byok_configured": False}, card
 
@@ -108,10 +134,7 @@ def _check_github(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any]
     )
     if gh_app is not None and str(gh_app.test_status or "").lower() != "expired":
         return True, {"mode": "github_app", "credential_id": int(gh_app.id), "name": str(gh_app.name)}, None, ""
-
     if caps.calls_composio:
-        from sqlalchemy import func
-
         conn = (
             db.query(ComposioConnection.id, ComposioConnection.alias)
             .join(ComposioEntity, ComposioEntity.id == ComposioConnection.entity_id)
@@ -127,7 +150,6 @@ def _check_github(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any]
             return True, {"mode": "composio", "alias": str(conn.alias or "default")}, None, ""
         card = {"type": "connect_app@1", "app_name": "GITHUB", "display_name": "GitHub"}
         return False, {"mode": None, "preferred_mode": "composio"}, card, "platform_connect_app"
-
     card = setup_card_part({
         "credential_type": "github_app",
         "reason": "Connect a GitHub App so Automatos can create a private repo and open pull requests.",
@@ -161,7 +183,7 @@ def _check_deploy_target(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[st
     return False, {"provider": "google_firebase_hosting", "targets": []}, card
 
 
-def _check_pdlc_app(
+def _check_pdlc_site_app(
     db: Session, workspace_id: UUID, active_target_ids: set[int]
 ) -> Tuple[bool, Dict[str, Any]]:
     apps = (
@@ -226,57 +248,12 @@ def _step_entry(step_id: str, label: str, ok: bool, details: Dict[str, Any]) -> 
     return {"id": step_id, "label": label, "status": "done" if ok else "missing", "details": details}
 
 
-def check_goal_prerequisites(
-    db: Session, workspace_id: UUID, goal: str = GOAL_PUBLISH_SITE
-) -> Dict[str, Any]:
-    """Evaluate all Zero-to-Site prerequisites from DB state and return the next missing A2UI card."""
-    canonical_goal = normalize_goal(goal)
-    llm_ok, llm_details, llm_card = _check_llm_key(db, workspace_id)
-    gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
-    deploy_ok, deploy_details, deploy_card = _check_deploy_target(db, workspace_id)
-    active_target_ids = {int(t["id"]) for t in deploy_details.get("targets", [])}
-    app_ok, app_details = _check_pdlc_app(db, workspace_id, active_target_ids)
-    wf_ok, wf_details = _check_workflow(db, workspace_id)
-
-    steps = [
-        _step_entry("llm_key", "AI model key", llm_ok, llm_details),
-        _step_entry("github", "GitHub connection", gh_ok, gh_details),
-        _step_entry("deploy_target", "Firebase Hosting deploy target", deploy_ok, deploy_details),
-        _step_entry("pdlc_app", "Site repository & PDLC app", app_ok, app_details),
-        _step_entry("workflow", "Draft-site-to-deploy workflow", wf_ok, wf_details),
-    ]
-    next_step, next_card, recommended_action = _pick_next_action(
-        llm_ok=llm_ok, llm_card=llm_card,
-        gh_ok=gh_ok, gh_card=gh_card, gh_action=gh_action,
-        deploy_ok=deploy_ok, deploy_card=deploy_card,
-        app_ok=app_ok, wf_ok=wf_ok,
-    )
-    completed = sum(1 for s in steps if s["status"] == "done")
-    return {
-        "goal": canonical_goal,
-        "ready": llm_ok and gh_ok and deploy_ok and app_ok,
-        "workflow_installed": wf_ok,
-        "workflow_name": WORKFLOW_DRAFT_SITE,
-        "completed_count": completed,
-        "total_steps": len(steps),
-        "steps": steps,
-        "next_step": next_step,
-        "next_card": next_card,
-        "recommended_action": recommended_action,
-    }
-
-
-def _pick_next_action(
+def _pick_publish_site_next(
     *,
-    llm_ok: bool,
-    llm_card: Optional[Dict[str, Any]],
-    gh_ok: bool,
-    gh_card: Optional[Dict[str, Any]],
-    gh_action: str,
-    deploy_ok: bool,
-    deploy_card: Optional[Dict[str, Any]],
-    app_ok: bool,
-    wf_ok: bool,
+    llm_ok: bool, llm_card: Optional[Dict[str, Any]],
+    gh_ok: bool, gh_card: Optional[Dict[str, Any]], gh_action: str,
+    deploy_ok: bool, deploy_card: Optional[Dict[str, Any]],
+    app_ok: bool, wf_ok: bool,
 ) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[str]]:
     if not llm_ok:
         return "llm_key", llm_card, "platform_show_key_card"
@@ -291,8 +268,249 @@ def _pick_next_action(
     return None, None, "platform_offer_workflow_start"
 
 
+def _eval_publish_site(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    llm_ok, llm_details, llm_card = _check_llm_key(db, workspace_id)
+    gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
+    deploy_ok, deploy_details, deploy_card = _check_deploy_target(db, workspace_id)
+    active_target_ids = {int(t["id"]) for t in deploy_details.get("targets", [])}
+    app_ok, app_details = _check_pdlc_site_app(db, workspace_id, active_target_ids)
+    wf_ok, wf_details = _check_workflow(db, workspace_id)
+
+    steps = [
+        _step_entry("llm_key", "AI model key", llm_ok, llm_details),
+        _step_entry("github", "GitHub connection", gh_ok, gh_details),
+        _step_entry("deploy_target", "Firebase Hosting deploy target", deploy_ok, deploy_details),
+        _step_entry("pdlc_app", "Site repository & PDLC app", app_ok, app_details),
+        _step_entry("workflow", "Draft-site-to-deploy workflow", wf_ok, wf_details),
+    ]
+    next_step, next_card, rec = _pick_publish_site_next(
+        llm_ok=llm_ok, llm_card=llm_card, gh_ok=gh_ok, gh_card=gh_card, gh_action=gh_action,
+        deploy_ok=deploy_ok, deploy_card=deploy_card, app_ok=app_ok, wf_ok=wf_ok,
+    )
+    return {
+        "goal": GOAL_PUBLISH_SITE,
+        "ready": llm_ok and gh_ok and deploy_ok and app_ok,
+        "workflow_installed": wf_ok,
+        "workflow_name": WORKFLOW_DRAFT_SITE,
+        "completed_count": sum(1 for s in steps if s["status"] == "done"),
+        "total_steps": len(steps),
+        "steps": steps,
+        "next_step": next_step,
+        "next_card": next_card,
+        "recommended_action": rec,
+    }
+
+
+def _eval_add_feature(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    llm_ok, llm_details, llm_card = _check_llm_key(db, workspace_id)
+    gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
+    apps = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id).order_by(PdlcApp.name.asc()).all()
+    app_ok = bool(apps)
+    app_details = {"apps": [{"id": str(a.id), "name": a.name, "repository": a.repository} for a in apps[:10]]}
+    specs = []
+    if db.bind is not None and sa_inspect(db.bind).has_table("deliverables"):
+        specs = db.execute(
+            text(
+                "SELECT id, title FROM deliverables "
+                "WHERE workspace_id = :ws_id AND artifact_type = 'living_spec' AND deleted_at IS NULL "
+                "ORDER BY created_at DESC LIMIT 5"
+            ),
+            {"ws_id": str(workspace_id)},
+        ).fetchall()
+    spec_ok = bool(specs)
+    spec_details = {"living_specs": [{"id": str(s[0]), "title": str(s[1] or "")} for s in specs]}
+    steps = [
+        _step_entry("llm_key", "AI model key", llm_ok, llm_details),
+        _step_entry("github", "GitHub connection", gh_ok, gh_details),
+        _step_entry("pdlc_app", "Target PDLC app registered", app_ok, app_details),
+        _step_entry("living_spec", "Locked Living Spec (L2)", spec_ok, spec_details),
+    ]
+    next_step, next_card, rec = None, None, "platform_pdlc_start_change"
+    if not llm_ok:
+        next_step, next_card, rec = "llm_key", llm_card, "platform_show_key_card"
+    elif not gh_ok:
+        next_step, next_card, rec = "github", gh_card, gh_action or "platform_connect_app"
+    elif not app_ok:
+        next_step, next_card, rec = "pdlc_app", setup_card_part({
+            "credential_type": "github_app",
+            "reason": "Connect and register your target app repository in PDLC Studio first.",
+        }), "platform_pdlc_list_apps"
+    elif not spec_ok:
+        next_step, next_card, rec = "living_spec", None, "platform_ask_interview"
+    return {
+        "goal": GOAL_ADD_FEATURE,
+        "ready": llm_ok and gh_ok and app_ok and spec_ok,
+        "completed_count": sum(1 for s in steps if s["status"] == "done"),
+        "total_steps": len(steps),
+        "steps": steps,
+        "next_step": next_step,
+        "next_card": next_card,
+        "recommended_action": rec,
+    }
+
+
+def _check_composio_automation_conn(
+    db: Session, workspace_id: UUID, *, target_app: Optional[str], requires_write: bool,
+) -> Tuple[bool, Dict[str, Any], Optional[Dict[str, Any]], str]:
+    app_upper = str(target_app or "GMAIL").strip().upper()
+    rows = (
+        db.query(ComposioConnection.id, ComposioConnection.app_name, ComposioConnection.alias, ComposioConnection.scope_tier)
+        .join(ComposioEntity, ComposioEntity.id == ComposioConnection.entity_id)
+        .filter(
+            ComposioEntity.workspace_id == workspace_id,
+            func.lower(ComposioConnection.status) == "active",
+        )
+        .all()
+    )
+    matching = [r for r in rows if str(r.app_name or "").upper() == app_upper]
+    tiers = sorted({str(r.scope_tier or "read_only").lower() for r in matching})
+    if app_upper == "SHOPIFY" and not matching:
+        return (
+            False,
+            {"app_name": "SHOPIFY", "connected": False, "setup_card_hint": "shopify_pcd_guide"},
+            {
+                "type": "connect_app@1",
+                "app_name": "SHOPIFY",
+                "display_name": "Shopify",
+                "setup_card_hint": "shopify_pcd_guide",
+            },
+            "platform_connect_app",
+        )
+    if not matching:
+        card: Dict[str, Any] = {"type": "connect_app@1", "app_name": app_upper, "display_name": app_upper.title()}
+        if requires_write:
+            card["scope_tier"] = SCOPE_TIER_WRITE_APPROVED
+        return False, {"app_name": app_upper, "connected": False, "tiers": []}, card, "platform_connect_app"
+    if requires_write and not any(t in _WRITE_TIERS for t in tiers):
+        upgrade_card = {
+            "type": "connect_app@1",
+            "app_name": app_upper,
+            "display_name": app_upper.title(),
+            "scope_tier": SCOPE_TIER_WRITE_APPROVED,
+            "forceReauth": True,
+            "reason": f"Upgrade {app_upper.title()} from read_only to write_approved to allow write automation actions.",
+        }
+        return (
+            False,
+            {"app_name": app_upper, "connected": True, "tiers": tiers, "upgrade_required": True},
+            upgrade_card,
+            "platform_connect_app",
+        )
+    return True, {"app_name": app_upper, "connected": True, "tiers": tiers}, None, ""
+
+
+def _eval_connect_automation(
+    db: Session, workspace_id: UUID, *, target_app: Optional[str], requires_write: bool,
+) -> Dict[str, Any]:
+    llm_ok, llm_details, llm_card = _check_llm_key(db, workspace_id)
+    conn_ok, conn_details, conn_card, conn_action = _check_composio_automation_conn(
+        db, workspace_id, target_app=target_app, requires_write=requires_write,
+    )
+    wf_count = (
+        db.query(WorkflowDefinition.id)
+        .filter(WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.archived_at.is_(None))
+        .count()
+    )
+    wf_ok = wf_count > 0
+    steps = [
+        _step_entry("llm_key", "AI model key", llm_ok, llm_details),
+        _step_entry("composio_connection", "App connection & write scope", conn_ok, conn_details),
+        _step_entry("companion_workflow", "Companion automation workflow", wf_ok, {"workflow_count": wf_count}),
+    ]
+    next_step, next_card, rec = None, None, "platform_offer_workflow_start"
+    if not llm_ok:
+        next_step, next_card, rec = "llm_key", llm_card, "platform_show_key_card"
+    elif not conn_ok:
+        next_step, next_card, rec = "composio_connection", conn_card, conn_action or "platform_connect_app"
+    elif not wf_ok:
+        next_step, next_card, rec = "companion_workflow", None, "platform_draft_workflow"
+    return {
+        "goal": GOAL_CONNECT_AUTOMATION,
+        "ready": llm_ok and conn_ok and wf_ok,
+        "completed_count": sum(1 for s in steps if s["status"] == "done"),
+        "total_steps": len(steps),
+        "steps": steps,
+        "next_step": next_step,
+        "next_card": next_card,
+        "recommended_action": rec,
+    }
+
+
+def _eval_deploy_service(db: Session, workspace_id: UUID) -> Dict[str, Any]:
+    gh_ok, gh_details, gh_card, gh_action = _check_github(db, workspace_id)
+    apps = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id).all()
+    reg_apps = [
+        a for a in apps
+        if (a.image_repository or "").strip().lower().startswith("ghcr.io/")
+        and a.provenance_mode in PROVENANCE_MODES
+    ]
+    reg_ok = bool(reg_apps)
+    envs = db.query(PdlcAppEnvironment).filter(PdlcAppEnvironment.workspace_id == workspace_id).all()
+    env_ok = bool(envs)
+    bridge_ok = any(
+        isinstance(e.bridge_config, Mapping)
+        and (
+            str(e.bridge_config.get("gitops_repository") or "").strip()
+            or str(e.bridge_config.get("cluster_slug") or "").strip()
+        )
+        for e in envs
+    )
+    steps = [
+        _step_entry("github", "GitHub App / Actions", gh_ok, gh_details),
+        _step_entry("container_registry", "Container registry (ghcr.io) & attestations", reg_ok, {
+            "attested_apps": [str(a.id) for a in reg_apps],
+        }),
+        _step_entry("env_preset", "Environment preset (dev/stg/prod)", env_ok, {"environment_count": len(envs)}),
+        _step_entry("deploy_bridge", "Deploy Bridge (gitops_pr or cluster_agent)", bridge_ok, {
+            "bridge_configured": bridge_ok,
+        }),
+    ]
+    next_step, next_card, rec = None, None, "platform_pdlc_list_apps"
+    if not gh_ok:
+        next_step, next_card, rec = "github", gh_card, gh_action or "platform_connect_app"
+    elif not reg_ok:
+        next_step, next_card, rec = "container_registry", None, "platform_pdlc_get_app"
+    elif not env_ok:
+        next_step, next_card, rec = "env_preset", None, "platform_pdlc_get_app"
+    elif not bridge_ok:
+        next_step, next_card, rec = "deploy_bridge", None, "platform_pdlc_get_app"
+    return {
+        "goal": GOAL_DEPLOY_SERVICE,
+        "ready": gh_ok and reg_ok and env_ok and bridge_ok,
+        "completed_count": sum(1 for s in steps if s["status"] == "done"),
+        "total_steps": len(steps),
+        "steps": steps,
+        "next_step": next_step,
+        "next_card": next_card,
+        "recommended_action": rec,
+    }
+
+
+def check_goal_prerequisites(
+    db: Session,
+    workspace_id: UUID,
+    goal: str = GOAL_PUBLISH_SITE,
+    *,
+    target_app: Optional[str] = None,
+    requires_write: bool = True,
+) -> Dict[str, Any]:
+    """Evaluate workspace prerequisites for ``publish_site``, ``add_feature``, ``connect_automation``, or ``deploy_service``."""
+    canonical_goal = normalize_goal(goal)
+    if canonical_goal == GOAL_PUBLISH_SITE:
+        return _eval_publish_site(db, workspace_id)
+    if canonical_goal == GOAL_ADD_FEATURE:
+        return _eval_add_feature(db, workspace_id)
+    if canonical_goal == GOAL_CONNECT_AUTOMATION:
+        return _eval_connect_automation(db, workspace_id, target_app=target_app, requires_write=requires_write)
+    return _eval_deploy_service(db, workspace_id)
+
+
 __all__ = [
+    "GOAL_ADD_FEATURE",
+    "GOAL_CONNECT_AUTOMATION",
+    "GOAL_DEPLOY_SERVICE",
     "GOAL_PUBLISH_SITE",
+    "SUPPORTED_GOALS",
     "WORKFLOW_DRAFT_SITE",
     "check_goal_prerequisites",
     "normalize_goal",

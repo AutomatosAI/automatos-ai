@@ -35,6 +35,7 @@ import { useMemo, type ReactElement } from 'react'
 import { FollowUpLines } from '@/components/proactive/follow-up-line'
 import { ReplyChips as HostReplyChips } from '@/components/proactive/reply-chips'
 import { ThreadCalibration } from '@/components/proactive/thread-calibration'
+import { ThreadChangeTimeline } from '@/components/proactive/thread-change-timeline'
 import { BriefAndSuggestionCards } from '@/components/proactive/thread-cards'
 import { ThreadConnectApps } from '@/components/proactive/thread-connect-apps'
 import { ThreadDashboardCard } from '@/components/proactive/thread-dashboard-card'
@@ -43,6 +44,7 @@ import { ThreadModelKeys } from '@/components/proactive/thread-model-keys'
 import { ThreadSetupConnections } from '@/components/proactive/thread-setup-connections'
 import { ThreadWorkflow } from '@/components/proactive/thread-workflow'
 import {
+  changeTimelineOfMessage,
   connectAppsOfMessage,
   dashboardCardOfMessage,
   followUpsOfMessage,
@@ -57,6 +59,7 @@ import { threadPartsOf } from '@/lib/proactive/thread-parts'
 import type { Brief, Calibration } from '@/lib/proactive/types'
 import { cn } from '@/lib/utils'
 import type {
+  TurnChangeTimeline,
   TurnConnectApp,
   TurnDashboardCard,
   TurnFollowUp,
@@ -85,6 +88,7 @@ interface ReplyExtrasPlan {
   readonly setupConnections: readonly TurnSetupConnection[]
   readonly dashboardCard: TurnDashboardCard | null
   readonly workflow: TurnWorkflowCard | null
+  readonly changeTimeline: TurnChangeTimeline | null
   readonly grillMe: TurnGrillMeCard | null
   readonly calibration: Calibration | null
   readonly followUps: readonly TurnFollowUp[]
@@ -104,6 +108,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
     setupConnections: setupConnectionsOfMessage(message),
     dashboardCard: dashboardCardOfMessage(message) ?? null,
     workflow: workflowCardOfMessage(message) ?? null,
+    changeTimeline: changeTimelineOfMessage(message) ?? null,
     grillMe: grillMeCardOfMessage(message) ?? null,
     calibration: shows('calibration') ? (thread.calibration ?? null) : null,
     followUps: shows('follow_up') ? followUpsOfMessage(message) : NONE,
@@ -113,7 +118,7 @@ function planOf({ message }: ReplySource, skipped: ReadonlySet<ReplyExtraKind>, 
 
 function isEmpty(plan: ReplyExtrasPlan): boolean {
   const lists = [plan.suggestionIds, plan.connectApps, plan.modelKeys, plan.setupConnections, plan.followUps, plan.chips]
-  const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.workflow, plan.grillMe]
+  const cards = [plan.brief, plan.calibration, plan.dashboardCard, plan.workflow, plan.changeTimeline, plan.grillMe]
   return cards.every((card) => card === null) && lists.every((list) => list.length === 0)
 }
 
@@ -154,6 +159,7 @@ export function ReplyExtras({ message, skip, onReply, className }: ReplyExtrasPr
         <ThreadDashboardCard card={plan.dashboardCard} chatId={source.chatId} repliedAt={repliedAtOf(source.message)} className={cards} />
       ) : null}
       {plan.workflow ? <ThreadWorkflow card={plan.workflow} className={cards} /> : null}
+      {plan.changeTimeline ? <ThreadChangeTimeline timeline={plan.changeTimeline} className={cards} /> : null}
       {plan.grillMe ? (
         <ThreadGrillMe
           card={plan.grillMe}

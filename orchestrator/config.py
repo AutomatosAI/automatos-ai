@@ -680,6 +680,9 @@ class Config:
     # PRD-325 Wave 3: Stage B2 semantic NLI pass controls for governed Compound Learning.
     PDLC_COMPOUND_NLI_ENABLED: bool = os.getenv("PDLC_COMPOUND_NLI_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
     PDLC_COMPOUND_NLI_TOP_K: int = max(1, min(20, int(os.getenv("PDLC_COMPOUND_NLI_TOP_K", "5"))))
+    # PRD-326 Wave 1: Server-derived webhook host for K8s NetworkPolicy egress pinning & GitOps reconcile HMAC secret.
+    AUTOMATOS_PUBLIC_WEBHOOK_HOST: str = (os.getenv("AUTOMATOS_PUBLIC_WEBHOOK_HOST", "") or "").strip()
+    PDLC_GITOPS_RECONCILE_SECRET: str = (os.getenv("PDLC_GITOPS_RECONCILE_SECRET", "") or "").strip()
     # Which engine answers web_search: auto = the first configured of
     # openrouter -> composio -> searxng. "off" disables search but not fetch.
     _WEB_SEARCH_PROVIDER_RAW = (os.getenv("WEB_SEARCH_PROVIDER", "auto") or "auto").strip().lower()

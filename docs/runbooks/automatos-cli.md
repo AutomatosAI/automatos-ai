@@ -122,10 +122,11 @@ Human-only workspace routes (`connections`, `credentials`, `datasources`, `alert
 automatos auth login --user --url "https://<your install's API>"
 automatos auth status --user --json
 
-# Unified external connections & Firebase Hosting OAuth status (PRD-322)
+# Unified external connections & Firebase Hosting OAuth status (PRD-322 / PRD-326)
 automatos connections list --json
 automatos connections list --category cloud_and_sandboxes --capability deploy_target --json
 automatos connections firebase-oauth-status --json
+automatos connections sync-composio --json
 
 # PDLC apps, approval policy, GitHub link, Change Proofs, signed releases, and incident traceability
 automatos pdlc status --json
@@ -177,6 +178,12 @@ automatos pdlc compound approve-supersede <learning_id> --reason "Replaces legac
 automatos pdlc compound propose-pr <learning_id> --target-artifact "AGENTS.md" --base-branch main --open-draft-pr --apply-to-memory --json
 automatos pdlc compound reject <learning_id> --reason "Superseded by newer architecture decision" --json
 automatos pdlc compound drill <learning_id> --json
+
+# 3-Stage Environments, GitOps Promotion & Unified Change Timeline (PRD-326 Wave 1)
+automatos pdlc envs list <app_id> --json
+automatos pdlc envs apply-preset <app_id> --preset three_stage_k8s --json
+automatos pdlc envs promote <app_id> prod --image-digest sha256:<64-hex> --commit-sha <40-hex> --source-run-id <run_id> --approval-grant-id 914 --json
+automatos pdlc timeline <run_id> --json
 
 # End the human session when done
 automatos auth logout --user

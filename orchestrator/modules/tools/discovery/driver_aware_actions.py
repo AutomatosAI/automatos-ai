@@ -49,6 +49,12 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_create_room",                           # PRD-312 US-312-02: driving human opens & owns the room
     "platform_check_site_setup",                      # PRD-322 US-304: gates inline setup cards to workspace admins
     "platform_bootstrap_site_pdlc",                   # PRD-322 US-304: admin-gated repo & PdlcApp bootstrap
+    "platform_pdlc_list_apps",                        # PRD-326 W1: workspace playbooks:read person check
+    "platform_pdlc_get_app",                          # PRD-326 W1: workspace playbooks:read person check
+    "platform_pdlc_compile_spec",                     # PRD-326 W1: playbooks:create + PRD-306 message access check
+    "platform_pdlc_start_change",                     # PRD-326 W1: playbooks:create + signed-in person starts run
+    "platform_pdlc_list_changes",                     # PRD-326 W1: workspace playbooks:read person check
+    "platform_sync_composio_connections",             # PRD-326 W1: admin-only Composio dashboard sync
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]

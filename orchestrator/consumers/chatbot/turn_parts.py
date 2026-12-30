@@ -62,6 +62,7 @@ from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 from modules.tools.execution.call_effects import (  # stdlib only: the seam stays light
     APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
 )
+from modules.tools.execution.change_timeline_card import change_timeline_part
 from modules.tools.execution.dashboard_card import CARD_KEY, DASHBOARD_CARD_PART, SHOW_TILE, card_part
 from modules.tools.execution.grill_me_card import ASK_INTERVIEW, GRILL_ME_CARD_PART, card_part as interview_part
 from modules.tools.execution.grill_me_card import CARD_KEY as INTERVIEW_KEY
@@ -498,6 +499,9 @@ def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
                      if answer is not None and _row_id(answer.get("follow_up_id")))
 
 
+_ALLOWED_SITE_CONNECT_APPS = frozenset({"GITHUB", "GMAIL", "SLACK", "SHOPIFY"})
+
+
 def _validate_site_card(raw: Any) -> Optional[Part]:
     if not isinstance(raw, dict):
         return None
@@ -506,9 +510,28 @@ def _validate_site_card(raw: Any) -> Optional[Part]:
         return key_card_part(raw)
     if part_type == SETUP_CONNECTION_PART:
         return setup_card_part(raw)
-    if part_type == CONNECT_APP_PART and raw.get("app_name") == "GITHUB":
-        return {"type": CONNECT_APP_PART, "app_name": "GITHUB", "display_name": "GitHub"}
+    if part_type == CONNECT_APP_PART:
+        app_name = str(raw.get("app_name") or "").strip().upper()
+        if app_name not in _ALLOWED_SITE_CONNECT_APPS:
+            return None
+        display = str(raw.get("display_name") or app_name.title()).strip()[:80]
+        card: Part = {"type": CONNECT_APP_PART, "app_name": app_name, "display_name": display}
+        if raw.get("scope_tier") in ("read_only", "write_approved"):
+            card["scope_tier"] = str(raw["scope_tier"])
+        if raw.get("forceReauth") is True:
+            card["forceReauth"] = True
+        if raw.get("setup_card_hint") == "shopify_pcd_guide":
+            card["setup_card_hint"] = "shopify_pcd_guide"
+        return card
     return None
+
+
+def _change_timeline_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    cards = [
+        part for part in (change_timeline_part(action, action_answer(result)) for action, _params, result in outcomes)
+        if part
+    ]
+    return (cards[-1],) if cards else ()
 
 
 def _site_setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
@@ -579,6 +602,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *_deliverable_cards(outcomes),
         *_dashboard_card(outcomes),
         *_grill_me_card(outcomes),
+        *_change_timeline_card(outcomes),
         *workflow_card(outcomes, action_answer),
     )
 

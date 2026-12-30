@@ -339,7 +339,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # 2026-12-26 (PRD-321 Wave 3): prd321_w3_pdlc_release_and_after_20261226 chains onto prd321_w2_pdlc_ticket_to_merge_20261226 —
 # release provenance/observability columns on pdlc_apps, pdlc_releases, and pdlc_incident_links.
 # 2026-12-27 (Track C + Track D): track_c_cli_host_owner_and_scope_20261227 -> track_d_multi_account_composio_bindings_20261227
-EXPECTED_HEAD = "prd325_w3_compound_learnings_20261229"
+EXPECTED_HEAD = "prd326_w1_pdlc_envs_and_gitops_20261230"
 
 
 def _literal(node: ast.AST):

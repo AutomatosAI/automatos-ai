@@ -64,7 +64,9 @@ D1 = {"platform_update_task_status", "platform_update_task", "platform_assign_to
       # platform_schedule_task sets one; a pause does not wait.
       "platform_update_scheduled_task_status",
       # PRD-322 Wave 3 (US-304): bootstrapping a Zero-to-Site repository + PdlcApp asks first.
-      "platform_bootstrap_site_pdlc"}
+      "platform_bootstrap_site_pdlc",
+      # PRD-326 Wave 1 (US-101): starting a governed PDLC change run asks first.
+      "platform_pdlc_start_change"}
 # Owner-only only when the call closes the card, or (an update) sets the playbook's timer.
 CONDITIONAL = {"platform_update_task_status", "platform_update_task", "platform_update_playbook"}
 

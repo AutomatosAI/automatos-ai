@@ -99,4 +99,27 @@ def firebase_oauth_status(ctx: AppContext) -> None:
     emit_kv_table(ctx, data)
 
 
+@connections_group.command(
+    "sync-composio",
+    help="Reconcile ACTIVE Composio dashboard accounts into the workspace connection registry.",
+)
+@common_options
+@click.pass_obj
+def sync_composio(ctx: AppContext) -> None:
+    with human_client(ctx) as client:
+        data = client.request_json("POST", "/api/composio/connections/sync")
+    if not isinstance(data, dict):
+        emit_data(data, ctx.output_mode)
+        return
+    synced = data.get("synced") if isinstance(data.get("synced"), list) else []
+    synced_count = data.get("synced_count") if isinstance(data.get("synced_count"), int) else len(synced)
+    rows = [
+        ("synced_count", synced_count),
+        ("skipped", data.get("skipped", 0)),
+        ("total_active", data.get("total_active", len(synced))),
+        ("synced_apps", ", ".join(str(item.get("app_name", "")) for item in synced if isinstance(item, dict)) or "-"),
+    ]
+    emit_data(data, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
+
+
 __all__ = ["connections_group"]
