@@ -57,6 +57,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_sync_composio_connections",             # PRD-326 W1: admin-only Composio dashboard sync
     "platform_pdlc_compose_blueprint",                # PRD-326 W2A: playbooks:create + human-confirmed blueprint compose
     "platform_pdlc_get_blueprint",                    # PRD-326 W2A: playbooks:read blueprint lookup
+    "platform_pdlc_list_clusters",                    # PRD-326 W2B: playbooks:read Cluster Agent list
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]

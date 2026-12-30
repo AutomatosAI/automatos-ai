@@ -191,6 +191,14 @@ automatos pdlc blueprint show <blueprint_id> --json
 automatos pdlc blueprint stage <blueprint_id> --confirm --connector-action composio.gmail.gmail_send_email --webhook-profile ddef_hmac --allowlist ops-stg@example.com --redact-field recipient_email --json
 automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:<64-hex> --commit-sha <40-hex> --source-run-id <run_id> --approval-grant-id 914 --json
 
+# Outbound Private Cluster Agents & Zero-Secret Helm Values (PRD-326 Wave 2B)
+automatos pdlc cluster bootstrap-token --name "Prod k3s East" --cluster-slug prod-k3s-east --namespace acme-dev --namespace acme-prod --managed-secret automatos-managed-webhook --sandbox-namespace automatos-sandbox --json
+automatos pdlc cluster list --json
+automatos pdlc cluster jobs <cluster_id> --json
+automatos pdlc cluster rotate-keys <cluster_id> --json
+automatos pdlc cluster revoke <cluster_id> --json
+automatos pdlc cluster helm-values --cluster-slug prod-k3s-east --namespace acme-dev --namespace acme-prod --managed-secret automatos-managed-webhook --control-plane-url https://api.automatos.app --sandbox-namespace automatos-sandbox
+
 # End the human session when done
 automatos auth logout --user
 ```

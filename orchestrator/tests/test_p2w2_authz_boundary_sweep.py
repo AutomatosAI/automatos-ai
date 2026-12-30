@@ -149,6 +149,14 @@ OWN_AUTH_ROUTES = {
     # PRD-326 W1 (US-103): ArgoCD/Flux GitOps reconcile callback — HMAC-SHA256 verified
     # (X-Automatos-Signature-256 against PDLC_GITOPS_RECONCILE_SECRET), workspace-scoped.
     ("POST", "/api/v1/pdlc/gitops/reconcile-webhook"),
+    # PRD-326 W2B (US-204): Outbound Cluster Agent machine-auth PoP endpoints (api/pdlc_clusters.py).
+    # /register consumes a single-use SHA-256 bootstrap token; /poll and /jobs/{job_id}/report verify
+    # BOTH rotating poll_credential (constant-time SHA-256) AND Ed25519 PoP signature (±60s skew);
+    # /rotate-keys accepts either Ed25519 PoP agent auth OR human require_a_person + workspace:manage.
+    ("POST", "/api/v1/pdlc/clusters/register"),
+    ("POST", "/api/v1/pdlc/clusters/{cluster_id}/poll"),
+    ("POST", "/api/v1/pdlc/clusters/{cluster_id}/jobs/{job_id}/report"),
+    ("POST", "/api/v1/pdlc/clusters/{cluster_id}/rotate-keys"),
     # Shopify machine lane — _verify_internal_key shared-secret auth
     # (api/verticals.py provisioning + GDPR forwarding rides the same key).
     ("POST", "/api/verticals/{vertical}/gdpr/erase"),

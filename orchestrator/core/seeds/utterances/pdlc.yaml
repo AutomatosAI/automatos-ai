@@ -251,3 +251,18 @@ actions:
     source: phrase_map
   - text: blueprint approval status
     source: phrase_map
+  platform_pdlc_list_clusters:
+  - text: list registered cluster agents
+    source: example
+  - text: show our connected Kubernetes clusters and their allowed namespaces
+    source: example
+  - text: check the heartbeat status of our outbound PDLC cluster agents
+    source: example
+  - text: list cluster agents
+    source: phrase_map
+  - text: pdlc clusters
+    source: phrase_map
+  - text: connected clusters
+    source: phrase_map
+  - text: outbound cluster agent
+    source: phrase_map

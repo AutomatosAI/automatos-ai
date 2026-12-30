@@ -1295,6 +1295,22 @@
     "POST /api/v1/pdlc/changes/{run_id}/release": [
       "pdlc_release:started"
     ],
+    "POST /api/v1/pdlc/clusters/bootstrap-token": [
+      "pdlc.cluster.bootstrap_created"
+    ],
+    "POST /api/v1/pdlc/clusters/register": [
+      "pdlc.cluster.registered"
+    ],
+    "POST /api/v1/pdlc/clusters/{cluster_id}/jobs/{job_id}/report": [
+      "pdlc.cluster.job_reported"
+    ],
+    "POST /api/v1/pdlc/clusters/{cluster_id}/poll": "machine",
+    "POST /api/v1/pdlc/clusters/{cluster_id}/revoke": [
+      "pdlc.cluster.revoked"
+    ],
+    "POST /api/v1/pdlc/clusters/{cluster_id}/rotate-keys": [
+      "pdlc.cluster.keys_rotated"
+    ],
     "POST /api/v1/pdlc/compound/extract": [
       "compound_learning:evaluated"
     ],

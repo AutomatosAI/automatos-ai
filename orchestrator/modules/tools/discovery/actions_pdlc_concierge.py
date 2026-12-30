@@ -233,8 +233,29 @@ def _register_get_blueprint(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_list_clusters(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_pdlc_list_clusters",
+        description=(
+            "List registered outbound-pulling Automatos Cluster Agents for this workspace, "
+            "returning online/degraded/offline/revoked status, last heartbeat timestamp, "
+            "allowed namespaces, managed secret allowlists, and active key_id. Read-only."
+        ),
+        category="pdlc",
+        parameters={"type": "object", "properties": {}, "required": []},
+        permission_level="read",
+        requires_confirmation=False,
+        tags=_READ_TAGS,
+        examples=[
+            "list registered cluster agents",
+            "show our connected Kubernetes clusters and their allowed namespaces",
+            "check the heartbeat status of our outbound PDLC cluster agents",
+        ],
+    ))
+
+
 def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
-    """Register all Wave 1 & Wave 2A Auto PDLC Concierge & Composio sync actions."""
+    """Register all Wave 1, Wave 2A & Wave 2B Auto PDLC Concierge & Composio sync actions."""
     _register_list_apps(registry)
     _register_get_app(registry)
     _register_compile_spec(registry)
@@ -243,6 +264,7 @@ def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
     _register_sync_composio_connections(registry)
     _register_compose_blueprint(registry)
     _register_get_blueprint(registry)
+    _register_list_clusters(registry)
 
 
 __all__ = ["register_pdlc_concierge_actions"]

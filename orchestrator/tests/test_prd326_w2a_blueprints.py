@@ -716,7 +716,7 @@ def test_secret_bridge_fail_closed_and_accurate_statuses():
     with pytest.raises(SecretBridgeError, match="cluster_slug"):
         dispatch_secret_sync("cluster_agent", workspace_slug="ws", app_slug="app", env_name="prod",
                              secret_env_key="K", secret_value=sample_val, bridge_config={})
-    agent = dispatch_secret_sync("cluster_agent", workspace_slug="ws", app_slug="app", env_name="prod",
-                                 secret_env_key="K", secret_value=sample_val,
-                                 bridge_config={"cluster_slug": "k3s-private-01"})
-    assert agent["status"] == "queued_for_cluster_agent_wave2b" and agent["cluster_slug"] == "k3s-private-01"
+    with pytest.raises(SecretBridgeError, match="target_namespace"):
+        dispatch_secret_sync("cluster_agent", workspace_slug="ws", app_slug="app", env_name="prod",
+                             secret_env_key="K", secret_value=sample_val,
+                             bridge_config={"cluster_slug": "k3s-private-01"})

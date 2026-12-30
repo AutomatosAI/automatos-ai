@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcBlueprintPanel } from './pdlc-blueprint-panel'
+import { PdlcClustersPanel } from './pdlc-clusters-panel'
 import { PdlcEnvironmentsPanel } from './pdlc-environments-panel'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
 import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
@@ -551,6 +552,7 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList aria-label="PDLC sections">
           <TabsTrigger value="apps">Apps &amp; Change Proofs</TabsTrigger>
+          <TabsTrigger value="clusters">Clusters</TabsTrigger>
           <TabsTrigger value="reviews">PR Review Bot</TabsTrigger>
           <TabsTrigger value="compound">Compound Learnings</TabsTrigger>
         </TabsList>
@@ -615,6 +617,10 @@ export function PdlcAppsView({ moduleStatus, baselinePollMs = DEFAULT_BASELINE_P
             onPolicyChange={setPolicy}
             onGithubLinkChange={setGithubLink}
           />
+        </TabsContent>
+
+        <TabsContent value="clusters" className="mt-0">
+          {activeTab === 'clusters' && <PdlcClustersPanel canManage={canManage} />}
         </TabsContent>
 
         <TabsContent value="reviews" className="mt-0">

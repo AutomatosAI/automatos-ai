@@ -1,0 +1,123 @@
+'use client'
+
+/**
+ * PRD-326 Wave 2B (US-206) — PDLC Studio Private Cluster Agents Panel.
+ * Lists outbound Cluster Agents, generates single-use Helm bootstrap snippets,
+ * and exposes Jobs, Rotate Keys, and inline-confirmed Revoke actions.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Plus, RefreshCw, Server } from 'lucide-react'
+
+import { EmptyState } from '@/components/shared'
+import { Button } from '@/components/ui/button'
+import { listPdlcClusters, type PdlcClusterAgentRecord } from '@/lib/api/pdlc-clusters'
+import { extractClusterError, PdlcClusterBootstrapForm } from './pdlc-cluster-bootstrap-form'
+import { PdlcClusterRow } from './pdlc-cluster-row'
+
+export interface PdlcClustersPanelProps {
+  readonly canManage?: boolean
+  readonly initialClusters?: readonly PdlcClusterAgentRecord[]
+}
+
+export function PdlcClustersPanel({
+  canManage = true,
+  initialClusters,
+}: PdlcClustersPanelProps) {
+  const [clusters, setClusters] = useState<readonly PdlcClusterAgentRecord[]>(initialClusters ?? [])
+  const [loading, setLoading] = useState(initialClusters === undefined)
+  const [showConnectForm, setShowConnectForm] = useState(false)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const reqGenRef = useRef(0)
+
+  const load = useCallback(async () => {
+    const gen = ++reqGenRef.current
+    setLoading(true)
+    setErrorMsg(null)
+    try {
+      const res = await listPdlcClusters()
+      if (gen === reqGenRef.current) {
+        setClusters(Array.isArray(res?.clusters) ? res.clusters : [])
+      }
+    } catch (err) {
+      if (gen === reqGenRef.current) {
+        setErrorMsg(extractClusterError(err, 'Could not load private cluster agents.'))
+      }
+    } finally {
+      if (gen === reqGenRef.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (initialClusters === undefined) void load()
+  }, [initialClusters, load])
+
+  const handleCreated = (created: PdlcClusterAgentRecord) => {
+    setClusters((prev) => [created, ...prev.filter((c) => c.id !== created.id)])
+    setStatusMsg(`Registered bootstrap token for ${created.name} (${created.cluster_slug}).`)
+  }
+
+  const handleUpdated = (updated: PdlcClusterAgentRecord, msg: string) => {
+    setClusters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+    setStatusMsg(msg)
+  }
+
+  return (
+    <section
+      aria-label="Private cluster agents"
+      data-testid="pdlc-clusters-panel"
+      className="space-y-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Server className="h-4 w-4 text-primary" aria-hidden="true" />
+          <h2 className="text-lg font-semibold text-foreground">Private Cluster Agents</h2>
+          <span className="text-xs text-muted-foreground">({clusters.length})</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+            <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+            Refresh
+          </Button>
+          {canManage && (
+            <Button type="button" size="sm" onClick={() => setShowConnectForm((cur) => !cur)}>
+              <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+              Connect Private Cluster
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
+      {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+
+      {showConnectForm && canManage && (
+        <PdlcClusterBootstrapForm
+          onCreated={handleCreated}
+          onCancel={() => setShowConnectForm(false)}
+        />
+      )}
+
+      {loading && clusters.length === 0 ? (
+        <p className="text-xs text-muted-foreground">Loading private cluster agents…</p>
+      ) : clusters.length === 0 ? (
+        <EmptyState
+          icon={Server}
+          title="No private cluster agents connected"
+          description="Connect a private k3s, EKS, or GKE cluster with an outbound-only Helm agent — zero inbound firewall holes."
+        />
+      ) : (
+        <div className="space-y-3">
+          {clusters.map((cluster) => (
+            <PdlcClusterRow
+              key={cluster.id}
+              cluster={cluster}
+              canManage={canManage}
+              onUpdated={handleUpdated}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

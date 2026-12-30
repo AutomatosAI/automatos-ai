@@ -30,6 +30,7 @@ from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import (
+    BRIDGE_MODE_CLUSTER_AGENT,
     BRIDGE_MODE_GITOPS_PR,
     ENV_STATUS_ARCHIVED,
     PROMOTION_STATUS_FAILED,
@@ -44,6 +45,11 @@ from core.services.approval_grants import create_grant, is_authorising
 from core.workspaces.audit import AuditService
 from services.pdlc.approvals import get_approval_policy, policy_rules
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
+from services.pdlc.cluster_agent_service import (
+    ClusterAgentError,
+    enqueue_promotion_deploy_job,
+    find_online_cluster_agent,
+)
 from services.pdlc.env_presets import (
     EnvironmentConfigError,
     apply_env_preset,
@@ -463,6 +469,27 @@ def _load_active_env_or_404(db: Session, workspace_id: UUID, app_id: UUID, env_n
     return env
 
 
+def _maybe_enqueue_cluster_deploy(
+    db: Session,
+    workspace_id: UUID,
+    person: int,
+    app: PdlcApp,
+    env: PdlcAppEnvironment,
+    promo: PdlcEnvironmentPromotion,
+    *,
+    digest: str,
+    full_ref: str,
+    commit_sha: str,
+) -> Optional[str]:
+    if env.deploy_bridge_mode != BRIDGE_MODE_CLUSTER_AGENT:
+        return None
+    agent, _job = enqueue_promotion_deploy_job(
+        db, workspace_id, app=app, env=env, promo=promo,
+        image_digest=digest, image_ref=full_ref, commit_sha=commit_sha, actor_id=person,
+    )
+    return str(agent.id)
+
+
 def _persist_promotion_and_audit(
     db: Session,
     workspace_id: UUID,
@@ -472,19 +499,15 @@ def _persist_promotion_and_audit(
     body: PromoteEnvironmentRequest,
     *,
     digest: str,
+    full_ref: str,
     commit_sha: str,
     grant: Optional[ApprovalGrant],
     pr_result: Any,
 ) -> PdlcEnvironmentPromotion:
     promo = PdlcEnvironmentPromotion(
-        workspace_id=workspace_id,
-        app_id=app.id,
-        environment_id=env.id,
-        source_run_id=body.source_run_id,
-        release_id=body.release_id,
-        blueprint_id=body.blueprint_id,
-        image_digest=digest,
-        commit_sha=commit_sha,
+        workspace_id=workspace_id, app_id=app.id, environment_id=env.id,
+        source_run_id=body.source_run_id, release_id=body.release_id, blueprint_id=body.blueprint_id,
+        image_digest=digest, commit_sha=commit_sha,
         approval_grant_id=grant.id if grant is not None else None,
         gitops_pr_url=pr_result.pr_url if pr_result else None,
         gitops_pr_number=pr_result.pr_number if pr_result else None,
@@ -494,6 +517,9 @@ def _persist_promotion_and_audit(
     )
     db.add(promo)
     db.flush()
+    cluster_agent_id = _maybe_enqueue_cluster_deploy(
+        db, workspace_id, person, app, env, promo, digest=digest, full_ref=full_ref, commit_sha=commit_sha,
+    )
     AuditService(db).add(
         workspace_id, person, "pdlc.promotion.started",
         resource_type="pdlc_environment_promotion", resource_id=str(promo.id),
@@ -501,12 +527,37 @@ def _persist_promotion_and_audit(
         details={
             "app_id": str(app.id), "env_name": env.env_name, "image_digest": digest,
             "commit_sha": commit_sha, "approval_grant_id": promo.approval_grant_id,
-            "gitops_pr_url": promo.gitops_pr_url,
+            "gitops_pr_url": promo.gitops_pr_url, "cluster_agent_id": cluster_agent_id,
+            "cluster_job_id": str(promo.cluster_job_id) if promo.cluster_job_id else None,
         },
     )
     db.commit()
     db.refresh(promo)
     return promo
+
+
+def _prepare_bridge_for_promotion(
+    db: Session,
+    workspace_id: UUID,
+    app: PdlcApp,
+    env: PdlcAppEnvironment,
+    *,
+    digest: str,
+    full_ref: str,
+    commit_sha: str,
+    release_id: Optional[UUID],
+) -> Any:
+    verify_provenance_for_promotion(db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=release_id)
+    if env.deploy_bridge_mode == BRIDGE_MODE_CLUSTER_AGENT:
+        cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
+        find_online_cluster_agent(db, workspace_id, cluster_slug=cfg.get("cluster_slug"), target_namespace=env.namespace)
+        return None
+    if env.deploy_bridge_mode == BRIDGE_MODE_GITOPS_PR:
+        return open_gitops_promotion_pr(
+            db, workspace_id, app, env,
+            image_digest=digest, commit_sha=commit_sha, image_ref=full_ref, release_id=release_id,
+        )
+    return None
 
 
 @router.post("/apps/{app_id}/environments/{env_name}/promote", status_code=201, dependencies=[HUMAN, EXECUTOR])
@@ -536,23 +587,18 @@ def promote_pdlc_environment(
         )
     grant = _verify_prod_promotion_gates(db, ctx, person, app, env, body, source_run, digest, commit_sha)
     try:
-        verify_provenance_for_promotion(
-            db, ctx.workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=body.release_id,
+        pr_result = _prepare_bridge_for_promotion(
+            db, ctx.workspace_id, app, env,
+            digest=digest, full_ref=full_ref, commit_sha=commit_sha, release_id=body.release_id,
         )
-        pr_result = (
-            open_gitops_promotion_pr(
-                db, ctx.workspace_id, app, env,
-                image_digest=digest, commit_sha=commit_sha, image_ref=full_ref, release_id=body.release_id,
-            )
-            if env.deploy_bridge_mode == BRIDGE_MODE_GITOPS_PR
-            else None
+        promo = _persist_promotion_and_audit(
+            db, ctx.workspace_id, person, app, env, body,
+            digest=digest, full_ref=full_ref, commit_sha=commit_sha, grant=grant, pr_result=pr_result,
         )
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    promo = _persist_promotion_and_audit(
-        db, ctx.workspace_id, person, app, env, body,
-        digest=digest, commit_sha=commit_sha, grant=grant, pr_result=pr_result,
-    )
+    except ClusterAgentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     return serialize_promotion(promo, env_name=env.env_name)
 
 

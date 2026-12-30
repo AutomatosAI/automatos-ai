@@ -1,0 +1,53 @@
+{{- if .Values.networkPolicy.enabled -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "automatos-cluster-agent.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  # Default-deny ALL ingress: the cluster agent opens zero inbound ports.
+  ingress: []
+  egress:
+    # DNS resolution inside kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Local kube-apiserver egress.
+    - ports:
+        {{- range $port := .Values.networkPolicy.kubeApiPorts }}
+        - protocol: TCP
+          port: {{ $port }}
+        {{- end }}
+      {{- if .Values.networkPolicy.kubeApiCidrs }}
+      to:
+        {{- range $cidr := .Values.networkPolicy.kubeApiCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      {{- end }}
+    # Outbound HTTPS egress to the Automatos SaaS control plane.
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.controlPlanePort }}
+      {{- if .Values.networkPolicy.controlPlaneCidrs }}
+      to:
+        {{- range $cidr := .Values.networkPolicy.controlPlaneCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      {{- end }}
+{{- end }}

@@ -332,6 +332,9 @@ _PLATFORM_KEYWORDS = {
     "platform_pdlc_get_blueprint": [  # PRD-326 US-203
         "get blueprint", "show blueprint", "inspect automation blueprint", "blueprint approval status",
     ],
+    "platform_pdlc_list_clusters": [  # PRD-326 US-206
+        "list cluster agents", "pdlc clusters", "connected clusters", "outbound cluster agent",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

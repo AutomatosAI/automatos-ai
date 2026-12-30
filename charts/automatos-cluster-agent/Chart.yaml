@@ -1,0 +1,17 @@
+apiVersion: v2
+name: automatos-cluster-agent
+description: >-
+  Hardened, outbound-only Automatos Cluster Agent for private Kubernetes/k3s
+  deployments (PRD-326 Wave 2B). Opens zero inbound ports and uses strictly
+  namespace-scoped RBAC with explicit automatos-managed secret allowlists.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/AutomatosAI/automatos-ai
+sources:
+  - https://github.com/AutomatosAI/automatos-ai
+keywords:
+  - automatos
+  - pdlc
+  - cluster-agent
+  - kubernetes

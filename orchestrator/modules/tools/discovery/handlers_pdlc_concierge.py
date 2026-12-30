@@ -32,6 +32,7 @@ from services.pdlc.blueprint_composer import (
     serialize_blueprint,
 )
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES, _resolve_pull
+from services.pdlc.cluster_agent_service import list_cluster_agents
 from services.pdlc.env_presets import list_app_environments, serialize_environment, serialize_promotion
 from services.pdlc.living_spec import (
     MAX_INLINE_LIVING_SPEC_BYTES,
@@ -538,6 +539,14 @@ async def pdlc_get_blueprint(db: Session, workspace_id: UUID, params: Params) ->
     return await run_in_threadpool(_get_blueprint_sync, db, workspace_id, bp_uuid)
 
 
+async def pdlc_list_clusters(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Read-only list of workspace outbound Cluster Agents, heartbeat status, and allowed namespaces."""
+    if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:read"):
+        return {"success": False, "error_code": "not_allowed", "error": "playbooks:read permission required."}
+    clusters = await run_in_threadpool(list_cluster_agents, db, workspace_id)
+    return {"success": True, "clusters": clusters, "total": len(clusters)}
+
+
 PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_list_apps": pdlc_list_apps,
     "platform_pdlc_get_app": pdlc_get_app,
@@ -547,6 +556,7 @@ PDLC_CONCIERGE_HANDLERS = {
     "platform_sync_composio_connections": sync_composio_connections,
     "platform_pdlc_compose_blueprint": pdlc_compose_blueprint,
     "platform_pdlc_get_blueprint": pdlc_get_blueprint,
+    "platform_pdlc_list_clusters": pdlc_list_clusters,
 }
 
 __all__ = [
@@ -557,6 +567,7 @@ __all__ = [
     "pdlc_get_blueprint",
     "pdlc_list_apps",
     "pdlc_list_changes",
+    "pdlc_list_clusters",
     "pdlc_start_change",
     "sync_composio_connections",
 ]

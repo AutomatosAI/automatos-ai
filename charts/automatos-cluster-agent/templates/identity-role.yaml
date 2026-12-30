@@ -1,0 +1,41 @@
+# Strictly namespace-scoped identity Secret & RBAC in the agent's own namespace.
+# Grants access ONLY to resourceNames: ["automatos-agent-identity"] (zero wildcards).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: automatos-agent-identity
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+type: Opaque
+data: {}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}-identity
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - "automatos-agent-identity"
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "automatos-cluster-agent.fullname" . }}-identity
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "automatos-cluster-agent.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "automatos-cluster-agent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "automatos-cluster-agent.fullname" . }}-identity

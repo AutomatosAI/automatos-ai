@@ -146,6 +146,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_list_compound_learnings", "platform_get_compound_learning",  # PRD-325 W3: read-only Compound Learning lookups
     "platform_pdlc_list_apps", "platform_pdlc_get_app", "platform_pdlc_list_changes",  # PRD-326 W1: read-only PDLC Concierge lookups
     "platform_pdlc_get_blueprint",  # PRD-326 W2A: read-only Automation Blueprint lookup
+    "platform_pdlc_list_clusters",  # PRD-326 W2B: read-only outbound Cluster Agent list
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",

@@ -45,6 +45,8 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
      "get_dashboard_feeds_scheduler"),  # PRD-300 US-111
     (None, "SandboxReaperScheduler", "services.sandbox.reaper",
      "get_sandbox_reaper_scheduler"),  # PRD-296 S2.1
+    (None, "ClusterJobReaperScheduler", "services.pdlc.cluster_job_reaper",
+     "get_cluster_job_reaper_scheduler"),  # PRD-326 W2B
     (None, "SpendingLimitReleases", "services.budgets.releases", "get_spending_limit_releases"),  # PRD-307
 )
 _AFTER_SCHEDULED_TASKS: Tuple[_Service, ...] = (
