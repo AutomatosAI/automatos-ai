@@ -303,6 +303,7 @@ def _upsert_stage_specs(
     *,
     extra_bridge: Optional[Mapping[str, Any]] = None,
     bridge_override: Optional[str] = None,
+    preserve_existing_bridge: bool = False,
 ) -> List[PdlcAppEnvironment]:
     all_existing = list_app_environments(db, workspace_id, app.id, include_archived=True)
     existing_by_name = {e.env_name: e for e in all_existing}
@@ -312,11 +313,15 @@ def _upsert_stage_specs(
     rows: List[PdlcAppEnvironment] = []
     for spec in specs:
         merged = dict(spec)
+        row = existing_by_name.get(merged["env_name"])
+        base_bridge = dict(merged.get("bridge_config") or {})
+        if preserve_existing_bridge and row is not None and isinstance(row.bridge_config, Mapping):
+            base_bridge = {**base_bridge, **dict(row.bridge_config)}
         if extra_bridge:
-            merged["bridge_config"] = {**merged.get("bridge_config", {}), **extra_bridge}
+            base_bridge = {**base_bridge, **dict(extra_bridge)}
+        merged["bridge_config"] = base_bridge
         if bridge_override:
             merged["deploy_bridge_mode"] = bridge_override
-        row = existing_by_name.get(merged["env_name"])
         if row is None:
             row = PdlcAppEnvironment(workspace_id=workspace_id, app_id=app.id, status=ENV_STATUS_CONFIGURED, **merged)
             db.add(row)
@@ -346,7 +351,9 @@ def apply_env_preset(
         raise EnvironmentConfigError(f"Unsupported deploy_bridge_mode '{bridge}'.")
     extra_bridge = validate_bridge_config(bridge_config)
     specs = build_preset_stage_specs(app_slug_for(app), clean_preset, deploy_bridge_mode=bridge)
-    rows = _upsert_stage_specs(db, workspace_id, app, specs, extra_bridge=extra_bridge)
+    rows = _upsert_stage_specs(
+        db, workspace_id, app, specs, extra_bridge=extra_bridge, preserve_existing_bridge=True,
+    )
     app.env_preset = clean_preset
     app.deploy_bridge_mode = bridge
     db.flush()

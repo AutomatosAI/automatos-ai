@@ -457,7 +457,10 @@ def test_us101_shopify_custom_app_connect_human_auth_and_encryption():
         json={"shop_domain": "Acme-Shop.myshopify.com", "access_token": "shpat_test_token_123456"},
     )
     assert r_ok.status_code == 200, r_ok.text
-    assert r_ok.json() == {"status": "connected", "shop_domain": "acme-shop.myshopify.com"}
+    body_ok = r_ok.json()
+    assert body_ok["status"] == "credentials_saved"
+    assert body_ok["shop_domain"] == "acme-shop.myshopify.com"
+    assert isinstance(body_ok["site_linked"], bool)
 
     with SessionLocal() as db:
         ws_row = db.query(Workspace).filter(Workspace.id == ws_id).one()

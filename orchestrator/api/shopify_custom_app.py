@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Dict
+from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,14 +53,26 @@ def _normalize_shop_domain(raw: str) -> str:
     return cleaned
 
 
+def _heal_shopify_site(db: Session, workspace: Workspace) -> bool:
+    """Ensure a ``type=shopify`` Site row exists for the workspace (mirrors ``api/shopify.py``)."""
+    try:
+        from services.sites import ensure_shopify_site_for_workspace
+
+        ensure_shopify_site_for_workspace(db, workspace)
+        return True
+    except Exception as exc:  # noqa: BLE001 — never fail custom-app credential save on site heal
+        logger.warning("ensure_shopify_site_for_workspace failed for workspace %s: %s", workspace.id, exc)
+        return False
+
+
 @router.post("/custom-app-connect", dependencies=[HUMAN, MANAGER])
 def connect_shopify_custom_app(
     body: ShopifyCustomAppConnectRequest,
     person: int = Depends(require_a_person),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
-    """Connect a single-store Shopify Custom App token to the authenticated caller's workspace."""
+) -> Dict[str, Any]:
+    """Save a single-store Shopify Custom App token to the caller's workspace and link its Shopify Site."""
     domain = _normalize_shop_domain(body.shop_domain)
     token = body.access_token.strip()
     if not token:
@@ -85,5 +97,6 @@ def connect_shopify_custom_app(
         details={"shop_domain": domain, "mode": "custom_app"},
     )
     db.commit()
-    logger.info("Connected Shopify Custom App for workspace %s (%s)", ctx.workspace_id, domain)
-    return {"status": "connected", "shop_domain": domain}
+    site_linked = _heal_shopify_site(db, workspace)
+    logger.info("Saved Shopify Custom App credentials for workspace %s (%s)", ctx.workspace_id, domain)
+    return {"status": "credentials_saved", "shop_domain": domain, "site_linked": site_linked}

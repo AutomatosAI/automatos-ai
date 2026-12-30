@@ -139,11 +139,11 @@ export function ShopifyPcdPicker({
             <StatusBadge status="success">Recommended</StatusBadge>
           </div>
           <p className="text-xs text-muted-foreground">
-            Uses signed <code className="font-mono text-foreground">shopify_hmac</code> webhooks with automatic GDPR PII{' '}
+            Requires a <code className="font-mono text-foreground">profile: shopify_hmac</code> workflow configured with GDPR PII{' '}
             <code className="font-mono text-foreground">redact_fields</code> ({SHOPIFY_PCD_REDACT_FIELDS.join(', ')}).
           </p>
           <p className="text-xs text-muted-foreground">
-            Setup: In <strong>Shopify Admin → Settings → Notifications → Webhooks</strong>, create an order/fulfilment webhook pointing to your Automatos workflow trigger URL.
+            Setup: 1) Create a workflow in <strong>Workflows</strong> with <code className="font-mono text-foreground">profile: shopify_hmac</code> and all four <code className="font-mono text-foreground">redact_fields</code> above; 2) In <strong>Shopify Admin → Settings → Notifications → Webhooks</strong>, point your order/fulfilment webhook to that workflow trigger URL.
           </p>
           <Button asChild size="sm" variant="outline">
             <Link href="/workflows">Open Webhook Workflows</Link>

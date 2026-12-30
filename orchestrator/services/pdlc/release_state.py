@@ -500,11 +500,14 @@ def _resolve_bridge_readiness(
 
     mode = str(getattr(row, "deploy_bridge_mode", None) or BRIDGE_MODE_GITOPS_PR).strip().lower()
     has_executor_cfg = bool((row.release_executor_name or "").strip())
-    has_gitops_cfg = (
+    envs = (
         db.query(PdlcAppEnvironment)
         .filter(PdlcAppEnvironment.workspace_id == workspace_id, PdlcAppEnvironment.app_id == row.id)
-        .first()
-        is not None
+        .all()
+    )
+    has_gitops_cfg = any(
+        isinstance(e.bridge_config, Mapping) and str(e.bridge_config.get("gitops_repository") or "").strip()
+        for e in envs
     )
     if mode == BRIDGE_MODE_CUSTOM_EXECUTOR or (has_executor_cfg and not has_gitops_cfg):
         ok, reasons = _check_executor_readiness(db, workspace_id, row, now=now)

@@ -3,12 +3,14 @@
 Renders namespace-scoped manifests for ``Deployment``, ``Service``, ``ConfigMap``,
 ``NetworkPolicy``, ``ResourceQuota``, optional ``PodDisruptionBudget`` (when
 ``replicas >= 2``), and zero-plaintext secret references (``ExternalSecret`` or
-client-side public-key ``SealedSecret``).
+pre-sealed ``kubeseal`` ``SealedSecret``).
 
 Security invariants:
 - Never emits plaintext ``kind: Secret`` with ``data`` or ``stringData``.
 - Never accepts arbitrary user-supplied egress hosts; egress is derived strictly
-  from ``config.AUTOMATOS_PUBLIC_WEBHOOK_HOST`` (DNS-only for ``sandbox``).
+  from ``config.AUTOMATOS_PUBLIC_WEBHOOK_HOST`` (DNS-only for ``sandbox``),
+  with optional validated ``egress_proxy_cidrs`` / ``webhook_egress_cidrs`` on
+  non-sandbox NetworkPolicies.
 - Every Pod enforces ``runAsNonRoot: true``, ``readOnlyRootFilesystem: true``,
   ``allowPrivilegeEscalation: false``, ``capabilities.drop: ["ALL"]``, and
   ``automountServiceAccountToken: false``.
@@ -16,16 +18,12 @@ Security invariants:
 
 from __future__ import annotations
 
-import base64
-import hashlib
+import ipaddress
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from urllib.parse import urlparse
 
 import yaml
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from config import config
 from core.models.pdlc_environments import GUARDRAIL_SANDBOX
@@ -125,7 +123,10 @@ def _deployment_doc(
                         "image": image_ref,
                         "imagePullPolicy": "IfNotPresent",
                         "ports": [{"name": "http", "containerPort": 8080}],
-                        "envFrom": [{"configMapRef": {"name": f"{app_slug}-config"}}],
+                        "envFrom": [
+                            {"configMapRef": {"name": f"{app_slug}-config"}},
+                            {"secretRef": {"name": f"{app_slug}-webhook-secret", "optional": True}},
+                        ],
                         "securityContext": {
                             "runAsNonRoot": True,
                             "readOnlyRootFilesystem": True,
@@ -169,17 +170,57 @@ def _configmap_doc(app_slug: str, namespace: str, env_name: str, guardrail_mode:
     }
 
 
+def _validate_egress_cidrs(bridge_config: Mapping[str, Any]) -> List[str]:
+    """Validate optional ``egress_proxy_cidrs`` / ``webhook_egress_cidrs`` entries."""
+    cidrs: List[str] = []
+    for key in ("egress_proxy_cidrs", "webhook_egress_cidrs"):
+        raw_list = bridge_config.get(key)
+        if raw_list is None:
+            continue
+        if not isinstance(raw_list, (list, tuple)):
+            raise ManifestSecurityError(f"bridge_config.{key} must be a list of CIDR strings.")
+        for entry in raw_list:
+            try:
+                net = str(ipaddress.ip_network(str(entry).strip(), strict=False))
+            except ValueError as exc:
+                raise ManifestSecurityError(f"Invalid CIDR in bridge_config.{key}: {exc}") from None
+            if net not in cidrs:
+                cidrs.append(net)
+    return cidrs
+
+
 def _network_policy_doc(
-    app_slug: str, namespace: str, env_name: str, guardrail_mode: str, egress_hosts: Sequence[str],
+    app_slug: str,
+    namespace: str,
+    env_name: str,
+    guardrail_mode: str,
+    egress_hosts: Sequence[str],
+    *,
+    egress_cidrs: Sequence[str] = (),
 ) -> Dict[str, Any]:
     dns_rule: Dict[str, Any] = {
         "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
     }
     egress: List[Dict[str, Any]] = [dns_rule]
     annotations: Dict[str, str] = {"automatos.ai/guardrail-mode": guardrail_mode}
-    if guardrail_mode != GUARDRAIL_SANDBOX and egress_hosts:
-        annotations["automatos.ai/allowed-egress-hosts"] = ",".join(egress_hosts)
-        egress.append({"ports": [{"protocol": "TCP", "port": 443}]})
+    if guardrail_mode != GUARDRAIL_SANDBOX and (egress_hosts or egress_cidrs):
+        if egress_hosts:
+            annotations["automatos.ai/allowed-egress-hosts"] = ",".join(egress_hosts)
+        if egress_cidrs:
+            annotations["automatos.ai/egress-policy-note"] = (
+                "HTTPS egress pinned to configured egress_proxy_cidrs/webhook_egress_cidrs; "
+                "hostname-level pinning requires an egress proxy or FQDN-capable CNI (Cilium/Calico)."
+            )
+            egress.append({
+                "to": [{"ipBlock": {"cidr": cidr}} for cidr in egress_cidrs],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            })
+        else:
+            annotations["automatos.ai/egress-policy-note"] = (
+                "Standard Kubernetes NetworkPolicy cannot pin DNS hostnames; configure "
+                "bridge_config.egress_proxy_cidrs or enforce FQDN egress via Cilium/Calico."
+            )
+            egress.append({"ports": [{"protocol": "TCP", "port": 443}]})
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -230,39 +271,22 @@ def _external_secret_doc(
     }
 
 
-def _load_public_rsa_key(cert_or_key_pem: str) -> rsa.RSAPublicKey:
-    raw = cert_or_key_pem.strip()
-    if "PRIVATE KEY" in raw.upper():
-        raise ManifestSecurityError("SealedSecret configuration must use a public certificate/key, never a private key.")
-    data = raw.encode("utf-8")
-    try:
-        if "BEGIN CERTIFICATE" in raw:
-            pub = x509.load_pem_x509_certificate(data).public_key()
-        else:
-            pub = serialization.load_pem_public_key(data)
-    except (ValueError, TypeError) as exc:
-        raise ManifestSecurityError(f"Invalid SealedSecret public PEM: {exc}") from None
-    if not isinstance(pub, rsa.RSAPublicKey) or pub.key_size < 2048:
-        raise ManifestSecurityError("SealedSecret public key must be RSA >= 2048 bits.")
-    return pub
-
-
 def _sealed_secret_doc(
     app_slug: str, namespace: str, *, cert_pem: Optional[str], encrypted_data: Optional[Mapping[str, str]],
 ) -> Dict[str, Any]:
-    sealed: Dict[str, str] = {}
-    if encrypted_data:
-        sealed = {str(k): str(v) for k, v in encrypted_data.items()}
-    elif cert_pem:
-        pub = _load_public_rsa_key(cert_pem)
-        placeholder = hashlib.sha256(f"{namespace}:{app_slug}:managed".encode("utf-8")).digest()
-        cipher = pub.encrypt(
-            placeholder,
-            padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None),
+    if cert_pem and "PRIVATE KEY" in str(cert_pem).upper():
+        raise ManifestSecurityError("SealedSecret configuration must never contain a private key.")
+    if not isinstance(encrypted_data, Mapping) or not encrypted_data:
+        raise ManifestSecurityError(
+            "sealed_secrets mode requires non-empty pre-sealed kubeseal encrypted_data bound to "
+            f"'{namespace}/{app_slug}-webhook-secret'; cert-only placeholder generation is forbidden."
         )
-        sealed["NOTIFICATION_WEBHOOK_SECRET"] = base64.b64encode(cipher).decode("ascii")
-    else:
-        raise ManifestSecurityError("sealed_secrets mode requires sealed_secret_cert_pem or pre-sealed encrypted_data.")
+    sealed: Dict[str, str] = {}
+    for key, value in encrypted_data.items():
+        clean_k, clean_v = str(key).strip(), str(value).strip()
+        if not clean_k or not clean_v:
+            raise ManifestSecurityError("SealedSecret encrypted_data keys and values must be non-empty.")
+        sealed[clean_k] = clean_v
     return {
         "apiVersion": "bitnami.com/v1alpha1",
         "kind": "SealedSecret",
@@ -283,10 +307,11 @@ def _render_secret_manifest(
             f"Unsupported secret_sync mode '{secret_sync_mode}'. Plaintext secrets are forbidden."
         )
     if secret_sync_mode == SECRET_SYNC_SEALED_SECRETS:
+        effective_enc = encrypted_data if encrypted_data is not None else bridge_config.get("encrypted_data")
         doc = _sealed_secret_doc(
             app_slug, namespace,
             cert_pem=bridge_config.get("sealed_secret_cert_pem"),
-            encrypted_data=encrypted_data,
+            encrypted_data=effective_enc if isinstance(effective_enc, Mapping) else None,
         )
         return "sealedsecret.yaml", _dump_yaml(doc)
     store_name = str(bridge_config.get("secret_store_name") or "automatos-secrets").strip()
@@ -315,14 +340,18 @@ def render_environment_manifests(
     clean_app = sanitize_dns_slug(app_slug)
     clean_ws = sanitize_dns_slug(workspace_slug, fallback="workspace")
     clean_ns = sanitize_dns_slug(namespace, fallback=f"{clean_app}-{sanitize_dns_slug(env_name, fallback='dev')}")
+    cfg = bridge_config or {}
     egress_hosts = derive_server_egress_hosts(guardrail_mode)
+    egress_cidrs = _validate_egress_cidrs(cfg)
 
     files: Dict[str, str] = {
         "deployment.yaml": _dump_yaml(_deployment_doc(clean_app, clean_ns, env_name, image_ref, replicas)),
         "service.yaml": _dump_yaml(_service_doc(clean_app, clean_ns, env_name)),
         "configmap.yaml": _dump_yaml(_configmap_doc(clean_app, clean_ns, env_name, guardrail_mode)),
         "networkpolicy.yaml": _dump_yaml(
-            _network_policy_doc(clean_app, clean_ns, env_name, guardrail_mode, egress_hosts)
+            _network_policy_doc(
+                clean_app, clean_ns, env_name, guardrail_mode, egress_hosts, egress_cidrs=egress_cidrs,
+            )
         ),
         "resourcequota.yaml": _dump_yaml(_resource_quota_doc(clean_app, clean_ns, resource_quota)),
     }
@@ -330,7 +359,7 @@ def render_environment_manifests(
         files["pdb.yaml"] = _dump_yaml(_pdb_doc(clean_app, clean_ns, env_name))
 
     secret_file, secret_yaml = _render_secret_manifest(
-        secret_sync_mode, clean_app, clean_ns, env_name, clean_ws, bridge_config or {}, encrypted_data,
+        secret_sync_mode, clean_app, clean_ns, env_name, clean_ws, cfg, encrypted_data,
     )
     files[secret_file] = secret_yaml
 

@@ -16,8 +16,6 @@ import pytest
 import yaml
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
@@ -143,13 +141,6 @@ def _make_client(ws_id, user):
     return TestClient(app)
 
 
-def _rsa_public_pem() -> str:
-    priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    return priv.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode("utf-8")
-
-
 def _sign_reconcile(body: bytes, secret: str, ts: int) -> dict[str, str]:
     sig = hmac.new(secret.encode("utf-8"), f"{ts}.".encode("utf-8") + body, hashlib.sha256).hexdigest()
     return {
@@ -252,12 +243,22 @@ def test_us102_k8s_manifest_renderer_hardening_and_zero_plaintext_secrets(monkey
     prod_files = render_environment_manifests(
         app_slug="factory-sim", workspace_slug="acme", env_name="prod", namespace="factory-sim-prod",
         guardrail_mode=GUARDRAIL_LIVE, replicas=2, image_ref=f"ghcr.io/acme/factory-sim@{DIGEST_OK}",
-        secret_sync_mode=SECRET_SYNC_SEALED_SECRETS, bridge_config={"sealed_secret_cert_pem": _rsa_public_pem()},
+        secret_sync_mode=SECRET_SYNC_SEALED_SECRETS,
+        encrypted_data={"NOTIFICATION_WEBHOOK_SECRET": "AgA" + "A" * 29},
     )
     assert "pdb.yaml" in prod_files
     np_prod = yaml.safe_load(prod_files["networkpolicy.yaml"])
     assert np_prod["metadata"]["annotations"]["automatos.ai/allowed-egress-hosts"] == "hooks.automatos.app"
     assert yaml.safe_load(prod_files["sealedsecret.yaml"])["kind"] == "SealedSecret"
+
+    # Cert-only sealed_secrets without pre-sealed kubeseal encrypted_data must fail closed
+    with pytest.raises(ManifestSecurityError):
+        render_environment_manifests(
+            app_slug="factory-sim", workspace_slug="acme", env_name="prod", namespace="factory-sim-prod",
+            guardrail_mode=GUARDRAIL_LIVE, replicas=2, image_ref=f"ghcr.io/acme/factory-sim@{DIGEST_OK}",
+            secret_sync_mode=SECRET_SYNC_SEALED_SECRETS,
+            bridge_config={"sealed_secret_cert_pem": "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----"},
+        )
 
     with pytest.raises(ManifestSecurityError):
         render_environment_manifests(

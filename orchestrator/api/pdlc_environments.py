@@ -40,7 +40,7 @@ from core.models.pdlc_environments import (
 )
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
-from core.services.approval_grants import is_authorising
+from core.services.approval_grants import create_grant, is_authorising
 from core.workspaces.audit import AuditService
 from services.pdlc.approvals import get_approval_policy, policy_rules
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
@@ -58,6 +58,7 @@ from services.pdlc.gitops_bridge import (
     open_gitops_promotion_pr,
     reconcile_gitops_promotion,
     render_gitops_overlay,
+    resolve_workspace_slug,
     validate_commit_ref,
     validate_immutable_image_ref,
     verify_provenance_for_promotion,
@@ -113,6 +114,7 @@ class PromoteEnvironmentRequest(BaseModel):
     release_id: Optional[UUID] = None
     blueprint_id: Optional[UUID] = None
     approval_grant_id: Optional[int] = Field(default=None, ge=1)
+    request_approval: bool = False
 
 
 class GitOpsPreviewRequest(BaseModel):
@@ -224,7 +226,7 @@ def _assert_grant_bound_and_unused(
 
 def _assert_source_run_matches_app(app: PdlcApp, source_run: WorkflowRun) -> None:
     facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
-    run_app_id = str(facts.get("app_id") or "").strip()
+    run_app_id = str(facts.get("app") or facts.get("app_id") or "").strip()
     if run_app_id:
         if run_app_id == str(app.id):
             return
@@ -244,7 +246,7 @@ def _assert_source_run_matches_app(app: PdlcApp, source_run: WorkflowRun) -> Non
 def _load_locked_grant(db: Session, workspace_id: UUID, grant_id: Optional[int], env_name: str) -> ApprovalGrant:
     if grant_id is None:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Environment '{env_name}' requires an approved human ApprovalGrant (approval_grant_id).",
         )
     grant = (
@@ -263,6 +265,51 @@ def _load_locked_grant(db: Session, workspace_id: UUID, grant_id: Optional[int],
             detail="ApprovalGrant is missing, expired, revoked, or not granted for PDLC promotion.",
         )
     return grant
+
+
+def _verify_scorecard_green(db: Session, workspace_id: UUID, source_run: WorkflowRun, commit_sha: str) -> None:
+    scorecard = build_verification_scorecard(db, workspace_id, source_run)
+    if not scorecard.get("is_verified_good"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Production promotion requires a green VerificationScorecard on the linked change run.",
+        )
+    head_sha = str(scorecard.get("head_sha") or "").strip().lower()
+    if head_sha and head_sha != commit_sha.strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="VerificationScorecard head_sha does not match promotion commit_sha.",
+        )
+
+
+def _create_pending_promotion_grant(
+    db: Session,
+    workspace_id: UUID,
+    actor_id: int,
+    app: PdlcApp,
+    env: PdlcAppEnvironment,
+    body: PromoteEnvironmentRequest,
+    *,
+    digest: str,
+    commit_sha: str,
+) -> Dict[str, Any]:
+    grant = create_grant(
+        db,
+        workspace_id,
+        subject_type=SUBJECT_PDLC_PROMOTION,
+        subject_id=str(app.id),
+        reason=f"Promote {app.name} to {env.env_name} ({commit_sha[:12]})",
+        details={
+            "app_id": str(app.id),
+            "env_name": env.env_name,
+            "image_digest": digest,
+            "commit_sha": commit_sha,
+            "source_run_id": str(body.source_run_id) if body.source_run_id else None,
+            "requested_by": actor_id,
+        },
+    )
+    db.commit()
+    return {"status": "awaiting_approval", "approval_grant_id": grant.id, "promotion": None}
 
 
 def _verify_prod_promotion_gates(
@@ -296,11 +343,7 @@ def _verify_prod_promotion_gates(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Independent approval policy blocks self-approval of production promotions.",
         )
-    if not build_verification_scorecard(db, ctx.workspace_id, source_run).get("is_verified_good"):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Production promotion requires a green VerificationScorecard on the linked change run.",
-        )
+    _verify_scorecard_green(db, ctx.workspace_id, source_run, commit_sha)
     return grant
 
 
@@ -485,6 +528,12 @@ def promote_pdlc_environment(
         commit_sha = validate_commit_ref(body.commit_sha)
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if (env.require_human_approval or env.env_name == "prod") and body.approval_grant_id is None and body.request_approval:
+        if source_run is not None:
+            _assert_source_run_matches_app(app, source_run)
+        return _create_pending_promotion_grant(
+            db, ctx.workspace_id, person, app, env, body, digest=digest, commit_sha=commit_sha,
+        )
     grant = _verify_prod_promotion_gates(db, ctx, person, app, env, body, source_run, digest, commit_sha)
     try:
         verify_provenance_for_promotion(
@@ -547,7 +596,10 @@ def preview_gitops_overlay(
     try:
         if body.commit_sha is not None:
             validate_commit_ref(body.commit_sha)
-        return render_gitops_overlay(app, env, image_digest=body.image_digest, image_ref=body.image_ref)
+        ws_slug = resolve_workspace_slug(db, ctx.workspace_id)
+        return render_gitops_overlay(
+            app, env, image_digest=body.image_digest, image_ref=body.image_ref, workspace_slug=ws_slug,
+        )
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 

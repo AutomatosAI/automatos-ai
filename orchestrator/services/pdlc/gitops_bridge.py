@@ -22,11 +22,13 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import config
 from core.credentials.drivers.github_app import GitHubAppError, mint_installation_token, normalize_api_base_url
 from core.models.pdlc_apps import PdlcApp
+from core.models.workspaces import Workspace
 from core.models.pdlc_environments import (
     ENV_STATUS_DEGRADED,
     ENV_STATUS_DEPLOYING,
@@ -149,6 +151,14 @@ def _default_provenance_verifier(app: PdlcApp, digest: str, commit_sha: str) -> 
     )
 
 
+def resolve_workspace_slug(db: Session, workspace_id: UUID) -> str:
+    """Resolve ``Workspace.slug`` for ExternalSecret paths, falling back to ``ws-<8-hex>``."""
+    fallback = f"ws-{str(workspace_id)[:8]}"
+    row = db.query(Workspace.slug).filter(Workspace.id == workspace_id).first()
+    raw = str(row[0]).strip() if row and row[0] else ""
+    return sanitize_dns_slug(raw, fallback=fallback) if raw else fallback
+
+
 def verify_provenance_for_promotion(
     db: Session,
     workspace_id: UUID,
@@ -167,10 +177,12 @@ def verify_provenance_for_promotion(
         return dict(result)
     from core.models.pdlc_releases import PdlcRelease
 
+    clean_sha = validate_commit_ref(commit_sha)
     query = db.query(PdlcRelease).filter(
         PdlcRelease.workspace_id == workspace_id,
         PdlcRelease.app_id == app.id,
         PdlcRelease.image_digest == digest,
+        func.lower(PdlcRelease.commit_sha) == clean_sha,
         PdlcRelease.provenance_verified.is_(True),
     )
     if release_id is not None:
@@ -183,7 +195,7 @@ def verify_provenance_for_promotion(
             "release_id": str(rel.id),
             "summary": dict(rel.provenance_summary or {}),
         }
-    return dict(_default_provenance_verifier(app, digest, commit_sha))
+    return dict(_default_provenance_verifier(app, digest, clean_sha))
 
 
 def _strict_overlay_segment(raw: str, *, field: str, fallback: str) -> str:
@@ -195,12 +207,16 @@ def _strict_overlay_segment(raw: str, *, field: str, fallback: str) -> str:
     return cleaned
 
 
-def overlay_dir_for(cluster_slug: str, env_name: str, app_slug: str) -> str:
-    """Return canonical GitOps Kustomize overlay directory path."""
+def overlay_dir_for(
+    cluster_slug: str, env_name: str, app_slug: str, *, app_id: Optional[UUID | str] = None,
+) -> str:
+    """Return canonical collision-free GitOps Kustomize overlay directory path."""
     c_slug = _strict_overlay_segment(cluster_slug, field="cluster_slug", fallback="default")
     e_slug = _strict_overlay_segment(env_name, field="env_name", fallback="dev")
-    a_slug = sanitize_dns_slug(app_slug, fallback="app")
-    return f"clusters/{c_slug}/{e_slug}/{a_slug}"
+    short_id = re.sub(r"[^a-z0-9]", "", str(app_id).lower())[:8] if app_id is not None else ""
+    a_slug = sanitize_dns_slug(app_slug, fallback="app", max_len=39 if short_id else 48)
+    leaf = f"{a_slug}-{short_id}" if short_id and not a_slug.endswith(f"-{short_id}") else a_slug
+    return f"clusters/{c_slug}/{e_slug}/{leaf}"
 
 
 def render_gitops_overlay(
@@ -212,7 +228,7 @@ def render_gitops_overlay(
     workspace_slug: str = "workspace",
     encrypted_data: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Render a zero-plaintext Kustomize overlay under ``clusters/<cluster>/<env>/<app>/``."""
+    """Render a zero-plaintext Kustomize overlay under ``clusters/<cluster>/<env>/<app>-<id8>/``."""
     digest, full_image_ref = validate_immutable_image_ref(app, image_digest, image_ref)
     bridge_cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
     secret_sync = str(bridge_cfg.get("secret_sync") or SECRET_SYNC_EXTERNAL_SECRETS).strip().lower()
@@ -221,7 +237,7 @@ def render_gitops_overlay(
             f"GitOps overlays only support secret_sync='external_secrets' or 'sealed_secrets' (got '{secret_sync}')."
         )
     cluster_slug = str(bridge_cfg.get("cluster_slug") or "default").strip()
-    base_dir = overlay_dir_for(cluster_slug, env.env_name, app_slug_for(app))
+    base_dir = overlay_dir_for(cluster_slug, env.env_name, app_slug_for(app), app_id=app.id)
     try:
         rendered = render_environment_manifests(
             app_slug=app_slug_for(app),
@@ -315,6 +331,31 @@ async def _mint_gitops_token(
     return api_base, minted.token
 
 
+async def _find_existing_open_pr_async(
+    api_base: str, owner: str, repo: str, head_branch: str, token: str,
+) -> Optional[Tuple[str, int]]:
+    lookup = await _github_request(
+        "GET", f"{api_base}/repos/{owner}/{repo}/pulls?state=open&head={owner}:{head_branch}", token,
+    )
+    if lookup.status_code != 200:
+        return None
+    items = lookup.json() if isinstance(lookup.json(), list) else []
+    for item in items:
+        url, num = str(item.get("html_url") or ""), int(item.get("number") or 0)
+        if url.startswith("https://") and num > 0:
+            return url, num
+    return None
+
+
+def _build_pr_result(pr_url: str, pr_number: int, payload: Dict[str, Any]) -> GitOpsPrResult:
+    if not pr_url.startswith("https://") or pr_number <= 0:
+        raise GitOpsBridgeError("GitHub PR response missing valid html_url or number.")
+    return GitOpsPrResult(
+        pr_url=pr_url, pr_number=pr_number, branch=str(payload["head_branch"]),
+        commit_message=payload["commit_message"], overlay_path=payload["overlay_path"], files=payload["files"],
+    )
+
+
 async def _open_real_github_pr_async(
     db: Session, workspace_id: UUID, cred: Any, cfg: Mapping[str, Any], payload: Dict[str, Any],
 ) -> GitOpsPrResult:
@@ -331,7 +372,11 @@ async def _open_real_github_pr_async(
             "POST", f"{api_base}/repos/{owner}/{repo}/git/refs", token,
             json_body={"ref": f"refs/heads/{head_branch}", "sha": base_sha},
         )
-        if create_ref.status_code not in (200, 201, 422):
+        if create_ref.status_code == 422:
+            existing = await _find_existing_open_pr_async(api_base, owner, repo, head_branch, token)
+            if existing is not None:
+                return _build_pr_result(existing[0], existing[1], payload)
+        elif create_ref.status_code not in (200, 201):
             raise GitOpsBridgeError(f"Failed to create GitOps branch '{head_branch}' ({create_ref.status_code}).")
         await _commit_overlay_files_async(
             api_base, owner, repo, token,
@@ -341,18 +386,16 @@ async def _open_real_github_pr_async(
             "POST", f"{api_base}/repos/{owner}/{repo}/pulls", token,
             json_body={"title": payload["title"], "head": head_branch, "base": base_branch, "body": payload["commit_message"]},
         )
+        if pr_resp.status_code == 422:
+            existing = await _find_existing_open_pr_async(api_base, owner, repo, head_branch, token)
+            if existing is not None:
+                return _build_pr_result(existing[0], existing[1], payload)
     except GitHubAppError as exc:
         raise GitOpsBridgeError(str(exc)) from None
     if pr_resp.status_code not in (200, 201):
         raise GitOpsBridgeError(f"Failed to open GitOps pull request ({pr_resp.status_code}).")
     pr_data = pr_resp.json() or {}
-    pr_url, pr_number = str(pr_data.get("html_url") or ""), int(pr_data.get("number") or 0)
-    if not pr_url.startswith("https://") or pr_number <= 0:
-        raise GitOpsBridgeError("GitHub PR response missing valid html_url or number.")
-    return GitOpsPrResult(
-        pr_url=pr_url, pr_number=pr_number, branch=head_branch,
-        commit_message=payload["commit_message"], overlay_path=payload["overlay_path"], files=payload["files"],
-    )
+    return _build_pr_result(str(pr_data.get("html_url") or ""), int(pr_data.get("number") or 0), payload)
 
 
 def _open_real_github_pr(db: Session, workspace_id: UUID, payload: Dict[str, Any]) -> GitOpsPrResult:
@@ -392,7 +435,8 @@ def open_gitops_promotion_pr(
     gitops_repo = str(bridge_cfg.get("gitops_repository") or "").strip()
     validate_gitops_repo_slug(gitops_repo)
     gitops_branch = validate_gitops_branch(str(bridge_cfg.get("gitops_branch") or "main"))
-    overlay = render_gitops_overlay(app, env, image_digest=digest, image_ref=full_ref)
+    ws_slug = resolve_workspace_slug(db, workspace_id)
+    overlay = render_gitops_overlay(app, env, image_digest=digest, image_ref=full_ref, workspace_slug=ws_slug)
     slug = app_slug_for(app)
     short = digest.split(":", 1)[-1][:12]
     payload = {
@@ -495,6 +539,43 @@ def _record_reconcile_audit(
     )
 
 
+def _env_owned_by_newer_promotion(
+    db: Session, workspace_id: UUID, env: Optional[PdlcAppEnvironment], promo: PdlcEnvironmentPromotion,
+) -> bool:
+    """Return True when a newer live promotion already owns ``env``, preventing stale overwrites."""
+    if env is None:
+        return False
+    newer_live = (
+        db.query(PdlcEnvironmentPromotion.id)
+        .filter(
+            PdlcEnvironmentPromotion.workspace_id == workspace_id,
+            PdlcEnvironmentPromotion.environment_id == promo.environment_id,
+            PdlcEnvironmentPromotion.id != promo.id,
+            PdlcEnvironmentPromotion.status == PROMOTION_STATUS_LIVE,
+            PdlcEnvironmentPromotion.created_at > promo.created_at,
+        )
+        .first()
+    )
+    if newer_live is not None:
+        return True
+    if env.last_release_id is not None and env.last_release_id != promo.release_id:
+        owner_live = (
+            db.query(PdlcEnvironmentPromotion.id)
+            .filter(
+                PdlcEnvironmentPromotion.workspace_id == workspace_id,
+                PdlcEnvironmentPromotion.environment_id == promo.environment_id,
+                PdlcEnvironmentPromotion.release_id == env.last_release_id,
+                PdlcEnvironmentPromotion.status == PROMOTION_STATUS_LIVE,
+                PdlcEnvironmentPromotion.id != promo.id,
+                PdlcEnvironmentPromotion.created_at >= promo.created_at,
+            )
+            .first()
+        )
+        if owner_live is not None:
+            return True
+    return False
+
+
 def reconcile_gitops_promotion(
     db: Session,
     *,
@@ -536,7 +617,8 @@ def reconcile_gitops_promotion(
     if delivery_key:
         merged["seen_delivery_ids"] = [*seen_ids, delivery_key][-_MAX_SEEN_DELIVERIES:]
     promo.health_summary = merged
-    _apply_env_reconcile_state(env, promo, clean_status)
+    if not _env_owned_by_newer_promotion(db, workspace_id, env, promo):
+        _apply_env_reconcile_state(env, promo, clean_status)
     db.flush()
     _record_reconcile_audit(db, workspace_id, actor_id, promo, clean_status, delivery_key)
     db.flush()
