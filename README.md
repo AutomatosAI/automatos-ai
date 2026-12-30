@@ -86,9 +86,9 @@ Most agent frameworks give you a library. Automatos gives you the whole machine:
 
 | An OS has… | Automatos has… |
 |---|---|
-| A shell | **Auto** — one chat that routes your request to the right agent, tool or Playbook |
+| A shell | **Auto** — one chat that routes your request to the right agent, tool, Workflow or Playbook |
 | Processes | **Agents** — each with its own model route, persona, skills and metrics |
-| Programs | **Playbooks** — reusable multi-step automations; **Missions** coordinate agents on a goal |
+| Programs | **Workflows** — deterministic, versioned YAML automations with signed webhooks, transforms, branching, approvals and zero-token actions; **Missions** — non-deterministic multi-agent coordination on an open goal; **Playbooks** — lightweight repeatable agent sequences ([comparison guide](docs/concepts/missions-workflows-playbooks.md)) |
 | A task manager | **Command Center** — the board, the calendar, live agent status and reports |
 | A file system | **Deliverables** and **Knowledge** — RAG over your documents plus a Knowledge Graph |
 | Drivers | **1,500+ tools** through Composio and **600+ models across 7+ providers** through one provider registry |
@@ -101,7 +101,7 @@ Most agent frameworks give you a library. Automatos gives you the whole machine:
 | **Local edition** | Clone the repo, set three secrets, `docker compose up`. No login, one workspace, one operator; Postgres + pgvector, Redis and MinIO in the stack; agents can act on files on your own machine through the workspace-worker, and your own Claude Code sessions can be agents. Bring your own keys — paid (OpenRouter, OpenAI, Anthropic, DeepSeek, …), free (NVIDIA's hosted open models) — and, optionally, your own Composio key. [QUICKSTART.md](QUICKSTART.md) · [self-hosting guide](docs/getting-started/self-hosting.md) |
 | **Hosted edition** | Automatos Studio — the same code run as a service, opening as a beta in November 2026 ([join the waitlist](https://studio.automatos.app/#waitlist)): accounts, workspaces, teams and plans on top of it. |
 
-The edition is a runtime flag (`AUTH_EDITION=local|saas`). Product capability is not gated: every agent, tool, Playbook, Mission and Deliverable feature in the code runs in the local edition. Session mode (your own Claude Code as an agent runtime) is local-only by design.
+The edition is a runtime flag (`AUTH_EDITION=local|saas`). Product capability is not gated: every agent, tool, Workflow, Playbook, Mission, PDLC Studio and Deliverable feature in the code runs in the local edition. Session mode (your own Claude Code as an agent runtime) is local-only by design.
 
 <p align="center">
   <strong>Marketplace agents &middot; 1,500+ Composio tool integrations (bring your own key) &middot; 600+ LLMs across 7+ providers through OpenRouter, direct keys, or NVIDIA for free &middot; Your own Claude Code as an agent &middot; Reusable skills</strong>
@@ -268,7 +268,8 @@ Upload documents, sync folders from Dropbox and cloud storage (the cloud connect
 | **Semantic tool selection** | Ranks the action catalogue against each message before the prompt is built. The learned layer, the Intent Graph, records which tools worked today and switches on only after a measured uplift over plain search (off by default) |
 | **Session mode** | Your own Claude Code sessions as agents — tickets, persona, skills, Deliverables, approvals, and a Canvas terminal (local edition) |
 | **Provider registry** | One registry of model providers; models chosen per route with per-route prices; paid, free and subscription side by side |
-| **Playbooks & Missions** | Multi-step automation with scheduling, triggers, and inter-agent coordination |
+| **Workflows, Missions & Playbooks** | **Workflows** run deterministic, versioned YAML state machines (signed webhooks, transforms, branches, multi-day approvals, signals and zero-token Composio actions); **Missions** coordinate agents dynamically on open goals; **Playbooks** chain lightweight repeatable agent steps ([guide](docs/concepts/missions-workflows-playbooks.md)) |
+| **PDLC Studio** | Spec- and intent-driven product delivery: requirements to executable specs, sandboxed coding runs, risk-tiered attestations, PR review, and compound learnings back into living repo context |
 | **Calendar & board** | The board is the work queue; the calendar shows routines, deadlines and scheduled tickets |
 | **Prompt Optimisation** | Score system prompt versions against live traffic, generate an optimised candidate, and activate or roll back a version yourself (hosted edition) |
 | **Workspace Execution** | Sandboxed environments where agents run code, manage files, and interact with Git repos |
@@ -324,7 +325,7 @@ To run your own Claude Code as an agent: set `CLI_RUNTIME_ENABLED=true` and `LOC
 
 ## Documentation
 
-Platform documentation lives in [`/docs`](docs/README.md) — architecture, APIs, agents, Playbooks, deployment. Most pages are generated from [DeepWiki](https://deepwiki.com/AutomatosAI/automatos-ai); the self-hosting guide, the [themes](docs/themes/_index.md) and [voice](docs/voice/_index.md) guides, the analytics cost-tracking note and the contributing guide are maintained by hand.
+Platform documentation lives in [`/docs`](docs/README.md) — architecture, APIs, agents, Workflows, Playbooks, Missions, deployment. Most pages are generated from [DeepWiki](https://deepwiki.com/AutomatosAI/automatos-ai); the [Missions vs Workflows vs Playbooks guide](docs/concepts/missions-workflows-playbooks.md), the self-hosting guide, the [themes](docs/themes/_index.md) and [voice](docs/voice/_index.md) guides, the analytics cost-tracking note and the contributing guide are maintained by hand.
 
 ---
 

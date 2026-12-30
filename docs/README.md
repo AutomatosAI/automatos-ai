@@ -8,6 +8,7 @@ Last synced: 2026-11-04 19:42:39 UTC
 
 - [Overview](overview/_index.md)
   - [Key Concepts](overview/key-concepts.md)
+  - [Missions vs Workflows vs Playbooks](concepts/missions-workflows-playbooks.md)
   - [System Architecture](overview/system-architecture.md)
 - [Getting Started](getting-started/_index.md)
   - [Installation & Setup](getting-started/installation-setup.md)
@@ -39,6 +40,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [LLM Provider Management](agents/llm-provider-management.md)
   - [Agent API Reference](agents/agent-api-reference.md)
 - [Workflows & Recipes](workflows-recipes/_index.md)
+  - [Missions vs Workflows vs Playbooks](concepts/missions-workflows-playbooks.md)
   - [Creating Recipes](workflows-recipes/creating-recipes.md)
   - [Recipe Execution Engine](workflows-recipes/recipe-execution-engine.md)
   - [Execution Configuration](workflows-recipes/execution-configuration.md)
