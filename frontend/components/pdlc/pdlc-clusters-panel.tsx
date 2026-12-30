@@ -17,19 +17,31 @@ import { PdlcClusterRow } from './pdlc-cluster-row'
 export interface PdlcClustersPanelProps {
   readonly canManage?: boolean
   readonly initialClusters?: readonly PdlcClusterAgentRecord[]
+  readonly connectTrigger?: number
+  readonly hideConnectButton?: boolean
 }
 
 export function PdlcClustersPanel({
   canManage = true,
   initialClusters,
+  connectTrigger,
+  hideConnectButton = false,
 }: PdlcClustersPanelProps) {
   const [clusters, setClusters] = useState<readonly PdlcClusterAgentRecord[]>(initialClusters ?? [])
   const [loading, setLoading] = useState(initialClusters === undefined)
-  const [showConnectForm, setShowConnectForm] = useState(false)
+  const [showConnectForm, setShowConnectForm] = useState(() => Boolean(connectTrigger && connectTrigger > 0))
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const reqGenRef = useRef(0)
   const formAnchorRef = useRef<HTMLDivElement | null>(null)
+  const lastTriggerRef = useRef(connectTrigger ?? 0)
+
+  useEffect(() => {
+    if (connectTrigger && connectTrigger > lastTriggerRef.current) {
+      lastTriggerRef.current = connectTrigger
+      setShowConnectForm(true)
+    }
+  }, [connectTrigger])
 
   useEffect(() => {
     if (!showConnectForm) return
@@ -93,7 +105,7 @@ export function PdlcClustersPanel({
             <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
             Refresh
           </Button>
-          {canManage && (
+          {canManage && !hideConnectButton && (
             <Button type="button" size="sm" onClick={() => setShowConnectForm((cur) => !cur)}>
               <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
               Connect Private Cluster

@@ -1,4 +1,4 @@
-"""PRD-322 Wave 2 (IDEA-071) — Deploy-target connectors (Google Firebase Hosting)."""
+"""PRD-322 Wave 2 + PRD-327 Wave 1 — Unified deploy-target protocol, registry & providers."""
 from __future__ import annotations
 
 from services.deploy_targets.firebase_errors import (
@@ -15,16 +15,72 @@ from services.deploy_targets.firebase_errors import (
     validate_site_id,
     validate_version_name,
 )
+from services.deploy_targets.firebase_provider import (
+    FIREBASE_CONNECT_HREF,
+    FIREBASE_PROVIDER_ID,
+    FirebaseHostingProvider,
+)
+from services.deploy_targets.protocol import (
+    CLUSTER_AGENT_PROVIDER_ID,
+    KIND_CLOUD_HOSTING,
+    KIND_CLUSTER_AGENT,
+    VALID_DEPLOY_TARGET_KINDS,
+    DeployTargetError,
+    DeployTargetKind,
+    DeployTargetProvider,
+    DeployTargetSummary,
+    LivePromoteOutput,
+    PreviewDeployOutput,
+    ProbeResult,
+    PromotionApproval,
+    ProviderDescriptor,
+)
+from services.deploy_targets.registry import (
+    CLUSTER_AGENT_CONNECT_HREF,
+    get_hosting_provider,
+    is_hosting_provider,
+    list_hosting_provider_ids,
+    list_provider_descriptors,
+    list_workspace_deploy_targets,
+    probe_workspace_deploy_target,
+    register_hosting_provider,
+    unregister_hosting_provider,
+)
 
 __all__ = [
     "CHANNEL_ID_RE",
+    "CLUSTER_AGENT_CONNECT_HREF",
+    "CLUSTER_AGENT_PROVIDER_ID",
+    "DeployTargetError",
+    "DeployTargetKind",
+    "DeployTargetProvider",
+    "DeployTargetSummary",
+    "FIREBASE_CONNECT_HREF",
     "FIREBASE_CONSOLE_URL",
+    "FIREBASE_PROVIDER_ID",
     "FirebaseHostingError",
+    "FirebaseHostingProvider",
+    "KIND_CLOUD_HOSTING",
+    "KIND_CLUSTER_AGENT",
+    "LivePromoteOutput",
     "PROJECT_ID_RE",
+    "PreviewDeployOutput",
+    "ProbeResult",
+    "PromotionApproval",
+    "ProviderDescriptor",
     "SITE_ID_RE",
+    "VALID_DEPLOY_TARGET_KINDS",
+    "get_hosting_provider",
+    "is_hosting_provider",
+    "list_hosting_provider_ids",
+    "list_provider_descriptors",
+    "list_workspace_deploy_targets",
     "parse_expire_ttl_seconds",
+    "probe_workspace_deploy_target",
+    "register_hosting_provider",
     "scrub_secret_text",
     "translate_gcp_error",
+    "unregister_hosting_provider",
     "validate_channel_id",
     "validate_project_id",
     "validate_site_id",

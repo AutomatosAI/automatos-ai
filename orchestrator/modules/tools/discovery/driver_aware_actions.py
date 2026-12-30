@@ -58,6 +58,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_pdlc_compose_blueprint",                # PRD-326 W2A: playbooks:create + human-confirmed blueprint compose
     "platform_pdlc_get_blueprint",                    # PRD-326 W2A: playbooks:read blueprint lookup
     "platform_pdlc_list_clusters",                    # PRD-326 W2B: playbooks:read Cluster Agent list
+    "platform_pdlc_list_deploy_targets",              # PRD-327 W1: playbooks:read unified deploy targets list
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]

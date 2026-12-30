@@ -1,0 +1,277 @@
+/**
+ * PRD-327 Wave 1 (US-104) — Vitest unit tests for Unified PDLC Deploy Targets Panel,
+ * tab unification (`Clusters` -> `Deploy Targets`), and `/pdlc/clusters` redirect.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+
+const nav = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  redirect: vi.fn(),
+}))
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  patch: vi.fn(),
+  delete: vi.fn(),
+}))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  redirect: (url: string) => nav.redirect(url),
+}))
+vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: 'admin' } }),
+}))
+vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
+vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return { ...actual, PlacementSlot: () => null, usePlacementBase: () => 'classic' }
+})
+
+import PdlcClustersRedirectPage from '@/app/pdlc/clusters/page'
+import type { PdlcClusterAgentRecord } from '@/lib/api/pdlc-clusters'
+import type {
+  PdlcDeployTargetProviderRecord,
+  PdlcDeployTargetRecord,
+} from '@/lib/api/pdlc-deploy-targets'
+import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcDeployTargetsPanel } from '../pdlc-deploy-targets-panel'
+
+const FIREBASE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const AMPLIFY_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const CLUSTER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+
+const PROVIDERS: readonly PdlcDeployTargetProviderRecord[] = [
+  {
+    provider_id: 'google_firebase_hosting',
+    display_name: 'Google Firebase Hosting',
+    kind: 'cloud_hosting',
+    supports_static_bundle: true,
+    connect_href: '/tools?category=deploy_target&connect=google_firebase_hosting',
+  },
+  {
+    provider_id: 'aws_amplify_hosting',
+    display_name: 'AWS Amplify Hosting',
+    kind: 'cloud_hosting',
+    supports_static_bundle: true,
+    connect_href: '/tools?category=deploy_target&connect=aws_amplify_hosting',
+  },
+  {
+    provider_id: 'k8s_cluster_agent',
+    display_name: 'Kubernetes Cluster Agent',
+    kind: 'cluster_agent',
+    supports_static_bundle: false,
+    connect_href: null,
+  },
+]
+
+const TARGET_FIREBASE: PdlcDeployTargetRecord = {
+  id: FIREBASE_ID,
+  provider: 'google_firebase_hosting',
+  kind: 'cloud_hosting',
+  name: 'DDEF Firebase Prod',
+  status: 'active',
+  region_or_location: 'us-central1',
+  url_or_endpoint: 'https://ddef-prod.web.app',
+  capabilities: ['deploy_target'],
+  metadata: { project_id: 'ddef-prod' },
+}
+
+const TARGET_AMPLIFY: PdlcDeployTargetRecord = {
+  id: AMPLIFY_ID,
+  provider: 'aws_amplify_hosting',
+  kind: 'cloud_hosting',
+  name: 'Marketing Amplify',
+  status: 'pending',
+  region_or_location: 'us-east-1',
+  url_or_endpoint: 'https://main.d1234.amplifyapp.com',
+  capabilities: ['deploy_target'],
+  metadata: {},
+}
+
+const TARGET_CLUSTER: PdlcDeployTargetRecord = {
+  id: CLUSTER_ID,
+  provider: 'k8s_cluster_agent',
+  kind: 'cluster_agent',
+  name: 'Prod k3s East',
+  status: 'online',
+  region_or_location: 'prod-k3s-east',
+  url_or_endpoint: null,
+  capabilities: ['deploy_target'],
+  metadata: { allowed_namespaces: ['acme-prod'] },
+}
+
+const CLUSTER_AGENT: PdlcClusterAgentRecord = {
+  id: CLUSTER_ID,
+  name: 'Prod k3s East',
+  cluster_slug: 'prod-k3s-east',
+  allowed_namespaces: ['acme-prod'],
+  managed_secret_names: ['automatos-managed-webhook'],
+  key_id: 'kid-v1-east',
+  status: 'online',
+}
+
+beforeEach(() => {
+  nav.push.mockReset()
+  nav.replace.mockReset()
+  nav.redirect.mockReset()
+  api.get.mockReset()
+  api.post.mockReset()
+  api.put.mockReset()
+  api.patch.mockReset()
+  api.delete.mockReset()
+})
+
+afterEach(cleanup)
+
+describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
+  it('renders Cloud Hosting and Kubernetes Cluster targets with filter pills and embedded cluster management', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/deploy-targets') {
+        return { targets: [TARGET_FIREBASE, TARGET_AMPLIFY, TARGET_CLUSTER], providers: PROVIDERS }
+      }
+      if (path === '/api/v1/pdlc/clusters') {
+        return { clusters: [CLUSTER_AGENT] }
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcDeployTargetsPanel canManage />)
+
+    const list = await screen.findByTestId('pdlc-deploy-targets-list')
+    expect(within(list).getByTestId(`deploy-target-row-${FIREBASE_ID}`).textContent).toContain('DDEF Firebase Prod')
+    expect(within(list).getByTestId(`deploy-target-row-${FIREBASE_ID}`).textContent).toContain('Google Firebase Hosting')
+    expect(within(list).getByTestId(`deploy-target-row-${FIREBASE_ID}`).textContent).toContain('us-central1')
+    expect(within(list).getByTestId(`deploy-target-row-${AMPLIFY_ID}`).textContent).toContain('Marketing Amplify')
+    expect(within(list).getByTestId(`deploy-target-row-${CLUSTER_ID}`).textContent).toContain('Prod k3s East')
+
+    // Embedded Day-2 cluster panel is visible under All
+    expect(await screen.findByTestId('pdlc-clusters-panel')).toBeInTheDocument()
+    expect(screen.getByTestId(`cluster-row-${CLUSTER_ID}`)).toBeInTheDocument()
+
+    // Quick connect Firebase Hosting CTA points to provider connect_href
+    const fbLink = screen.getByRole('link', { name: /Connect Firebase Hosting/i })
+    expect(fbLink).toHaveAttribute('href', '/tools?category=deploy_target&connect=google_firebase_hosting')
+
+    // Filter to Cloud Hosting: hides cluster targets and embedded cluster panel
+    fireEvent.click(screen.getByRole('button', { name: /Cloud Hosting/i }))
+    expect(screen.getByTestId(`deploy-target-row-${FIREBASE_ID}`)).toBeInTheDocument()
+    expect(screen.getByTestId(`deploy-target-row-${AMPLIFY_ID}`)).toBeInTheDocument()
+    expect(screen.queryByTestId(`deploy-target-row-${CLUSTER_ID}`)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pdlc-clusters-panel')).not.toBeInTheDocument()
+
+    // Filter to Kubernetes Clusters: shows only cluster target + embedded cluster panel
+    fireEvent.click(screen.getByRole('button', { name: /Kubernetes Clusters/i }))
+    expect(screen.queryByTestId(`deploy-target-row-${FIREBASE_ID}`)).not.toBeInTheDocument()
+    expect(screen.getByTestId(`deploy-target-row-${CLUSTER_ID}`)).toBeInTheDocument()
+    expect(await screen.findByTestId('pdlc-clusters-panel')).toBeInTheDocument()
+  })
+
+  it('probes a deploy target via POST /api/v1/pdlc/deploy-targets/{id}/probe and displays ok and failure messages', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/deploy-targets') {
+        return { targets: [TARGET_FIREBASE, TARGET_CLUSTER], providers: PROVIDERS }
+      }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    api.post
+      .mockResolvedValueOnce({
+        target_id: FIREBASE_ID,
+        provider: 'google_firebase_hosting',
+        kind: 'cloud_hosting',
+        ok: true,
+        status: 'active',
+        message: 'Firebase Hosting project reachable.',
+        details: { site: 'ddef-prod' },
+      })
+      .mockResolvedValueOnce({
+        target_id: CLUSTER_ID,
+        provider: 'k8s_cluster_agent',
+        kind: 'cluster_agent',
+        ok: false,
+        status: 'offline',
+        message: 'No heartbeat received in the last 10 minutes.',
+        details: {},
+      })
+
+    render(<PdlcDeployTargetsPanel canManage />)
+
+    const fbRow = await screen.findByTestId(`deploy-target-row-${FIREBASE_ID}`)
+    fireEvent.click(within(fbRow).getByRole('button', { name: 'Test connection' }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/v1/pdlc/deploy-targets/${encodeURIComponent(FIREBASE_ID)}/probe`,
+        {},
+      ),
+    )
+    const fbProbe = await screen.findByTestId(`deploy-target-probe-${FIREBASE_ID}`)
+    expect(fbProbe).toHaveAttribute('role', 'status')
+    expect(fbProbe.textContent).toContain('Firebase Hosting project reachable.')
+
+    const clusterRow = screen.getByTestId(`deploy-target-row-${CLUSTER_ID}`)
+    fireEvent.click(within(clusterRow).getByRole('button', { name: 'Test connection' }))
+    const clusterProbe = await screen.findByTestId(`deploy-target-probe-${CLUSTER_ID}`)
+    expect(clusterProbe).toHaveAttribute('role', 'alert')
+    expect(clusterProbe.textContent).toContain('No heartbeat received in the last 10 minutes.')
+  })
+
+  it('opens the embedded Connect Private Cluster Helm bootstrap form from the unified header button', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/deploy-targets') return { targets: [TARGET_FIREBASE], providers: PROVIDERS }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcDeployTargetsPanel canManage />)
+    await screen.findByTestId(`deploy-target-row-${FIREBASE_ID}`)
+
+    // Even when filtered to Cloud Hosting, clicking Connect Private Cluster reveals the Helm bootstrap form
+    fireEvent.click(screen.getByRole('button', { name: /Cloud Hosting/i }))
+    expect(screen.queryByTestId('pdlc-cluster-bootstrap-form')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Private Cluster' }))
+    expect(await screen.findByTestId('pdlc-cluster-bootstrap-form')).toBeInTheDocument()
+  })
+})
+
+describe('PDLC tab unification and legacy /pdlc/clusters redirect', () => {
+  it('labels the tab Deploy Targets, normalizes legacy initialTab="clusters", and updates route to /pdlc/targets', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [], total: 0 }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') {
+        return {
+          policy: 'separate',
+          is_default: true,
+          updated_by: null,
+          updated_at: null,
+          asker_may_approve_standard: false,
+          asker_may_approve_sensitive: false,
+          sensitive_approvals_needed: 2,
+        }
+      }
+      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
+      if (path === '/api/v1/pdlc/deploy-targets') return { targets: [TARGET_FIREBASE], providers: PROVIDERS }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    render(<PdlcAppsView initialTab="clusters" />)
+
+    expect(await screen.findByTestId('pdlc-deploy-targets-panel')).toBeInTheDocument()
+    const targetsTab = screen.getByRole('tab', { name: 'Deploy Targets' })
+    expect(targetsTab).toHaveAttribute('data-state', 'active')
+    expect(screen.queryByRole('tab', { name: 'Clusters' })).not.toBeInTheDocument()
+  })
+
+  it('redirects legacy /pdlc/clusters route cleanly to /pdlc/targets', () => {
+    PdlcClustersRedirectPage()
+    expect(nav.redirect).toHaveBeenCalledWith('/pdlc/targets')
+  })
+})

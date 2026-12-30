@@ -30,6 +30,7 @@ from core.models.workflow_definitions import WorkflowDefinition
 from modules.tools.execution.key_card import key_card_part
 from modules.tools.execution.setup_card import setup_card_part
 from services import provider_access
+from services.deploy_targets.registry import list_hosting_provider_ids
 from services.workflow_engine import drafts as wf_drafts
 
 GOAL_PUBLISH_SITE = "publish_site"
@@ -159,29 +160,40 @@ def _check_github(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any]
 
 
 def _check_deploy_target(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any], Optional[Dict[str, Any]]]:
+    provider_ids = list_hosting_provider_ids()
     rows = (
-        db.query(Credential.id, Credential.name, Credential.test_status)
+        db.query(Credential.id, Credential.name, Credential.test_status, CredentialType.name)
         .join(CredentialType, CredentialType.id == Credential.credential_type_id)
         .filter(
             Credential.workspace_id == workspace_id,
             Credential.is_active.is_(True),
-            CredentialType.name == "google_firebase_hosting",
+            CredentialType.name.in_(provider_ids),
         )
         .order_by(Credential.updated_at.desc(), Credential.id.desc())
         .all()
     )
     active = [
-        {"id": int(r.id), "name": str(r.name)}
+        {"id": int(r[0]), "name": str(r[1]), "provider": str(r[3])}
         for r in rows
-        if str(r.test_status or "").lower() != "expired"
+        if str(r[2] or "").lower() != "expired"
     ]
     if active:
-        return True, {"provider": "google_firebase_hosting", "targets": active}, None
+        connected_providers = sorted({t["provider"] for t in active})
+        return True, {
+            "provider": active[0]["provider"],
+            "providers": connected_providers,
+            "targets": active,
+        }, None
+    default_provider = "google_firebase_hosting" if "google_firebase_hosting" in provider_ids else (provider_ids[0] if provider_ids else "google_firebase_hosting")
     card = setup_card_part({
-        "credential_type": "google_firebase_hosting",
-        "reason": "Connect free Google Firebase Hosting ($0 Spark tier) for preview and live deploys.",
+        "credential_type": default_provider,
+        "reason": "Connect a cloud hosting deploy target (e.g. free Google Firebase Hosting $0 Spark tier) for preview and live deploys.",
     })
-    return False, {"provider": "google_firebase_hosting", "targets": []}, card
+    return False, {
+        "provider": default_provider,
+        "available_providers": list(provider_ids),
+        "targets": [],
+    }, card
 
 
 def _check_pdlc_site_app(

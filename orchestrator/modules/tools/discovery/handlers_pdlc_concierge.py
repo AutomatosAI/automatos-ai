@@ -25,6 +25,11 @@ from modules.tools.discovery.handlers_model_keys import _for_a_person_who_may_no
 from modules.tools.discovery.owner_only import CLICKED_BY
 from modules.tools.execution.blueprint_approval_card import APPROVAL_CARD_KEY
 from modules.tools.execution.change_timeline_card import TIMELINE_KEY
+from services.deploy_targets.protocol import VALID_DEPLOY_TARGET_KINDS
+from services.deploy_targets.registry import (
+    list_provider_descriptors,
+    list_workspace_deploy_targets,
+)
 from services.pdlc.blueprint_composer import (
     BlueprintError,
     build_approval_card,
@@ -547,6 +552,30 @@ async def pdlc_list_clusters(db: Session, workspace_id: UUID, params: Params) ->
     return {"success": True, "clusters": clusters, "total": len(clusters)}
 
 
+async def pdlc_list_deploy_targets(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Read-only unified list of workspace deploy targets (cloud hosting + Cluster Agents)."""
+    if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:read"):
+        return {"success": False, "error_code": "not_allowed", "error": "playbooks:read permission required."}
+    raw_kind = str(params.get("kind") or "").strip().lower() or None
+    if raw_kind is not None and raw_kind not in VALID_DEPLOY_TARGET_KINDS:
+        return {"success": False, "error": "kind must be 'cloud_hosting' or 'cluster_agent'."}
+    raw_provider = str(params.get("provider") or "").strip().lower() or None
+    targets = await run_in_threadpool(
+        list_workspace_deploy_targets,
+        db,
+        workspace_id,
+        provider=raw_provider,
+        kind=raw_kind,
+    )
+    providers = list_provider_descriptors()
+    return {
+        "success": True,
+        "targets": [t.to_dict() for t in targets],
+        "providers": [p.to_dict() for p in providers],
+        "total": len(targets),
+    }
+
+
 PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_list_apps": pdlc_list_apps,
     "platform_pdlc_get_app": pdlc_get_app,
@@ -557,6 +586,7 @@ PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_compose_blueprint": pdlc_compose_blueprint,
     "platform_pdlc_get_blueprint": pdlc_get_blueprint,
     "platform_pdlc_list_clusters": pdlc_list_clusters,
+    "platform_pdlc_list_deploy_targets": pdlc_list_deploy_targets,
 }
 
 __all__ = [
@@ -568,6 +598,7 @@ __all__ = [
     "pdlc_list_apps",
     "pdlc_list_changes",
     "pdlc_list_clusters",
+    "pdlc_list_deploy_targets",
     "pdlc_start_change",
     "sync_composio_connections",
 ]

@@ -254,8 +254,44 @@ def _register_list_clusters(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_list_deploy_targets(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_pdlc_list_deploy_targets",
+        description=(
+            "List all connected PDLC deploy targets in this workspace — unifying cloud hosting "
+            "targets (e.g. Google Firebase Hosting) and outbound Kubernetes Cluster Agents — "
+            "along with available provider catalog metadata. Supports optional 'provider' and "
+            "'kind' ('cloud_hosting' or 'cluster_agent') filters. Read-only; never returns secrets."
+        ),
+        category="pdlc",
+        parameters={
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "type": "string",
+                    "description": "Optional provider ID filter (e.g. 'google_firebase_hosting' or 'kubernetes_cluster_agent').",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["cloud_hosting", "cluster_agent"],
+                    "description": "Optional target kind filter: 'cloud_hosting' or 'cluster_agent'.",
+                },
+            },
+            "required": [],
+        },
+        permission_level="read",
+        requires_confirmation=False,
+        tags=_READ_TAGS,
+        examples=[
+            "list our connected deploy targets",
+            "show all PDLC deploy targets including cloud hosting and Kubernetes clusters",
+            "what hosting providers and cluster agents are connected in this workspace",
+        ],
+    ))
+
+
 def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
-    """Register all Wave 1, Wave 2A & Wave 2B Auto PDLC Concierge & Composio sync actions."""
+    """Register all Wave 1, Wave 2A, Wave 2B & PRD-327 Auto PDLC Concierge actions."""
     _register_list_apps(registry)
     _register_get_app(registry)
     _register_compile_spec(registry)
@@ -265,6 +301,7 @@ def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
     _register_compose_blueprint(registry)
     _register_get_blueprint(registry)
     _register_list_clusters(registry)
+    _register_list_deploy_targets(registry)
 
 
 __all__ = ["register_pdlc_concierge_actions"]

@@ -152,4 +152,116 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     })
     expect(screen.queryByTestId('unified-connections-overview')).not.toBeInTheDocument()
   })
+
+  it('merges PDLC Kubernetes Cluster Agents alongside Cloud Hosting targets and links to /pdlc/targets', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/connections') {
+        return {
+          workspace_id: 'ws-1',
+          edition: 'saas',
+          composio_enabled: true,
+          total: 1,
+          silo_counts: { deploy_target_credentials: 1 },
+          connections: [
+            {
+              id: 'credential:9',
+              name: 'google_firebase_hosting',
+              display_name: 'DDEF Firebase',
+              domain_category: 'cloud_and_sandboxes',
+              capabilities: ['deploy_target'],
+              provider_kind: 'automatos_native',
+              status: 'active',
+              source_silo: 'deploy_target_credentials',
+              scope_tier: null,
+              alias: null,
+              can_manage: true,
+              metadata: null,
+            },
+          ],
+          suggestions: [],
+        }
+      }
+      if (path === '/api/v1/pdlc/deploy-targets') {
+        return {
+          targets: [
+            {
+              id: '9',
+              provider: 'google_firebase_hosting',
+              kind: 'cloud_hosting',
+              name: 'DDEF Firebase',
+              status: 'active',
+              region_or_location: 'us-central1',
+              url_or_endpoint: 'https://ddef.web.app',
+              capabilities: ['static_bundle', 'preview_channel', 'live_promote'],
+              metadata: {},
+            },
+            {
+              id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+              provider: 'kubernetes_cluster_agent',
+              kind: 'cluster_agent',
+              name: 'Prod k3s East',
+              status: 'online',
+              region_or_location: 'prod-k3s-east',
+              url_or_endpoint: null,
+              capabilities: ['deploy', 'sync_secret', 'rollback'],
+              metadata: {},
+            },
+          ],
+          providers: [],
+        }
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    renderPanel(true)
+    const section = await screen.findByTestId('unified-connections-overview')
+    const deployCard = within(section).getByTestId('deploy-targets-card')
+
+    // Cloud Hosting target is not duplicated, and Kubernetes Cluster Agent appears alongside it
+    expect(await within(deployCard).findByText('Prod k3s East')).toBeInTheDocument()
+    expect(within(deployCard).getAllByText('DDEF Firebase')).toHaveLength(1)
+    expect(within(deployCard).getByText('Kubernetes Cluster')).toBeInTheDocument()
+    const pdlcLink = within(deployCard).getByRole('link', { name: 'Manage in PDLC Deploy Targets' })
+    expect(pdlcLink).toHaveAttribute('href', '/pdlc/targets')
+  })
+
+  it('degrades gracefully when /api/v1/pdlc/deploy-targets returns 403 or 404 (PDLC disabled)', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/connections') {
+        return {
+          workspace_id: 'ws-1',
+          edition: 'local',
+          composio_enabled: true,
+          total: 1,
+          silo_counts: { deploy_target_credentials: 1 },
+          connections: [
+            {
+              id: 'credential:9',
+              name: 'google_firebase_hosting',
+              display_name: 'DDEF Firebase',
+              domain_category: 'cloud_and_sandboxes',
+              capabilities: ['deploy_target'],
+              provider_kind: 'automatos_native',
+              status: 'active',
+              source_silo: 'deploy_target_credentials',
+              scope_tier: null,
+              alias: null,
+              can_manage: true,
+              metadata: null,
+            },
+          ],
+          suggestions: [],
+        }
+      }
+      if (path === '/api/v1/pdlc/deploy-targets') {
+        throw Object.assign(new Error('Not Found'), { status: 404 })
+      }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+
+    renderPanel(true)
+    const section = await screen.findByTestId('unified-connections-overview')
+    const deployCard = within(section).getByTestId('deploy-targets-card')
+    expect(within(deployCard).getByText('DDEF Firebase')).toBeInTheDocument()
+  })
 })

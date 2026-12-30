@@ -1,5 +1,5 @@
 {
-  "route_count": 1350,
+  "route_count": 1352,
   "routes": [
     {
       "method": "GET",
@@ -4152,6 +4152,14 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/context-packets/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/deploy-targets"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/deploy-targets/{target_id}/probe"
     },
     {
       "method": "DELETE",

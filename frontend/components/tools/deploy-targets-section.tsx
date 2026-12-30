@@ -13,8 +13,10 @@ import { Plus, Rocket } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { usePdlcDeployTargets } from '@/hooks/use-pdlc-deploy-targets'
 import { useUnifiedConnections } from '@/hooks/use-unified-connections'
 import type { UnifiedConnection } from '@/hooks/use-unified-connections'
+import type { PdlcDeployTargetRecord } from '@/lib/api/pdlc-deploy-targets'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import { SectionHeading } from './app-grid'
 
@@ -58,6 +60,7 @@ function matchesCapabilityFilter(item: UnifiedConnection, filter: CapabilityFilt
 
 function providerLabel(kind: string): string {
   if (kind === 'automatos_native') return 'Automatos Native'
+  if (kind === 'k8s_cluster_agent') return 'Kubernetes Cluster'
   if (kind === 'composio') return 'Composio'
   if (kind === 'mcp') return 'MCP'
   if (kind === 'openapi') return 'OpenAPI'
@@ -73,10 +76,55 @@ function scopeLabel(scope: string): string {
 }
 
 function statusDotClass(status: string): string {
-  if (status === 'active') return 'bg-emerald-500'
-  if (status === 'pending') return 'bg-amber-400'
-  if (status === 'degraded' || status === 'expired') return 'bg-destructive'
+  if (status === 'active' || status === 'online') return 'bg-emerald-500'
+  if (status === 'pending' || status === 'pending_registration') return 'bg-amber-400'
+  if (status === 'degraded' || status === 'expired' || status === 'revoked' || status === 'error') {
+    return 'bg-destructive'
+  }
   return 'bg-muted-foreground/60'
+}
+
+function toUnifiedTarget(target: PdlcDeployTargetRecord): UnifiedConnection {
+  const isCluster = target.kind === 'cluster_agent'
+  const rawCaps = Array.isArray(target.capabilities) ? target.capabilities : []
+  const capabilities = rawCaps.includes('deploy_target') ? rawCaps : ['deploy_target', ...rawCaps]
+  return {
+    id: `pdlc-target:${target.id}`,
+    name: target.provider,
+    display_name: target.name,
+    domain_category: 'cloud_and_sandboxes',
+    capabilities,
+    provider_kind: isCluster ? 'k8s_cluster_agent' : 'automatos_native',
+    status: target.status,
+    source_silo: 'pdlc_deploy_targets',
+    scope_tier: null,
+    alias: target.region_or_location ?? null,
+    can_manage: true,
+    metadata: target.metadata ? { ...target.metadata } : null,
+  }
+}
+
+function mergePdlcDeployTargets(
+  connections: readonly UnifiedConnection[],
+  pdlcTargets: readonly PdlcDeployTargetRecord[],
+): readonly UnifiedConnection[] {
+  if (pdlcTargets.length === 0) return connections
+  const existingIds = new Set(connections.map((c) => c.id))
+  const existingKeys = new Set(
+    connections
+      .filter((c) => capabilitiesOf(c).includes('deploy_target'))
+      .map((c) => `${c.name}::${c.display_name}`),
+  )
+  const extras = pdlcTargets
+    .filter((t) => {
+      if (existingIds.has(t.id) || existingIds.has(`credential:${t.id}`) || existingIds.has(`pdlc-target:${t.id}`)) {
+        return false
+      }
+      if (t.kind !== 'cluster_agent' && existingKeys.has(`${t.provider}::${t.name}`)) return false
+      return true
+    })
+    .map(toUnifiedTarget)
+  return extras.length > 0 ? [...connections, ...extras] : connections
 }
 
 function ConnectionSummaryRow({ item }: { readonly item: UnifiedConnection }) {
@@ -99,8 +147,11 @@ function ConnectionSummaryRow({ item }: { readonly item: UnifiedConnection }) {
             {capabilityLabel(cap)}
           </Badge>
         ))}
-        <Badge variant={item.status === 'active' ? 'default' : 'outline'} className="text-[11px] capitalize">
-          {item.status}
+        <Badge
+          variant={item.status === 'active' || item.status === 'online' ? 'default' : 'outline'}
+          className="text-[11px] capitalize"
+        >
+          {item.status.replace(/_/g, ' ')}
         </Badge>
       </div>
     </li>
@@ -126,14 +177,22 @@ function DeployTargetsCard({
           <h3 className="text-sm font-semibold text-foreground">Deploy targets</h3>
           <Badge variant="secondary" className="text-xs">{deployTargets.length}</Badge>
         </div>
-        {canManage && (
+        <div className="flex flex-wrap items-center gap-3">
           <Link
-            href={credentialsHref}
+            href="/pdlc/targets"
             className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
           >
-            Manage credentials
+            Manage in PDLC Deploy Targets
           </Link>
-        )}
+          {canManage && (
+            <Link
+              href={credentialsHref}
+              className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
+            >
+              Manage credentials
+            </Link>
+          )}
+        </div>
       </div>
       {deployTargets.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border/70 bg-background/40 px-3.5 py-3">
@@ -160,9 +219,13 @@ function DeployTargetsCard({
 
 export function DeployTargetsSection({ canManage }: { readonly canManage: boolean }) {
   const { data } = useUnifiedConnections()
+  const { data: pdlcTargetsData } = usePdlcDeployTargets(Boolean(data?.available))
   const [filter, setFilter] = useState<CapabilityFilter>('all')
 
-  const connections = useMemo(() => data?.connections ?? [], [data])
+  const connections = useMemo(
+    () => mergePdlcDeployTargets(data?.connections ?? [], pdlcTargetsData?.targets ?? []),
+    [data, pdlcTargetsData],
+  )
   const deployTargets = useMemo(
     () => connections.filter((c) => capabilitiesOf(c).includes('deploy_target')),
     [connections],
@@ -216,6 +279,8 @@ export function DeployTargetsSection({ canManage }: { readonly canManage: boolea
             </ul>
           )}
         </div>
+      ) : filter === 'deploy_target' ? (
+        <DeployTargetsCard deployTargets={deployTargets} canManage={canManage} />
       ) : filtered.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="unified-connections-empty">
           No connections match this capability filter yet.

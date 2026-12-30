@@ -7,17 +7,20 @@ No secret ever passes through chat or tool parameters; the browser posts directl
 """
 from __future__ import annotations
 
+from services.deploy_targets.registry import list_hosting_provider_ids
+
 from .action_registry import ActionDefinition, ActionRegistry
 
 
 def register_setup_card_actions(registry: ActionRegistry) -> None:
     """Register platform_show_setup_card."""
+    hosting_csv = ", ".join(list_hosting_provider_ids()) or "google_firebase_hosting"
     registry.register(ActionDefinition(
         name="platform_show_setup_card",
         description=(
             "Show a guided inline setup card in your reply for connecting a non-OAuth integration, "
             "hosting deploy target, or BYO sandbox credential (docker_sandboxes, cloudflare_sandbox, "
-            "github_app, jira_api_token, google_firebase_hosting). "
+            f"github_app, jira_api_token, {hosting_csv}). "
             "The card shows server-pinned setup steps, a link to the provider's token page, and masked "
             "fields that save directly to the workspace's encrypted vault (or Enterprise external vault "
             "reference) without any secret ever touching chat. Never ask the user to paste a token, "
@@ -31,7 +34,7 @@ def register_setup_card_actions(registry: ActionRegistry) -> None:
                     "type": "string",
                     "description": (
                         "The integration to connect: one of docker_sandboxes, cloudflare_sandbox, "
-                        "github_app, jira_api_token, or google_firebase_hosting."
+                        f"github_app, jira_api_token, or a registered hosting provider ({hosting_csv})."
                     ),
                 },
                 "slot_name": {

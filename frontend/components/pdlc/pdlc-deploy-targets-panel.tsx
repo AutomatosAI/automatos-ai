@@ -1,0 +1,181 @@
+'use client'
+
+/**
+ * PRD-327 Wave 1 (US-104) — Unified PDLC Deploy Targets Panel.
+ * Surfaces Cloud Hosting targets (Firebase Hosting, AWS Amplify) and Private Kubernetes
+ * Cluster Agents side by side with kind filters, live connection probing, and full
+ * embedded Day-2 cluster management via `<PdlcClustersPanel />`.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { Cloud, Plus, RefreshCw, Rocket, Server } from 'lucide-react'
+
+import { EmptyState } from '@/components/shared'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  listPdlcDeployTargets,
+  type PdlcDeployTargetProviderRecord,
+  type PdlcDeployTargetRecord,
+} from '@/lib/api/pdlc-deploy-targets'
+import { PdlcClustersPanel } from './pdlc-clusters-panel'
+import { extractTargetError, PdlcDeployTargetRow } from './pdlc-deploy-target-row'
+
+type TargetFilter = 'all' | 'cloud_hosting' | 'cluster_agent'
+
+const DEFAULT_FIREBASE_CONNECT_HREF = '/tools?capability=deploy_target&connect=google_firebase_hosting'
+
+const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'cloud_hosting', label: 'Cloud Hosting' },
+  { id: 'cluster_agent', label: 'Kubernetes Clusters' },
+]
+
+function resolveFirebaseConnectHref(providers: readonly PdlcDeployTargetProviderRecord[]): string {
+  const fb = providers.find((p) => p.provider_id === 'google_firebase_hosting')
+  const candidate = fb?.connect_href?.trim()
+  if (candidate && candidate.startsWith('/') && !candidate.startsWith('//')) {
+    return candidate
+  }
+  return DEFAULT_FIREBASE_CONNECT_HREF
+}
+
+function useDeployTargetsList() {
+  const [targets, setTargets] = useState<readonly PdlcDeployTargetRecord[]>([])
+  const [providers, setProviders] = useState<readonly PdlcDeployTargetProviderRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const reqGenRef = useRef(0)
+
+  const load = useCallback(async () => {
+    const gen = ++reqGenRef.current
+    setLoading(true)
+    setErrorMsg(null)
+    try {
+      const res = await listPdlcDeployTargets()
+      if (gen === reqGenRef.current) {
+        setTargets(Array.isArray(res?.targets) ? res.targets : [])
+        setProviders(Array.isArray(res?.providers) ? res.providers : [])
+      }
+    } catch (err) {
+      if (gen === reqGenRef.current) {
+        setErrorMsg(extractTargetError(err, 'Could not load deploy targets.'))
+      }
+    } finally {
+      if (gen === reqGenRef.current) setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  return { targets, providers, loading, errorMsg, load }
+}
+
+export interface PdlcDeployTargetsPanelProps {
+  readonly canManage?: boolean
+}
+
+export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPanelProps) {
+  const { targets, providers, loading, errorMsg, load } = useDeployTargetsList()
+  const [filter, setFilter] = useState<TargetFilter>('all')
+  const [connectClusterTick, setConnectClusterTick] = useState(0)
+
+  const filteredTargets = useMemo(
+    () => (filter === 'all' ? targets : targets.filter((t) => t.kind === filter)),
+    [targets, filter],
+  )
+  const firebaseHref = useMemo(() => resolveFirebaseConnectHref(providers), [providers])
+  const showClustersPanel = filter === 'all' || filter === 'cluster_agent'
+
+  const handleConnectPrivateCluster = () => {
+    if (filter === 'cloud_hosting') setFilter('cluster_agent')
+    setConnectClusterTick((n) => n + 1)
+  }
+
+  return (
+    <div data-testid="pdlc-deploy-targets-panel" className="space-y-6">
+      <section aria-label="Deploy targets" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Rocket className="h-4 w-4 text-primary" aria-hidden="true" />
+            <h2 className="text-lg font-semibold text-foreground">Deploy Targets</h2>
+            <span className="text-xs text-muted-foreground">({targets.length})</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+              Refresh
+            </Button>
+            {canManage && (
+              <>
+                <Button asChild size="sm" variant="outline">
+                  <Link href={firebaseHref}>
+                    <Cloud className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                    Connect Firebase Hosting
+                  </Link>
+                </Button>
+                <Button type="button" size="sm" onClick={handleConnectPrivateCluster}>
+                  <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Connect Private Cluster
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter deploy targets">
+          {FILTER_OPTIONS.map((option) => {
+            const count = option.id === 'all'
+              ? targets.length
+              : targets.filter((t) => t.kind === option.id).length
+            const active = filter === option.id
+            return (
+              <Button
+                key={option.id}
+                type="button"
+                size="sm"
+                variant={active ? 'default' : 'outline'}
+                aria-pressed={active}
+                onClick={() => setFilter(option.id)}
+                className="gap-1.5"
+              >
+                <span>{option.label}</span>
+                <Badge variant="secondary" className="text-[11px]">{count}</Badge>
+              </Button>
+            )
+          })}
+        </div>
+
+        {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+
+        {loading && targets.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Loading deploy targets…</p>
+        ) : filteredTargets.length === 0 ? (
+          <EmptyState
+            icon={filter === 'cluster_agent' ? Server : Rocket}
+            title={filter === 'cloud_hosting' ? 'No cloud hosting targets connected' : 'No deploy targets connected'}
+            description="Connect Google Firebase Hosting or a private Kubernetes Cluster Agent to deploy verified releases."
+          />
+        ) : (
+          <div className="space-y-3" data-testid="pdlc-deploy-targets-list">
+            {filteredTargets.map((target) => (
+              <PdlcDeployTargetRow key={target.id} target={target} providers={providers} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {showClustersPanel && (
+        <div className="border-t border-border pt-6">
+          <PdlcClustersPanel
+            canManage={canManage}
+            connectTrigger={connectClusterTick}
+            hideConnectButton
+          />
+        </div>
+      )}
+    </div>
+  )
+}

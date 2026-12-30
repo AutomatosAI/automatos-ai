@@ -49,9 +49,10 @@ def test_pdlc_menu_entry_and_sub_entries_stub_db(monkeypatch):
     assert pdlc["href"] == PDLC_HREF
     assert pdlc["icon"] == "git-pull-request"
     assert pdlc["match"] == ["/pdlc"]
+    assert pdlc["description"] == "Apps, change proofs, deploy targets & learnings"
     assert [(c["id"], c["label"], c["href"]) for c in pdlc["children"]] == [
         ("pdlc/apps", "Apps & Proofs", "/pdlc"),
-        ("pdlc/clusters", "Clusters", "/pdlc/clusters"),
+        ("pdlc/targets", "Deploy Targets", "/pdlc/targets"),
         ("pdlc/reviews", "PR Review Bot", "/pdlc/reviews"),
         ("pdlc/compound", "Compound Learnings", "/pdlc/compound"),
     ]
