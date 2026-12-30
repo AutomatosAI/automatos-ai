@@ -129,7 +129,16 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
     encoded = text.encode("utf-8")
     if len(encoded) <= max_bytes:
         return text
-    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    notice = "\n[... diff truncated at byte budget ...]"
+    notice_bytes = len(notice.encode("utf-8"))
+    if max_bytes <= notice_bytes:
+        return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    budget = max_bytes - notice_bytes
+    clipped = encoded[:budget].decode("utf-8", errors="ignore")
+    last_nl = clipped.rfind("\n")
+    if last_nl > 0:
+        clipped = clipped[:last_nl]
+    return f"{clipped}{notice}"
 
 
 _GIT_SIMPLE_ESCAPES = {

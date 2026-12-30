@@ -375,6 +375,22 @@ def extract_markdown_sections(text: str, headings: Sequence[str]) -> str:
     return "\n\n".join(blocks).strip()
 
 
+_ROOT_STANDARDS_FALLBACK: Tuple[Tuple[str, str], ...] = (
+    ("repo_agents_md", "AGENTS.md"),
+    ("repo_claude_md", "CLAUDE.md"),
+)
+_MAX_FALLBACK_STANDARDS_BYTES = 8 * 1024
+
+
+def _cap_fallback_text(raw: str, max_bytes: int = _MAX_FALLBACK_STANDARDS_BYTES) -> str:
+    text = raw.strip()
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    clipped = text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+    last_nl = clipped.rfind("\n")
+    return clipped[:last_nl].strip() if last_nl > 0 else clipped.strip()
+
+
 def match_standards(
     provider: BaseRefFileProvider,
     touched_files: Sequence[str],
@@ -396,6 +412,21 @@ def match_standards(
         if content:
             reason = f"matched:{','.join(sorted(PurePosixPath(h).name for h in hits)[:3])}"
             matched.append((rule, content, reason))
+    # Fallback strictly when none of the targeted rules matched (external repo layouts):
+    # include bounded root AGENTS.md / CLAUDE.md from the protected base_ref provider.
+    if not matched and touched_files and rules is DEFAULT_STANDARD_RULES:
+        for rule_id, source_path in _ROOT_STANDARDS_FALLBACK:
+            raw = provider.read_text(source_path)
+            if not raw or not raw.strip():
+                continue
+            fallback_rule = StandardRule(
+                rule_id=rule_id,
+                source_path=source_path,
+                path_globs=("*",),
+                section_headings=(),
+                priority_boost=0.35,
+            )
+            matched.append((fallback_rule, _cap_fallback_text(raw), f"repo_root:{source_path}"))
     return matched
 
 

@@ -179,8 +179,8 @@ def list_available_apps(
     if entity:
         connections = entity_manager.get_entity_connections(entity["id"])
         connected_apps = {
-            c["app_name"] for c in connections 
-            if c["status"] == "active"
+            c["app_name"] for c in connections
+            if (c.get("status") or "").lower() == CONNECTED
         }
     
     # Filter by category if provided
@@ -242,7 +242,8 @@ def list_app_actions(
 
 def _connection_response(entity_manager: EntityManager, client: ComposioClient, entity: Dict[str, Any], conn: Dict[str, Any], workspace_id: Any) -> ConnectionResponse:
     """One connection for the listing, a pending one settled from Composio's record first (F258)."""
-    status, connection_id = conn["status"], conn.get("connection_id")
+    status = (conn.get("status") or "").lower()
+    connection_id = conn.get("connection_id")
     alias = (conn.get("alias") or DEFAULT_ALIAS).strip().lower()
     if status == PENDING:
         try:
@@ -292,9 +293,33 @@ def list_connections(
     entity = entity_manager.get_entity_by_workspace(ctx.workspace_id)
     if not entity:
         return []
-    rows = [c for c in entity_manager.get_entity_connections(entity["id"]) if c.get("status") in (CONNECTED, PENDING)]
+    rows = [
+        c for c in entity_manager.get_entity_connections(entity["id"])
+        if (c.get("status") or "").lower() in (CONNECTED, PENDING)
+    ]
     settled = [_connection_response(entity_manager, client, entity, conn, ctx.workspace_id) for conn in rows]
-    return [conn for conn in settled if conn.status == CONNECTED]
+    return [conn for conn in settled if (conn.status or "").lower() == CONNECTED]
+
+
+@router.post("/connections/sync", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+def sync_connections(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Reconcile ACTIVE Composio dashboard accounts into this workspace's connection registry."""
+    from api.composio_connection_state import sync_dashboard_connections
+    from core.composio.client import composio_available, composio_unavailable_reason
+
+    if not composio_available():
+        raise HTTPException(status_code=400, detail=composio_unavailable_reason())
+    client = get_composio_client()
+    entity_manager = EntityManager(db)
+    entity = entity_manager.get_or_create_entity(ctx.workspace_id)
+    try:
+        return sync_dashboard_connections(entity_manager, client, entity, ctx.workspace_id)
+    except Exception as exc:
+        logger.exception("[composio] Dashboard connection sync failed for ws=%s", ctx.workspace_id)
+        raise HTTPException(status_code=503, detail="Composio service unavailable") from exc
 
 
 @router.get("/linkedin/test-upload-init", dependencies=[Depends(require_workspace_permission("workspace:manage"))])

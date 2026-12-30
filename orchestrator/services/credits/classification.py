@@ -53,6 +53,7 @@ CUSTOMER_PURPOSES = frozenset({
     "heartbeat",              # services/heartbeat_service — one ask per tick
     "jira_triage",            # modules/workflows/recipes/jira_bug_triage
     "orchestrator",           # every agent's own calls (agent factory), the router's answer, NL2SQL
+    "pdlc_compound_nli",      # services/pdlc/compound_nli — Stage B2 contradiction gate
     "planner",                # modules/coordination/planner — mission planning
     "planning",               # api/board_tasks — task planning assist
     "recipe_fallback",        # api/recipe_executor — a Playbook step's answer

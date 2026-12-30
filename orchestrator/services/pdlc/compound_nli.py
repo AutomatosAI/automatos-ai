@@ -14,7 +14,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from modules.tools.untrusted_output import fence_external_tool_output
 from services.pdlc.app_check import redact_secrets
@@ -153,15 +153,54 @@ def _validate_verdict_coverage(verdicts: Sequence[NliVerdict], selected: Sequenc
         raise ValueError("NLI response did not cover all selected rules.")
 
 
+def _run_coro_sync(coro: Any, timeout_seconds: float = 30.0) -> Any:
+    """Execute ``coro`` synchronously with bounded timeout, safe inside a running event loop."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    async def _bounded() -> Any:
+        return await asyncio.wait_for(coro, timeout=timeout_seconds)
+
+    handed_off = False
+    try:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            handed_off = True
+            return asyncio.run(_bounded())
+        if loop.is_running():
+            ctx = contextvars.copy_context()
+            pool = ThreadPoolExecutor(max_workers=1)
+            try:
+                future = pool.submit(ctx.run, asyncio.run, _bounded())
+                handed_off = True
+                return future.result(timeout=timeout_seconds + 2.0)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        handed_off = True
+        return loop.run_until_complete(_bounded())
+    except BaseException:
+        if not handed_off and hasattr(coro, "close"):
+            coro.close()
+        raise
+
+
 def build_workspace_nli_callable(workspace_id: Any) -> Optional[Callable[..., Any]]:
     """Build a workspace-scoped LLM NLI callable using ``LLMManager``, or ``None`` if unconfigured."""
+    if workspace_id is None:
+        return None
     try:
         from core.llm.manager import LLMManager, get_provider_and_model_from_settings
 
         provider, model = get_provider_and_model_from_settings()
         if not provider:
             return None
-        manager = LLMManager()
+        manager = LLMManager(
+            provider=provider,
+            model=model,
+            workspace_id=workspace_id,
+            request_type="pdlc_compound_nli",
+        )
     except (ImportError, RuntimeError, ValueError, TypeError, AttributeError):
         return None
 
@@ -172,16 +211,10 @@ def build_workspace_nli_callable(workspace_id: Any) -> Optional[Callable[..., An
             f"Candidate title: {candidate_title}\nCandidate: {candidate_statement}\n"
             f"Rules: {json.dumps(list(rules), ensure_ascii=True)}"
         )
-        coro = manager.generate_response(prompt=prompt, model=model, max_tokens=600, temperature=0.0, workspace_id=workspace_id)
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            raw_text = asyncio.run(coro)
-        else:
-            if loop.is_running():
-                raise RuntimeError("Sync NLI callable cannot run inside an active event loop.")
-            raw_text = loop.run_until_complete(coro)
-        text = str(raw_text or "").strip()
+        coro = manager.generate_response(messages=[{"role": "user", "content": prompt}])
+        raw_resp = _run_coro_sync(coro)
+        raw_content = raw_resp.get("content") if isinstance(raw_resp, Mapping) else getattr(raw_resp, "content", raw_resp)
+        text = str(raw_content or "").strip()
         start, end = text.find("["), text.rfind("]")
         if start < 0 or end <= start:
             raise ValueError("NLI LLM response did not contain a JSON array.")

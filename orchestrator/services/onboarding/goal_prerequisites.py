@@ -110,13 +110,15 @@ def _check_github(db: Session, workspace_id: UUID) -> Tuple[bool, Dict[str, Any]
         return True, {"mode": "github_app", "credential_id": int(gh_app.id), "name": str(gh_app.name)}, None, ""
 
     if caps.calls_composio:
+        from sqlalchemy import func
+
         conn = (
             db.query(ComposioConnection.id, ComposioConnection.alias)
             .join(ComposioEntity, ComposioEntity.id == ComposioConnection.entity_id)
             .filter(
                 ComposioEntity.workspace_id == workspace_id,
                 ComposioConnection.app_name == "GITHUB",
-                ComposioConnection.status == "active",
+                func.lower(ComposioConnection.status) == "active",
             )
             .order_by(ComposioConnection.id.desc())
             .first()

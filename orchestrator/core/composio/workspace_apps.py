@@ -55,7 +55,10 @@ def _app_names_in(db: Session, workspace_id: Any, status: str) -> Set[str]:
     rows = (
         db.query(ComposioConnection.app_name)
         .join(ComposioEntity, ComposioConnection.entity_id == ComposioEntity.id)
-        .filter(ComposioEntity.workspace_id == workspace_id, ComposioConnection.status == status)
+        .filter(
+            ComposioEntity.workspace_id == workspace_id,
+            func.lower(ComposioConnection.status) == status.lower(),
+        )
         .all()
     )
     return {_app_key(row.app_name) for row in rows if _app_key(row.app_name)}

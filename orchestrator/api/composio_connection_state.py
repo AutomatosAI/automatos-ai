@@ -264,3 +264,127 @@ def callback_answer(app_name: str, settled: str) -> Dict[str, Any]:
     (offered Connect again) or ``pending`` (still under way, or Composio could not tell)."""
     outcome = _OUTCOME_BY_STATUS.get(settled, OUTCOME_PENDING)
     return {"status": "success", "app_name": app_name, "connected": outcome == OUTCOME_CONNECTED, "outcome": outcome}
+
+
+_MAX_SYNC_PAGES = 5
+
+
+def _account_field(account: Any, *names: str) -> Any:
+    for name in names:
+        val = account.get(name) if isinstance(account, dict) else getattr(account, name, None)
+        if val is not None:
+            return val
+    return None
+
+
+def _extract_account_app(account: Any) -> str:
+    toolkit = _account_field(account, "toolkit")
+    slug = toolkit.get("slug") if isinstance(toolkit, dict) else getattr(toolkit, "slug", None)
+    raw = slug or _account_field(account, "appName", "app_name") or ""
+    return str(raw).strip().upper()[:100]
+
+
+def _list_active_dashboard_accounts(client: Any, composio_entity_id: str) -> list[Any]:
+    out: list[Any] = []
+    cursor: Optional[str] = None
+    for _ in range(_MAX_SYNC_PAGES):
+        kwargs: Dict[str, Any] = {"user_ids": [composio_entity_id], "statuses": [COMPOSIO_CONNECTED], "limit": 100}
+        if cursor:
+            kwargs["cursor"] = cursor
+        try:
+            resp = client.composio.connected_accounts.list(**kwargs)
+        except TypeError:
+            resp = client.composio.connected_accounts.list(user_ids=[composio_entity_id])
+            cursor = None
+        items = resp.get("items") if isinstance(resp, dict) else getattr(resp, "items", None)
+        for account in items or ():
+            if str(_account_field(account, "status") or "").upper() != COMPOSIO_CONNECTED:
+                continue
+            acct_user = _account_field(account, "user_id", "userId", "entity_id")
+            if acct_user is not None and str(acct_user) != composio_entity_id:
+                continue
+            out.append(account)
+        next_cursor = resp.get("next_cursor") if isinstance(resp, dict) else getattr(resp, "next_cursor", None)
+        if not next_cursor or next_cursor == cursor:
+            break
+        cursor = str(next_cursor)
+    return out
+
+
+def _sync_state_sets(existing_rows: list[Dict[str, Any]]) -> tuple[set[str], set[str], set[str], set[str]]:
+    known_ids = {str(r["connection_id"]) for r in existing_rows if r.get("connection_id")}
+    pending_apps = {
+        str(r.get("app_name") or "").upper()
+        for r in existing_rows
+        if (r.get("status") or "").lower() == PENDING
+    }
+    existing_defaults = {
+        str(r.get("app_name") or "").upper()
+        for r in existing_rows
+        if (r.get("alias") or "default").strip().lower() == "default"
+    }
+    apps_with_active_default = {
+        str(r.get("app_name") or "").upper()
+        for r in existing_rows
+        if (r.get("status") or "").lower() == CONNECTED and bool(r.get("is_default"))
+    }
+    return known_ids, pending_apps, existing_defaults, apps_with_active_default
+
+
+def sync_dashboard_connections(
+    entity_manager: EntityManager, client: Any, entity: Dict[str, Any], workspace_id: Any,
+) -> Dict[str, Any]:
+    """Reconcile ACTIVE Composio dashboard accounts missing from ``composio_connections``.
+
+    Conservative by design: skips any app with a pending OAuth flow or an existing
+    ``default`` alias (preserving prior tier history), never steals ``is_default`` from an
+    active alias, and seeds newly discovered accounts with ``scope_tier='read_only'``.
+    """
+    from sqlalchemy.exc import IntegrityError
+    from core.composio.scope_tiers import SCOPE_TIER_READ_ONLY
+
+    existing_rows = entity_manager.get_entity_connections(str(entity["id"]))
+    known_ids, pending_apps, existing_defaults, active_defaults = _sync_state_sets(existing_rows)
+    synced: list[Dict[str, str]] = []
+    skipped = 0
+    for account in _list_active_dashboard_accounts(client, str(entity["composio_entity_id"])):
+        app_name = _extract_account_app(account)
+        account_id = str(_account_field(account, "id") or "").strip()[:255]
+        if (
+            not app_name
+            or not account_id
+            or account_id in known_ids
+            or app_name in pending_apps
+            or app_name in existing_defaults
+        ):
+            skipped += 1
+            continue
+        make_default = app_name not in active_defaults
+        try:
+            entity_manager.add_connection(
+                entity_id=str(entity["id"]),
+                app_name=app_name,
+                status=CONNECTED,
+                connection_id=account_id,
+                alias="default",
+                scope_tier=SCOPE_TIER_READ_ONLY,
+                inheritable=True,
+                is_default=make_default,
+                metadata={"synced_from": "composio_dashboard"},
+            )
+        except IntegrityError:
+            entity_manager.db.rollback()
+            skipped += 1
+            continue
+        known_ids.add(account_id)
+        existing_defaults.add(app_name)
+        if make_default:
+            active_defaults.add(app_name)
+        synced.append({"app_name": app_name, "alias": "default", "scope_tier": SCOPE_TIER_READ_ONLY, "connection_id": account_id})
+    if synced:
+        record_first_integration_if_first(entity_manager, workspace_id)
+    active_count = sum(
+        1 for r in entity_manager.get_entity_connections(str(entity["id"]))
+        if (r.get("status") or "").lower() == CONNECTED
+    )
+    return {"synced": synced, "skipped": skipped, "total_active": active_count}

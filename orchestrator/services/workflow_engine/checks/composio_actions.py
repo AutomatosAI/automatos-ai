@@ -150,7 +150,7 @@ def _find_active_connection(
     query = db.query(ComposioConnection).filter(
         ComposioConnection.entity_id == entity.id,
         ComposioConnection.app_name == app_upper,
-        ComposioConnection.status == "active",
+        func.lower(ComposioConnection.status) == "active",
     )
     if alias is not None:
         return query.filter(func.lower(ComposioConnection.alias) == alias.lower()).first()
@@ -190,7 +190,7 @@ def connected_app_names(db: Session, workspace_id: UUID) -> list[str]:
         return []
     rows = (
         db.query(ComposioConnection.app_name)
-        .filter(ComposioConnection.entity_id == entity.id, ComposioConnection.status == "active")
+        .filter(ComposioConnection.entity_id == entity.id, func.lower(ComposioConnection.status) == "active")
         .distinct()
         .all()
     )
