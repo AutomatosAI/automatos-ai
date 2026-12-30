@@ -7,9 +7,9 @@ Automatos has three ways to run multi-step work. They are complementary by desig
 | | **Workflows** | **Missions** | **Playbooks** |
 |---|---|---|---|
 | **Nature** | **Deterministic** state machine | **Non-deterministic** goal planner | Lightweight repeatable agent sequence |
-| **Definition** | Versioned YAML (`services/workflow_engine/`, [PRD-320](../PRDS/PRD-320-WORKFLOWS.md) & [PRD-324](../PRDS/PRD-324-WORKFLOW-ENGINE-WEBHOOKS-TRANSFORMS-AND-COMPOSIO-ACTIONS.md)) | Dynamic DAG planned from a goal and adapted as agents work | Ordered prompt/agent steps (`workflow_recipes`) |
+| **Definition** | Versioned YAML (`services/workflow_engine/`, [PRD-320](../PRDS/PRD-320-WORKFLOWS.md) & [PRD-324](../PRDS/PRD-324-WORKFLOW-PRIMITIVES-AND-SAAS-WEBHOOKS.md)) | Dynamic DAG planned from a goal and adapted as agents work | Ordered prompt/agent steps (`workflow_recipes`) |
 | **Triggers** | Manual, cron schedule, HMAC-signed inbound webhook, or event signal | Chat with Auto, Command Center, or scheduled kickoff | Manual, chat quick action, or schedule |
-| **Control flow** | Explicit `if` / `switch` branches, typed JSONata/JMESPath transforms, loops, pauses for external signals, multi-day human approvals | Orchestrator dynamically delegates, retries, and re-plans across specialist agents | Linear step-by-step execution with shared scratchpad and redo |
+| **Control flow** | Explicit `when` guards, bounded `repeat` loops, safe expression transforms (`transform` stages), pauses for external signals, multi-day human approvals | Orchestrator dynamically delegates, retries, and re-plans across specialist agents | Linear step-by-step execution with shared scratchpad and redo |
 | **LLM token cost** | **Zero tokens** for deterministic stages (webhooks, transforms, branches, direct Composio actions); invoke an LLM only in explicit `agent` stages | Model-driven planning and coordination throughout | Model-driven per step |
 | **Best for** | Business-critical operations where every branch, retry, approval and payload contract must be predictable and auditable | Open-ended research, product discovery, writing, or complex multi-agent problem solving where the plan emerges as you go | Fast personal or team routines (e.g. a weekly brief, recurring content draft, or marketplace package routine) |
 
