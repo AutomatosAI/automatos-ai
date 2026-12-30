@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from services.workflow_engine.answers import CannotAnswer, NoCard, NotYours
 from services.workflow_engine.by_itself import CannotTurnItOn, NotOn
-from services.workflow_engine.calls_in import ForbiddenInEdition, NotAccepted, NotNow, NotSigned
+from services.workflow_engine.calls_in import DeliveryConflict, ForbiddenInEdition, NotAccepted, NotNow, NotSigned
 from services.workflow_engine.webhook_deliveries import CannotReplay, NoDelivery
 from services.workflow_engine.origin import KeptElsewhere
 from services.workflow_engine.repository import CannotRead, Moved, NotLikeThis
@@ -29,7 +29,7 @@ _STATUS = {
     NameTaken: 409, OutOfDate: 409, CannotNow: 409, CannotAnswer: 409,
     CannotConfirm: 409, NoRule: 404, CannotTurnOn: 422,
     CannotTurnItOn: 409, KeptElsewhere: 409, NotLikeThis: 422, CannotRead: 502, Moved: 409, NotOn: 404,
-    NotSigned: 401, ForbiddenInEdition: 403, NotNow: 503, NotAccepted: 422, NoDelivery: 404, CannotReplay: 409,
+    NotSigned: 401, ForbiddenInEdition: 403, NotNow: 503, NotAccepted: 422, DeliveryConflict: 409, NoDelivery: 404, CannotReplay: 409,
 }
 
 

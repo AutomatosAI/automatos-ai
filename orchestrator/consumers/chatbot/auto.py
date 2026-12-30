@@ -326,6 +326,12 @@ _PLATFORM_KEYWORDS = {
     "platform_sync_composio_connections": [  # PRD-326 US-101
         "sync composio", "sync composio connections", "reconcile composio",
     ],
+    "platform_pdlc_compose_blueprint": [  # PRD-326 US-203
+        "compose blueprint", "automation blueprint", "companion workflow blueprint", "ddef_hmac blueprint",
+    ],
+    "platform_pdlc_get_blueprint": [  # PRD-326 US-203
+        "get blueprint", "show blueprint", "inspect automation blueprint", "blueprint approval status",
+    ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",

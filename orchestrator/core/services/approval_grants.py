@@ -48,6 +48,17 @@ class AnsweredOnItsRun(ValueError):
         super().__init__(ANSWER_ON_ITS_RUN)
 
 
+# PRD-326 W2A: a PDLC Automation Blueprint grant can only be approved via POST /api/v1/pdlc/blueprints/{id}/approve-prod.
+APPROVE_ON_BLUEPRINT = "This is a PDLC Automation Blueprint approval. Approve it via the blueprint approve-prod endpoint."
+
+
+class ApprovedOnItsBlueprint(ValueError):
+    """Something other than blueprint approve-prod tried to approve a SUBJECT_PDLC_BLUEPRINT grant."""
+
+    def __init__(self) -> None:
+        super().__init__(APPROVE_ON_BLUEPRINT)
+
+
 # Default grant TTL — a pending approval that no human touches lapses so it can't
 # authorise indefinitely once granted. Sourced from config (no hardcoded values);
 # falls back to 24h if config is unavailable (e.g. stdlib-only test import).
@@ -220,7 +231,13 @@ def find_pending_grant(
 
 
 def approval_values(
-    grant: Any, *, granted_by: str, now: datetime, signed: bool = False, by_the_engine: bool = False,
+    grant: Any,
+    *,
+    granted_by: str,
+    now: datetime,
+    signed: bool = False,
+    by_the_engine: bool = False,
+    by_blueprint_approve: bool = False,
 ) -> Dict[str, Any]:
     """The columns a yes given at ``now`` writes on a pending approval, by attribute name.
 
@@ -234,11 +251,14 @@ def approval_values(
     PRD-316: a change is approved by a signature alone, so its approval raises ``NeedsASignature``
     unless the signing service, which has just checked one, says ``signed``. PRD-320: a workflow's card says who may
     answer it, so only ``services.workflow_engine.answers``, which checks that, may write a yes on one.
+    PRD-326: a blueprint grant is approved only through ``approve-prod`` (``by_blueprint_approve=True``).
     """
     if getattr(grant, "subject_type", None) == SUBJECT_CHANGE_PROPOSAL and not signed:
         raise NeedsASignature()
     if getattr(grant, "subject_type", None) == SUBJECT_WORKFLOW_STEP and not by_the_engine:
         raise AnsweredOnItsRun()
+    if getattr(grant, "subject_type", None) == SUBJECT_PDLC_BLUEPRINT and not by_blueprint_approve:
+        raise ApprovedOnItsBlueprint()
     values: Dict[str, Any] = {
         "status": GrantStatus.GRANTED.value, "granted_at": now, "granted_by": granted_by,
     }
@@ -247,10 +267,17 @@ def approval_values(
     return values
 
 
-def grant_grant(grant: ApprovalGrant, *, granted_by: str, now: Optional[datetime] = None) -> ApprovalGrant:
+def grant_grant(
+    grant: ApprovalGrant,
+    *,
+    granted_by: str,
+    now: Optional[datetime] = None,
+    by_blueprint_approve: bool = False,
+) -> ApprovalGrant:
     """Approve a PENDING grant (a human said yes). Mutates the row in place, with
     ``approval_values``."""
-    for name, value in approval_values(grant, granted_by=granted_by, now=_now(now)).items():
+    vals = approval_values(grant, granted_by=granted_by, now=_now(now), by_blueprint_approve=by_blueprint_approve)
+    for name, value in vals.items():
         setattr(grant, name, value)
     return grant
 

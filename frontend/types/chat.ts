@@ -232,6 +232,32 @@ export type ChatMessage = {
   workflowCard?: TurnWorkflowCard
   /** PRD-326: the live PDLC Change Timeline card under this reply (`change_timeline@1`; lib/chat/change-timeline-part.ts). */
   changeTimeline?: TurnChangeTimeline
+  /** PRD-326 Wave 2A: unified pre-prod Automation Blueprint approval card (`blueprint_approval@1`; lib/chat/blueprint-approval-part.ts). */
+  blueprintApproval?: TurnBlueprintApproval
+}
+
+/** PRD-326 Wave 2A: unified pre-prod Automation Blueprint approval card (`blueprint_approval@1`). */
+export interface TurnBlueprintApproval {
+  readonly schema_version: 'blueprint_approval@1'
+  readonly blueprint_id: string
+  readonly app_id: string
+  readonly app_name: string
+  readonly trigger_event: string
+  readonly webhook_profile: string
+  readonly connector_action: string
+  readonly required_scope_tier: string
+  readonly connection_ready: boolean
+  readonly llm_tokens_at_runtime: number
+  readonly redact_fields: readonly string[]
+  readonly stg_verified: boolean
+  readonly prod_namespace: string
+  readonly prod_replicas: number
+  readonly source_run_id?: string | null
+  readonly image_digest?: string | null
+  readonly scorecard_verified?: boolean
+  readonly status: string
+  readonly approval_grant_id?: number | null
+  readonly connect_app_needed?: boolean
 }
 
 /** PRD-326: unified live PDLC Change Timeline (`change_timeline@1`) rendered inline in chat and PDLC Studio. */

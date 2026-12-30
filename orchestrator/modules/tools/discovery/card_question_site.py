@@ -67,4 +67,19 @@ def pdlc_start_change_lines(db: Any, workspace_id: Any, _action: str, params: Di
     return lines
 
 
-__all__ = ["bootstrap_site_lines", "pdlc_start_change_lines"]
+def pdlc_compose_blueprint_lines(db: Any, workspace_id: Any, _action: str, params: Dict[str, Any]) -> List[str]:
+    """Detail lines shown on the confirmation card before composing an automation blueprint."""
+    lines: List[str] = []
+    if params.get("app_id"):
+        lines.append(said_line("app id", params.get("app_id")))
+    if params.get("trigger_event"):
+        lines.append(said_line("trigger event", params.get("trigger_event")))
+    if params.get("connector_action"):
+        lines.append(said_line("connector action", params.get("connector_action")))
+    if params.get("webhook_profile"):
+        lines.append(said_line("webhook profile", params.get("webhook_profile")))
+    lines.append(said_line("safety", "draft only — requires human staging preview and pre-prod approval"))
+    return lines
+
+
+__all__ = ["bootstrap_site_lines", "pdlc_compose_blueprint_lines", "pdlc_start_change_lines"]

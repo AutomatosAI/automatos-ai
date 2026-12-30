@@ -62,6 +62,10 @@ class NotAccepted(ValueError):
     """It was signed, and cannot start a run as it is."""
 
 
+class DeliveryConflict(ValueError):
+    """The same ``delivery_key`` was reused with a different ``payload_sha256`` (409 Conflict)."""
+
+
 @dataclass(frozen=True)
 class Call:
     id: str
@@ -159,10 +163,30 @@ def _resolve_dedup_key(profile: str, result: webhook_profiles.VerificationResult
     return result.dedup_key or f"webhook:{profile}:{result.payload_sha256}", result.delivery_key
 
 
+def _check_delivery_key_conflict(
+    db: Session, row: WorkflowStart, profile: str, delivery_key: Optional[str],
+    payload_sha: str, payload: Mapping[str, Any], redact_fields: Tuple[str, ...], now: datetime,
+) -> None:
+    if not delivery_key:
+        return
+    prior = webhook_deliveries.find_by_delivery_key(db, row.workspace_id, row.id, delivery_key, now)
+    if prior is None or not prior.payload_sha256 or prior.payload_sha256 == payload_sha:
+        return
+    _record(
+        db, row, profile, webhook_deliveries.OUTCOME_CONFLICT, 409, now,
+        delivery_key=delivery_key, payload_sha=payload_sha,
+        error="Delivery key was reused with a different payload SHA-256.",
+        payload=payload, redact_fields=redact_fields,
+    )
+    db.commit()
+    raise DeliveryConflict("Delivery key was already seen with a different payload.")
+
+
 def _check_existing(
     db: Session, row: WorkflowStart, profile: str, key: str, delivery_key: Optional[str],
     payload_sha: str, payload: Mapping[str, Any], redact_fields: Tuple[str, ...], now: datetime,
 ) -> Optional[WorkflowRun]:
+    _check_delivery_key_conflict(db, row, profile, delivery_key, payload_sha, payload, redact_fields, now)
     if (before := due.with_key(db, row.definition_id, key)) is not None:
         _record(db, row, profile, webhook_deliveries.OUTCOME_DUPLICATE, 200, now,
                 delivery_key=delivery_key, payload_sha=payload_sha, run_id=before.id,

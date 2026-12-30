@@ -39,6 +39,7 @@ import { recordOf } from '@/lib/proactive/wire'
 import { isDeliverableId, UNTITLED, type DeliverableKind } from '@/lib/chat/deliverables'
 import type {
   ChatMessage,
+  TurnBlueprintApproval,
   TurnChangeTimeline,
   TurnConnectApp,
   TurnDashboardCard,
@@ -51,12 +52,13 @@ import type {
   TurnWorkflowCard,
 } from '@/types'
 
+import { BLUEPRINT_APPROVAL_PART, blueprintApprovalOfParts } from './blueprint-approval-part'
 import { CHANGE_TIMELINE_PART, changeTimelineOfParts } from './change-timeline-part'
 import { dashboardCardOfParts } from './dashboard-card-part'
 import { grillMeCardOfParts } from './grill-me-card-part'
 import { workflowCardOfParts } from './workflow-card-part'
 
-export { CHANGE_TIMELINE_PART }
+export { BLUEPRINT_APPROVAL_PART, CHANGE_TIMELINE_PART }
 
 export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
@@ -89,6 +91,7 @@ export type LiveTurnParts = Pick<
   | 'grillMeCard'
   | 'workflowCard'
   | 'changeTimeline'
+  | 'blueprintApproval'
 >
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
@@ -285,6 +288,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
   const dashboardCard = dashboardCardOfParts(list)
   const workflowCard = workflowCardOfParts(list)
   const changeTimeline = changeTimelineOfParts(list)
+  const blueprintApproval = blueprintApprovalOfParts(list)
   return {
     ...(replyChips && replyChips.length > 0 ? { replyChips } : {}),
     ...(followUps.length > 0 ? { followUps } : {}),
@@ -295,6 +299,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     ...(dashboardCard ? { dashboardCard } : {}),
     ...(workflowCard ? { workflowCard } : {}),
     ...(changeTimeline ? { changeTimeline } : {}),
+    ...(blueprintApproval ? { blueprintApproval } : {}),
   }
 }
 
@@ -328,6 +333,7 @@ type WithTurnParts = Pick<
   | 'dashboardCard'
   | 'workflowCard'
   | 'changeTimeline'
+  | 'blueprintApproval'
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
@@ -382,6 +388,15 @@ export function workflowCardOfMessage(message: WithTurnParts, saved?: LiveTurnPa
 export function changeTimelineOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnChangeTimeline | undefined {
   if (message.role !== 'assistant') return undefined
   return message.changeTimeline ?? (saved ?? turnPartsOf(message.parts)).changeTimeline
+}
+
+/** PRD-326 Wave 2A: the unified pre-prod Blueprint Approval card under an assistant message (`blueprint_approval@1`). */
+export function blueprintApprovalOfMessage(
+  message: WithTurnParts,
+  saved?: LiveTurnParts,
+): TurnBlueprintApproval | undefined {
+  if (message.role !== 'assistant') return undefined
+  return message.blueprintApproval ?? (saved ?? turnPartsOf(message.parts)).blueprintApproval
 }
 
 /** The interview an assistant message asked: live from the frame, else from its saved part, whose message is this one;

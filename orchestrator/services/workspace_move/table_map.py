@@ -199,6 +199,11 @@ _NOT_MOVED = (
     not_moved("pdlc_compound_learnings", "Compound learning proposals tie to install-local runs, approval grants, and PR URLs (PRD-325 W3)."),
     not_moved("pdlc_app_environments", "App environment stages and deploy bridge references belong to this install's cluster/GitOps wiring; holds no raw secrets (PRD-326 W1)."),
     not_moved("pdlc_environment_promotions", "Environment promotion history ties to install-local runs, approval grants, releases, and GitOps PRs (PRD-326 W1)."),
+    not_moved(
+        "pdlc_automation_blueprints",
+        "Cross-island automation blueprints bind install-local companion workflows, approval grants, and secret fingerprints; holds no raw secrets (PRD-326 W2A).",
+        secret_columns=("secret_metadata",),
+    ),
     not_moved("workspace_invitations", _PEOPLE, secret_columns=("token",)),
     not_moved("workspace_shares", _PEOPLE),
     not_moved("workspace_models", "The models this install offers; the target keeps its own (§8-Q7)."),

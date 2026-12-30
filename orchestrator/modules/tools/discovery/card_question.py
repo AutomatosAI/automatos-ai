@@ -188,8 +188,9 @@ READERS: Dict[str, Lines] = {
     "platform_update_scheduled_task_status": mission_moves.resume_lines,
     # PRD-322 US-304: Zero-to-Site bootstrap confirmation shows target repo, Firebase credential, and approval posture.
     "platform_bootstrap_site_pdlc": site_cards.bootstrap_site_lines,
-    # PRD-326 US-101: governed PDLC change-run launch confirmation shows target app, ticket, title, and living spec.
+    # PRD-326 US-101 / US-203: governed PDLC concierge confirmations.
     "platform_pdlc_start_change": site_cards.pdlc_start_change_lines,
+    "platform_pdlc_compose_blueprint": site_cards.pdlc_compose_blueprint_lines,
 }
 
 

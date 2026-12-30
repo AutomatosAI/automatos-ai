@@ -51,7 +51,7 @@ steps:
 **Triggers (`starts`):** `{by: hand}` (always available). Others require `with` for all facts:
 - `{by: schedule, at: "0 9 * * 1", zone: Europe/London, with: {...}}` (5-field cron, min 5m, `${schedule.time}`).
 - `{by: ticket, column: review, with: {...}}` (`${ticket.id}`, `${ticket.title}`; no self-retrigger).
-- `{by: webhook, profile: standard_webhooks|shopify_hmac|github_hmac|stripe_v1|bearer_secret, with: {...}}` (optional `redact_fields`).
+- `{by: webhook, profile: standard_webhooks|shopify_hmac|github_hmac|stripe_v1|bearer_secret|ddef_hmac, with: {...}}` (optional `redact_fields`).
 - `{by: event, connection: <app>, event: <slug>, filter: ..., with: {...}}` (Local/SaaS).
 - `{by: alert, severity: [critical, high], alertname: [...], with: {...}}` (`${alert.labels.*}`).
 Saving never activates triggers; people turn them on and runs execute under their identity.

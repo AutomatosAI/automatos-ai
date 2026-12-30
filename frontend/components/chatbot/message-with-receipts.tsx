@@ -50,6 +50,7 @@ import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
 import { receiptsOf } from '@/lib/chat/receipts'
 import {
+  blueprintApprovalOfMessage,
   changeTimelineOfMessage,
   connectAppsOfMessage,
   dashboardCardOfMessage,
@@ -67,6 +68,7 @@ import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
 import { useRenderedMessage } from '@/components/proactive/newest-message'
 import { ThreadCards } from '@/components/proactive/thread-cards'
+import type { ThreadBlueprintApprovalProps } from '@/components/proactive/thread-blueprint-approval'
 import type { ThreadCalibrationProps } from '@/components/proactive/thread-calibration'
 import type { ThreadChangeTimelineProps } from '@/components/proactive/thread-change-timeline'
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
@@ -150,6 +152,15 @@ function threadChangeTimeline({ message }: MessageProps, saved: LiveTurnParts): 
   return timeline ? { timeline } : undefined
 }
 
+/** PRD-326 Wave 2A: unified pre-prod Blueprint Approval card under a reply (`blueprint_approval@1`). */
+function threadBlueprintApproval(
+  { message }: MessageProps,
+  saved: LiveTurnParts,
+): ThreadBlueprintApprovalProps | undefined {
+  const card = blueprintApprovalOfMessage(message, saved)
+  return card ? { card } : undefined
+}
+
 /** The interview a message asked, with its chat; none when it asked none. */
 function threadGrillMe({ chatId, message }: MessageProps): ThreadGrillMeProps | undefined {
   const card = grillMeCardOfMessage(message)
@@ -187,6 +198,7 @@ export const MessageWithReceipts = memo(function MessageWithReceipts(props: Mess
         dashboardCard={threadDashboardCard(props, savedTurnParts)}
         workflow={threadWorkflow(props, savedTurnParts)}
         changeTimeline={threadChangeTimeline(props, savedTurnParts)}
+        blueprintApproval={threadBlueprintApproval(props, savedTurnParts)}
         grillMe={threadGrillMe(props)}
       />
       {props.message.dashboardDraft && (

@@ -169,14 +169,80 @@ def _register_sync_composio_connections(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_compose_blueprint(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_pdlc_compose_blueprint",
+        description=(
+            "Compose a sanitized automation_blueprint@1 draft strictly from a locked PRD-325 "
+            "living_spec@1 Deliverable (never from untrusted PR/ticket prose), bundling deterministic "
+            "PRD-324 companion webhook workflows (0 LLM tokens, mandatory PII redact_fields) and "
+            "returning a connect_app@1 (write_approved) card if a write connector is still read_only. "
+            "Always requires human confirmation."
+        ),
+        category="pdlc",
+        parameters={
+            "type": "object",
+            "properties": {
+                "app_id": {"type": "string", "description": "UUID of the target PDLC app."},
+                "spec_deliverable_id": {"type": "string", "description": "UUID of the locked living_spec@1 Deliverable."},
+                "source_run_id": {"type": "string", "description": "Optional PDLC WorkflowRun UUID."},
+                "trigger_event": {"type": "string", "description": "Canonical app event name, e.g. shipment.received."},
+                "webhook_profile": {"type": "string", "enum": ["ddef_hmac", "shopify_hmac", "standard_webhooks"], "default": "ddef_hmac"},
+                "connector_action": {"type": "string", "description": "Deterministic Composio action, e.g. composio.gmail.gmail_send_email."},
+                "redact_fields": {"type": "array", "items": {"type": "string"}, "description": "Additional PII field paths to redact."},
+                "stg_allowlist": {"type": "array", "items": {"type": "string"}, "description": "Staging allowlist recipients (hashed, never stored in Git)."},
+                "secret_delivery_mode": {"type": "string", "enum": ["external_secrets", "sealed_secrets", "cluster_agent"], "default": "external_secrets"},
+            },
+            "required": ["app_id", "spec_deliverable_id", "trigger_event", "connector_action"],
+        },
+        permission_level="write",
+        requires_confirmation=True,
+        tags=_WRITE_TAGS,
+        examples=[
+            "compose an automation blueprint for shipment notifications from my locked living spec",
+            "create a cross-island companion webhook blueprint with ddef_hmac and Gmail send",
+            "draft an automation_blueprint@1 linking this app feature to a zero-LLM companion workflow",
+        ],
+    ))
+
+
+def _register_get_blueprint(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_pdlc_get_blueprint",
+        description=(
+            "Inspect a workspace Automation Blueprint by UUID, returning sanitized status, "
+            "companion workflow metadata, PII redact_fields, secret fingerprints (zero secrets), "
+            "and its blueprint_approval@1 card. Read-only."
+        ),
+        category="pdlc",
+        parameters={
+            "type": "object",
+            "properties": {
+                "blueprint_id": {"type": "string", "description": "UUID of the Automation Blueprint."},
+            },
+            "required": ["blueprint_id"],
+        },
+        permission_level="read",
+        requires_confirmation=False,
+        tags=_READ_TAGS,
+        examples=[
+            "show automation blueprint 11111111-1111-1111-1111-111111111111",
+            "check the approval status and companion workflows for this blueprint",
+            "inspect the PII redaction and secret delivery metadata for this automation blueprint",
+        ],
+    ))
+
+
 def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
-    """Register all 6 Wave 1 Auto PDLC Concierge & Composio sync actions."""
+    """Register all Wave 1 & Wave 2A Auto PDLC Concierge & Composio sync actions."""
     _register_list_apps(registry)
     _register_get_app(registry)
     _register_compile_spec(registry)
     _register_start_change(registry)
     _register_list_changes(registry)
     _register_sync_composio_connections(registry)
+    _register_compose_blueprint(registry)
+    _register_get_blueprint(registry)
 
 
 __all__ = ["register_pdlc_concierge_actions"]

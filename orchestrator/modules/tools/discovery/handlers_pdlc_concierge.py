@@ -14,6 +14,7 @@ from core import editions
 from core.auth.dependencies import RequestContext, UserContext
 from core.models.core import User
 from core.models.pdlc_apps import PdlcApp
+from core.models.pdlc_blueprints import PdlcAutomationBlueprint, SECRET_DELIVERY_EXTERNAL_SECRETS
 from core.models.pdlc_environments import BRIDGE_MODE_GITOPS_PR, PdlcEnvironmentPromotion
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
@@ -22,7 +23,14 @@ from modules.policy.roles import workspace_has_permission
 from modules.tools.discovery.admin_refusals import admin_refusal
 from modules.tools.discovery.handlers_model_keys import _for_a_person_who_may_not
 from modules.tools.discovery.owner_only import CLICKED_BY
+from modules.tools.execution.blueprint_approval_card import APPROVAL_CARD_KEY
 from modules.tools.execution.change_timeline_card import TIMELINE_KEY
+from services.pdlc.blueprint_composer import (
+    BlueprintError,
+    build_approval_card,
+    compose_blueprint,
+    serialize_blueprint,
+)
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES, _resolve_pull
 from services.pdlc.env_presets import list_app_environments, serialize_environment, serialize_promotion
 from services.pdlc.living_spec import (
@@ -445,6 +453,91 @@ async def sync_composio_connections(db: Session, workspace_id: UUID, params: Par
         return {"success": False, "error": f"Composio sync failed: {exc}"}
 
 
+def _compose_blueprint_sync(db: Session, workspace_id: UUID, params: Params, actor_id: int) -> Answer:
+    try:
+        app_uuid = UUID(str(params.get("app_id") or "").strip())
+        spec_uuid = UUID(str(params.get("spec_deliverable_id") or "").strip())
+        raw_run = params.get("source_run_id")
+        run_uuid = UUID(str(raw_run).strip()) if raw_run else None
+    except (ValueError, TypeError):
+        return {"success": False, "error": "Provide valid UUIDs for 'app_id' and 'spec_deliverable_id'."}
+    app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == app_uuid).first()
+    if app is None:
+        return {"success": False, "error": "PDLC app not found in this workspace."}
+    try:
+        allowlist = params.get("allowlist") if params.get("allowlist") is not None else params.get("stg_allowlist")
+        composed = compose_blueprint(
+            db, workspace_id, app=app, spec_deliverable_id=spec_uuid, source_run_id=run_uuid,
+            trigger_event=str(params.get("trigger_event") or ""),
+            webhook_profile=str(params.get("webhook_profile") or "ddef_hmac"),
+            connector_action=str(params.get("connector_action") or ""),
+            redact_fields=list(params.get("redact_fields") or []),
+            stg_allowlist=list(allowlist or []),
+            secret_delivery_mode=str(params.get("secret_delivery_mode") or SECRET_DELIVERY_EXTERNAL_SECRETS),
+            actor_id=actor_id, extra_inputs=params,
+        )
+    except BlueprintError as exc:
+        return {"success": False, "error": str(exc)}
+    AuditService(db).add(
+        workspace_id, actor_id, "pdlc.blueprint.composed",
+        resource_type="pdlc_automation_blueprint", resource_id=str(composed.blueprint.id),
+        details={"app_id": str(app.id), "trigger_event": composed.blueprint.trigger_event},
+    )
+    db.commit()
+    fd: Dict[str, Any] = {APPROVAL_CARD_KEY: composed.approval_card}
+    if composed.connect_app_card is not None:
+        fd["connect_app_card"] = composed.connect_app_card
+    return {
+        "success": True,
+        "blueprint": serialize_blueprint(composed.blueprint),
+        "connect_app_card": composed.connect_app_card,
+        "stg_preview": composed.stg_preview,
+        "approval_card": composed.approval_card,
+        "frontend_data": fd,
+    }
+
+
+async def pdlc_compose_blueprint(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Compose a sanitized automation_blueprint@1 strictly from a locked living_spec@1."""
+    if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:create"):
+        return {"success": False, "error_code": "not_allowed", "error": "playbooks:create permission required."}
+    actor_id = _actor_id_from_params(params)
+    if actor_id is None:
+        return {"success": False, "error": "A signed-in person is required to compose an Automation Blueprint."}
+    return await run_in_threadpool(_compose_blueprint_sync, db, workspace_id, params, actor_id)
+
+
+def _get_blueprint_sync(db: Session, workspace_id: UUID, bp_uuid: UUID) -> Answer:
+    bp = (
+        db.query(PdlcAutomationBlueprint)
+        .filter(PdlcAutomationBlueprint.workspace_id == workspace_id, PdlcAutomationBlueprint.id == bp_uuid)
+        .first()
+    )
+    if bp is None:
+        return {"success": False, "error": "Automation Blueprint not found in this workspace."}
+    app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == bp.app_id).first()
+    if app is None:
+        return {"success": False, "error": "Linked PDLC app not found in this workspace."}
+    card = build_approval_card(db, workspace_id, app, bp)
+    return {
+        "success": True,
+        "blueprint": serialize_blueprint(bp),
+        "approval_card": card,
+        "frontend_data": {APPROVAL_CARD_KEY: card},
+    }
+
+
+async def pdlc_get_blueprint(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Read-only lookup of a workspace Automation Blueprint and its approval card."""
+    if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:read"):
+        return {"success": False, "error_code": "not_allowed", "error": "playbooks:read permission required."}
+    try:
+        bp_uuid = UUID(str(params.get("blueprint_id") or "").strip())
+    except (ValueError, TypeError):
+        return {"success": False, "error": "Provide a valid UUID for 'blueprint_id'."}
+    return await run_in_threadpool(_get_blueprint_sync, db, workspace_id, bp_uuid)
+
+
 PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_list_apps": pdlc_list_apps,
     "platform_pdlc_get_app": pdlc_get_app,
@@ -452,12 +545,16 @@ PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_start_change": pdlc_start_change,
     "platform_pdlc_list_changes": pdlc_list_changes,
     "platform_sync_composio_connections": sync_composio_connections,
+    "platform_pdlc_compose_blueprint": pdlc_compose_blueprint,
+    "platform_pdlc_get_blueprint": pdlc_get_blueprint,
 }
 
 __all__ = [
     "PDLC_CONCIERGE_HANDLERS",
     "pdlc_compile_spec",
+    "pdlc_compose_blueprint",
     "pdlc_get_app",
+    "pdlc_get_blueprint",
     "pdlc_list_apps",
     "pdlc_list_changes",
     "pdlc_start_change",

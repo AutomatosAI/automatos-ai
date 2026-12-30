@@ -432,6 +432,7 @@ class SmartIntentClassifier:
                 "compound learning", "compound learnings", "academy drill", "supersede approval",
                 "pdlc app", "pdlc apps", "pdlc change", "change timeline", "compile spec",
                 "promote to prod", "gitops", "sync composio",
+                "automation blueprint", "compose blueprint", "companion workflow", "ddef_hmac",
             )
         ):
             return (
@@ -446,6 +447,8 @@ class SmartIntentClassifier:
                 "platform_pdlc_start_change",
                 "platform_pdlc_list_changes",
                 "platform_sync_composio_connections",
+                "platform_pdlc_compose_blueprint",
+                "platform_pdlc_get_blueprint",
             )
         return ()
 

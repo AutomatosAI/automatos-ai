@@ -62,6 +62,7 @@ from typing import Any, Dict, FrozenSet, Optional, Sequence, Tuple
 from modules.tools.execution.call_effects import (  # stdlib only: the seam stays light
     APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
 )
+from modules.tools.execution.blueprint_approval_card import BLUEPRINT_APPROVAL_PART, blueprint_approval_part
 from modules.tools.execution.change_timeline_card import change_timeline_part
 from modules.tools.execution.dashboard_card import CARD_KEY, DASHBOARD_CARD_PART, SHOW_TILE, card_part
 from modules.tools.execution.grill_me_card import ASK_INTERVIEW, GRILL_ME_CARD_PART, card_part as interview_part
@@ -93,7 +94,7 @@ _VIDEO_FORMATS: FrozenSet[str] = frozenset({"mp4", "webm", "mov"})
 # LLMResponse.streamed: the response's text went out live, so the turn sends no tail.
 STREAMED = "streamed"
 
-__all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
+__all__ = ["BLUEPRINT_APPROVAL_PART", "CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
            "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "GRILL_ME_CARD_PART", "LIVE_KEY", "MODEL_KEY_PART",
            "REPLY_CHIPS_PART", "SETUP_CONNECTION_PART",
            "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "composio_connect_needed", "connect_app_part",
@@ -535,19 +536,38 @@ def _change_timeline_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     return (cards[-1],) if cards else ()
 
 
+def _blueprint_approval_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    cards = [
+        part for part in (blueprint_approval_part(action, action_answer(result)) for action, _params, result in outcomes)
+        if part
+    ]
+    return (cards[-1],) if cards else ()
+
+
+def _site_card_from_outcome(name: str, answer: Dict[str, Any], connected_apps: set[str]) -> Optional[Part]:
+    if name == CONNECT_APP and answer.get("status") == APP_CONNECTED:
+        app_slug = _named(answer.get("app_name"))
+        if app_slug:
+            connected_apps.add(app_slug.upper())
+        return None
+    if name == "platform_check_site_setup":
+        return _validate_site_card(answer.get("next_card"))
+    if name == "platform_pdlc_compose_blueprint":
+        return _validate_site_card(answer.get("connect_app_card"))
+    return None
+
+
 def _site_setup_cards(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
-    """Emit the latest validated inline card from ``platform_check_site_setup`` unless already resolved in this turn."""
+    """Emit the latest validated inline card from ``platform_check_site_setup`` or blueprint compose unless resolved."""
     latest_card: Optional[Part] = None
     connected_apps: set[str] = set()
     for action, _params, result in outcomes:
-        name = str(action).strip()
         answer = action_answer(result)
-        if name == CONNECT_APP and isinstance(answer, dict) and answer.get("status") == APP_CONNECTED:
-            app_slug = _named(answer.get("app_name"))
-            if app_slug:
-                connected_apps.add(app_slug.upper())
-        elif name == "platform_check_site_setup" and isinstance(answer, dict):
-            latest_card = _validate_site_card(answer.get("next_card"))
+        if not isinstance(answer, dict):
+            continue
+        candidate = _site_card_from_outcome(str(action).strip(), answer, connected_apps)
+        if candidate is not None:
+            latest_card = candidate
     if latest_card is None:
         return ()
     if latest_card["type"] == CONNECT_APP_PART and latest_card["app_name"] in connected_apps:
@@ -604,6 +624,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *_dashboard_card(outcomes),
         *_grill_me_card(outcomes),
         *_change_timeline_card(outcomes),
+        *_blueprint_approval_card(outcomes),
         *workflow_card(outcomes, action_answer),
     )
 

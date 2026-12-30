@@ -144,6 +144,7 @@ from .pdlc_approvals import PdlcApprovalSetting, UserGithubLink  # noqa: F401  #
 from .pdlc_releases import PdlcIncidentLink, PdlcRelease  # noqa: F401  # PRD-321 W3: PDLC releases & incident links
 from .pdlc_compound import PdlcCompoundLearning  # noqa: F401  # PRD-325 W3: governed compound learnings
 from .pdlc_environments import PdlcAppEnvironment, PdlcEnvironmentPromotion  # noqa: F401  # PRD-326 W1: 3-stage envs & GitOps promotions
+from .pdlc_blueprints import PdlcAutomationBlueprint  # noqa: F401  # PRD-326 W2A: cross-island automation blueprints
 from .workspace_prompts import WorkspacePromptTestCase, WorkspacePromptTestRun, WorkspacePromptVersion  # noqa: F401  # PRD-307 W3: a workspace's own prompts
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)

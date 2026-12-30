@@ -36,6 +36,7 @@ OUTCOME_REJECTED_PAYLOAD = "rejected_payload"
 OUTCOME_RATE_LIMITED = "rate_limited"
 OUTCOME_FORBIDDEN_EDITION = "forbidden_edition"
 OUTCOME_FAILED_START = "failed_start"
+OUTCOME_CONFLICT = "conflict"
 
 DEDUP_OUTCOMES: Tuple[str, ...] = (OUTCOME_ACCEPTED, OUTCOME_REJECTED_PAYLOAD)
 REPLAYABLE_OUTCOMES: Tuple[str, ...] = (OUTCOME_REJECTED_PAYLOAD, OUTCOME_FAILED_START)
@@ -129,6 +130,29 @@ def already_seen_body(
             WorkflowWebhookDelivery.payload_sha256 == payload_sha256,
             WorkflowWebhookDelivery.outcome.in_(DEDUP_OUTCOMES),
             WorkflowWebhookDelivery.received_at >= now - DEDUP_WINDOW,
+        )
+        .order_by(WorkflowWebhookDelivery.received_at.desc())
+        .first()
+    )
+
+
+def find_by_delivery_key(
+    db: Session,
+    workspace_id: UUID,
+    start_id: UUID,
+    delivery_key: str,
+    now: Optional[datetime] = None,
+) -> Optional[WorkflowWebhookDelivery]:
+    """Return the latest accepted/rejected delivery matching ``(workspace_id, start_id, delivery_key)`` (unbounded)."""
+    del now  # aligned with unbounded WorkflowRun.start_key dedup so >7d body mismatches still 409
+    return (
+        db.query(WorkflowWebhookDelivery)
+        .filter(
+            WorkflowWebhookDelivery.workspace_id == workspace_id,
+            WorkflowWebhookDelivery.start_id == start_id,
+            WorkflowWebhookDelivery.delivery_key == delivery_key,
+            WorkflowWebhookDelivery.payload_sha256.isnot(None),
+            WorkflowWebhookDelivery.outcome.in_(DEDUP_OUTCOMES),
         )
         .order_by(WorkflowWebhookDelivery.received_at.desc())
         .first()

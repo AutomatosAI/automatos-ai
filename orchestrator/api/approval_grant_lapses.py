@@ -19,8 +19,8 @@ from typing import Any, Optional
 
 from fastapi import HTTPException
 
-from core.models.approval_grants import GrantStatus, SUBJECT_CHANGE_PROPOSAL, SUBJECT_TOOL_CALL
-from core.services.approval_grants import SIGN_IT, expire_pending_grants, is_lapsed
+from core.models.approval_grants import GrantStatus, SUBJECT_CHANGE_PROPOSAL, SUBJECT_PDLC_BLUEPRINT, SUBJECT_TOOL_CALL
+from core.services.approval_grants import APPROVE_ON_BLUEPRINT, SIGN_IT, expire_pending_grants, is_lapsed
 from modules.tools.discovery.agent_sends import send_marker
 from modules.tools.discovery.my_actions_reads import at_said
 from modules.tools.execution.stale_cards import EXPIRED_BY, SUPERSEDED_BY
@@ -39,6 +39,8 @@ def the_card_can_run(db: Any, grant: Any, now: Optional[datetime] = None) -> Non
         raise HTTPException(status_code=REFUSED, detail=_not_pending(grant))
     if grant.subject_type == SUBJECT_CHANGE_PROPOSAL:  # PRD-316: a signature approves it, never a click
         raise HTTPException(status_code=REFUSED, detail=SIGN_IT)
+    if grant.subject_type == SUBJECT_PDLC_BLUEPRINT:  # PRD-326 W2A: must go through approve-prod SoD + gates
+        raise HTTPException(status_code=REFUSED, detail=APPROVE_ON_BLUEPRINT)
     if not _lapses_here(grant, now):
         return
     if expire_pending_grants(db, grant.workspace_id, [grant.id], revoked_by=EXPIRED_BY, now=now) != 1:
