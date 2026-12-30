@@ -249,7 +249,7 @@ def stats(
         connected = sum(
             1
             for c in entity_manager.get_entity_connections(entity["id"])
-            if c.get("status") == "active"
+            if (c.get("status") or "").lower() == "active"
         )
 
     return StatsOut(

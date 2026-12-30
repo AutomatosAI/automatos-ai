@@ -1,5 +1,5 @@
 {
-  "route_count": 1327,
+  "route_count": 1328,
   "routes": [
     {
       "method": "GET",
@@ -1016,6 +1016,10 @@
     {
       "method": "GET",
       "path": "/api/composio/connections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/composio/connections/sync"
     },
     {
       "method": "DELETE",

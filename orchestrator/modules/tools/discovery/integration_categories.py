@@ -94,6 +94,7 @@ def _credential_held(db: Any, workspace_id: Any, signals: ConnectionSignals) -> 
 
 
 def _app_connected(db: Any, workspace_id: Any, signals: ConnectionSignals) -> bool:
+    from sqlalchemy import func
     from core.models.composio import ComposioConnection, ComposioEntity
 
     row = (
@@ -102,7 +103,7 @@ def _app_connected(db: Any, workspace_id: Any, signals: ConnectionSignals) -> bo
         .filter(
             ComposioEntity.workspace_id == workspace_id,
             ComposioConnection.app_name == signals.app_name,
-            ComposioConnection.status == ACTIVE_STATUS,
+            func.lower(ComposioConnection.status) == ACTIVE_STATUS.lower(),
         )
         .first()
     )

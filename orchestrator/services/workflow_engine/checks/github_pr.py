@@ -343,16 +343,61 @@ def _redact_chunk_preserving_lines(chunk: str) -> str:
     return "\n".join(redact_secrets(line) for line in cleaned.split("\n"))
 
 
+_DIFF_TRUNCATED_NOTICE = "\n\n[... diff truncated at size budget; remaining hunks/files omitted ...]"
+
+
+def _clip_single_chunk(chunk: str, budget: int) -> str:
+    """Keep a line-bounded prefix of one oversized file chunk within ``budget`` UTF-8 bytes."""
+    kept: List[str] = []
+    used = 0
+    for line in chunk.splitlines():
+        add = len(line.encode("utf-8")) + (1 if kept else 0)
+        if used + add > budget:
+            break
+        kept.append(line)
+        used += add
+    return "\n".join(kept)
+
+
+def _bound_redacted_chunks(redacted_chunks: List[str], max_bytes: int) -> Tuple[str, bool]:
+    """Bound per-file redacted chunks strictly on file boundaries within ``max_bytes``.
+
+    Never uses head+tail middle slicing so a later file's hunk lines can never splice
+    into an earlier file's diff header, while preserving binary/lockfile entries.
+    """
+    full = "\n\n".join(redacted_chunks)
+    if len(full.encode("utf-8")) <= max_bytes:
+        return full, False
+    notice_bytes = len(_DIFF_TRUNCATED_NOTICE.encode("utf-8"))
+    content_budget = max(0, max_bytes - notice_bytes)
+    kept: List[str] = []
+    used = 0
+    for chunk in redacted_chunks:
+        chunk_bytes = len(chunk.encode("utf-8"))
+        sep = 2 if kept else 0
+        if used + sep + chunk_bytes <= content_budget:
+            kept.append(chunk)
+            used += sep + chunk_bytes
+            continue
+        if not kept:
+            prefix = _clip_single_chunk(chunk, content_budget)
+            if prefix:
+                kept.append(prefix)
+        break
+    joined = "\n\n".join(kept)
+    return (f"{joined}{_DIFF_TRUNCATED_NOTICE}" if joined else _DIFF_TRUNCATED_NOTICE.strip()), True
+
+
 def _fence_pr_diff_outputs(
     clean_repo: str, pull_num: int, filenames: List[str], chunks: List[str],
 ) -> Tuple[str, str, str, bool]:
     # Redact per chunk preserving diff line counts so hunk numbers never shift and
     # cross-file PEM markers cannot swallow subsequent file headers.
-    redacted_diff = "\n\n".join(_redact_chunk_preserving_lines(chunk) for chunk in chunks)
-    bounded_diff, diff_truncated = truncate_output(redacted_diff, max_bytes=MAX_PR_DIFF_BYTES)
+    redacted_chunks = [_redact_chunk_preserving_lines(chunk) for chunk in chunks]
+    bounded_diff, diff_truncated = _bound_redacted_chunks(redacted_chunks, MAX_PR_DIFF_BYTES)
     source = f"github:pr-diff:{clean_repo}#{pull_num}"
     fenced_diff = fence_external_tool_output(bounded_diff, source=source, tool_name="github.pr-diff")
-    # Build annotated_diff from the exact bounded_diff returned to post-review.
+    # Build annotated_diff from the exact per-file-bounded diff returned to post-review.
     mapped = parse_unified_diff(bounded_diff, max_bytes=MAX_PR_DIFF_BYTES)
     unbounded_annotated = mapped.format_for_llm(fenced=False, max_bytes=None)
     annotated_clipped = bool(

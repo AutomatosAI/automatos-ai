@@ -260,11 +260,13 @@ def _build_learning_row(
     )
 
 
-def _evaluate_and_maybe_persist(
+async def _evaluate_and_maybe_persist(
     db: Session, workspace_id: UUID, app_id: Optional[UUID], actor_id: int,
     proposal: LearningProposal, provider: InMemoryBaseRefProvider, corpus_rules: List[CorpusRuleRef],
     *, allow_caps: bool, require_nli: bool, emit_drills: bool, persist: bool,
 ) -> tuple[Dict[str, Any], bool]:
+    import asyncio
+
     if persist:
         existing = (
             db.query(PdlcCompoundLearning)
@@ -278,8 +280,10 @@ def _evaluate_and_maybe_persist(
         if existing is not None:
             return {**existing.to_dict(), "created": False, "persisted": True}, False
     nli_eval = WorkspaceLlmNliEvaluator(build_workspace_nli_callable(workspace_id))
-    gate = evaluate_learning_proposal(
-        proposal, provider, corpus_rules, allow_capability_specs=allow_caps,
+    # Offload pure Stage B1+B2 evaluation off the request event loop; keep DB session writes here.
+    gate = await asyncio.to_thread(
+        evaluate_learning_proposal,
+        proposal, provider, list(corpus_rules), allow_capability_specs=allow_caps,
         nli_evaluator=nli_eval, require_nli=require_nli,
     )
     row = _build_learning_row(workspace_id, app_id, actor_id, proposal, gate)
@@ -443,7 +447,7 @@ async def extract_compound_learnings_route(
     persist = not body.dry_run
     results, created_count, skipped = [], 0, 0
     for proposal in proposals:
-        item_dict, created = _evaluate_and_maybe_persist(
+        item_dict, created = await _evaluate_and_maybe_persist(
             db, ctx.workspace_id, app.id if app is not None else None, actor_id, proposal,
             provider, corpus_rules, allow_caps=allow_caps, require_nli=require_nli, emit_drills=emit_drills, persist=persist,
         )
