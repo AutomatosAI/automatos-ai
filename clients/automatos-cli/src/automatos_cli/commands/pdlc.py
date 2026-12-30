@@ -16,6 +16,7 @@ from automatos_cli.commands.pdlc_common import (
     validate_uuid,
 )
 from automatos_cli.commands.pdlc_approvals import approval_policy_group, github_link_group
+from automatos_cli.commands.pdlc_blueprints import blueprint_group
 from automatos_cli.commands.pdlc_releases import incidents_group, releases_group
 from automatos_cli.commands.pdlc_reviews import (
     review_attestation,
@@ -337,5 +338,6 @@ pdlc_group.add_command(scorecard_command, name="scorecard")
 pdlc_group.add_command(compound_group, name="compound")
 pdlc_group.add_command(envs_group, name="envs")
 pdlc_group.add_command(timeline_command, name="timeline")
+pdlc_group.add_command(blueprint_group, name="blueprint")
 
 __all__ = ["pdlc_group"]

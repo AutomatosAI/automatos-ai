@@ -24,6 +24,7 @@ export interface ComposioConnection {
     status: string
     connected_at?: string
     connection_id?: string
+    scope_tier?: string
 }
 
 // ============================================================================
@@ -60,14 +61,17 @@ export function useInitiateConnection() {
             appName,
             callbackUrl,
             forceReauth,
+            scopeTier,
         }: {
             appName: string
             callbackUrl?: string
             forceReauth?: boolean
+            scopeTier?: 'read_only' | 'write_approved' | 'standard'
         }) => {
             const response = await apiClient.post(`/api/composio/connect/${appName}`, {
                 callback_url: callbackUrl,
                 ...(forceReauth ? { force_reauth: true } : {}),
+                ...(scopeTier ? { scope_tier: scopeTier } : {}),
             })
             // apiClient.post() returns parsed JSON directly, not wrapped in { data: ... }
             return response as { redirect_url: string; app_name: string }

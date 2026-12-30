@@ -221,3 +221,33 @@ actions:
     source: phrase_map
   - text: reconcile composio
     source: phrase_map
+  platform_pdlc_compose_blueprint:
+  - text: compose an automation blueprint for shipment notifications from my locked living spec
+    source: example
+  - text: create a cross-island companion webhook blueprint with ddef_hmac and Gmail send
+    source: example
+  - text: draft an automation_blueprint@1 linking this app feature to a zero-LLM companion workflow
+    source: example
+  - text: compose blueprint
+    source: phrase_map
+  - text: automation blueprint
+    source: phrase_map
+  - text: companion workflow blueprint
+    source: phrase_map
+  - text: ddef_hmac blueprint
+    source: phrase_map
+  platform_pdlc_get_blueprint:
+  - text: show automation blueprint 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: check the approval status and companion workflows for this blueprint
+    source: example
+  - text: inspect the PII redaction and secret delivery metadata for this automation blueprint
+    source: example
+  - text: get blueprint
+    source: phrase_map
+  - text: show blueprint
+    source: phrase_map
+  - text: inspect automation blueprint
+    source: phrase_map
+  - text: blueprint approval status
+    source: phrase_map

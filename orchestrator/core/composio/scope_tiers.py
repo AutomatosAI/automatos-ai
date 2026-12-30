@@ -372,6 +372,67 @@ def _workspace_enforces_write_approval(db: Any, workspace_id: Any) -> bool:
     return isinstance(policy, Mapping) and bool(policy.get("enforce_write_account_approval", False))
 
 
+def _blueprint_grant_matches(
+    row: Any,
+    *,
+    app_name: str,
+    alias: str,
+    action_name: str,
+    blueprint_id: Optional[str],
+    workflow_definition_id: Optional[str],
+) -> bool:
+    if not blueprint_id or not workflow_definition_id or not action_name:
+        return False
+    if str(row.subject_id or "") != str(blueprint_id):
+        return False
+    details = row.details if isinstance(row.details, Mapping) else {}
+    bound_prod_wf = str(details.get("prod_workflow_id") or "").strip()
+    if not bound_prod_wf or str(workflow_definition_id) != bound_prod_wf:
+        return False
+    bound_action = str(details.get("connector_action") or "").strip().lower().replace("-", "_")
+    if not bound_action:
+        return False
+    bound_app = str(details.get("app_name") or "").strip().upper()
+    if bound_app and app_name and bound_app != app_name.upper():
+        return False
+    act_norm = action_name.strip().lower().replace("-", "_")
+    expected = {act_norm, f"composio.{app_name.lower()}.{act_norm}"} if app_name else {act_norm}
+    if bound_action not in expected:
+        return False
+    bound_alias = str(details.get("account_alias") or "").strip().lower()
+    if bound_alias and alias and bound_alias != alias.lower():
+        return False
+    return True
+
+
+def _workflow_or_tool_grant_matches(
+    row: Any,
+    *,
+    app_name: str,
+    alias: str,
+    action_name: str,
+    workflow_run_id: Optional[str],
+    workflow_step_id: Optional[str],
+) -> bool:
+    from core.models.approval_grants import SUBJECT_TOOL_CALL, SUBJECT_WORKFLOW_STEP
+
+    if row.tool_name and (not action_name or row.tool_name.upper() != action_name.upper()):
+        return False
+    if row.subject_type == SUBJECT_WORKFLOW_STEP:
+        if not workflow_run_id:
+            return False
+        subj = str(row.subject_id or "")
+        return subj == f"{workflow_run_id}:{workflow_step_id}" if workflow_step_id else (
+            subj == str(workflow_run_id) or subj.startswith(f"{workflow_run_id}:")
+        )
+    if not row.tool_name:
+        return False
+    if row.subject_type == SUBJECT_TOOL_CALL and row.subject_id and ":" in str(row.subject_id):
+        subj_up = str(row.subject_id).upper()
+        return subj_up == f"{app_name.upper()}:{alias.upper()}" or subj_up.startswith(f"{action_name.upper()}:")
+    return True
+
+
 def _grant_matches_call(
     row: Any,
     *,
@@ -381,34 +442,24 @@ def _grant_matches_call(
     agent_id: Optional[int],
     workflow_run_id: Optional[str],
     workflow_step_id: Optional[str] = None,
+    blueprint_id: Optional[str] = None,
+    workflow_definition_id: Optional[str] = None,
 ) -> bool:
-    from core.models.approval_grants import (
-        KIND_APPROVAL,
-        SUBJECT_TOOL_CALL,
-        SUBJECT_WORKFLOW_STEP,
-        answered_as_a_question,
-    )
+    from core.models.approval_grants import KIND_APPROVAL, SUBJECT_PDLC_BLUEPRINT, answered_as_a_question
 
     if getattr(row, "kind", KIND_APPROVAL) != KIND_APPROVAL or answered_as_a_question(row):
         return False
     if row.agent_id is not None and agent_id is not None and int(row.agent_id) != int(agent_id):
         return False
-    if row.tool_name:
-        if not action_name or row.tool_name.upper() != action_name.upper():
-            return False
-    if row.subject_type == SUBJECT_WORKFLOW_STEP:
-        if not workflow_run_id:
-            return False
-        subj = str(row.subject_id or "")
-        if workflow_step_id:
-            return subj == f"{workflow_run_id}:{workflow_step_id}"
-        return subj == str(workflow_run_id) or subj.startswith(f"{workflow_run_id}:")
-    if not row.tool_name:
-        return False
-    if row.subject_type == SUBJECT_TOOL_CALL and row.subject_id and ":" in str(row.subject_id):
-        subj_up = str(row.subject_id).upper()
-        return subj_up == f"{app_name.upper()}:{alias.upper()}" or subj_up.startswith(f"{action_name.upper()}:")
-    return True
+    if row.subject_type == SUBJECT_PDLC_BLUEPRINT:
+        return _blueprint_grant_matches(
+            row, app_name=app_name, alias=alias, action_name=action_name,
+            blueprint_id=blueprint_id, workflow_definition_id=workflow_definition_id,
+        )
+    return _workflow_or_tool_grant_matches(
+        row, app_name=app_name, alias=alias, action_name=action_name,
+        workflow_run_id=workflow_run_id, workflow_step_id=workflow_step_id,
+    )
 
 
 def _query_active_grants(db: Any, workspace_id: Any) -> Any:
@@ -425,6 +476,66 @@ def _query_active_grants(db: Any, workspace_id: Any) -> Any:
     )
 
 
+def _verify_grant_by_id(
+    db: Any,
+    workspace_id: Any,
+    grant_id: Any,
+    *,
+    app_name: str,
+    alias: str,
+    action_name: str,
+    agent_id: Optional[int],
+    wf_run_id: Optional[str],
+    wf_step_id: Optional[str],
+    blueprint_id: Optional[str],
+    wf_def_id: Optional[str],
+) -> bool:
+    from core.models.approval_grants import ApprovalGrant
+
+    try:
+        grant_pk = int(grant_id)
+    except (TypeError, ValueError):
+        return False
+    row = _query_active_grants(db, workspace_id).filter(ApprovalGrant.id == grant_pk).first()
+    if row is None:
+        return False
+    return _grant_matches_call(
+        row, app_name=app_name, alias=alias, action_name=action_name, agent_id=agent_id,
+        workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
+        blueprint_id=blueprint_id, workflow_definition_id=wf_def_id,
+    )
+
+
+def _verify_workflow_step_grant(
+    db: Any,
+    workspace_id: Any,
+    *,
+    app_name: str,
+    alias: str,
+    action_name: str,
+    agent_id: Optional[int],
+    wf_run_id: str,
+    wf_step_id: Optional[str],
+) -> bool:
+    from sqlalchemy import or_
+    from core.models.approval_grants import ApprovalGrant, SUBJECT_WORKFLOW_STEP
+
+    expected = (
+        ApprovalGrant.subject_id == f"{wf_run_id}:{wf_step_id}"
+        if wf_step_id
+        else or_(ApprovalGrant.subject_id == wf_run_id, ApprovalGrant.subject_id.like(f"{wf_run_id}:%"))
+    )
+    row = (
+        _query_active_grants(db, workspace_id)
+        .filter(ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP, expected)
+        .first()
+    )
+    return row is not None and _grant_matches_call(
+        row, app_name=app_name, alias=alias, action_name=action_name,
+        agent_id=agent_id, workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
+    )
+
+
 def _has_verified_approval(
     db: Any,
     workspace_id: Any,
@@ -437,7 +548,6 @@ def _has_verified_approval(
     agent_id: Optional[int] = None,
 ) -> bool:
     from core.composio.post_gate import is_platform_publisher
-    from core.models.approval_grants import ApprovalGrant, SUBJECT_WORKFLOW_STEP
 
     if is_platform_publisher(way_through):
         return True
@@ -445,35 +555,19 @@ def _has_verified_approval(
         return False
     wf_run_id = str(approval_context.get("workflow_run_id") or "").strip() or None
     wf_step_id = str(approval_context.get("workflow_step_id") or "").strip() or None
+    blueprint_id = str(approval_context.get("blueprint_id") or "").strip() or None
+    wf_def_id = str(approval_context.get("workflow_definition_id") or "").strip() or None
     grant_id = approval_context.get("approved_via_grant_id")
     if grant_id is not None:
-        try:
-            grant_pk = int(grant_id)
-        except (TypeError, ValueError):
-            return False
-        row = _query_active_grants(db, workspace_id).filter(ApprovalGrant.id == grant_pk).first()
-        if row is None:
-            return False
-        return _grant_matches_call(
-            row, app_name=app_name, alias=alias, action_name=action_name,
-            agent_id=agent_id, workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
+        return _verify_grant_by_id(
+            db, workspace_id, grant_id, app_name=app_name, alias=alias, action_name=action_name,
+            agent_id=agent_id, wf_run_id=wf_run_id, wf_step_id=wf_step_id,
+            blueprint_id=blueprint_id, wf_def_id=wf_def_id,
         )
     if approval_context.get("approved_workflow_step") is True and wf_run_id:
-        from sqlalchemy import or_
-
-        expected = (
-            ApprovalGrant.subject_id == f"{wf_run_id}:{wf_step_id}"
-            if wf_step_id
-            else or_(ApprovalGrant.subject_id == wf_run_id, ApprovalGrant.subject_id.like(f"{wf_run_id}:%"))
-        )
-        row = (
-            _query_active_grants(db, workspace_id)
-            .filter(ApprovalGrant.subject_type == SUBJECT_WORKFLOW_STEP, expected)
-            .first()
-        )
-        return row is not None and _grant_matches_call(
-            row, app_name=app_name, alias=alias, action_name=action_name,
-            agent_id=agent_id, workflow_run_id=wf_run_id, workflow_step_id=wf_step_id,
+        return _verify_workflow_step_grant(
+            db, workspace_id, app_name=app_name, alias=alias, action_name=action_name,
+            agent_id=agent_id, wf_run_id=wf_run_id, wf_step_id=wf_step_id,
         )
     return False
 

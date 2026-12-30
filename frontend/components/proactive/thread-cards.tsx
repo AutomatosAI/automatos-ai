@@ -53,6 +53,7 @@ import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-das
 import { ThreadGrillMe, type ThreadGrillMeProps } from './thread-grill-me'
 import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
+import { ThreadBlueprintApproval, type ThreadBlueprintApprovalProps } from './thread-blueprint-approval'
 import { ThreadChangeTimeline, type ThreadChangeTimelineProps } from './thread-change-timeline'
 import { ThreadWorkflow, type ThreadWorkflowProps } from './thread-workflow'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
@@ -87,6 +88,8 @@ export interface ThreadCardsProps {
   readonly workflow?: ThreadWorkflowProps
   /** PRD-326: the live PDLC Change Timeline card (`change_timeline@1`). */
   readonly changeTimeline?: ThreadChangeTimelineProps
+  /** PRD-326 Wave 2A: unified pre-prod Automation Blueprint approval card (`blueprint_approval@1`). */
+  readonly blueprintApproval?: ThreadBlueprintApprovalProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -165,6 +168,7 @@ export function ThreadCards(props: ThreadCardsProps) {
     grillMe,
     workflow,
     changeTimeline,
+    blueprintApproval,
   } = props
   return (
     <>
@@ -176,6 +180,7 @@ export function ThreadCards(props: ThreadCardsProps) {
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}
       {workflow ? <ThreadWorkflow {...workflow} /> : null}
       {changeTimeline ? <ThreadChangeTimeline {...changeTimeline} /> : null}
+      {blueprintApproval ? <ThreadBlueprintApproval {...blueprintApproval} /> : null}
       {grillMe ? <ThreadGrillMe {...grillMe} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}

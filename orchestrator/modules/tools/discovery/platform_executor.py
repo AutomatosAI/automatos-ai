@@ -473,7 +473,10 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
 # These actions ask on every lane nobody is instructing (a ticket, a mission, a playbook) even with the
 # dial on, because what they do cannot be taken back: a public link, once shared, stays shared. An
 # owner's or admin's own chat turn still runs them (PRD-256 US-004's owner-only list asks there too).
-ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard", "platform_pdlc_start_change"})  # PRD-300 / PRD-326
+ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({
+    "workspace_get_public_url", "platform_delete_dashboard",
+    "platform_pdlc_start_change", "platform_pdlc_compose_blueprint",
+})  # PRD-300 / PRD-326
 
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:

@@ -17,6 +17,13 @@ from sqlalchemy.orm import Session
 
 from core.models.approval_grants import ApprovalGrant, GrantStatus, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
 from core.models.pdlc_apps import PdlcApp
+from core.models.pdlc_blueprints import (
+    BLUEPRINT_STATUS_ACTIVE,
+    BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL,
+    BLUEPRINT_STATUS_FAILED,
+    BLUEPRINT_STATUS_STAGED,
+    PdlcAutomationBlueprint,
+)
 from core.models.pdlc_compound import PdlcCompoundLearning
 from core.models.pdlc_environments import (
     BRIDGE_MODE_GITOPS_PR,
@@ -131,22 +138,94 @@ def _pr_and_review_stages(
     return pr_stage, review_stage
 
 
+def _load_blueprint_for_run(
+    db: Session,
+    workspace_id: UUID,
+    run_id: UUID,
+    facts: Mapping[str, Any],
+    prod_promo: Optional[PdlcEnvironmentPromotion],
+) -> Optional[PdlcAutomationBlueprint]:
+    raw_bp = facts.get("blueprint_id") or (prod_promo.blueprint_id if prod_promo else None)
+    if raw_bp:
+        try:
+            bp = (
+                db.query(PdlcAutomationBlueprint)
+                .filter(
+                    PdlcAutomationBlueprint.workspace_id == workspace_id,
+                    PdlcAutomationBlueprint.id == UUID(str(raw_bp)),
+                )
+                .first()
+            )
+            if bp is not None:
+                return bp
+        except (ValueError, TypeError):
+            pass
+    return (
+        db.query(PdlcAutomationBlueprint)
+        .filter(
+            PdlcAutomationBlueprint.workspace_id == workspace_id,
+            PdlcAutomationBlueprint.source_run_id == run_id,
+        )
+        .order_by(PdlcAutomationBlueprint.created_at.desc())
+        .first()
+    )
+
+
+def _blueprint_stage(run_id: str, blueprint: Optional[PdlcAutomationBlueprint], fallback_id: Any) -> Dict[str, Any]:
+    if blueprint is None:
+        return {
+            "key": "blueprint",
+            "label": "Companion Automation",
+            "status": "completed" if fallback_id else "pending",
+            "ref": str(fallback_id) if fallback_id else None,
+            "href": f"/workflows/{fallback_id}" if fallback_id else None,
+        }
+    if blueprint.status in (BLUEPRINT_STATUS_STAGED, BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL, BLUEPRINT_STATUS_ACTIVE):
+        bp_status = "completed"
+    elif blueprint.status == BLUEPRINT_STATUS_FAILED:
+        bp_status = "failed"
+    else:
+        bp_status = "in_progress"
+    wf_ids = blueprint.companion_workflow_ids if isinstance(blueprint.companion_workflow_ids, Mapping) else {}
+    wf_ref = wf_ids.get("prod") or wf_ids.get("stg")
+    return {
+        "key": "blueprint",
+        "label": "Companion Automation",
+        "status": bp_status,
+        "ref": "0 LLM tokens · PII redacted",
+        "blueprint_id": str(blueprint.id),
+        "href": f"/workflows/{wf_ref}" if wf_ref else f"/pdlc/changes/{run_id}#blueprint",
+    }
+
+
 def _find_prod_approval_grant(
-    db: Session, workspace_id: UUID, run_id: str, prod_promo: Optional[PdlcEnvironmentPromotion],
+    db: Session,
+    workspace_id: UUID,
+    run_id: str,
+    prod_promo: Optional[PdlcEnvironmentPromotion],
+    blueprint: Optional[PdlcAutomationBlueprint] = None,
 ) -> Optional[ApprovalGrant]:
-    if prod_promo is not None and prod_promo.approval_grant_id is not None:
+    grant_ids = [
+        gid for gid in (
+            prod_promo.approval_grant_id if prod_promo else None,
+            blueprint.prod_approval_grant_id if blueprint else None,
+        )
+        if gid is not None
+    ]
+    for gid in grant_ids:
         grant = db.query(ApprovalGrant).filter(
-            ApprovalGrant.id == prod_promo.approval_grant_id,
+            ApprovalGrant.id == gid,
             ApprovalGrant.workspace_id == workspace_id,
         ).first()
         if grant is not None:
             return grant
+    subject_ids = [run_id] + ([str(blueprint.id)] if blueprint is not None else [])
     return (
         db.query(ApprovalGrant)
         .filter(
             ApprovalGrant.workspace_id == workspace_id,
             ApprovalGrant.subject_type.in_((SUBJECT_PDLC_PROMOTION, SUBJECT_PDLC_BLUEPRINT)),
-            ApprovalGrant.subject_id == run_id,
+            ApprovalGrant.subject_id.in_(subject_ids),
         )
         .order_by(ApprovalGrant.requested_at.desc())
         .first()
@@ -206,23 +285,29 @@ def _approval_stage(
     prod_promo: Optional[PdlcEnvironmentPromotion],
     stg_promo: Optional[PdlcEnvironmentPromotion],
     blueprint_id: Any,
+    blueprint: Optional[PdlcAutomationBlueprint] = None,
 ) -> Dict[str, Any]:
+    bp_awaiting = blueprint is not None and blueprint.status in (
+        BLUEPRINT_STATUS_STAGED, BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL,
+    )
     if prod_grant is not None and prod_grant.status == GrantStatus.GRANTED.value:
         approval_status = "completed"
     elif (
         (prod_grant is not None and prod_grant.status == GrantStatus.PENDING.value)
         or (prod_promo is not None and prod_promo.status == PROMOTION_STATUS_AWAITING_APPROVAL)
         or (stg_promo is not None and stg_promo.status == PROMOTION_STATUS_LIVE and prod_promo is None)
+        or bp_awaiting
     ):
         approval_status = "action_required"
     else:
         approval_status = "pending"
+    resolved_bp = str(blueprint.id) if blueprint is not None else (str(blueprint_id) if blueprint_id else None)
     return {
         "key": "prod_approval",
         "label": "Approve for Production",
         "status": approval_status,
         "approval_grant_id": prod_grant.id if prod_grant is not None else None,
-        "blueprint_id": str(blueprint_id) if blueprint_id else None,
+        "blueprint_id": resolved_bp,
     }
 
 
@@ -247,23 +332,22 @@ def _assemble_stages(
     promos: Mapping[str, Optional[PdlcEnvironmentPromotion]],
     prod_grant: Optional[ApprovalGrant],
     learnings_count: int,
+    blueprint: Optional[PdlcAutomationBlueprint] = None,
 ) -> List[Dict[str, Any]]:
-    blueprint_id = facts.get("blueprint_id") or (promos["prod"].blueprint_id if promos["prod"] else None)
+    blueprint_id = (
+        str(blueprint.id)
+        if blueprint is not None
+        else (facts.get("blueprint_id") or (promos["prod"].blueprint_id if promos["prod"] else None))
+    )
     pr_stage, review_stage = _pr_and_review_stages(run_id, run, facts, scorecard)
     return [
         _spec_stage(run_id, facts),
         pr_stage,
         review_stage,
-        {
-            "key": "blueprint",
-            "label": "Companion Automation",
-            "status": "completed" if blueprint_id else "pending",
-            "ref": str(blueprint_id) if blueprint_id else None,
-            "href": f"/workflows/{blueprint_id}" if blueprint_id else None,
-        },
+        _blueprint_stage(run_id, blueprint, blueprint_id),
         _env_stage("dev", "Dev (Sandbox)", envs.get("dev"), promos["dev"]),
         _env_stage("stg", "Staging (Allowlist)", envs.get("stg"), promos["stg"]),
-        _approval_stage(prod_grant, promos["prod"], promos["stg"], blueprint_id),
+        _approval_stage(prod_grant, promos["prod"], promos["stg"], blueprint_id, blueprint),
         _env_stage("prod", "Production (Live)", envs.get("prod"), promos["prod"]),
         {
             "key": "learnings",
@@ -281,12 +365,13 @@ def build_change_timeline(db: Session, workspace_id: UUID, run: WorkflowRun) -> 
     app = _resolve_app_for_run(db, workspace_id, facts)
     scorecard = build_verification_scorecard(db, workspace_id, run)
     envs, promos = _load_env_and_promo_context(db, workspace_id, run.id, app)
-    prod_grant = _find_prod_approval_grant(db, workspace_id, run_id_str, promos["prod"])
+    blueprint = _load_blueprint_for_run(db, workspace_id, run.id, facts, promos["prod"])
+    prod_grant = _find_prod_approval_grant(db, workspace_id, run_id_str, promos["prod"], blueprint)
     learnings_count = db.query(PdlcCompoundLearning).filter(
         PdlcCompoundLearning.workspace_id == workspace_id,
         PdlcCompoundLearning.source_run_id == run.id,
     ).count()
-    stages = _assemble_stages(run_id_str, run, facts, scorecard, envs, promos, prod_grant, learnings_count)
+    stages = _assemble_stages(run_id_str, run, facts, scorecard, envs, promos, prod_grant, learnings_count, blueprint)
     overall, summary = _overall_and_summary(stages, promos["prod"], str(run.state or ""))
     latest_pr = next((p.gitops_pr_url for p in (promos["prod"], promos["stg"], promos["dev"]) if p and p.gitops_pr_url), None)
     updated_dt = run.ended_at or run.started_at or datetime.now(timezone.utc)

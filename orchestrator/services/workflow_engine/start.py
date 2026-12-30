@@ -75,7 +75,7 @@ def start(
     if confirm.waits(saved, body, checks):
         raise CannotStart(NOT_YET.format(version=saved.version))
     for step in repeat.iter_all_steps(body):
-        if err := validate_step_account_policy(db, workspace_id, step):
+        if err := validate_step_account_policy(db, workspace_id, step, definition_id=found.id):
             raise CannotStart(err)
     given = _facts(body, facts)
     agents = _agents(db, workspace_id, body)

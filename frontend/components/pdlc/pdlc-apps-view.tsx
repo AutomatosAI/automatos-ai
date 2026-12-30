@@ -27,6 +27,7 @@ import {
   type PdlcModuleStatus,
 } from '@/lib/api/pdlc'
 import { PdlcAppEditor } from './pdlc-app-editor'
+import { PdlcBlueprintPanel } from './pdlc-blueprint-panel'
 import { PdlcEnvironmentsPanel } from './pdlc-environments-panel'
 import { PdlcProvePrBar } from './pdlc-prove-pr-bar'
 import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
@@ -374,6 +375,7 @@ function AppCard({
         onVerified={onBaselineDone}
       />
       <PdlcEnvironmentsPanel appId={app.id} appName={app.name} canManage={canManage} />
+      <PdlcBlueprintPanel appId={app.id} appName={app.name} canManage={canManage} />
     </article>
   )
 }

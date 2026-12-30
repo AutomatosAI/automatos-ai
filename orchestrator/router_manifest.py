@@ -265,6 +265,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.connections_registry"),
     # PRD-326 Wave 1 (US-102, US-103) -- PDLC 3-stage environments, promotions, GitOps PR bridge & reconcile webhook.
     RouterSpec("api.pdlc_environments"),
+    RouterSpec("api.pdlc_blueprints"),
     # PRD-326 Wave 1 (US-101 / IDEA-076) -- Human-authenticated Shopify Custom App connect (workspace:manage).
     RouterSpec("api.shopify_custom_app"),
 )

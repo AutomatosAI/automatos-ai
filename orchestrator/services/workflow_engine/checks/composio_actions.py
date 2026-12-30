@@ -197,7 +197,55 @@ def connected_app_names(db: Session, workspace_id: UUID) -> list[str]:
     return sorted({str(r[0]).lower() for r in rows if r[0]})
 
 
-def validate_step_account_policy(db: Session, workspace_id: UUID, step: Mapping[str, Any]) -> Optional[str]:
+def _has_blueprint_grant_for_definition(
+    db: Session,
+    workspace_id: UUID,
+    definition_id: UUID,
+    app_upper: str,
+    alias: str,
+    action_slug: str,
+    *,
+    run_id: Optional[UUID] = None,
+) -> bool:
+    """Verify an active ``SUBJECT_PDLC_BLUEPRINT`` grant bound to ``(workspace_id, definition_id)``."""
+    from core.models.pdlc_blueprints import BLUEPRINT_STATUS_ACTIVE, PdlcAutomationBlueprint
+
+    def_id_str = str(definition_id)
+    blueprints = (
+        db.query(PdlcAutomationBlueprint)
+        .filter(
+            PdlcAutomationBlueprint.workspace_id == workspace_id,
+            PdlcAutomationBlueprint.status == BLUEPRINT_STATUS_ACTIVE,
+            PdlcAutomationBlueprint.prod_approval_grant_id.isnot(None),
+        )
+        .all()
+    )
+    for bp in blueprints:
+        wf_map = bp.companion_workflow_ids if isinstance(bp.companion_workflow_ids, Mapping) else {}
+        if str(wf_map.get("prod") or "") != def_id_str:
+            continue
+        ctx: Dict[str, Any] = {
+            "approved_via_grant_id": bp.prod_approval_grant_id,
+            "blueprint_id": str(bp.id),
+            "workflow_definition_id": def_id_str,
+        }
+        if run_id is not None:
+            ctx["workflow_run_id"] = str(run_id)
+        if scope_tiers._has_verified_approval(
+            db, workspace_id, ctx, None, app_name=app_upper, alias=alias, action_name=action_slug,
+        ):
+            return True
+    return False
+
+
+def validate_step_account_policy(
+    db: Session,
+    workspace_id: UUID,
+    step: Mapping[str, Any],
+    *,
+    allow_blueprint_grant: bool = False,
+    definition_id: Optional[UUID] = None,
+) -> Optional[str]:
     """Return an error string if a ``composio.*`` step violates Track D alias or ``without_approval`` rules."""
     check_name = step.get("check")
     if not isinstance(check_name, str) or not is_composio_check_name(check_name):
@@ -205,7 +253,7 @@ def validate_step_account_policy(db: Session, workspace_id: UUID, step: Mapping[
     parsed = parse_composio_check_name(check_name)
     if parsed is None:
         return f"step {step.get('id')}: invalid Composio check name {check_name!r}"
-    app_upper, _ = parsed
+    app_upper, slug_lower = parsed
     raw_alias = step.get("account")
     if raw_alias is None:
         return None
@@ -217,6 +265,12 @@ def validate_step_account_policy(db: Session, workspace_id: UUID, step: Mapping[
     if conn is None:
         return f"step {step.get('id')}: no active {app_upper} connection for account alias {alias!r}"
     if (conn.scope_tier or "").lower() == scope_tiers.SCOPE_TIER_WRITE_APPROVED and step.get("without_approval"):
+        if allow_blueprint_grant:
+            return None
+        if definition_id is not None and _has_blueprint_grant_for_definition(
+            db, workspace_id, definition_id, app_upper, alias, slug_lower,
+        ):
+            return None
         return f"step {step.get('id')}: without_approval is forbidden for write_approved account {alias!r}"
     return None
 
@@ -227,16 +281,28 @@ def _open_session() -> Session:
     return SessionLocal()
 
 
-def _has_run_approval_grant(
+def _has_blueprint_approval_grant(
     db: Session,
-    call: Call,
+    run: WorkflowRun,
     app_upper: str,
     alias: str,
     action_slug: str,
 ) -> bool:
-    """Verify an active upstream human ``ApprovalGrant`` recorded in ``WorkflowRun.record['steps'][step]['rests_on']``."""
-    run = db.query(WorkflowRun).filter(WorkflowRun.id == call.run_id, WorkflowRun.workspace_id == call.workspace_id).first()
-    if run is None or not isinstance(run.record, Mapping):
+    """Verify an active ``SUBJECT_PDLC_BLUEPRINT`` grant bound to this workspace's companion workflow."""
+    return _has_blueprint_grant_for_definition(
+        db, run.workspace_id, run.definition_id, app_upper, alias, action_slug, run_id=run.id,
+    )
+
+
+def _has_rests_on_grant(
+    db: Session,
+    call: Call,
+    run: WorkflowRun,
+    app_upper: str,
+    alias: str,
+    action_slug: str,
+) -> bool:
+    if not isinstance(run.record, Mapping):
         return False
     steps_map = run.record.get("steps")
     entry = steps_map.get(call.step) if isinstance(steps_map, Mapping) else None
@@ -271,6 +337,22 @@ def _has_run_approval_grant(
         ):
             return True
     return False
+
+
+def _has_run_approval_grant(
+    db: Session,
+    call: Call,
+    app_upper: str,
+    alias: str,
+    action_slug: str,
+) -> bool:
+    """Verify an active upstream ``ApprovalGrant`` (``rests_on`` step grant or bound ``SUBJECT_PDLC_BLUEPRINT``)."""
+    run = db.query(WorkflowRun).filter(WorkflowRun.id == call.run_id, WorkflowRun.workspace_id == call.workspace_id).first()
+    if run is None:
+        return False
+    if _has_rests_on_grant(db, call, run, app_upper, alias, action_slug):
+        return True
+    return _has_blueprint_approval_grant(db, run, app_upper, alias, action_slug)
 
 
 def _resolve_execution_connection(

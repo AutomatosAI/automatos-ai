@@ -1,5 +1,5 @@
 {
-  "route_count": 1337,
+  "route_count": 1342,
   "routes": [
     {
       "method": "GET",
@@ -4032,6 +4032,26 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/apps/{app_id}/verify-traceable"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/blueprints"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/blueprints/compose"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/blueprints/{blueprint_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/blueprints/{blueprint_id}/approve-prod"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/blueprints/{blueprint_id}/stage"
     },
     {
       "method": "GET",

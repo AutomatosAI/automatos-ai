@@ -109,21 +109,24 @@ def name_is_free(db: Session, workspace_id: UUID, name: str) -> None:
         raise NameTaken(f"This workspace already has a workflow called {name}.")
 
 
-def _check_composio_accounts(db: Session, workspace_id: UUID, body: Body) -> None:
+def _check_composio_accounts(
+    db: Session, workspace_id: UUID, body: Body, *, allow_blueprint_grant: bool = False,
+) -> None:
     for step in repeat.iter_all_steps(body):
-        if err := validate_step_account_policy(db, workspace_id, step):
+        if err := validate_step_account_policy(db, workspace_id, step, allow_blueprint_grant=allow_blueprint_grant):
             raise BadWorkflow(err, 1)
 
 
 def create(
     db: Session, workspace_id: UUID, source: str, *, saved_by: int, note: Optional[str] = None, writers: Sequence[int] = (),
+    allow_blueprint_grant: bool = False,
     **details: Any,
 ) -> WorkflowVersion:
     """Save a new workflow as its version 1. ``writers`` is who wrote it, when that is not who saves it. ``details`` go on the audit row."""
     refuse_if_kept_elsewhere(db, workspace_id)
     checks = checks_here(db, workspace_id)
     parsed = parse(source, checks)
-    _check_composio_accounts(db, workspace_id, parsed.body)
+    _check_composio_accounts(db, workspace_id, parsed.body, allow_blueprint_grant=allow_blueprint_grant)
     name_is_free(db, workspace_id, parsed.body["name"])
     return _first_version(db, workspace_id, parsed, checks, _Saver(saved_by, writers, note), **details)
 

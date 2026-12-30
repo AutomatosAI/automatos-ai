@@ -735,13 +735,13 @@ def test_us103_monorepo_run_blueprint_binding_and_fallback_webhook_dedup(monkeyp
             db, ws.id, subject_type=SUBJECT_PDLC_BLUEPRINT, subject_id=str(bp_id),
             details={"pr_author_user_id": users["admin"].id, "env_name": "prod"},
         )
-        grant_grant(bp_no_app, granted_by=f"user:{users['owner'].id}")
+        grant_grant(bp_no_app, granted_by=f"user:{users['owner'].id}", by_blueprint_approve=True)
         # Grant bound to details.blueprint_id -> rejected if request omits blueprint_id
         bp_required = create_grant(
             db, ws.id, subject_type=SUBJECT_PDLC_BLUEPRINT, subject_id=str(app_b.id),
             details={"pr_author_user_id": users["admin"].id, "app_id": str(app_b.id), "blueprint_id": str(bp_id)},
         )
-        grant_grant(bp_required, granted_by=f"user:{users['owner'].id}")
+        grant_grant(bp_required, granted_by=f"user:{users['owner'].id}", by_blueprint_approve=True)
         # Valid promo on dev for fallback dedup test
         dev_b = db.query(PdlcAppEnvironment).filter(PdlcAppEnvironment.app_id == app_b.id, PdlcAppEnvironment.env_name == "dev").one()
         promo = PdlcEnvironmentPromotion(

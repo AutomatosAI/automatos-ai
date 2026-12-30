@@ -31,11 +31,12 @@ SHOPIFY_HMAC = "shopify_hmac"
 GITHUB_HMAC = "github_hmac"
 STRIPE_V1 = "stripe_v1"
 BEARER_SECRET = "bearer_secret"
+DDEF_HMAC = "ddef_hmac"
 
-ALL_PROFILES: Tuple[str, ...] = (STANDARD_WEBHOOKS, SHOPIFY_HMAC, GITHUB_HMAC, STRIPE_V1, BEARER_SECRET)
+ALL_PROFILES: Tuple[str, ...] = (STANDARD_WEBHOOKS, SHOPIFY_HMAC, GITHUB_HMAC, STRIPE_V1, BEARER_SECRET, DDEF_HMAC)
 VENDOR_HMAC_PROFILES: Tuple[str, ...] = (SHOPIFY_HMAC, GITHUB_HMAC, STRIPE_V1)
 BODY_DEDUP_PROFILES: Tuple[str, ...] = (SHOPIFY_HMAC, GITHUB_HMAC)
-AUTO_SECRET_PROFILES: Tuple[str, ...] = (STANDARD_WEBHOOKS, BEARER_SECRET)
+AUTO_SECRET_PROFILES: Tuple[str, ...] = (STANDARD_WEBHOOKS, BEARER_SECRET, DDEF_HMAC)
 
 OLDEST_SECONDS = 300
 MAX_ID = 200
@@ -43,6 +44,7 @@ MAX_SECRET_LEN = 1024
 HMAC_MIN_SECRET = 16
 BEARER_MIN_SECRET = 24
 SECRET_PREFIX = "whsec_"
+DDEF_SECRET_PREFIX = "ddef_whsec_"
 SECRET_BYTES = 32
 PREVIEW_MAX_BYTES = 16_384
 _SECONDS = re.compile(r"[0-9]{1,12}")
@@ -89,13 +91,15 @@ def validate_secret(profile: str, secret: str) -> None:
 
 
 def generate_secret(profile: str) -> Optional[str]:
-    """Auto-generate a 32-byte secret for ``standard_webhooks`` or ``bearer_secret``."""
+    """Auto-generate a 32-byte secret for ``standard_webhooks``, ``bearer_secret``, or ``ddef_hmac``."""
     import secrets
 
     if profile == STANDARD_WEBHOOKS:
         return SECRET_PREFIX + base64.b64encode(secrets.token_bytes(SECRET_BYTES)).decode("ascii")
     if profile == BEARER_SECRET:
         return secrets.token_urlsafe(SECRET_BYTES)
+    if profile == DDEF_HMAC:
+        return DDEF_SECRET_PREFIX + secrets.token_urlsafe(SECRET_BYTES)
     return None
 
 
@@ -227,12 +231,39 @@ def _verify_bearer(secret: str, h: Mapping[str, str], _body: bytes, _now: dateti
     return VerificationResult(True, delivery, dedup, sha)
 
 
+def sign_ddef(secret: str, timestamp: str, body: bytes) -> str:
+    """Compute ``sha256=<hex>`` HMAC-SHA256 over ``{timestamp}.{raw_body}`` for ``ddef_hmac``."""
+    msg = f"{timestamp}.".encode("utf-8") + body
+    return "sha256=" + hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def _verify_ddef(secret: str, h: Mapping[str, str], body: bytes, now: datetime, sha: str) -> VerificationResult:
+    ts = h.get("x-ddef-timestamp", "").strip()
+    delivery = h.get("x-ddef-delivery-id", "").strip()
+    sig = h.get("x-ddef-signature-256", "").strip()
+    if not _fresh_timestamp(ts, now) or not (0 < len(delivery) <= MAX_ID) or not sig:
+        return VerificationResult(False, None, None, sha)
+    secret_bytes = _utf8_bytes(secret)
+    if secret_bytes is None:
+        return VerificationResult(False, None, None, sha)
+    mac = hmac.new(secret_bytes, f"{ts}.".encode("utf-8") + body, hashlib.sha256).digest()
+    if sig.startswith("sha256="):
+        sent = _utf8_bytes(sig[7:])
+        expected = mac.hex().encode("utf-8")
+    else:
+        sent = _utf8_bytes(sig)
+        expected = base64.b64encode(mac)
+    ok = sent is not None and hmac.compare_digest(expected, sent)
+    return VerificationResult(ok, delivery if ok else None, f"webhook:{DDEF_HMAC}:{delivery}" if ok else None, sha)
+
+
 _VERIFIERS = {
     STANDARD_WEBHOOKS: _verify_standard,
     SHOPIFY_HMAC: _verify_shopify,
     GITHUB_HMAC: _verify_github,
     STRIPE_V1: _verify_stripe,
     BEARER_SECRET: _verify_bearer,
+    DDEF_HMAC: _verify_ddef,
 }
 
 

@@ -1273,6 +1273,19 @@
     "POST /api/v1/pdlc/apps/{app_id}/verify-traceable": [
       "pdlc_app:traceable_verified"
     ],
+    "POST /api/v1/pdlc/blueprints/compose": [
+      "pdlc.blueprint.composed"
+    ],
+    "POST /api/v1/pdlc/blueprints/{blueprint_id}/approve-prod": [
+      "pdlc.blueprint.prod_approved",
+      "pdlc.blueprint.grant_renewed",
+      "pdlc.secret.minted",
+      "pdlc.promotion.started"
+    ],
+    "POST /api/v1/pdlc/blueprints/{blueprint_id}/stage": [
+      "pdlc.blueprint.staged",
+      "pdlc.secret.minted"
+    ],
     "POST /api/v1/pdlc/changes/from-ticket": [
       "pdlc_change:ticket_started"
     ],

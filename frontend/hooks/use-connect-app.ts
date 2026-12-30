@@ -60,6 +60,8 @@ export interface ConnectAppOptions {
   readonly whenBlocked?: WhenBlocked
   /** Track B (IDEA-068): bypass active-connection short-circuit when re-authorizing for expanded OAuth scopes. */
   readonly forceReauth?: boolean
+  /** PRD-326 Wave 2A: target Composio scope tier (`read_only` or `write_approved`). */
+  readonly scopeTier?: 'read_only' | 'write_approved' | 'standard'
   /** Whether the app is connected now; asked on close, timeout, or returning focus. */
   readonly checkConnected: (app: string) => Promise<boolean>
   readonly onSettled: (app: string, outcome: ConnectOutcome, label: string) => void
@@ -90,6 +92,7 @@ type Initiate = (args: {
   appName: string
   callbackUrl: string
   forceReauth?: boolean
+  scopeTier?: 'read_only' | 'write_approved' | 'standard'
 }) => Promise<{ redirect_url?: string } | null | undefined>
 type Started = { readonly kind: 'window'; readonly popup: Window | null } | { readonly kind: 'gone' } | ConnectOutcome
 const GONE: Started = { kind: 'gone' }
@@ -101,6 +104,7 @@ interface SignInRequest {
   readonly mode: WindowMode
   readonly whenBlocked: WhenBlocked
   readonly forceReauth?: boolean
+  readonly scopeTier?: 'read_only' | 'write_approved' | 'standard'
   readonly alive: () => boolean
 }
 
@@ -119,12 +123,13 @@ function messageOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : START_FAILED
 }
 
-async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBlocked, forceReauth, alive }: SignInRequest): Promise<Started> {
+async function startSignIn(initiate: Initiate, { app, label, blank, mode, whenBlocked, forceReauth, scopeTier, alive }: SignInRequest): Promise<Started> {
   try {
     const answer = await initiate({
       appName: app,
       callbackUrl: connectCallbackUrl(app),
       ...(forceReauth ? { forceReauth: true } : {}),
+      ...(scopeTier ? { scopeTier } : {}),
     })
     if (!alive()) {
       blank?.close()
@@ -264,7 +269,7 @@ function useConnectState(onSettled: ConnectAppOptions['onSettled']) {
   return { connecting, setConnecting, waitingLate, setWaitingLate, pending, late, mounted, settle, settleLate }
 }
 
-export function useConnectApp({ windowMode, whenBlocked = 'go-there', forceReauth = false, checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
+export function useConnectApp({ windowMode, whenBlocked = 'go-there', forceReauth = false, scopeTier, checkConnected, onSettled }: ConnectAppOptions): ConnectAppControl {
   const initiate = useInitiateConnection().mutateAsync
   const state = useConnectState(onSettled)
   const { pending, late, mounted, settle, settleLate, setConnecting, setWaitingLate } = state
@@ -286,7 +291,7 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', forceReaut
     }
     pending.current = { app, label, started: false, stop: () => undefined }
     setConnecting(app)
-    const request = { app, label, blank, mode: windowMode, whenBlocked, forceReauth, alive: () => mounted.current }
+    const request = { app, label, blank, mode: windowMode, whenBlocked, forceReauth, scopeTier, alive: () => mounted.current }
     const started = await startSignIn(initiate, request)
     if (started.kind === 'gone') return
     if (started.kind !== 'window') return settle(app, started)
@@ -297,7 +302,7 @@ export function useConnectApp({ windowMode, whenBlocked = 'go-there', forceReaut
     }
     const stop = watchSignInWindow(started.popup, () => checkOutcome(app, UNFINISHED), () => checkOutcome(app, SLOW))
     pending.current = { ...current, started: true, stop }
-  }, [windowMode, whenBlocked, forceReauth, initiate, settle, checkOutcome, onSettled, pending, late, mounted, setConnecting, setWaitingLate])
+  }, [windowMode, whenBlocked, forceReauth, scopeTier, initiate, settle, checkOutcome, onSettled, pending, late, mounted, setConnecting, setWaitingLate])
 
   return { connecting: state.connecting, waitingLate: state.waitingLate, connect }
 }

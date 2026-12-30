@@ -53,6 +53,11 @@ interface ConnectAppCardProps {
   /** Track B (IDEA-068): missing OAuth scopes on HTTP 403 insufficient scope — forces reconnect even if active. */
   missingScopes?: readonly string[]
   reconnectReason?: string | null
+  /** PRD-326 Wave 2A: target Composio scope tier (`read_only` or `write_approved`). */
+  scopeTier?: 'read_only' | 'write_approved'
+  /** PRD-326 Wave 2A: force OAuth re-authorization even when an active read-only connection exists. */
+  forceReauth?: boolean
+  setupCardHint?: string
 }
 
 /** What stands where the button goes: the button, the ask line, or the button's space left empty. */
@@ -74,10 +79,19 @@ function titleCase(name: string): string {
 
 function activeSignature(connections: readonly ComposioConnection[], canonical: string): string | null {
   const row = connections.find(
-    (c) => (c.app_name || '').toUpperCase() === canonical && c.status === 'active',
+    (c) => (c.app_name || '').toUpperCase() === canonical && (c.status || '').toLowerCase() === 'active',
   )
   if (!row) return null
-  return `${row.connection_id ?? ''}|${row.connected_at ?? ''}`
+  return `${row.connection_id ?? ''}|${row.connected_at ?? ''}|${(row.scope_tier ?? '').toLowerCase()}`
+}
+
+function hasActiveTier(connections: readonly ComposioConnection[], canonical: string, tier: string): boolean {
+  return connections.some(
+    (c) =>
+      (c.app_name || '').toUpperCase() === canonical &&
+      (c.status || '').toLowerCase() === 'active' &&
+      (c.scope_tier || '').toLowerCase() === tier,
+  )
 }
 
 function isActiveIn(connections: readonly ComposioConnection[], canonical: string): boolean {
@@ -118,15 +132,19 @@ interface LedeProps {
   readonly action: CardAction
   readonly expired: boolean
   readonly scopeMismatch: boolean
+  readonly writeUpgrade: boolean
   readonly reconnectReason?: string | null
 }
 
-function ledeOf({ label, connecting, action, expired, scopeMismatch, reconnectReason }: LedeProps): string {
+function ledeOf({ label, connecting, action, expired, scopeMismatch, writeUpgrade, reconnectReason }: LedeProps): string {
   if (connecting) return `Finish signing in to ${label} in the popup — I'll pick it up here.`
+  if (writeUpgrade) {
+    const why = reconnectReason || `${label} requires write_approved access before Auto can run this automation.`
+    return action === 'ask' ? why : `${why} Authorize write access below.`
+  }
   if (scopeMismatch) {
     const why = reconnectReason || `${label} needs updated permissions before Auto can complete this action.`
-    if (action === 'ask') return why
-    return `${why} Reconnect it below to grant the updated scopes.`
+    return action === 'ask' ? why : `${why} Reconnect it below to grant the updated scopes.`
   }
   const why = expired ? `The sign-in to ${label} has expired.` : `Auto needs ${label} for this.`
   if (action === 'ask') return why
@@ -140,15 +158,13 @@ function CardLede(props: LedeProps) {
 
 interface CardButtonProps {
   readonly action: CardAction
-  readonly label: string
+  readonly ctaLabel: string
   readonly connecting: boolean
   readonly onConnect: () => void
-  /** Connect, or Reconnect for an app whose sign-in expired. */
-  readonly verb: string
 }
 
 /** Connect for an owner or admin; who can, for anyone else; the empty space while either is not known. */
-function CardButton({ action, label, connecting, onConnect, verb }: CardButtonProps) {
+function CardButton({ action, ctaLabel, connecting, onConnect }: CardButtonProps) {
   if (action === 'pending') return <ConnectPending className="w-full" />
   if (action === 'ask') {
     return <p data-testid="ask-to-connect" className="text-xs text-muted-foreground">{ASK_TO_CONNECT}</p>
@@ -163,7 +179,7 @@ function CardButton({ action, label, connecting, onConnect, verb }: CardButtonPr
       ) : (
         <>
           <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-          {verb} {label}
+          {ctaLabel}
         </>
       )}
     </Button>
@@ -177,6 +193,8 @@ export function ConnectAppCard({
   expired = false,
   missingScopes,
   reconnectReason,
+  scopeTier,
+  forceReauth = false,
 }: ConnectAppCardProps) {
   const canonical = (appName || '').toUpperCase()
   const label = displayName || titleCase(appName || '')
@@ -190,8 +208,11 @@ export function ConnectAppCard({
   const [error, setError] = useState<string | null>(null)
   const firedRef = useRef(false)
 
-  // Is this app already active in the workspace's connection list?
   const currentSig = useMemo(() => activeSignature(connections, canonical), [connections, canonical])
+  const hasReadOnly = useMemo(() => hasActiveTier(connections, canonical, 'read_only'), [connections, canonical])
+  const hasWriteTier = useMemo(() => hasActiveTier(connections, canonical, 'write_approved'), [connections, canonical])
+  const writeUpgrade = scopeTier === 'write_approved' && (forceReauth || (hasReadOnly && !hasWriteTier))
+  const requiresReauth = forceReauth || scopeMismatch || writeUpgrade
   const isActiveInList = currentSig !== null
   const baselineSigRef = useRef<string | null>(currentSig)
   const reconnectStartedRef = useRef(false)
@@ -205,20 +226,19 @@ export function ConnectAppCard({
     }
   }, [canonical, onConnected])
 
-  // The connection list is the source of truth for normal connect cards.
-  // For scope-mismatch reconnect cards, do NOT auto-collapse on the stale active connection —
-  // require an actual reconnect completion (postMessage or a newly changed connection signature).
+  // Do not auto-collapse on an existing active connection when forceReauth, scopeMismatch, or write-tier upgrade is required.
   useEffect(() => {
-    if (isActiveInList && !scopeMismatch) markConnected()
-  }, [isActiveInList, scopeMismatch, markConnected])
+    if (isActiveInList && !requiresReauth) markConnected()
+  }, [isActiveInList, requiresReauth, markConnected])
 
   const checkConnected = useCallback(async () => {
     const fresh = (await refetch()).data ?? []
-    if (!scopeMismatch) return isActiveIn(fresh, canonical)
+    if (!requiresReauth) return isActiveIn(fresh, canonical)
     if (!reconnectStartedRef.current) return false
+    if (scopeTier === 'write_approved' && hasActiveTier(fresh, canonical, 'write_approved')) return true
     const nextSig = activeSignature(fresh, canonical)
-    return nextSig !== null && nextSig !== '|' && nextSig !== baselineSigRef.current
-  }, [scopeMismatch, refetch, canonical])
+    return nextSig !== null && nextSig !== '||' && nextSig !== baselineSigRef.current
+  }, [requiresReauth, scopeTier, refetch, canonical])
 
   const onSettled = useCallback((_app: string, outcome: ConnectOutcome) => {
     if (outcome.kind === 'connected' || outcome.kind === 'ended') void refetch()
@@ -231,7 +251,8 @@ export function ConnectAppCard({
   const control = useConnectApp({
     windowMode: 'blank-first',
     whenBlocked: 'say-so',
-    forceReauth: scopeMismatch,
+    forceReauth: requiresReauth,
+    scopeTier,
     checkConnected,
     onSettled,
   })
@@ -250,7 +271,8 @@ export function ConnectAppCard({
   const connecting = !connected && control.connecting !== null
   const shownState = connecting ? 'connecting' : state
   const action = actionOf(permission, data === undefined && !isError)
-  const verb = expired || scopeMismatch ? RECONNECT : CONNECT
+  const verb = expired || scopeMismatch || forceReauth ? RECONNECT : CONNECT
+  const ctaLabel = writeUpgrade ? `Upgrade ${label} to Write Access` : `${verb} ${label}`
 
   return (
     <div
@@ -268,7 +290,7 @@ export function ConnectAppCard({
           <Plug className="w-4 h-4 text-primary shrink-0" />
         )}
         <span className="text-sm font-medium text-foreground">
-          {connected ? `${label} connected` : `${verb} ${label}`}
+          {connected ? `${label} connected` : ctaLabel}
         </span>
       </div>
 
@@ -279,6 +301,7 @@ export function ConnectAppCard({
           action={action}
           expired={expired}
           scopeMismatch={scopeMismatch}
+          writeUpgrade={writeUpgrade}
           reconnectReason={reconnectReason}
         />
       )}
@@ -310,7 +333,7 @@ export function ConnectAppCard({
       )}
 
       {!connected && (
-        <CardButton action={action} label={label} connecting={connecting} onConnect={handleConnect} verb={verb} />
+        <CardButton action={action} ctaLabel={ctaLabel} connecting={connecting} onConnect={handleConnect} />
       )}
     </div>
   )

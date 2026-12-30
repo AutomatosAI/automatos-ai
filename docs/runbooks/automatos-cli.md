@@ -185,6 +185,12 @@ automatos pdlc envs apply-preset <app_id> --preset three_stage_k8s --json
 automatos pdlc envs promote <app_id> prod --image-digest sha256:<64-hex> --commit-sha <40-hex> --source-run-id <run_id> --approval-grant-id 914 --json
 automatos pdlc timeline <run_id> --json
 
+# Cross-Island Automation Blueprints & Unified Pre-Prod Approval (PRD-326 Wave 2A)
+automatos pdlc blueprint compose --app-id <app_id> --spec-id <spec_id> --trigger-event shipment.received --connector-action composio.gmail.gmail_send_email --webhook-profile ddef_hmac --allowlist ops-stg@example.com --redact-field recipient_email --secret-delivery external_secrets --source-run-id <run_id> --json
+automatos pdlc blueprint show <blueprint_id> --json
+automatos pdlc blueprint stage <blueprint_id> --confirm --connector-action composio.gmail.gmail_send_email --webhook-profile ddef_hmac --allowlist ops-stg@example.com --redact-field recipient_email --json
+automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:<64-hex> --commit-sha <40-hex> --source-run-id <run_id> --approval-grant-id 914 --json
+
 # End the human session when done
 automatos auth logout --user
 ```
