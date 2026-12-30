@@ -69,6 +69,7 @@ from .actions_workflows import register_workflow_actions  # PRD-320 US-109: read
 from .actions_pr_reviews import register_pr_review_actions  # PRD-323 W2: read-only PR review actions
 from .actions_pdlc_specs import register_pdlc_spec_actions  # PRD-325 W1: read-only Living Spec & Context Packet actions
 from .actions_pdlc_compound import register_pdlc_compound_actions  # PRD-325 W3: read-only Compound Learning actions
+from .actions_pdlc_concierge import register_pdlc_concierge_actions  # PRD-326 W1: Auto PDLC Concierge & Composio sync
 from .actions_zero_to_site import register_zero_to_site_actions  # PRD-322 US-304: Zero-to-Site PDLC
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
 from .actions_capabilities import register_capabilities_actions  # tool-surface PR-B
@@ -158,6 +159,7 @@ def _register_mission_actions(registry: ActionRegistry) -> None:
     register_pr_review_actions(registry)
     register_pdlc_spec_actions(registry)
     register_pdlc_compound_actions(registry)
+    register_pdlc_concierge_actions(registry)
     register_zero_to_site_actions(registry)
 
 

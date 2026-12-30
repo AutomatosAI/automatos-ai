@@ -20,9 +20,21 @@ def _register_check_site_setup(registry: ActionRegistry) -> None:
             "properties": {
                 "goal": {
                     "type": "string",
-                    "enum": ["publish_site"],
+                    "enum": ["publish_site", "add_feature", "connect_automation", "deploy_service"],
                     "default": "publish_site",
-                    "description": "Onboarding goal code to evaluate (use 'publish_site').",
+                    "description": (
+                        "Onboarding goal code to evaluate: 'publish_site', 'add_feature', "
+                        "'connect_automation', or 'deploy_service'."
+                    ),
+                },
+                "target_app": {
+                    "type": "string",
+                    "description": "Optional connector slug (e.g. GMAIL, SLACK, SHOPIFY) when goal='connect_automation'.",
+                },
+                "requires_write": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Whether connect_automation requires a write_approved connection (default true).",
                 },
             },
             "required": [],

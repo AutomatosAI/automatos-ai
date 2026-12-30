@@ -32,30 +32,17 @@ from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.alert_rules import alert_config_fingerprint, execute_alert_rules_check
 from services.pdlc.app_check import AppCheckRunningError, execute_app_check
-from services.pdlc.baseline_collector import (
-    baseline_run_lock,
-    record_baseline_and_audit,
-    schedule_baseline_collection,
-)
+from services.pdlc.baseline_collector import baseline_run_lock, record_baseline_and_audit, schedule_baseline_collection
 from services.pdlc.app_yaml import (
-    AppYamlError,
-    validate_app_name,
-    validate_branch_name,
-    validate_build_command,
-    validate_command_string,
-    validate_image_ref,
-    validate_provenance_mode,
-    validate_relative_repo_path,
-    validate_release_paths,
-    validate_release_window_seconds,
-    validate_safe_field_text,
-    validate_sandbox_mode,
-    validate_sensitive_paths,
-    validate_service_labels,
-    validate_trusted_workflow_ref,
+    AppYamlError, validate_app_name, validate_branch_name, validate_build_command,
+    validate_command_string, validate_image_ref, validate_provenance_mode,
+    validate_relative_repo_path, validate_release_paths, validate_release_window_seconds,
+    validate_safe_field_text, validate_sandbox_mode, validate_sensitive_paths,
+    validate_service_labels, validate_trusted_workflow_ref,
 )
 from services.pdlc.build_provenance import ProvenanceVerificationError, normalize_cosign_public_key_pem
 from services.pdlc.detect import DetectionError, detect_app_from_github
+from services.pdlc.env_presets import seed_default_environments_for_app
 from services.pdlc.github_checks import check_branch_protection
 from services.pdlc.release_state import ReleaseNotFoundError, verify_releasable_readiness
 from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate_commit_sha, validate_package_mirror_url
@@ -398,6 +385,8 @@ def _serialize_app(row: PdlcApp) -> Dict[str, Any]:
         "sensitive_paths": list(row.sensitive_paths or []),
         "main_baseline": row.main_baseline,
         "detected_config": row.detected_config,
+        "env_preset": getattr(row, "env_preset", None),
+        "deploy_bridge_mode": getattr(row, "deploy_bridge_mode", None),
         "created_by": row.created_by,
         "updated_by": row.updated_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -531,6 +520,7 @@ def create_pdlc_app(
             db.flush()
     except IntegrityError:
         raise HTTPException(status_code=409, detail="An app for this repository and folder already exists.") from None
+    seed_default_environments_for_app(db, ctx.workspace_id, row)
     if is_admin_change:
         AuditService(db).add(
             ctx.workspace_id, actor_id, "pdlc_app:created",
@@ -847,7 +837,9 @@ def verify_pdlc_app_releasable(
     return {
         "verified": res["verified"],
         "promoted": res["promoted"],
+        "deploy_bridge_mode": res.get("deploy_bridge_mode"),
         "reasons": res["reasons"],
+        "human_checks": res.get("human_checks", []),
         "checks": res["checks"],
         "app": _serialize_app(row),
     }

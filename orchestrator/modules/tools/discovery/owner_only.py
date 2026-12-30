@@ -76,6 +76,8 @@ OWNER_ONLY_ACTIONS = frozenset({
     "platform_import_mission_plan", "platform_save_mission_as_playbook", "platform_update_scheduled_task_status",
     # PRD-322 US-304: bootstrapping a Zero-to-Site repository + PdlcApp always waits for the admin's confirmation click.
     "platform_bootstrap_site_pdlc",
+    # PRD-326 US-101: launching a governed PDLC take-ticket-to-merge run always waits for confirmation.
+    "platform_pdlc_start_change",
 })
 CARD_MOVES = frozenset({"platform_update_task_status", "platform_update_task"})
 # An update is owner-only only when it sets the playbook's timer (P256-FIX-RVW-14).
@@ -155,6 +157,7 @@ VERBS = {
     "platform_save_mission_as_playbook": "save a mission as a playbook",
     "platform_update_scheduled_task_status": "resume a scheduled task",
     "platform_bootstrap_site_pdlc": "set up a GitHub site repository and link it to Firebase Hosting for PDLC",
+    "platform_pdlc_start_change": "start a governed PDLC change run for this app",
 }
 SEND_VERB = "send, publish or order through"  # P256-FIX-RVW-3: an order asks too
 # P256-FIX-N17-11 (F443, night 16 #2705): a blog call that saves a draft says so, never "publish".

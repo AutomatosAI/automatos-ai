@@ -137,3 +137,87 @@ actions:
     source: example
   - text: get the academy drill sidecar for this compound learning
     source: example
+  platform_pdlc_list_apps:
+  - text: list my PDLC apps
+    source: example
+  - text: what apps are connected to PDLC Studio
+    source: example
+  - text: show our registered apps and their deployment environments
+    source: example
+  - text: list pdlc apps
+    source: phrase_map
+  - text: pdlc apps
+    source: phrase_map
+  - text: registered apps
+    source: phrase_map
+  - text: pdlc studio apps
+    source: phrase_map
+  platform_pdlc_get_app:
+  - text: inspect PDLC app 11111111-1111-1111-1111-111111111111
+    source: example
+  - text: check the environment chain and setup checklist for this app
+    source: example
+  - text: what setup steps are missing before this app can release
+    source: example
+  - text: inspect pdlc app
+    source: phrase_map
+  - text: app environments
+    source: phrase_map
+  - text: app readiness
+    source: phrase_map
+  - text: env promotion chain
+    source: phrase_map
+  platform_pdlc_compile_spec:
+  - text: compile my locked interview into an L2 living spec
+    source: example
+  - text: turn the completed grill_me_card into a living spec deliverable
+    source: example
+  - text: lock the requirements spec from my interview answers
+    source: example
+  - text: compile spec
+    source: phrase_map
+  - text: compile living spec
+    source: phrase_map
+  - text: lock living spec
+    source: phrase_map
+  platform_pdlc_start_change:
+  - text: start a governed PDLC change run for ticket 42 with my compiled living spec
+    source: example
+  - text: launch take-ticket-to-merge for this app and show the live change timeline
+    source: example
+  - text: kick off the PDLC delivery run from this locked spec
+    source: example
+  - text: start pdlc change
+    source: phrase_map
+  - text: launch pdlc change
+    source: phrase_map
+  - text: start feature delivery
+    source: phrase_map
+  platform_pdlc_list_changes:
+  - text: list recent PDLC change runs
+    source: example
+  - text: show the status of my active feature changes across dev staging and prod
+    source: example
+  - text: what PDLC changes are waiting for production approval
+    source: example
+  - text: list pdlc changes
+    source: phrase_map
+  - text: pdlc changes
+    source: phrase_map
+  - text: change timeline
+    source: phrase_map
+  - text: feature rollout status
+    source: phrase_map
+  platform_sync_composio_connections:
+  - text: sync my Composio dashboard connections
+    source: example
+  - text: refresh missing connected apps from Composio
+    source: example
+  - text: reconcile workspace Composio connections
+    source: example
+  - text: sync composio
+    source: phrase_map
+  - text: sync composio connections
+    source: phrase_map
+  - text: reconcile composio
+    source: phrase_map

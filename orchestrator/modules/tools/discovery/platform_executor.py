@@ -227,6 +227,7 @@ from modules.tools.discovery.handlers_workflows import WORKFLOW_HANDLERS  # PRD-
 from modules.tools.discovery.handlers_pr_reviews import PR_REVIEW_HANDLERS  # PRD-323 W2
 from modules.tools.discovery.handlers_pdlc_specs import PDLC_SPEC_HANDLERS  # PRD-325 W1
 from modules.tools.discovery.handlers_pdlc_compound import PDLC_COMPOUND_HANDLERS  # PRD-325 W3
+from modules.tools.discovery.handlers_pdlc_concierge import PDLC_CONCIERGE_HANDLERS  # PRD-326 W1
 from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
 from modules.tools.discovery.route_action_handlers import ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
@@ -472,7 +473,7 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
 # These actions ask on every lane nobody is instructing (a ticket, a mission, a playbook) even with the
 # dial on, because what they do cannot be taken back: a public link, once shared, stays shared. An
 # owner's or admin's own chat turn still runs them (PRD-256 US-004's owner-only list asks there too).
-ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard"})  # PRD-300
+ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard", "platform_pdlc_start_change"})  # PRD-300 / PRD-326
 
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
@@ -1554,6 +1555,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     **PR_REVIEW_HANDLERS,  # PRD-323 W2
     **PDLC_SPEC_HANDLERS,  # PRD-325 W1
     **PDLC_COMPOUND_HANDLERS,  # PRD-325 W3
+    **PDLC_CONCIERGE_HANDLERS,  # PRD-326 W1
     # PRD-228: live floor read-model in one call
     "platform_fleet_status": fleet_status,
     "platform_suggest_next_step": suggest_next_step,  # PRD-268 US-C03b: a check-in's one write

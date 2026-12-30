@@ -28,6 +28,7 @@ import {
   SignedBuildProvenanceCard,
 } from './pdlc-release-proof-cards'
 import { ContainerBuildCard, MergeStatusCard, RoundsSummaryCard, TicketAgreementCard } from './pdlc-ticket-proof-cards'
+import { PdlcChangeTimeline } from './pdlc-change-timeline'
 import { PdlcScorecardPanel } from './pdlc-scorecard-panel'
 import { PdlcSpecManifestPanel } from './pdlc-spec-manifest-panel'
 
@@ -392,6 +393,8 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
       </div>
 
       <ChangeProofVerdictStrip proof={proof} />
+
+      <PdlcChangeTimeline runId={proof.run_id} />
 
       <PdlcScorecardPanel proof={proof} />
 

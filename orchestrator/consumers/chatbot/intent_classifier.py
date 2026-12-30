@@ -430,6 +430,8 @@ class SmartIntentClassifier:
                 "living spec", "context packet", "context manifest", "req-01", "ac-01",
                 "scorecard", "verification scorecard", "test integrity", "auto eligible", "auto_eligible",
                 "compound learning", "compound learnings", "academy drill", "supersede approval",
+                "pdlc app", "pdlc apps", "pdlc change", "change timeline", "compile spec",
+                "promote to prod", "gitops", "sync composio",
             )
         ):
             return (
@@ -438,6 +440,12 @@ class SmartIntentClassifier:
                 "platform_get_verification_scorecard",
                 "platform_list_compound_learnings",
                 "platform_get_compound_learning",
+                "platform_pdlc_list_apps",
+                "platform_pdlc_get_app",
+                "platform_pdlc_compile_spec",
+                "platform_pdlc_start_change",
+                "platform_pdlc_list_changes",
+                "platform_sync_composio_connections",
             )
         return ()
 

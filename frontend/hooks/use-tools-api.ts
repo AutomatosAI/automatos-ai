@@ -195,6 +195,52 @@ function announceSyncResult(result: ToolsSyncResult) {
   }
 }
 
+export interface ComposioSyncedConnection {
+  readonly app_name: string
+  readonly alias?: string
+  readonly scope_tier?: string
+  readonly connection_id?: string
+}
+
+export interface ComposioSyncResult {
+  readonly synced_count?: number
+  readonly synced?: readonly ComposioSyncedConnection[]
+  readonly connections?: readonly unknown[]
+  readonly skipped?: number
+  readonly total_active?: number
+}
+
+export function syncedCountOf(result: ComposioSyncResult | null | undefined): number {
+  if (!result) return 0
+  if (typeof result.synced_count === 'number') return result.synced_count
+  if (Array.isArray(result.synced)) return result.synced.length
+  return 0
+}
+
+export async function syncComposioConnections(): Promise<ComposioSyncResult> {
+  return apiClient.post<ComposioSyncResult>('/api/composio/connections/sync')
+}
+
+export function useSyncComposioConnections() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: syncComposioConnections,
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: WORKSPACE_APPS_KEY })
+      queryClient.invalidateQueries({ queryKey: ['tools'] })
+      const count = syncedCountOf(result)
+      const label = count === 1 ? '1 connection synced from Composio.' : `${count} connections synced from Composio.`
+      toast(count > 0 ? 'Composio connections synced' : 'Composio connections up to date', {
+        description: label,
+      })
+    },
+    onError: (error: unknown) => {
+      const description = error instanceof Error ? error.message : 'Failed to sync connections from Composio.'
+      toast.error('Composio sync failed', { description })
+    },
+  })
+}
+
 export function useSyncToolsCache() {
   const queryClient = useQueryClient()
 

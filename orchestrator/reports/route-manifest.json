@@ -1,5 +1,5 @@
 {
-  "route_count": 1328,
+  "route_count": 1337,
   "routes": [
     {
       "method": "GET",
@@ -2867,6 +2867,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/shopify/custom-app-connect"
+    },
+    {
+      "method": "POST",
       "path": "/api/shopify/deactivate"
     },
     {
@@ -3995,6 +3999,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}/environments"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/pdlc/apps/{app_id}/environments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/environments/apply-preset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/environments/{env_name}/promote"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/apps/{app_id}/gitops/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}/promotions"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/pdlc/apps/{app_id}/protection"
     },
     {
@@ -4032,6 +4060,10 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/changes/{run_id}/scorecard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/changes/{run_id}/timeline"
     },
     {
       "method": "GET",
@@ -4080,6 +4112,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/pdlc/github-link"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/gitops/reconcile-webhook"
     },
     {
       "method": "GET",

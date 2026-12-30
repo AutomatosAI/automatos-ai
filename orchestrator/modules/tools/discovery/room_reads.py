@@ -144,6 +144,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_living_spec", "platform_preview_context_packet",  # PRD-325 W1: read-only spec & packet helpers
     "platform_get_verification_scorecard",  # PRD-325 W2: read-only VerificationScorecard lookup
     "platform_list_compound_learnings", "platform_get_compound_learning",  # PRD-325 W3: read-only Compound Learning lookups
+    "platform_pdlc_list_apps", "platform_pdlc_get_app", "platform_pdlc_list_changes",  # PRD-326 W1: read-only PDLC Concierge lookups
     "platform_get_watch",
     # governance reads
     "platform_list_blueprints", "platform_get_blueprint", "platform_validate_agent", "platform_check_budget",
@@ -253,6 +254,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_delete_agent", "platform_revoke_api_key", "platform_show_key_card", "platform_show_setup_card",
     # PRD-322 US-304: Zero-to-Site onboarding cards & repo bootstrap belong to one person's own chat.
     "platform_check_site_setup", "platform_bootstrap_site_pdlc",
+    # PRD-326 W1: PDLC Concierge write actions & admin Composio sync stay out of shared rooms.
+    "platform_pdlc_compile_spec", "platform_pdlc_start_change", "platform_sync_composio_connections",
 })
 # Refused: the workspace's files and commands (its volume holds a copy of every uploaded spreadsheet, whoever may
 # read it): a skill script, a preview drawn into the session's folder, a report written there or filed from there,

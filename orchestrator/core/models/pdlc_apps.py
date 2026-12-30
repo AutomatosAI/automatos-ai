@@ -105,6 +105,8 @@ class PdlcApp(Base):
     sensitive_paths = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     main_baseline = Column(JSONB, nullable=True)
     detected_config = Column(JSONB, nullable=True)
+    env_preset = Column(String(32), nullable=True, server_default="three_stage_k8s")
+    deploy_bridge_mode = Column(String(32), nullable=True, default="gitops_pr", server_default="gitops_pr")
     created_by = Column(Integer, nullable=True)
     updated_by = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

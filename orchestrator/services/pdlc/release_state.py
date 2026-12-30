@@ -436,10 +436,95 @@ def _record_releasable_audit(
     )
 
 
+def _check_gitops_bridge_readiness(db: Session, workspace_id: UUID, app: PdlcApp) -> Tuple[bool, List[str]]:
+    from core.models.pdlc_environments import PdlcAppEnvironment
+    from services.pdlc.k8s_manifest_renderer import ALLOWED_SECRET_SYNC_MODES
+
+    reasons: List[str] = []
+    if not (app.image_repository or "").strip():
+        reasons.append("Missing image_repository for signed GHCR builds (for example ghcr.io/org/app).")
+    envs = (
+        db.query(PdlcAppEnvironment)
+        .filter(PdlcAppEnvironment.workspace_id == workspace_id, PdlcAppEnvironment.app_id == app.id)
+        .all()
+    )
+    if not envs:
+        reasons.append("No deployment environments configured; apply the 3-stage dev/stg/prod preset.")
+        return False, reasons
+    configured = [
+        e for e in envs
+        if isinstance(e.bridge_config, Mapping) and str(e.bridge_config.get("gitops_repository") or "").strip()
+    ]
+    if not configured:
+        reasons.append("Missing gitops_repository in environment bridge_config for gitops_pr deploy bridge.")
+    bad_sync = [
+        e.env_name for e in envs
+        if isinstance(e.bridge_config, Mapping)
+        and e.bridge_config.get("secret_sync") is not None
+        and str(e.bridge_config.get("secret_sync")) not in ALLOWED_SECRET_SYNC_MODES
+    ]
+    if bad_sync:
+        reasons.append(f"Unsupported secret_sync mode on environments: {', '.join(bad_sync)}.")
+    return not reasons, reasons
+
+
+def _check_cluster_agent_readiness(db: Session, workspace_id: UUID, app: PdlcApp) -> Tuple[bool, List[str]]:
+    from core.models.pdlc_environments import PdlcAppEnvironment
+
+    reasons: List[str] = []
+    if not (app.image_repository or "").strip():
+        reasons.append("Missing image_repository for attested container builds.")
+    envs = (
+        db.query(PdlcAppEnvironment)
+        .filter(PdlcAppEnvironment.workspace_id == workspace_id, PdlcAppEnvironment.app_id == app.id)
+        .all()
+    )
+    has_cluster = any(
+        isinstance(e.bridge_config, Mapping) and str(e.bridge_config.get("cluster_slug") or "").strip()
+        for e in envs
+    )
+    if not has_cluster:
+        reasons.append("Missing cluster_slug / online cluster_agent configuration for cluster_agent deploy bridge.")
+    return not reasons, reasons
+
+
+def _resolve_bridge_readiness(
+    db: Session, workspace_id: UUID, row: PdlcApp, *, now: datetime,
+) -> Tuple[str, bool, List[str]]:
+    from core.models.pdlc_environments import (
+        BRIDGE_MODE_CLUSTER_AGENT,
+        BRIDGE_MODE_CUSTOM_EXECUTOR,
+        BRIDGE_MODE_GITOPS_PR,
+        PdlcAppEnvironment,
+    )
+
+    mode = str(getattr(row, "deploy_bridge_mode", None) or BRIDGE_MODE_GITOPS_PR).strip().lower()
+    has_executor_cfg = bool((row.release_executor_name or "").strip())
+    envs = (
+        db.query(PdlcAppEnvironment)
+        .filter(PdlcAppEnvironment.workspace_id == workspace_id, PdlcAppEnvironment.app_id == row.id)
+        .all()
+    )
+    has_gitops_cfg = any(
+        isinstance(e.bridge_config, Mapping) and str(e.bridge_config.get("gitops_repository") or "").strip()
+        for e in envs
+    )
+    if mode == BRIDGE_MODE_CUSTOM_EXECUTOR or (has_executor_cfg and not has_gitops_cfg):
+        ok, reasons = _check_executor_readiness(db, workspace_id, row, now=now)
+        return BRIDGE_MODE_CUSTOM_EXECUTOR, ok, reasons
+    if mode == BRIDGE_MODE_CLUSTER_AGENT:
+        ok, reasons = _check_cluster_agent_readiness(db, workspace_id, row)
+        return BRIDGE_MODE_CLUSTER_AGENT, ok, reasons
+    ok, reasons = _check_gitops_bridge_readiness(db, workspace_id, row)
+    return BRIDGE_MODE_GITOPS_PR, ok, reasons
+
+
 def verify_releasable_readiness(
     db: Session, workspace_id: UUID, *, app_id: UUID, actor_id: Optional[int],
 ) -> Dict[str, Any]:
-    """Verify signed-build + PRD-316 Executor readiness, audit, and promote ``checkable``/``traceable`` -> ``releasable``."""
+    """Verify signed-build + deploy bridge readiness, audit, and promote ``checkable``/``traceable`` -> ``releasable``."""
+    from services.pdlc.readiness_translator import translate_readiness_reasons
+
     row = (
         db.query(PdlcApp)
         .filter(PdlcApp.id == app_id, PdlcApp.workspace_id == workspace_id)
@@ -453,9 +538,9 @@ def verify_releasable_readiness(
     if not level_ok:
         reasons.append("App must reach at least 'checkable' level before verifying releasable status.")
     prov_ok, prov_reasons = _check_provenance_config(row)
-    exec_ok, exec_reasons = _check_executor_readiness(db, workspace_id, row, now=utc_now())
-    reasons.extend(prov_reasons + exec_reasons)
-    verified = level_ok and prov_ok and exec_ok
+    bridge_mode, bridge_ok, bridge_reasons = _resolve_bridge_readiness(db, workspace_id, row, now=utc_now())
+    reasons.extend(prov_reasons + bridge_reasons)
+    verified = level_ok and prov_ok and bridge_ok
     level_before = row.level
     if verified and row.level in PROMOTABLE_LEVELS:
         row.level = PDLC_LEVEL_RELEASABLE
@@ -467,11 +552,15 @@ def verify_releasable_readiness(
         "app_row": row,
         "verified": verified,
         "promoted": row.level != level_before,
+        "deploy_bridge_mode": bridge_mode,
         "reasons": reasons,
+        "missing": reasons,
+        "human_checks": translate_readiness_reasons(reasons),
         "checks": {
             "level_eligible": level_ok,
             "provenance_configured": prov_ok,
-            "executor_ready": exec_ok,
+            "executor_ready": bridge_ok,
+            "bridge_ready": bridge_ok,
             "rollback_enforced_by_contract": True,
         },
     }

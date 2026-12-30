@@ -52,4 +52,19 @@ def bootstrap_site_lines(db: Any, workspace_id: Any, _action: str, params: Dict[
     return lines
 
 
-__all__ = ["bootstrap_site_lines"]
+def pdlc_start_change_lines(db: Any, workspace_id: Any, _action: str, params: Dict[str, Any]) -> List[str]:
+    """Detail lines shown on the confirmation card before launching a governed PDLC change run."""
+    lines: List[str] = []
+    if params.get("app_id"):
+        lines.append(said_line("app id", params.get("app_id")))
+    if params.get("ticket_id") is not None:
+        lines.append(said_line("ticket", f"#{params.get('ticket_id')}"))
+    if params.get("title"):
+        lines.append(said_line("change title", params.get("title")))
+    if params.get("spec_deliverable_id"):
+        lines.append(said_line("living spec", params.get("spec_deliverable_id")))
+    lines.append(said_line("workflow", "take-ticket-to-merge (requires PR review & approval gates)"))
+    return lines
+
+
+__all__ = ["bootstrap_site_lines", "pdlc_start_change_lines"]

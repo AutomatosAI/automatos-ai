@@ -118,6 +118,11 @@ ALLOW_LIST: Set[str] = {
     # PRD-289 W3 US-302: keeps a summary in the room's own shared field, the room the turn's mark names
     # (refused outside a room's turn); no agent, ticket or member to scope.
     "platform_room_summary",
+    # PRD-326 W1 US-101: workspace-scoped PDLC concierge writes (A_PERSON_ONLY, RBAC-checked
+    # against playbooks:create; platform_pdlc_start_change is also in OWNER_ONLY_ACTIONS and
+    # ASKS_EVEN_UNDER_FULL_AUTONOMY). Neither targets a specific agent or member in the hierarchy.
+    "platform_pdlc_compile_spec",
+    "platform_pdlc_start_change",
     # PRD-316: asks for a change to a customer's system on a ticket of the caller's workspace. It writes only the
     # proposal: the ticket keeps its agent and status, and nothing is carried out until a person signs. The person the
     # agent works for needs missions:create, as on POST /api/v1/changes, and open changes are capped per ticket and

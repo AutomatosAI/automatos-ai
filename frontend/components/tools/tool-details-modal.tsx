@@ -32,6 +32,7 @@ import {
   ASK_TO_CONNECT, ASK_TO_MANAGE, CONNECT, CONNECTING, DISCONNECT, NO_AGENT_USES_YET, RECONNECT,
   WHO_CAN_USE_TITLE, expiredDetail,
 } from './copy'
+import { isShopifyApp, ShopifyPcdPicker } from './shopify-pcd-picker'
 import type { ConnectPermission } from './use-tools-connect'
 import { useAppActions } from './use-app-actions'
 import type { AppActionsState } from './use-app-actions'
@@ -164,6 +165,13 @@ export function ToolDetailsModal({ app, onClose, ...actions }: ToolDetailsModalP
         <div className="flex-1 overflow-y-auto pt-4 space-y-6">
           <ExpiredLine app={app} />
           <ConnectedAgentsSummary app={app} />
+          {isShopifyApp(app.name) && (
+            <ShopifyPcdPicker
+              canManage={actions.permission === 'yes'}
+              connecting={actions.connecting === app.name}
+              onQuickOAuth={!app.connected ? () => actions.onConnect(app) : undefined}
+            />
+          )}
           <AppOverview app={app} />
           <AppFeatureTabs app={app} state={state} tab={tab} onTab={setTab} editable={editable} />
         </div>

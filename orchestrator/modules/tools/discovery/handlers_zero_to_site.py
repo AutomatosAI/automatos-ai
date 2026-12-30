@@ -61,8 +61,17 @@ async def check_site_setup(db: Session, workspace_id: UUID, params: Dict[str, An
         logger.warning("[zero-to-site] refused check_site_setup with secret-shaped parameter in %s", workspace_id)
         return {"success": False, "error_code": "secret_in_chat", "error": _SECRET_REFUSAL}
     raw_goal = params.get("goal") or GOAL_PUBLISH_SITE
+    target_app = params.get("target_app")
+    requires_write = bool(params.get("requires_write", True))
     try:
-        status = await run_in_threadpool(check_goal_prerequisites, db, workspace_id, str(raw_goal))
+        status = await run_in_threadpool(
+            check_goal_prerequisites,
+            db,
+            workspace_id,
+            str(raw_goal),
+            target_app=str(target_app) if target_app else None,
+            requires_write=requires_write,
+        )
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
     may_not_manage = await run_in_threadpool(_person_cannot_manage, db, workspace_id, params)

@@ -969,6 +969,9 @@
     "POST /api/shopify/connect": [
       "workspace:store_connected"
     ],
+    "POST /api/shopify/custom-app-connect": [
+      "shopify.custom_app.connected"
+    ],
     "POST /api/shopify/deactivate": [
       "workspace:updated"
     ],
@@ -1257,6 +1260,13 @@
     "POST /api/v1/pdlc/apps/{app_id}/baseline": [
       "pdlc_app:baseline_recorded"
     ],
+    "POST /api/v1/pdlc/apps/{app_id}/environments/apply-preset": [
+      "pdlc.environments.preset_applied"
+    ],
+    "POST /api/v1/pdlc/apps/{app_id}/environments/{env_name}/promote": [
+      "pdlc.promotion.started"
+    ],
+    "POST /api/v1/pdlc/apps/{app_id}/gitops/preview": "reads",
     "POST /api/v1/pdlc/apps/{app_id}/verify-releasable": [
       "pdlc_app:releasable_verified"
     ],
@@ -1288,6 +1298,9 @@
       "compound_learning:rejected"
     ],
     "POST /api/v1/pdlc/context-packets/preview": "reads",
+    "POST /api/v1/pdlc/gitops/reconcile-webhook": [
+      "pdlc.gitops.reconciled"
+    ],
     "POST /api/v1/pdlc/releases/{release_id}/incidents": [
       "pdlc_release:incident_linked"
     ],
@@ -1786,6 +1799,9 @@
     ],
     "PUT /api/v1/pdlc/approval-policy": [
       "pdlc_approval_policy:updated"
+    ],
+    "PUT /api/v1/pdlc/apps/{app_id}/environments": [
+      "pdlc.environments.updated"
     ],
     "PUT /api/v1/pdlc/github-link": [
       "pdlc_github_link:updated"

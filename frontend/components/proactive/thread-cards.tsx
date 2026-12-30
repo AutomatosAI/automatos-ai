@@ -53,6 +53,7 @@ import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-das
 import { ThreadGrillMe, type ThreadGrillMeProps } from './thread-grill-me'
 import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
+import { ThreadChangeTimeline, type ThreadChangeTimelineProps } from './thread-change-timeline'
 import { ThreadWorkflow, type ThreadWorkflowProps } from './thread-workflow'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
 import { useKeptStarted, withKept } from './use-suggested-list'
@@ -84,6 +85,8 @@ export interface ThreadCardsProps {
   readonly grillMe?: ThreadGrillMeProps
   /** PRD-320: the workflow the reply drafted or offers to start; none on a read-only chat. */
   readonly workflow?: ThreadWorkflowProps
+  /** PRD-326: the live PDLC Change Timeline card (`change_timeline@1`). */
+  readonly changeTimeline?: ThreadChangeTimelineProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -161,6 +164,7 @@ export function ThreadCards(props: ThreadCardsProps) {
     dashboardCard,
     grillMe,
     workflow,
+    changeTimeline,
   } = props
   return (
     <>
@@ -171,6 +175,7 @@ export function ThreadCards(props: ThreadCardsProps) {
       {setupConnections ? <ThreadSetupConnections {...setupConnections} /> : null}
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}
       {workflow ? <ThreadWorkflow {...workflow} /> : null}
+      {changeTimeline ? <ThreadChangeTimeline {...changeTimeline} /> : null}
       {grillMe ? <ThreadGrillMe {...grillMe} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}

@@ -39,6 +39,7 @@ import { recordOf } from '@/lib/proactive/wire'
 import { isDeliverableId, UNTITLED, type DeliverableKind } from '@/lib/chat/deliverables'
 import type {
   ChatMessage,
+  TurnChangeTimeline,
   TurnConnectApp,
   TurnDashboardCard,
   TurnDeliverableCard,
@@ -50,9 +51,12 @@ import type {
   TurnWorkflowCard,
 } from '@/types'
 
+import { CHANGE_TIMELINE_PART, changeTimelineOfParts } from './change-timeline-part'
 import { dashboardCardOfParts } from './dashboard-card-part'
 import { grillMeCardOfParts } from './grill-me-card-part'
 import { workflowCardOfParts } from './workflow-card-part'
+
+export { CHANGE_TIMELINE_PART }
 
 export const REPLY_CHIPS_PART = 'reply_chips@1'
 export const FOLLOW_UP_PART = 'follow_up@1'
@@ -75,7 +79,16 @@ const SLASH_COMMAND = '/'
 
 export type LiveTurnParts = Pick<
   ChatMessage,
-  'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'setupConnections' | 'deliverableCards' | 'dashboardCard' | 'grillMeCard' | 'workflowCard'
+  | 'replyChips'
+  | 'followUps'
+  | 'connectApps'
+  | 'modelKeys'
+  | 'setupConnections'
+  | 'deliverableCards'
+  | 'dashboardCard'
+  | 'grillMeCard'
+  | 'workflowCard'
+  | 'changeTimeline'
 >
 
 /** The replies a `reply_chips@1` part offers, trimmed, as text; undefined for any other value. */
@@ -271,6 +284,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
   const deliverableCards = onceEach(made, (card) => card.id)
   const dashboardCard = dashboardCardOfParts(list)
   const workflowCard = workflowCardOfParts(list)
+  const changeTimeline = changeTimelineOfParts(list)
   return {
     ...(replyChips && replyChips.length > 0 ? { replyChips } : {}),
     ...(followUps.length > 0 ? { followUps } : {}),
@@ -280,6 +294,7 @@ export function turnPartsOf(parts: unknown): LiveTurnParts {
     ...(deliverableCards.length > 0 ? { deliverableCards } : {}),
     ...(dashboardCard ? { dashboardCard } : {}),
     ...(workflowCard ? { workflowCard } : {}),
+    ...(changeTimeline ? { changeTimeline } : {}),
   }
 }
 
@@ -302,7 +317,17 @@ export function withTurnPartsOnTheReply(messages: ChatMessage[], live: LiveTurnP
 
 type WithTurnParts = Pick<
   ChatMessage,
-  'role' | 'parts' | 'replyChips' | 'followUps' | 'connectApps' | 'modelKeys' | 'setupConnections' | 'deliverableCards' | 'dashboardCard' | 'workflowCard'
+  | 'role'
+  | 'parts'
+  | 'replyChips'
+  | 'followUps'
+  | 'connectApps'
+  | 'modelKeys'
+  | 'setupConnections'
+  | 'deliverableCards'
+  | 'dashboardCard'
+  | 'workflowCard'
+  | 'changeTimeline'
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
@@ -351,6 +376,12 @@ export function dashboardCardOfMessage(message: WithTurnParts, saved?: LiveTurnP
 export function workflowCardOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnWorkflowCard | undefined {
   if (message.role !== 'assistant') return undefined
   return message.workflowCard ?? (saved ?? turnPartsOf(message.parts)).workflowCard
+}
+
+/** PRD-326: the PDLC Change Timeline card under an assistant message (`change_timeline@1`). */
+export function changeTimelineOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnChangeTimeline | undefined {
+  if (message.role !== 'assistant') return undefined
+  return message.changeTimeline ?? (saved ?? turnPartsOf(message.parts)).changeTimeline
 }
 
 /** The interview an assistant message asked: live from the frame, else from its saved part, whose message is this one;
