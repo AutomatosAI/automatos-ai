@@ -113,7 +113,8 @@ def test_truncate_utf8_preserves_line_boundaries():
     assert len(clipped.encode("utf-8")) <= 140
     assert clipped.endswith("[... diff truncated at byte budget ...]")
     body_lines = clipped.splitlines()[:-1]
-    assert all(line.startswith("[R:") for line in body_lines)
+    assert body_lines
+    assert body_lines == text.splitlines()[: len(body_lines)]
 
 
 def test_compound_nli_callable_matches_llm_manager_signature_and_runs_in_async_loop(monkeypatch):
@@ -199,8 +200,8 @@ def test_context_packet_includes_root_agents_md_for_external_repos_without_pollu
     assert [r.source_path for r, _, _ in mono_matched] == ["AGENTS.md"]
 
 
-def test_sync_dashboard_connections_guards_pending_write_approved_defaults_and_integrity():
-    """Sync seeds missing ACTIVE apps as read_only, skips pending/existing defaults, and survives IntegrityError."""
+def test_sync_dashboard_connections_guards_pending_write_approved_defaults_and_integrity(monkeypatch):
+    """Sync inserts missing ACTIVE apps insert-only as read_only, fires on_connected per app, and handles IntegrityError."""
     stored: list[dict] = [
         {
             "app_name": "GITHUB",
@@ -230,26 +231,38 @@ def test_sync_dashboard_connections_guards_pending_write_approved_defaults_and_i
     entity_manager = MagicMock()
     entity_manager.db = MagicMock()
     entity_manager.get_entity_connections.side_effect = lambda _eid: list(stored)
+    pending_add: list = []
 
-    def _add_conn(**kwargs):
-        if kwargs["app_name"] == "NOTION":
+    def _db_add(row):
+        pending_add.append(row)
+
+    def _db_commit():
+        row = pending_add.pop()
+        if row.app_name == "NOTION":
             raise IntegrityError("stmt", {}, Exception("dup"))
         stored.append({
-            "app_name": kwargs["app_name"],
-            "alias": kwargs.get("alias", "default"),
-            "status": kwargs["status"],
-            "scope_tier": kwargs.get("scope_tier"),
-            "is_default": kwargs.get("is_default"),
-            "connection_id": kwargs.get("connection_id"),
+            "app_name": row.app_name,
+            "alias": row.alias,
+            "status": row.status,
+            "scope_tier": row.scope_tier,
+            "is_default": row.is_default,
+            "connection_id": row.connection_id,
         })
 
-    entity_manager.add_connection.side_effect = _add_conn
+    entity_manager.db.add.side_effect = _db_add
+    entity_manager.db.commit.side_effect = _db_commit
+    connected_events: list[str] = []
+    monkeypatch.setattr(
+        "api.composio_connection_state.on_connected",
+        lambda _em, app_name, _ws: connected_events.append(app_name),
+    )
 
     fake_accounts = [
         SimpleNamespace(id="ca_new_gh", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="github")),
         SimpleNamespace(id="ca_new_slack", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="slack")),
         SimpleNamespace(id="ca_lin_dash", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="linear")),
         SimpleNamespace(id="ca_gmail_1", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="gmail")),
+        SimpleNamespace(id="ca_shopify_1", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="shopify")),
         SimpleNamespace(id="ca_notion_race", status="ACTIVE", user_id="pg-ws1", toolkit=SimpleNamespace(slug="notion")),
         SimpleNamespace(id="ca_wrong_user", status="ACTIVE", user_id="pg-other", toolkit=SimpleNamespace(slug="jira")),
     ]
@@ -258,7 +271,8 @@ def test_sync_dashboard_connections_guards_pending_write_approved_defaults_and_i
 
     entity = {"id": 1, "composio_entity_id": "pg-ws1"}
     first = sync_dashboard_connections(entity_manager, client, entity, uuid4())
-    assert [s["app_name"] for s in first["synced"]] == ["LINEAR", "GMAIL"]
+    assert [s["app_name"] for s in first["synced"]] == ["LINEAR", "GMAIL", "SHOPIFY"]
+    assert connected_events == ["LINEAR", "GMAIL", "SHOPIFY"]
     assert all(s["scope_tier"] == "read_only" for s in first["synced"])
     # Existing disconnected write_approved default on GITHUB and pending SLACK were NOT overwritten/hijacked.
     assert next(r for r in stored if r["app_name"] == "GITHUB")["scope_tier"] == "write_approved"

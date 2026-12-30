@@ -331,19 +331,52 @@ def _sync_state_sets(existing_rows: list[Dict[str, Any]]) -> tuple[set[str], set
     return known_ids, pending_apps, existing_defaults, apps_with_active_default
 
 
+def _insert_dashboard_row(
+    entity_manager: EntityManager,
+    entity_id: int,
+    app_name: str,
+    account_id: str,
+    *,
+    scope_tier: str,
+    make_default: bool,
+) -> None:
+    """Insert a newly reconciled dashboard binding insert-only (never upserts/overwrites)."""
+    from datetime import datetime
+    from core.models.composio import ComposioConnection
+
+    now = datetime.utcnow()
+    row = ComposioConnection(
+        entity_id=entity_id,
+        app_name=app_name,
+        alias="default",
+        scope_tier=scope_tier,
+        inheritable=True,
+        is_default=make_default,
+        status=CONNECTED,
+        connected_at=now,
+        connection_id=account_id,
+        connection_metadata={"synced_from": "composio_dashboard"},
+        last_synced_at=now,
+    )
+    entity_manager.db.add(row)
+    entity_manager.db.commit()
+
+
 def sync_dashboard_connections(
     entity_manager: EntityManager, client: Any, entity: Dict[str, Any], workspace_id: Any,
 ) -> Dict[str, Any]:
     """Reconcile ACTIVE Composio dashboard accounts missing from ``composio_connections``.
 
-    Conservative by design: skips any app with a pending OAuth flow or an existing
-    ``default`` alias (preserving prior tier history), never steals ``is_default`` from an
-    active alias, and seeds newly discovered accounts with ``scope_tier='read_only'``.
+    Conservative and insert-only: skips any app with a pending OAuth flow or an existing
+    ``default`` alias (preserving prior tier history), lets the DB unique constraint skip
+    concurrent Connect races cleanly, never steals ``is_default``, and seeds newly
+    discovered accounts with ``scope_tier='read_only'``.
     """
     from sqlalchemy.exc import IntegrityError
     from core.composio.scope_tiers import SCOPE_TIER_READ_ONLY
 
-    existing_rows = entity_manager.get_entity_connections(str(entity["id"]))
+    entity_pk = int(entity["id"])
+    existing_rows = entity_manager.get_entity_connections(str(entity_pk))
     known_ids, pending_apps, existing_defaults, active_defaults = _sync_state_sets(existing_rows)
     synced: list[Dict[str, str]] = []
     skipped = 0
@@ -361,16 +394,9 @@ def sync_dashboard_connections(
             continue
         make_default = app_name not in active_defaults
         try:
-            entity_manager.add_connection(
-                entity_id=str(entity["id"]),
-                app_name=app_name,
-                status=CONNECTED,
-                connection_id=account_id,
-                alias="default",
-                scope_tier=SCOPE_TIER_READ_ONLY,
-                inheritable=True,
-                is_default=make_default,
-                metadata={"synced_from": "composio_dashboard"},
+            _insert_dashboard_row(
+                entity_manager, entity_pk, app_name, account_id,
+                scope_tier=SCOPE_TIER_READ_ONLY, make_default=make_default,
             )
         except IntegrityError:
             entity_manager.db.rollback()
@@ -380,11 +406,10 @@ def sync_dashboard_connections(
         existing_defaults.add(app_name)
         if make_default:
             active_defaults.add(app_name)
+        on_connected(entity_manager, app_name, workspace_id)
         synced.append({"app_name": app_name, "alias": "default", "scope_tier": SCOPE_TIER_READ_ONLY, "connection_id": account_id})
-    if synced:
-        record_first_integration_if_first(entity_manager, workspace_id)
     active_count = sum(
-        1 for r in entity_manager.get_entity_connections(str(entity["id"]))
+        1 for r in entity_manager.get_entity_connections(str(entity_pk))
         if (r.get("status") or "").lower() == CONNECTED
     )
     return {"synced": synced, "skipped": skipped, "total_active": active_count}
