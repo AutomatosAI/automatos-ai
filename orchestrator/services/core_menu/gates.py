@@ -34,6 +34,7 @@ from core.models.workspaces import Workspace
 from services.core_menu.entries import (
     NEED_ALL_WORKSPACES_ADMIN,
     NEED_DASHBOARDS,
+    NEED_PDLC,
     NEED_ROOMS,
     NEED_SEVERAL_PEOPLE,
     NEED_SYSTEM_ADMIN,
@@ -56,6 +57,7 @@ class MenuAccess:
     hidden_by_plan: FrozenSet[str]
     rooms: bool
     dashboards: bool
+    pdlc: bool = False
 
 
 _NEED_CHECKS: Mapping[str, Callable[[MenuAccess], bool]] = MappingProxyType({
@@ -64,7 +66,17 @@ _NEED_CHECKS: Mapping[str, Callable[[MenuAccess], bool]] = MappingProxyType({
     NEED_SYSTEM_ADMIN: lambda access: access.system_admin,
     NEED_ROOMS: lambda access: access.rooms,
     NEED_DASHBOARDS: lambda access: access.dashboards,
+    NEED_PDLC: lambda access: access.pdlc,
 })
+
+
+def _pdlc_enabled_for_menu(db: Session, workspace: Any) -> bool:
+    if isinstance(db, Session):
+        from services.pdlc.prove_pr import is_pdlc_enabled
+
+        return bool(is_pdlc_enabled(db, workspace.id))
+    ws_settings = getattr(workspace, "settings", None)
+    return isinstance(ws_settings, Mapping) and ws_settings.get("pdlc_enabled") is True
 
 
 def hidden_nav_keys(exposure: Mapping[str, Any]) -> FrozenSet[str]:
@@ -89,6 +101,7 @@ def menu_access(db: Session, ctx: RequestContext) -> MenuAccess:
         hidden_by_plan=hidden_nav_keys(exposure_for_workspace(workspace)),
         rooms=bool(config.ROOMS_ENABLED),
         dashboards=bool(config.DASHBOARDS_ENABLED),
+        pdlc=_pdlc_enabled_for_menu(db, workspace),
     )
 
 

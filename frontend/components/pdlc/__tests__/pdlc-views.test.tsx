@@ -765,4 +765,28 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
       })
     })
   })
+
+  it('opens Connect app editor at the top of the Apps tab and scrolls it into view', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path === '/api/v1/pdlc/github-link') return { linked: false, github_login: null }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [], total: 0 }
+      if (path.includes('/environments')) return { environments: [] }
+      if (path.includes('/blueprints')) return { blueprints: [] }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+
+    render(<PdlcAppsView initialTab="clusters" />)
+    await screen.findByTestId('pdlc-clusters-panel')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
+    const anchor = await screen.findByTestId('pdlc-app-editor-anchor')
+    const proveHeading = screen.getByText('Prove a pull request')
+    expect(Boolean(anchor.compareDocumentPosition(proveHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(scrollSpy).toHaveBeenCalled()
+  })
 })

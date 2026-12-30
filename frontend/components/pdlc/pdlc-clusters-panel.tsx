@@ -29,6 +29,20 @@ export function PdlcClustersPanel({
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const reqGenRef = useRef(0)
+  const formAnchorRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!showConnectForm) return
+    const el = formAnchorRef.current
+    if (!el) return
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    const firstInput = el.querySelector<HTMLElement>('input')
+    if (firstInput && typeof firstInput.focus === 'function') {
+      firstInput.focus({ preventScroll: true })
+    }
+  }, [showConnectForm])
 
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
@@ -92,10 +106,12 @@ export function PdlcClustersPanel({
       {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
 
       {showConnectForm && canManage && (
-        <PdlcClusterBootstrapForm
-          onCreated={handleCreated}
-          onCancel={() => setShowConnectForm(false)}
-        />
+        <div ref={formAnchorRef} data-testid="pdlc-cluster-bootstrap-anchor">
+          <PdlcClusterBootstrapForm
+            onCreated={handleCreated}
+            onCancel={() => setShowConnectForm(false)}
+          />
+        </div>
       )}
 
       {loading && clusters.length === 0 ? (
