@@ -23,6 +23,8 @@ import { useLoaded, type Loaded } from './use-loaded'
 /** What we found about the picked app, before anything is saved. */
 export interface Found {
   readonly name: string
+  /** The one that was looked at. The answer does not repeat it. */
+  readonly branch: string
   readonly detected: PdlcAppDetectResult
   /** Null when who approves could not be read: the page says where to see it instead. */
   readonly policy: PdlcApprovalPolicy | null
@@ -39,13 +41,13 @@ export function downloadsPackages(found: Found): boolean {
 
 export function useFound(repo: GithubRepo | null): Loaded<Found> {
   const name = repo?.full_name ?? null
-  const branch = repo?.default_branch ?? null
+  const branch = repo?.default_branch || 'main'
   const load = useCallback(async (): Promise<Found> => {
     const [detected, policy] = await Promise.all([
-      detectPdlcApp({ repository: name ?? '', branch: branch || undefined, folder: '.' }),
+      detectPdlcApp({ repository: name ?? '', branch, folder: '.' }),
       getPdlcApprovalPolicy().catch(() => null),
     ])
-    return { name: readableAppName(detected.name || name || ''), detected, policy }
+    return { name: readableAppName(detected.name || name || ''), branch, detected, policy }
   }, [name, branch])
   return useLoaded(name ? load : null, 'We could not look at this app on GitHub.')
 }
@@ -73,7 +75,7 @@ export function useConnect(canManage: boolean, withCheck: boolean): ConnectState
 
   const save = async (found: Found): Promise<PdlcApp> => {
     if (app) return app
-    const body = detectedAppBody(found.detected, found.name, canManage)
+    const body = detectedAppBody(found.detected, found.name, found.branch, canManage)
     const saved = await createPdlcApp(canManage && downloadsPackages(found) ? { ...body, allow_public_registries: true } : body)
     setApp(saved)
     return saved

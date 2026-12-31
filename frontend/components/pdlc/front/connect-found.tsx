@@ -49,7 +49,7 @@ function Technical({ found }: { readonly found: Found }) {
   const { detected } = found
   const facts: readonly (readonly [string, string | null | undefined])[] = [
     ['Repository', detected.repository],
-    ['Branch', detected.branch],
+    ['Branch', found.branch],
     ['Folder', detected.folder],
     ['Setup', detected.setup_command],
     ['Checks', detected.check_command],

@@ -20,7 +20,7 @@ function isFound(value: unknown): boolean {
 
 /** What saving sends: how the app is tested, as we found it. What we found nothing for stays as someone set it. */
 function testingFields(app: PdlcApp, found: Found): PdlcAppUpdate {
-  const body = detectedAppBody(found.detected, app.name, true)
+  const body = detectedAppBody(found.detected, app.name, found.branch, true)
   const fields = Object.fromEntries(Object.entries(body).filter(([key, value]) => !ITS_OWN.has(key) && isFound(value))) as PdlcAppUpdate
   return downloadsPackages(found) ? { ...fields, allow_public_registries: true } : fields
 }
@@ -28,6 +28,7 @@ function testingFields(app: PdlcApp, found: Found): PdlcAppUpdate {
 function Confirm({ app, onConfirmed, onEdit }: { readonly app: PdlcApp; readonly onConfirmed: (runnable: boolean) => void; readonly onEdit: () => void }) {
   const load = useCallback(async (): Promise<Found> => ({
     name: app.name,
+    branch: app.default_branch || 'main',
     detected: await detectPdlcApp({ repository: app.repository, branch: app.default_branch, folder: app.folder }),
     policy: null,
   }), [app])

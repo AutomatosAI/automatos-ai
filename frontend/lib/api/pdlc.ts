@@ -149,7 +149,6 @@ export type PdlcAppUpdate = Partial<Omit<PdlcAppCreate, 'repository' | 'folder'>
 
 export interface PdlcAppDetectResult {
   readonly repository: string
-  readonly branch: string
   readonly folder: string
   readonly name?: string | null
   readonly setup_command: string | null

@@ -48,7 +48,7 @@ afterEach(cleanup)
 const REPO = { full_name: 'northwind/customer-portal', name: 'customer-portal', private: true, default_branch: 'trunk', updated_at: '2020-03-05T10:00:00Z' }
 const OTHER = { ...REPO, full_name: 'northwind/order-tracker', name: 'order-tracker' }
 const DETECTED = {
-  repository: REPO.full_name, branch: 'trunk', folder: '.', name: 'customer-portal', setup_command: 'npm ci', check_command: 'npm test',
+  repository: REPO.full_name, folder: '.', name: 'customer-portal', setup_command: 'npm ci', check_command: 'npm test',
   junit_report_path: 'junit.xml', sandbox_image: 'node:24-slim', timeout_seconds: 600, sensitive_paths: ['auth/'], needs_packages: false, notes: ['Found package.json'],
 }
 const SAVED = { ...APP_CHECKABLE, id: 'app-9', name: 'Customer Portal' }

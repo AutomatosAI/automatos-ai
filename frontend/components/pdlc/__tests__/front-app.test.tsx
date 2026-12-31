@@ -282,7 +282,7 @@ describe('an app nobody has said how to test', () => {
     const part = within(screen.getByRole('region', { name: 'How it is tested' }))
     api.post.mockImplementation(async (path: string) =>
       path.endsWith('/detect')
-        ? { repository: PORTAL.repository, branch: 'main', folder: PORTAL.folder, name: 'x', check_command: 'npm test', setup_command: 'npm ci', timeout_seconds: 600 }
+        ? { repository: PORTAL.repository, folder: PORTAL.folder, name: 'x', check_command: 'npm test', setup_command: 'npm ci', timeout_seconds: 600 }
         : { status: 'completed', run_id: 'run-4', app_id: 'app-1', commit: COMMIT_A })
     fireEvent.click(part.getByRole('button', { name: 'See how it would be tested' }))
     expect(await part.findByText('We run the tests your team already wrote.')).toBeTruthy()
