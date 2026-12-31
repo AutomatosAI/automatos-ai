@@ -214,8 +214,13 @@ describe('PdlcPromoteForm', () => {
     expect((await within(form).findByRole('alert')).textContent).toMatch(/^Could not reload\./)
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(within(form).getByTestId('build-in-words')).toBeInTheDocument()
+    // What is on screen may be out of date, so nothing can be sent on it. It can be typed in all the same.
+    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeDisabled()
+    expect(within(form).getByText('Send these details').closest('button')).toBeDisabled()
+    expect(typed).toBeEnabled()
     fireEvent.click(within(form).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeEnabled()
     expect(typed).toHaveValue('abc')
   })
 

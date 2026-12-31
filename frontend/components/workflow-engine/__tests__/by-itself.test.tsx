@@ -103,6 +103,15 @@ describe('what starts a workflow by itself', () => {
     expect(await screen.findByRole('button', { name: 'Turn on' })).toBeTruthy()
   })
 
+  it.each(['stripe_v1', 'shopify_hmac', 'github_hmac'])('does not promise a new secret where the other system or the person has it (%s)', async (signature_profile) => {
+    served = workflow({ ...CALLED, signature_profile })
+    show(<WorkflowsTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
+    const question = await screen.findByRole('alertdialog')
+    expect(question.textContent).toContain('a new address. Give it to the other system, and enter the secret here again.')
+    expect(question.textContent).not.toContain('new secret')
+  })
+
   it.each(['schedule', 'ticket', 'event', 'alert'] as const)('turns off what a %s starts at one click', async (sort) => {
     served = workflow({ ...ON, sort })
     answers['/turn-off'] = () => ({ id: 'start-1' })

@@ -13,6 +13,7 @@ Implements:
 from __future__ import annotations
 
 import hmac
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
@@ -81,6 +82,8 @@ from services.pdlc.secret_bridge import (
 from services.workflow_engine import by_itself, confirm, people, store
 from services.workflow_engine.approval_independence import stricter_org_lock
 from services.workflow_engine.checks import checks_to_read
+
+logger = logging.getLogger(__name__)
 
 
 def _effective_org_lock(source_run: Optional[WorkflowRun]) -> str:
@@ -229,6 +232,15 @@ def _confirm_version_for_activation(
         db.flush()
 
 
+def _could_not_activate(env_name: str, exc: Exception) -> BlueprintError:
+    """The workflow engine's own refusals are written for the person. Anything else (the database, a bug) goes to the log only."""
+    said = f"Failed to activate {env_name} companion workflow"
+    if isinstance(exc, (ValueError, LookupError, PermissionError)) and not isinstance(exc, (KeyError, IndexError)):
+        return BlueprintError(f"{said}: {exc}", status_code=409)
+    logger.error("%s", said, exc_info=exc)
+    return BlueprintError(f"{said}. The server's log says why.", status_code=409)
+
+
 def _register_and_activate_companion(
     db: Session, workspace_id: UUID, *, app: PdlcApp, bp: PdlcAutomationBlueprint,
     env_name: str, connector_action: str, redact_fields: Sequence[str],
@@ -355,7 +367,7 @@ def stage_blueprint(
             secret_value=stg_secret, saved_by=actor_id, activated_by=actor_id, allow_same_actor_confirm=True,
         )
     except Exception as exc:  # noqa: BLE001 — map workflow engine errors cleanly
-        raise BlueprintError(f"Failed to activate staging companion workflow: {exc}", status_code=409) from None
+        raise _could_not_activate("staging", exc) from None
     _persist_stage_state_and_audit(
         db, workspace_id, app, bp, actor_id=actor_id, stg=stg, stg_def_id=stg_def_id,
         stg_secret=stg_secret, stg_fp=stg_fp, delivery_mode=delivery_mode, dispatch=dispatch,
@@ -641,7 +653,7 @@ def _activate_prod_companion(
             allow_same_actor_confirm=not _requires_independent_approval(db, workspace_id, source_run),
         )
     except Exception as exc:  # noqa: BLE001 — map workflow engine errors cleanly
-        raise BlueprintError(f"Failed to activate prod companion workflow: {exc}", status_code=409) from None
+        raise _could_not_activate("prod", exc) from None
     return prod_def_id, prod_start_id, prod_secret, prod_fp, delivery_mode, dispatch
 
 

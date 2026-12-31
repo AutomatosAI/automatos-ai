@@ -155,7 +155,7 @@ def not_offered(why: NotOffered) -> Dict[str, Any]:
 
 
 def _signed_releases(
-    db: Session, workspace_id: UUID, app_id: UUID, commits: Optional[Sequence[str]],
+    db: Session, workspace_id: UUID, app_id: UUID, commits: Optional[Sequence[str]], digests: Optional[Sequence[str]] = None,
 ) -> List[PdlcRelease]:
     query = db.query(PdlcRelease).filter(
         PdlcRelease.workspace_id == workspace_id,
@@ -164,6 +164,8 @@ def _signed_releases(
     )
     if commits is not None:
         query = query.filter(func.lower(PdlcRelease.commit_sha).in_(commits))
+    if digests is not None:
+        query = query.filter(PdlcRelease.image_digest.in_(digests))
     return query.order_by(PdlcRelease.created_at.desc(), PdlcRelease.id.desc()).limit(MAX_BUILDS_LOOKED_AT).all()
 
 
@@ -187,11 +189,22 @@ def _checked_build(db: Session, workspace_id: UUID, app: PdlcApp, release: PdlcR
     return Build(release, digest, release.commit_sha.lower(), None, not_released=NOT_RELEASED_YET.get(verified.get("standing", "")))
 
 
+def _releases_to_try(
+    db: Session, workspace_id: UUID, app_id: UUID, commits: Optional[Sequence[str]], approved: Sequence[str],
+) -> Iterator[PdlcRelease]:
+    """The newest ones, and after them those of the ``approved`` images, however many newer releases there are."""
+    newest = _signed_releases(db, workspace_id, app_id, commits)
+    yield from newest
+    if approved and len(newest) == MAX_BUILDS_LOOKED_AT:
+        seen = {release.id for release in newest}
+        yield from (release for release in _signed_releases(db, workspace_id, app_id, commits, approved) if release.id not in seen)
+
+
 def _each_build(
     db: Session, workspace_id: UUID, app: PdlcApp, change_for: ChangeRule, commits: Optional[Sequence[str]],
-    released_only: bool,
+    released_only: bool, approved: Sequence[str],
 ) -> Iterator[Tuple[Optional[Build], Optional[NotOffered]]]:
-    for release in _signed_releases(db, workspace_id, app.id, commits):
+    for release in _releases_to_try(db, workspace_id, app.id, commits, approved):
         try:
             build = _checked_build(db, workspace_id, app, release, released_only)
             yield replace(build, run=change_for(release)), None
@@ -201,15 +214,16 @@ def _each_build(
 
 def find_build(
     db: Session, workspace_id: UUID, app: PdlcApp, *, change_for: ChangeRule, commits: Optional[Sequence[str]] = None,
-    pinned: Optional[Callable[[Build], Optional[str]]] = None, released_only: bool = True,
+    pinned: Optional[Callable[[Build], Optional[str]]] = None, released_only: bool = True, approved: Sequence[str] = (),
 ) -> Build:
     """The newest signed build of ``app`` that ``change_for`` accepts, or the newest of those that are ``pinned`` by an approval.
-    ``pinned`` answers with how to get to the newer build, or None for one that nothing holds.
+    ``pinned`` answers with how to get to the newer build, or None for one that nothing holds. ``approved`` are the digests that an
+    approval names: those are looked at too when newer releases fill the page.
 
     Raises ``NotOffered`` with what stopped the newest one."""
     refusal: Optional[NotOffered] = None
     newest: Optional[Build] = None
-    for build, why in _each_build(db, workspace_id, app, change_for, commits, released_only):
+    for build, why in _each_build(db, workspace_id, app, change_for, commits, released_only, approved):
         if build is None:
             refusal = refusal or (why if newest is None else None)
             continue

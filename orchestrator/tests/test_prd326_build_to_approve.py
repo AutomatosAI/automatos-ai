@@ -715,6 +715,52 @@ def test_a_build_with_an_approval_comes_before_a_newer_one_without(world, app, b
     assert offer["build"]["image_digest"] == NEWER_DIGEST and offer["build"]["newer_build_note"] is None
 
 
+def test_a_build_with_an_approval_is_found_behind_any_number_of_newer_ones(world, app, built):
+    grant_id = _grant(world, app)
+    for minutes in range(1, 13):
+        _release(world, app, built, minutes_ago=0, image_digest=f"sha256:{minutes:064x}")
+    offer = _offer(world, app, "prod")
+    assert offer["build"]["image_digest"] == DIGEST and offer["approval"]["approval_grant_id"] == grant_id
+    assert offer["build"]["newer_build_note"].startswith("There is a newer build, but an approval was asked or given for this one.")
+
+
+def test_asking_for_an_approval_that_is_not_needed_any_more_promotes_nothing(world, app, built):
+    """The setting was turned off after the page was opened: the button that said "Ask for approval" must not deploy."""
+    build = _offer(world, app, "stg")["build"]
+    assert _offer(world, app, "stg")["approval"]["needed"] is False
+    for more in ({}, {"approval_grant_id": _grant(world, app, env_name="stg")}):
+        asked = _promote(world, app, "stg", build, request_approval=True, **more)
+        assert asked.status_code == 409 and "nobody was asked and nothing was promoted" in asked.json()["detail"]
+    with world.sessions() as db:
+        assert db.query(PdlcEnvironmentPromotion).filter_by(workspace_id=world.id).count() == 0
+
+
+def test_a_rollback_that_gets_stuck_still_takes_the_image_back(world, app, staged):
+    """Two releases of one image: the older is rolled back after the newer one was made. That the rollback then fails changes nothing."""
+    older = _proposed(world, "rolling_back")
+    _release(world, app, staged.run_id, minutes_ago=30, change_proposal_id=older)
+    _release(world, app, staged.run_id, minutes_ago=20)
+    assert _card(world, staged.id)["build"]["reason_code"] == "build_withdrawn"
+    with world.sessions() as db:
+        db.get(ChangeProposal, older).state = "rollback_blocked"
+        db.commit()
+    assert _card(world, staged.id)["build"]["reason_code"] == "build_withdrawn"
+    _release(world, app, staged.run_id, minutes_ago=-1)  # released again since
+    assert _card(world, staged.id)["build"]["available"] is True
+
+
+@pytest.mark.parametrize("problem, said", [
+    (ValueError("It has no address."), "Failed to activate staging companion workflow: It has no address."),
+    (RuntimeError("SELECT secret FROM table"), "Failed to activate staging companion workflow. The server's log says why."),
+    (KeyError("internal"), "Failed to activate staging companion workflow. The server's log says why."),
+])
+def test_only_what_is_written_for_the_person_reaches_the_person(problem, said):
+    from services.pdlc.blueprint_lifecycle import _could_not_activate
+
+    refusal = _could_not_activate("staging", problem)
+    assert (str(refusal), refusal.status_code) == (said, 409)
+
+
 def test_asking_twice_even_at_once_leaves_one_request_for_each_person(world, app, built):
     build = _offer(world, app, "prod")["build"]
 

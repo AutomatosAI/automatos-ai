@@ -140,6 +140,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
   const [error, setError] = useState<ErrorNoteText | null>(null)
   const offer = env.promotion_offer
   const needsApproval = offer?.approval.needed ?? env.require_human_approval
+  const held = checking || loadError !== null // nothing is sent on an offer that the newest look did not confirm
 
   const send = async (request: PdlcPromoteRequest) => {
     setBusy(true)
@@ -171,7 +172,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
   return (
     <div data-testid={`promote-form-${env.env_name}`} className="mt-2 space-y-2 border-t border-border pt-2">
       {offer?.build.available ? (
-        <OfferedBuild appName={appName} env={env} offer={offer} build={offer.build} busy={busy} held={checking} onSend={(request) => void send(request)} />
+        <OfferedBuild appName={appName} env={env} offer={offer} build={offer.build} busy={busy} held={held} onSend={(request) => void send(request)} />
       ) : (
         <div role="status"><NoBuildYet reason={offer?.build.available === false ? offer.build.reason : null} /></div>
       )}
@@ -179,7 +180,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
       <LoadFailedNote error={loadError} loading={checking} onRetry={look} />
       <BuildByHand
         of={env.env_name} submitLabel="Send these details" runRequired={needsApproval} withGrant={needsApproval}
-        busy={busy} held={checking} onSubmit={(typed) => void send(typedRequestOf(typed, needsApproval))}
+        busy={busy} held={held} onSubmit={(typed) => void send(typedRequestOf(typed, needsApproval))}
       />
       <div className="flex flex-wrap gap-2">
         {!loadError && <CheckAgain checking={checking} disabled={busy} onCheckAgain={look} />}

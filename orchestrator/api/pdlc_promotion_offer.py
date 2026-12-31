@@ -122,10 +122,11 @@ class _Offers:
             raise why
         if not needs_approval(env):
             return find_build(self.db, self.workspace_id, self.app, change_for=self._any_change, released_only=False)
-        alive = any(not is_lapsed(grant) and grant.status != GrantStatus.EXPIRED.value for grant in grants)
+        alive = [grant for grant in grants if not is_lapsed(grant) and grant.status != GrantStatus.EXPIRED.value]
         return find_build(
             self.db, self.workspace_id, self.app, change_for=self._checked_change,
             pinned=(lambda build: _way_out(self.approval_of(env, build, grants))) if alive else None,
+            approved=sorted({str(grant.details.get("image_digest")) for grant in alive}),
         )
 
     # --- its approval

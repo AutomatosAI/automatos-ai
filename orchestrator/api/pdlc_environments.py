@@ -629,7 +629,13 @@ def promote_pdlc_environment(
         commit_sha = validate_commit_ref(body.commit_sha)
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    if needs_approval(env) and body.approval_grant_id is None and body.request_approval:
+    if body.request_approval and not needs_approval(env):
+        # Asking never deploys, also when the setting was turned off after the page was opened.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{env.env_name} does not need an approval any more, so nobody was asked and nothing was promoted. Look again, then promote it.",
+        )
+    if body.approval_grant_id is None and body.request_approval:
         return _ask_for_approval(
             db, ctx.workspace_id, person, app, env, body, source_run, digest=digest, commit_sha=commit_sha,
         )

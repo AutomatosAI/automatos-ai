@@ -65,6 +65,12 @@ const MIN_SUPPLIED_SECRET = 16
 const profileOf = (value: string) => SIGNATURE_PROFILES.find((one) => one.value === value)
 const whereSecretIs = (profile: string) => profileOf(profile)?.whereSecretIs
 
+/** What turning a signed call on again takes. The secret of some systems comes from there, so none is made here. */
+const turnedOnAgain = (profile: string) =>
+  whereSecretIs(profile) === undefined
+    ? 'Turning it on again gives a new address and a new secret. Give the other system both.'
+    : 'Turning it on again gives a new address. Give it to the other system, and enter the secret here again.'
+
 /** True when `secret` is one the server would take: long enough, or left out where one is made for you. */
 const secretWillDo = (profile: string, secret: string) =>
   whereSecretIs(profile) === undefined || secret.trim().length >= MIN_SUPPLIED_SECRET
@@ -557,8 +563,8 @@ function AlertTriggerPanel({ itself }: { itself: ByItself }) {
   )
 }
 
-/** Asks first when it ends an address: the next one is new, with a new secret. A schedule, a ticket column, an event or an alert comes back as it was. */
-function TurnOffButton({ endsAddress, busy, onTurnOff }: { endsAddress: boolean; busy: boolean; onTurnOff: () => void }) {
+/** Asks first when it ends an address: the next one is new. A schedule, a ticket column, an event or an alert comes back as it was. */
+function TurnOffButton({ endsAddress, profile, busy, onTurnOff }: { endsAddress: boolean; profile: string; busy: boolean; onTurnOff: () => void }) {
   const [asking, setAsking] = useState(false)
   return (
     <>
@@ -567,7 +573,7 @@ function TurnOffButton({ endsAddress, busy, onTurnOff }: { endsAddress: boolean;
         open={asking}
         onOpenChange={setAsking}
         title="Turn off this address?"
-        description="Calls that the other system sends to this address stop working at once. Turning it on again gives a new address and a new secret, and you have to give both to the other system."
+        description={`Calls that the other system sends to this address stop working at once. ${turnedOnAgain(profile)}`}
         confirmLabel="Turn off"
         cancelLabel="Keep it on"
         onConfirm={onTurnOff}
@@ -618,13 +624,13 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
           <p className={itself.problem ? 'text-destructive' : 'text-foreground'}>{howItStands(itself)}</p>
           {last && !itself.problem && <p className="break-words text-destructive">It started nothing at {sayTime(last.at)}: {last.why}</p>}
           {itself.lost.map((one) => <p key={one.why} className="break-words text-destructive">{one.why} ({sayTime(one.at)})</p>)}
-          {canAct && can_turn_on && itself.problem && isWebhook && <p className="text-foreground">Turning it on again gives a new address and a new secret. Give the other system both.</p>}
+          {canAct && can_turn_on && itself.problem && isWebhook && <p className="text-foreground">{turnedOnAgain(setupProfile)}</p>}
           {canAct && can_turn_on && <p className="text-muted-foreground">Its runs start in your name, so somebody else has to approve what they change.</p>}
           {canAct && !can_turn_on && !can_turn_off && why_not && <p className="text-muted-foreground">{why_not}</p>}
         </div>
         {canAct && (
           <div className="flex gap-2">
-            {can_turn_off && <TurnOffButton endsAddress={Boolean(address)} busy={turnOff.isLoading} onTurnOff={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })} />}
+            {can_turn_off && <TurnOffButton endsAddress={Boolean(address)} profile={itself.signature_profile || 'standard_webhooks'} busy={turnOff.isLoading} onTurnOff={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })} />}
             {can_turn_on && <Button disabled={turnOn.isLoading || (isWebhook && !secretWillDo(setupProfile, setupSecret))} onClick={handleTurnOn}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
           </div>
         )}
