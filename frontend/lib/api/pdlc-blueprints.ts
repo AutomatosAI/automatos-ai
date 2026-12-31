@@ -3,6 +3,7 @@
  * (`/api/v1/pdlc/blueprints*`). All HTTP calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
+import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
 
 export type BlueprintWebhookProfile = 'ddef_hmac' | 'shopify_hmac' | 'standard_webhooks'
 export type BlueprintSecretDeliveryMode = 'external_secrets' | 'sealed_secrets' | 'cluster_agent'
@@ -28,6 +29,10 @@ export interface BlueprintApprovalCardPayload {
   readonly status: string
   readonly approval_grant_id?: number | null
   readonly connect_app_needed?: boolean
+  /** Null once it is approved, and on a card saved before builds were offered. */
+  readonly build?: BuildToApprove | null
+  readonly app_rollout?: AppRollout | null
+  readonly needs_another_person?: boolean
 }
 
 export interface PdlcBlueprintRecord {
@@ -102,6 +107,7 @@ export interface ApproveProdBlueprintRequest {
   readonly image_digest: string
   readonly commit_sha: string
   readonly source_run_id: string
+  readonly release_id?: string
   readonly approval_grant_id?: number
   readonly confirm_approve?: boolean
 }

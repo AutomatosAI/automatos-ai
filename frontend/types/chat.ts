@@ -1,6 +1,7 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
 import type { DashboardDraft, PageMessage } from '@/lib/dashboards/types'
+import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
 
 /**
  * Artifact types supported by the system
@@ -258,6 +259,9 @@ export interface TurnBlueprintApproval {
   readonly status: string
   readonly approval_grant_id?: number | null
   readonly connect_app_needed?: boolean
+  readonly build?: BuildToApprove | null
+  readonly app_rollout?: AppRollout | null
+  readonly needs_another_person?: boolean
 }
 
 /** PRD-326 Wave 3 (US-303): one post-deploy Compound Learning badge/link on a timeline stage. */

@@ -11,16 +11,15 @@ import { Layers, Rocket, ShieldCheck } from 'lucide-react'
 
 import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   applyPdlcEnvPreset,
   getPdlcAppEnvironments,
-  promotePdlcEnvironment,
   type PdlcAppEnvironment,
   type PdlcAppEnvironmentsResponse,
   type PdlcGuardrailMode,
 } from '@/lib/api/pdlc-environments'
 import { errorText } from '@/lib/error-text'
+import { PdlcPromoteForm } from './pdlc-promote-form'
 
 const GUARDRAIL_BADGE: Record<PdlcGuardrailMode, { label: string; status: StatusVariant }> = {
   sandbox: { label: 'sandbox', status: 'info' },
@@ -33,119 +32,26 @@ function shortDigest(digest: string | null | undefined): string {
   return digest.length > 22 ? `${digest.slice(0, 19)}…` : digest
 }
 
-function PromoteInlineForm({
-  appId,
-  env,
-  onPromoted,
-  onCancel,
-}: {
-  readonly appId: string
-  readonly env: PdlcAppEnvironment
-  readonly onPromoted: (msg: string) => void
-  readonly onCancel: () => void
-}) {
-  const [digest, setDigest] = useState('')
-  const [commitSha, setCommitSha] = useState('')
-  const [sourceRunId, setSourceRunId] = useState('')
-  const [grantId, setGrantId] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const cleanDigest = digest.trim()
-    const cleanSha = commitSha.trim()
-    const cleanRunId = sourceRunId.trim()
-    if (!cleanDigest || !cleanSha) {
-      setError('Image digest (sha256:…) and commit SHA are required.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const parsedGrant = grantId.trim() ? Number(grantId.trim()) : undefined
-      const promo = await promotePdlcEnvironment(appId, env.env_name, {
-        image_digest: cleanDigest,
-        commit_sha: cleanSha,
-        ...(cleanRunId ? { source_run_id: cleanRunId } : {}),
-        ...(parsedGrant && Number.isSafeInteger(parsedGrant) ? { approval_grant_id: parsedGrant } : {}),
-      })
-      const suffix = promo?.gitops_pr_url ? ` (${promo.gitops_pr_url})` : ''
-      onPromoted(`Promotion to ${env.env_name} started: ${promo?.status ?? 'queued'}${suffix}.`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Could not promote to ${env.env_name}.`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(e) => void handleSubmit(e)}
-      data-testid={`promote-form-${env.env_name}`}
-      className="mt-2 space-y-2 border-t border-border pt-2"
-    >
-      <Input
-        aria-label={`Image digest for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder="sha256:…"
-        value={digest}
-        onChange={(e) => setDigest(e.target.value)}
-        disabled={busy}
-      />
-      <Input
-        aria-label={`Commit SHA for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder="40-char commit SHA"
-        value={commitSha}
-        onChange={(e) => setCommitSha(e.target.value)}
-        disabled={busy}
-      />
-      <Input
-        aria-label={`Source run ID for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder={env.require_human_approval ? 'Source run UUID (required for prod scorecard)' : 'Source run UUID (optional)'}
-        value={sourceRunId}
-        onChange={(e) => setSourceRunId(e.target.value)}
-        disabled={busy}
-      />
-      {env.require_human_approval && (
-        <Input
-          aria-label={`Approval grant ID for ${env.env_name}`}
-          className="h-8 font-mono text-xs"
-          placeholder="Approval grant ID (required for prod)"
-          value={grantId}
-          onChange={(e) => setGrantId(e.target.value)}
-          disabled={busy}
-        />
-      )}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
-          {busy ? 'Promoting…' : `Promote to ${env.env_name}`}
-        </Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  )
-}
-
 function EnvironmentStageCard({
   appId,
+  appName,
   env,
   canManage,
   promoting,
   onTogglePromote,
   onPromoted,
+  onAsked,
+  onCheckAgain,
 }: {
   readonly appId: string
+  readonly appName: string
   readonly env: PdlcAppEnvironment
   readonly canManage: boolean
   readonly promoting: boolean
   readonly onTogglePromote: () => void
   readonly onPromoted: (msg: string) => void
+  readonly onAsked: (msg: string) => void
+  readonly onCheckAgain: () => void
 }) {
   const guardrail = GUARDRAIL_BADGE[env.guardrail_mode] ?? { label: env.guardrail_mode, status: 'neutral' as const }
   return (
@@ -184,10 +90,13 @@ function EnvironmentStageCard({
         </Button>
       )}
       {canManage && promoting && (
-        <PromoteInlineForm
+        <PdlcPromoteForm
           appId={appId}
+          appName={appName}
           env={env}
           onPromoted={onPromoted}
+          onAsked={onAsked}
+          onCheckAgain={onCheckAgain}
           onCancel={onTogglePromote}
         />
       )}
@@ -303,6 +212,7 @@ export function PdlcEnvironmentsPanel({
             <EnvironmentStageCard
               key={env.env_name}
               appId={appId}
+              appName={appName}
               env={env}
               canManage={canManage}
               promoting={activePromoteEnv === env.env_name}
@@ -314,6 +224,11 @@ export function PdlcEnvironmentsPanel({
                 setStatusMsg(msg)
                 void load()
               }}
+              onAsked={(msg) => {
+                setStatusMsg(msg)
+                void load()
+              }}
+              onCheckAgain={() => void load()}
             />
           ))}
         </div>

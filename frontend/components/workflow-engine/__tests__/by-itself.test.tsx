@@ -1,6 +1,6 @@
 /** PRD-320 US-402 and US-403: what starts a workflow by itself, on its page and on a run that it started. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 const page = vi.hoisted(() => ({ request: vi.fn(), canAct: true, at: 'workflow=flow-1' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(page.at) }))
@@ -37,6 +37,7 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+const sent = (end: string) => page.request.mock.calls.filter(([path]) => String(path).endsWith(end)).length
 const section = () => screen.findByRole('region', { name: 'What starts it by itself' })
 
 describe('what starts a workflow by itself', () => {
@@ -77,6 +78,38 @@ describe('what starts a workflow by itself', () => {
     show(<WorkflowsTab />)
     fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Nothing starts it by itself, so there is nothing to turn off.')
+  })
+
+  it('asks before it ends the address of a signed call, and ends it only on a yes', async () => {
+    served = workflow(CALLED)
+    answers['/turn-off'] = () => {
+      served = workflow({ ...CALLED, on: false, address: null, can_turn_on: true, can_turn_off: false })
+      return { id: 'start-1' }
+    }
+    show(<WorkflowsTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
+    const question = await screen.findByRole('alertdialog')
+    expect(question.textContent).toContain('stop working at once')
+    expect(question.textContent).toContain('a new address and a new secret')
+    expect(sent('/turn-off')).toBe(0)
+
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep it on' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(sent('/turn-off')).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Turn off' }))
+    await waitFor(() => expect(sent('/turn-off')).toBe(1))
+    expect(await screen.findByRole('button', { name: 'Turn on' })).toBeTruthy()
+  })
+
+  it.each(['schedule', 'ticket', 'event', 'alert'] as const)('turns off what a %s starts at one click', async (sort) => {
+    served = workflow({ ...ON, sort })
+    answers['/turn-off'] = () => ({ id: 'start-1' })
+    show(<WorkflowsTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }))
+    await waitFor(() => expect(sent('/turn-off')).toBe(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('says why it starts nothing any more, and why it started nothing the last time', async () => {

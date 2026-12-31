@@ -387,12 +387,18 @@ def _validate_scoped_release_id(db: Session, workspace_id: UUID, app_id: UUID, r
         raise HTTPException(status_code=404, detail="Linked PDLC release not found for this app and workspace.")
 
 
-def _env_response(app: PdlcApp, rows: List[PdlcAppEnvironment]) -> Dict[str, Any]:
+def _env_response(
+    db: Session, ctx: RequestContext, app: PdlcApp, rows: List[PdlcAppEnvironment],
+) -> Dict[str, Any]:
+    # Imported here: it reads this module's promotion rules.
+    from api.pdlc_promotion_offer import promotion_offers
+
+    offers = promotion_offers(db, ctx, app, rows)
     return {
         "app_id": str(app.id),
         "env_preset": app.env_preset,
         "deploy_bridge_mode": app.deploy_bridge_mode,
-        "environments": [serialize_environment(r) for r in rows],
+        "environments": [{**serialize_environment(r), "promotion_offer": offers[r.id]} for r in rows],
         "total": len(rows),
     }
 
@@ -405,7 +411,7 @@ def get_pdlc_app_environments(
 ) -> Dict[str, Any]:
     """List ordered deployment environments for a PDLC app (read-only)."""
     app = _get_app_or_404(db, ctx.workspace_id, app_id)
-    return _env_response(app, list_app_environments(db, ctx.workspace_id, app.id))
+    return _env_response(db, ctx, app, list_app_environments(db, ctx.workspace_id, app.id))
 
 
 @router.put("/apps/{app_id}/environments", dependencies=[HUMAN, MANAGER])
@@ -429,7 +435,7 @@ def put_pdlc_app_environments(
     except EnvironmentConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
-    return _env_response(app, rows)
+    return _env_response(db, ctx, app, rows)
 
 
 @router.post("/apps/{app_id}/environments/apply-preset", dependencies=[HUMAN, MANAGER])
@@ -450,7 +456,7 @@ def post_apply_env_preset(
     except EnvironmentConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
-    return _env_response(app, rows)
+    return _env_response(db, ctx, app, rows)
 
 
 def _load_active_env_or_404(db: Session, workspace_id: UUID, app_id: UUID, env_name: str) -> PdlcAppEnvironment:

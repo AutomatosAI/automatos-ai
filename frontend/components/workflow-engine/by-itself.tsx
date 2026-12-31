@@ -5,7 +5,7 @@ import { KeyRound, Send, ShieldCheck } from 'lucide-react'
 
 import { useCanAct } from '@/components/command-center/use-can-act'
 import { CopyButton } from '@/components/settings/api-keys/copy-button'
-import { StatusBadge } from '@/components/shared'
+import { DeleteConfirmation, StatusBadge } from '@/components/shared'
 import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { Button } from '@/components/ui/button'
@@ -557,6 +557,26 @@ function AlertTriggerPanel({ itself }: { itself: ByItself }) {
   )
 }
 
+/** Asks first when it ends an address: the next one is new, with a new secret. A schedule, a ticket column, an event or an alert comes back as it was. */
+function TurnOffButton({ endsAddress, busy, onTurnOff }: { endsAddress: boolean; busy: boolean; onTurnOff: () => void }) {
+  const [asking, setAsking] = useState(false)
+  return (
+    <>
+      <Button variant="outline" disabled={busy} onClick={() => (endsAddress ? setAsking(true) : onTurnOff())}>{busy ? 'Turning off…' : 'Turn off'}</Button>
+      <DeleteConfirmation
+        open={asking}
+        onOpenChange={setAsking}
+        title="Turn off this address?"
+        description="Calls that the other system sends to this address stop working at once. Turning it on again gives a new address and a new secret, and you have to give both to the other system."
+        confirmLabel="Turn off"
+        cancelLabel="Keep it on"
+        onConfirm={onTurnOff}
+        testId="turn-off-confirm"
+      />
+    </>
+  )
+}
+
 /** PRD-320 US-402/US-403 & PRD-324 US-203/US-304: what starts it when no person does, webhook config, event/alert status. */
 export function StartsByItself({ workflow, itself }: { workflow: Workflow; itself: ByItself }) {
   const canAct = useCanAct()
@@ -604,7 +624,7 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
         </div>
         {canAct && (
           <div className="flex gap-2">
-            {can_turn_off && <Button variant="outline" disabled={turnOff.isLoading} onClick={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })}>{turnOff.isLoading ? 'Turning off…' : 'Turn off'}</Button>}
+            {can_turn_off && <TurnOffButton endsAddress={Boolean(address)} busy={turnOff.isLoading} onTurnOff={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })} />}
             {can_turn_on && <Button disabled={turnOn.isLoading || (isWebhook && !secretWillDo(setupProfile, setupSecret))} onClick={handleTurnOn}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
           </div>
         )}

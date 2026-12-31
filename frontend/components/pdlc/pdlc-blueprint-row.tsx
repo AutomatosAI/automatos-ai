@@ -65,7 +65,7 @@ export function PdlcBlueprintRow({
               </Button>
             ) : (
               <Button type="button" size="sm" variant="outline" onClick={onToggleApproval}>
-                {isApprovalOpen ? 'Hide Approval' : 'Approve for Production'}
+                {isApprovalOpen ? 'Hide approval' : 'Approve automation'}
               </Button>
             )}
           </div>
@@ -81,11 +81,7 @@ export function PdlcBlueprintRow({
       )}
 
       {isApprovalOpen && approvalCard && (
-        <BlueprintApprovalCard
-          card={approvalCard}
-          defaultSourceRunId={blueprint.source_run_id ?? ''}
-          onApproved={onApproved}
-        />
+        <BlueprintApprovalCard card={approvalCard} onApproved={onApproved} />
       )}
     </div>
   )

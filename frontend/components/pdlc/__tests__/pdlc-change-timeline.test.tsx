@@ -350,7 +350,7 @@ describe('PdlcEnvironmentsPanel', () => {
       target: { value: SAMPLE_TIMELINE.run_id },
     })
     fireEvent.change(screen.getByLabelText('Approval grant ID for prod'), { target: { value: '914' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Promote to prod' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send these details for prod', hidden: true }))
 
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
