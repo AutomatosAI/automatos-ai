@@ -31,7 +31,7 @@ const EXAMPLE: PdlcHome = {
       at: null,
       verdict: 'safe',
       headline: 'Safe to release',
-      why: 'All 48 tests passed. It needs your approval.',
+      why: 'None of its 48 tests failed. It needs your approval.',
       action: 'Review and approve',
     },
   ],

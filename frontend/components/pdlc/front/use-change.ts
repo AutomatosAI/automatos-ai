@@ -43,7 +43,19 @@ interface ChangeRead {
   readonly loading: boolean
   readonly loadError: ErrorText | null
   /** Null when it failed, or when a newer read took its place. */
-  readonly read: (checkLatest: boolean) => Promise<PdlcChangeProof | null>
+  readonly read: (justWaiting?: boolean) => Promise<PdlcChangeProof | null>
+}
+
+/**
+ * Only an answer that asked GitHub knows whether there is a newer version since. While a check runs that isn't asked
+ * each time; the moment it ends it is, so "safe" is never said about a version that has been replaced.
+ */
+async function ask(runId: string, justWaiting: boolean): Promise<PdlcChangeProof> {
+  if (justWaiting) {
+    const quick = await getPdlcChange(runId, false)
+    if (quick.in_words?.verdict === 'checking') return quick
+  }
+  return getPdlcChange(runId, true)
 }
 
 /** Reads one change. A late answer to an older question is dropped. */
@@ -53,12 +65,12 @@ function useChangeRead(runId: string): ChangeRead {
   const [loadError, setLoadError] = useState<ErrorText | null>(null)
   const generation = useRef(0)
 
-  const read = useCallback(async (checkLatest: boolean): Promise<PdlcChangeProof | null> => {
+  const read = useCallback(async (justWaiting = false): Promise<PdlcChangeProof | null> => {
     const mine = ++generation.current
     setLoading(true)
     setLoadError(null)
     try {
-      const next = await getPdlcChange(runId, checkLatest)
+      const next = await ask(runId, justWaiting)
       if (mine !== generation.current) return null
       setProof(next)
       return next
@@ -72,7 +84,7 @@ function useChangeRead(runId: string): ChangeRead {
 
   useEffect(() => {
     setProof(null)
-    void read(true)
+    void read()
     return () => {
       generation.current += 1
     }
@@ -89,9 +101,9 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
   const [actError, setActError] = useState<ErrorText | null>(null)
   const [decision, setDecision] = useState<ChangeDecision | null>(null)
 
-  const reload = useCallback(() => read(true), [read])
+  const reload = useCallback(() => read(), [read])
   const lookAgain = useCallback(async () => {
-    await read(false)
+    await read(true)
   }, [read])
   useAskAgain(proof?.in_words?.verdict === 'checking' && busy === null, lookAgain, pollMs)
 
@@ -114,7 +126,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       if (cardId === null || yes === null) return
       const { saidYes, saidNo } = cardWords(current)
       await answerPdlcCard(runId, cardId, { answer: kind === 'approve' ? yes : 'no', ...body })
-      const fresh = await read(true)
+      const fresh = await read()
       setDecision({ saidYes: kind === 'approve', title: kind === 'approve' ? saidYes : saidNo, words: fresh?.in_words ?? null })
     })
 

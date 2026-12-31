@@ -50,12 +50,14 @@ export function AppChanges({ app, home, canAct }: { readonly app: PdlcApp; reado
   const { data, error, loading, reload } = useLoaded(load, 'Could not load the changes from GitHub.')
   const known = ofThisApp(home, app.id)
   const shown = new Set(known.map((change) => change.run_id))
+  // This list asked GitHub, the front page didn't: what it says about the same check is the newer word.
+  const fresh = new Map((data?.items ?? []).flatMap((change) => (change.last_check ? [[change.last_check.run_id, change.last_check] as const] : [])))
   const others = (data?.items ?? []).filter((change) => !change.last_check || !shown.has(change.last_check.run_id))
   return (
     <FrontSection title="Its changes">
       {known.length + others.length > 0 && (
         <ul className={FRONT_LIST}>
-          {known.map((change) => <ChangeRow key={change.run_id} change={change} />)}
+          {known.map((change) => <ChangeRow key={change.run_id} change={fresh.get(change.run_id) ?? change} />)}
           {others.map((change) => (change.last_check
             ? <ChangeRow key={change.pull} change={change.last_check} />
             : <UncheckedRow key={change.pull} app={app} change={change} canAct={canAct} />))}

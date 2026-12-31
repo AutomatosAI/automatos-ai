@@ -36,9 +36,9 @@ afterEach(cleanup)
 const SAFE = inWords({
   verdict: 'safe',
   headline: 'Safe to release',
-  why: 'All 48 tests passed.',
+  why: 'None of its 48 tests failed.',
   checked: [
-    { key: 'tests', state: 'ok', text: '48 tests passed', items: [] },
+    { key: 'tests', state: 'ok', text: 'None of its 48 tests failed', items: [] },
     { key: 'security', state: 'unknown', text: 'Nobody has looked for security problems.', items: [] },
   ],
   next: ['You approve it', 'It goes live'],
@@ -118,6 +118,25 @@ describe('what the page says', () => {
     const then = api.get.mock.calls.length
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(api.get.mock.calls.length).toBe(then)
+  })
+
+  it('never says safe about a version that was replaced while the check ran', async () => {
+    const checking = makeProof({ in_words: inWords({ verdict: 'checking', headline: 'Checking it now', why: '' }) })
+    const replaced = makeProof({ in_words: inWords({ headline: "Don't release this yet", why: 'There is a newer version.' }) })
+    let ended = false
+    api.get.mockImplementation(async (path: string) => {
+      if (!ended) return checking
+      return path.includes('check_latest=false') ? makeProof({ in_words: SAFE }) : replaced
+    })
+    const said: string[] = []
+    render(<PdlcChangePage runId="run-42" pollMs={5} />)
+    const watch = new MutationObserver(() => said.push(document.body.textContent ?? ''))
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    await screen.findByRole('heading', { level: 2, name: 'Checking it now' })
+    ended = true
+    expect(await screen.findByText('There is a newer version.')).toBeTruthy()
+    watch.disconnect()
+    expect(said.join(' ')).not.toContain('Safe to release')
   })
 
   it.each(['#scorecard', '#spec'])('opens the details for a link to %s', async (hash) => {

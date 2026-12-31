@@ -77,6 +77,18 @@ describe('the app', () => {
     expect(changes().getByRole('link', { name: /^Check it/ })).toHaveAttribute('href', '/pdlc/check?app=app-1&change=18')
   })
 
+  it("takes GitHub's word over the front page's for the same check", async () => {
+    await open({
+      [HOME]: home({ apps: [appWords()], waiting: [changeWords({ verdict: 'safe', headline: 'Safe to release' })], waiting_total: 1 }),
+      '/api/v1/pdlc/apps/app-1/open-changes': { items: [
+        { pull: 17, title: 'Add card payments', made_by: 'Sam', updated_at: '2020-03-05T10:00:00Z', last_check: changeWords({ why: 'There is a newer version.' }) },
+      ] },
+    })
+    expect(changes().getAllByRole('listitem')).toHaveLength(1)
+    expect(changes().getByText('There is a newer version.')).toBeTruthy()
+    expect(screen.queryByText('Safe to release')).toBeNull()
+  })
+
   it('says a list of changes that failed did, not that there is none', async () => {
     await open({ '/api/v1/pdlc/apps/app-1/open-changes': () => { throw refused(502, 'GitHub could not be read.') } })
     expect(await changes().findByRole('button', { name: 'Try again' })).toBeTruthy()
