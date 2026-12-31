@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Check, CheckCircle2, HelpCircle, XCircle, Clock, Minus, X, type LucideIcon } from 'lucide-react'
 
@@ -117,7 +117,8 @@ export interface ClosedPartProps {
 export function ClosedPart({ title, children, open = false, onOpen, level = 2 }: ClosedPartProps) {
   const Title = level === 2 ? 'h2' : 'h3'
   const part = useRef<HTMLDetailsElement>(null)
-  useEffect(() => {
+  // Before other effects: what is inside a closed part can't take the keyboard.
+  useLayoutEffect(() => {
     if (open && part.current) part.current.open = true
   }, [open])
   return (

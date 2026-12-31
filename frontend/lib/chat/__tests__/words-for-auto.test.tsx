@@ -1,8 +1,12 @@
 /** A sentence typed on another page arrives in the chat box, unsent, once, and never over what is there. */
 import { StrictMode, useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('@/lib/api-client', () => ({ apiClient: { uploadAttachment: vi.fn() } }))
+vi.mock('@/components/chatbot/agent-selector', () => ({ AgentSelector: () => null }))
+
+import { MultimodalInput } from '@/components/chatbot/multimodal-input'
 import { leaveWordsForAuto, useWordsForAuto } from '../words-for-auto'
 
 function Box({ start = '' }: { readonly start?: string }) {
@@ -39,5 +43,13 @@ describe('words left for Auto', () => {
     second.unmount()
     render(<Box />)
     expect(words()).toBe('')
+  })
+
+  it("arrive in the chat's own box, and are not sent", () => {
+    const send = vi.fn()
+    leaveWordsForAuto('Email the ops team')
+    render(<MultimodalInput chatId="c-1" status="ready" stop={vi.fn()} sendMessage={send} selectedVisibilityType="private" />)
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Send a message...').value).toBe('Email the ops team')
+    expect(send).not.toHaveBeenCalled()
   })
 })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ErrorNote, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
@@ -115,6 +115,13 @@ export interface PdlcAppDetailsProps {
 /** What an engineer sees of an app: its level, its branch's protection, the main baseline, and every field. */
 export function PdlcAppDetails(props: PdlcAppDetailsProps) {
   const { app, protection, canAct, canManage, editing, onEditing, onChanged } = props
+  const form = useRef<HTMLDivElement>(null)
+  // The form can be asked for from the top of the page, where it isn't seen: the page and the keyboard go to it.
+  useEffect(() => {
+    if (!editing) return
+    form.current?.scrollIntoView?.({ block: 'start' })
+    form.current?.querySelector<HTMLElement>('#pdlc-app-name')?.focus({ preventScroll: true })
+  }, [editing])
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -126,15 +133,17 @@ export function PdlcAppDetails(props: PdlcAppDetailsProps) {
       <MainBaseline app={app} check={props.check} canAct={canAct} />
       <PdlcAppLevelControls app={app} canManage={canManage} pollMs={props.pollMs} onVerified={onChanged} />
       {editing && canAct && (
-        <PdlcAppEditor
-          existing={app}
-          canManage={canManage}
-          onCancel={() => onEditing(false)}
-          onSaved={() => {
-            onEditing(false)
-            onChanged()
-          }}
-        />
+        <div ref={form}>
+          <PdlcAppEditor
+            existing={app}
+            canManage={canManage}
+            onCancel={() => onEditing(false)}
+            onSaved={() => {
+              onEditing(false)
+              onChanged()
+            }}
+          />
+        </div>
       )}
     </div>
   )

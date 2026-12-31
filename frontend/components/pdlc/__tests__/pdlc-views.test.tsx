@@ -111,6 +111,16 @@ describe('PdlcAppPage and the settings', () => {
   })
 })
 
+it('shows an editor who has to approve, and leaves changing it to an admin', async () => {
+  workspaceState.role = 'editor'
+  api.get.mockImplementation(answers({ '/api/v1/pdlc/approval-policy': POLICY_SEPARATE, '/api/v1/pdlc/github-link': GITHUB_UNLINKED }))
+  render(<PdlcSettingsPage />)
+  const kept = await screen.findByRole<HTMLInputElement>('radio', { name: /^Always someone else/ })
+  expect(kept.checked).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Anyone/ }).disabled).toBe(true)
+  expect(screen.getByText('Only a workspace admin can change this.')).toBeTruthy()
+})
+
 describe('PdlcChangePage', () => {
   it('leads with risk tier, reasons, and changed tests before check outcome, and separates main vs new failures', async () => {
     api.get.mockResolvedValueOnce(makeProof())

@@ -12,9 +12,16 @@ import { FRONT_BUTTON } from './front-parts'
 import { downloadsPackages, needsMirror, type Found } from './use-connect'
 import { useLoaded } from './use-loaded'
 
-/** What saving sends: how the app is tested, as we found it. Its name and branch stay what they are. */
+const ITS_OWN: ReadonlySet<string> = new Set(['name', 'repository', 'folder', 'default_branch'])
+
+function isFound(value: unknown): boolean {
+  return Array.isArray(value) ? value.length > 0 : Boolean(value)
+}
+
+/** What saving sends: how the app is tested, as we found it. What we found nothing for stays as someone set it. */
 function testingFields(app: PdlcApp, found: Found): PdlcAppUpdate {
-  const { name: _name, repository: _repository, folder: _folder, default_branch: _branch, ...fields } = detectedAppBody(found.detected, app.name, true)
+  const body = detectedAppBody(found.detected, app.name, true)
+  const fields = Object.fromEntries(Object.entries(body).filter(([key, value]) => !ITS_OWN.has(key) && isFound(value))) as PdlcAppUpdate
   return downloadsPackages(found) ? { ...fields, allow_public_registries: true } : fields
 }
 
