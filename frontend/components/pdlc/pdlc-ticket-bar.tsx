@@ -3,31 +3,16 @@
 import { useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { startTicketToMerge, type PdlcApp, type PdlcChangeProof } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 
 export interface PdlcTicketBarProps {
   apps: readonly PdlcApp[]
   onStarted?: (proof: PdlcChangeProof) => void
-}
-
-function extractTicketError(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: string }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return 'Could not start ticket-to-merge workflow.'
 }
 
 function parseTicketId(raw: string): number | null {
@@ -43,7 +28,7 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
   const [selectedAppId, setSelectedAppId] = useState('')
   const [ticketInput, setTicketInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   const resolvedAppId = selectedAppId || (apps.length === 1 ? apps[0].id : '')
 
@@ -66,7 +51,7 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
       onStarted?.(proof)
       router.push(`/pdlc/changes/${encodeURIComponent(proof.run_id)}`)
     } catch (err) {
-      setError(extractTicketError(err))
+      setError(errorText(err, 'Could not start ticket-to-merge workflow.'))
     } finally {
       setSubmitting(false)
     }
@@ -118,11 +103,7 @@ export function PdlcTicketBar({ apps, onStarted }: PdlcTicketBarProps) {
           {submitting ? 'Starting...' : 'Start from ticket'}
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorNote error={error} className="text-sm" />
     </form>
   )
 }

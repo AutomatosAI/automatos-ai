@@ -11,6 +11,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { useReplayWebhookDelivery, useWebhookDeliveries } from '@/hooks/use-workflows-api'
 import { workflowRunHref } from '@/lib/workflow-links'
 import type { WebhookDelivery } from '@/types/workflows'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
+import { errorText } from '@/lib/error-text'
 import { failureOf, sayTime } from './say'
 
 const SELECT_CLS = 'h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -40,6 +42,18 @@ function outcomeVariant(outcome: string): StatusVariant {
   }
   return 'neutral'
 }
+
+const WHY_NO_REPLAY: Readonly<Record<string, string>> = {
+  accepted: 'Already started a run',
+  duplicate: 'Same call as an earlier one',
+  conflict: 'Same ID as an earlier call, but different contents',
+  rejected_auth: 'Signature was wrong',
+  rate_limited: 'Too many calls, not kept',
+  forbidden_edition: 'Not allowed here',
+}
+
+/** Why a call can't be replayed. Only one whose signature was right and that started nothing is kept, for a time. */
+const whyNoReplay = (outcome: string) => WHY_NO_REPLAY[outcome.toLowerCase()] ?? 'Not kept'
 
 function parseOverrideJson(raw: string): { value?: Record<string, unknown>; error?: string } {
   const trimmed = raw.trim()
@@ -150,7 +164,9 @@ function DeliveryHeader({
       <div className="space-y-0.5">
         <h4 className="text-sm font-medium text-foreground">Delivery receipts</h4>
         {typeof retentionDays === 'number' && (
-          <p className="text-xs text-muted-foreground">Redacted payloads retained for {retentionDays} days.</p>
+          <p className="text-xs text-muted-foreground">
+            Redacted payloads retained for {retentionDays} days.{retentionDays > 0 && ' You can replay a call that arrived safely but started nothing.'}
+          </p>
         )}
       </div>
       <div className="flex items-center gap-2">
@@ -213,12 +229,15 @@ function DeliveryRow({
               {expanded ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
               Payload
             </Button>
-            {canAct && (
+            {canAct && !delivery.can_replay && (
+              <span className="text-muted-foreground">{whyNoReplay(delivery.outcome)}</span>
+            )}
+            {canAct && delivery.can_replay && (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={!delivery.can_replay || isReplaying}
+                disabled={isReplaying}
                 aria-label={`Replay delivery ${delivery.id}`}
                 onClick={() => onReplay(delivery.id)}
               >
@@ -288,7 +307,7 @@ export function WebhookDeliveries({ workflowId, retentionDays }: { workflowId: s
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [replayingId, setReplayingId] = useState<string | null>(null)
   const [replayMessage, setReplayMessage] = useState<string | null>(null)
-  const [replayError, setReplayError] = useState<string | null>(null)
+  const [replayError, setReplayError] = useState<ErrorNoteText | null>(null)
 
   const query = useWebhookDeliveries(workflowId, { limit: 50, outcome: outcome || undefined })
   const replay = useReplayWebhookDelivery(workflowId)
@@ -320,11 +339,15 @@ export function WebhookDeliveries({ workflowId, retentionDays }: { workflowId: s
         onRefresh={() => void query.refetch()}
       />
       {replayMessage && <p role="status" className="text-xs text-foreground">{replayMessage}</p>}
-      {replayError && <p role="alert" className="text-xs text-destructive">{replayError}</p>}
-      {query.isError && <p role="alert" className="text-xs text-destructive">{failureOf(query.error)}</p>}
+      <ErrorNote error={replayError} />
+      <LoadFailedNote
+        error={query.error == null ? null : errorText(query.error, 'Could not load the calls.')}
+        loading={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
       {query.isLoading ? (
         <p className="text-xs text-muted-foreground">Loading deliveries…</p>
-      ) : deliveries.length === 0 ? (
+      ) : query.isError && deliveries.length === 0 ? null : deliveries.length === 0 ? (
         <p className="text-xs text-muted-foreground">No webhook deliveries recorded yet.</p>
       ) : (
         <DeliveryTable

@@ -13,6 +13,7 @@ import { formatRelative } from '@/lib/format-relative'
 import { cn } from '@/lib/utils'
 import { workflowDraftHref, workflowHref } from '@/lib/workflow-links'
 import type { Change, Draft, DraftRow, Picture } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 /** What it fills in when no person starts it. */
@@ -109,7 +110,7 @@ export function DraftEnd({ draft, onSaved, onGone }: { draft: Draft; onSaved?: (
           </>
         ) : <Button size="sm" variant="outline" disabled={busy} onClick={() => setSure(true)}>Throw away</Button>}
       </div>
-      {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
+      <ErrorNote error={failureOf(failed)} className="text-sm" />
     </div>
   )
 }

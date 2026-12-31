@@ -3,13 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react'
 
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  StatusBadge,
-  type StatusVariant,
-} from '@/components/shared'
+import { EmptyState, ErrorNote, type ErrorNoteText, ErrorState, LoadingState, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -26,7 +20,8 @@ import {
   type PdlcStartReviewResponse,
 } from '@/lib/api/pdlc-reviews'
 import type { PdlcApp } from '@/lib/api/pdlc'
-import { formatUtcTimestamp } from './pdlc-change-proof-helpers'
+import { errorText } from '@/lib/error-text'
+import { formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
 import { PdlcReviewConfigEditor } from './pdlc-review-config-editor'
 
 function safeHttpsUrl(url: string | null | undefined): string | null {
@@ -39,23 +34,6 @@ function safeHttpsUrl(url: string | null | undefined): string | null {
   } catch {
     return null
   }
-}
-
-export function extractReviewApiError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
 }
 
 function stateBadgeVariant(state: string, outcome: string | null): StatusVariant {
@@ -112,7 +90,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
   const [prUrl, setPrUrl] = useState('')
   const [starting, setStarting] = useState(false)
   const [startResult, setStartResult] = useState<PdlcStartReviewResponse | null>(null)
-  const [startError, setStartError] = useState<string | null>(null)
+  const [startError, setStartError] = useState<ErrorNoteText | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -139,7 +117,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
       setPrUrl('')
       onStarted()
     } catch (err) {
-      if (mountedRef.current) setStartError(extractReviewApiError(err, 'Could not start PR review.'))
+      if (mountedRef.current) setStartError(errorText(err, 'Could not start PR review.'))
     } finally {
       if (mountedRef.current) setStarting(false)
     }
@@ -200,11 +178,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
           )}
         </div>
       )}
-      {startError && (
-        <p role="alert" className="text-sm text-destructive">
-          {startError}
-        </p>
-      )}
+      <ErrorNote error={startError} className="text-sm" />
     </form>
   )
 }
@@ -212,7 +186,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
 function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string | null }) {
   const [att, setAtt] = useState<PdlcReviewAttestationResponse | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   useEffect(() => {
     setAtt(null)
@@ -228,7 +202,7 @@ function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string
         if (active) setAtt(res)
       })
       .catch((err) => {
-        if (active) setError(extractReviewApiError(err, 'Could not load Evidence Plane attestation.'))
+        if (active) setError(errorText(err, 'Could not load Evidence Plane attestation.'))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -265,7 +239,7 @@ function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string
                 : `Check failed (${att.signature_status})`}
           </StatusBadge>
         )}
-        {error && <span className="text-destructive">{error}</span>}
+        <ErrorNote error={error} />
       </div>
       <span className="font-mono text-[11px] text-muted-foreground">
         event={eventId.slice(0, 8)}
@@ -284,7 +258,7 @@ function FindingsDrawer({
 }: {
   detail?: PdlcReviewRunDetail
   loading: boolean
-  error?: string
+  error?: ErrorNoteText
   onRetry: () => void
 }) {
   if (loading) {
@@ -296,15 +270,14 @@ function FindingsDrawer({
   }
   if (error) {
     return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-destructive/10 p-3 text-xs text-destructive"
+      <ErrorNote
+        error={error}
+        className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-destructive/10 p-3"
       >
-        <span>{error}</span>
         <Button size="sm" variant="outline" onClick={onRetry}>
           Retry
         </Button>
-      </div>
+      </ErrorNote>
     )
   }
   if (!detail) return null
@@ -357,7 +330,7 @@ function ReviewRunRow({
   expanded: boolean
   detail?: PdlcReviewRunDetail
   detailLoading: boolean
-  detailError?: string
+  detailError?: ErrorNoteText
   onToggle: () => void
   onRetryDetail: () => void
 }) {
@@ -459,11 +432,12 @@ function ReviewRunsSection({
   expandedRunId: string | null
   detailsById: Record<string, PdlcReviewRunDetail>
   loadingDetailId: string | null
-  detailErrors: Record<string, string>
+  detailErrors: Record<string, ErrorNoteText>
   onRefresh: () => void
   onToggleRun: (runId: string) => void
   onRetryDetail: (runId: string) => void
 }) {
+  const canAct = useCanActPdlc()
   return (
     <section aria-label="Recent PR reviews" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -478,15 +452,14 @@ function ReviewRunsSection({
       ) : (
         <>
           {error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+            <ErrorNote
+              error={errorText(error, 'Could not refresh PR review runs.')}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
             >
-              <span>{extractReviewApiError(error, 'Could not refresh PR review runs.')}</span>
               <Button size="sm" variant="outline" onClick={onRefresh}>
                 Retry
               </Button>
-            </div>
+            </ErrorNote>
           ) : null}
           {loading && runs.length === 0 ? (
             <LoadingState variant="list" label="Loading PR review bot" />
@@ -494,7 +467,9 @@ function ReviewRunsSection({
             <EmptyState
               icon={ShieldCheck}
               title="No PR reviews yet"
-              description="Paste a GitHub pull request URL above to run an automated review and inspect structured findings."
+              description={canAct
+                ? 'Paste a GitHub pull request URL above to run an automated review and inspect structured findings.'
+                : 'Reviews appear here once someone with editor access starts one.'}
             />
           ) : (
             <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
@@ -561,7 +536,8 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null)
   const [detailsById, setDetailsById] = useState<Record<string, PdlcReviewRunDetail>>({})
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null)
-  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
+  const [detailErrors, setDetailErrors] = useState<Record<string, ErrorNoteText>>({})
+  const canAct = useCanActPdlc()
   const loadGenRef = useRef(0)
   const mountedRef = useRef(true)
   const fingerprintsRef = useRef<Record<string, string>>({})
@@ -596,7 +572,7 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
       if (!mountedRef.current || detailGenRef.current[runId] !== gen) return
       setDetailErrors((prev) => ({
         ...prev,
-        [runId]: extractReviewApiError(err, 'Could not load review findings.'),
+        [runId]: errorText(err, 'Could not load review findings.'),
       }))
     } finally {
       if (mountedRef.current && detailGenRef.current[runId] === gen) {
@@ -652,8 +628,8 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
 
   return (
     <div className="space-y-6">
-      <MetricsStrip metrics={metrics} />
-      <StartReviewBar onStarted={() => void loadRuns()} />
+      {!(error && runs.length === 0) && <MetricsStrip metrics={metrics} />}
+      {canAct && <StartReviewBar onStarted={() => void loadRuns()} />}
       <ReviewRunsSection
         runs={runs}
         loading={loading}

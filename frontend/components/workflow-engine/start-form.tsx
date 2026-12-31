@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useStartRun } from '@/hooks/use-workflows-api'
 import type { Workflow, WorkflowRunRow } from '@/types/workflows'
 import { FactForm, isFilled, readAll, typedOf, type Typed } from './fact-form'
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { failureOf } from './say'
 
 export interface StartFormProps {
@@ -21,7 +22,7 @@ export function StartForm({ workflow, given = {}, onStarted, onCancel }: StartFo
   const start = useStartRun(workflow.id)
   const wanted = (workflow.runs_head ?? workflow.picture.head).facts
   const [typed, setTyped] = useState<Typed>(() => Object.fromEntries(wanted.map(({ name, kind }) => [name, typedOf(given[name], kind)])))
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<ErrorNoteText | null>(null)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -35,7 +36,7 @@ export function StartForm({ workflow, given = {}, onStarted, onCancel }: StartFo
   return (
     <form onSubmit={submit} className="space-y-4">
       <FactForm wanted={wanted} typed={typed} onChange={setTyped} />
-      {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+      <ErrorNote error={problem} className="text-sm" />
       <div className="flex flex-wrap justify-end gap-2">
         {onCancel && <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>}
         <Button type="submit" disabled={start.isLoading || !isFilled(wanted, typed)}>{start.isLoading ? 'Starting…' : 'Start'}</Button>

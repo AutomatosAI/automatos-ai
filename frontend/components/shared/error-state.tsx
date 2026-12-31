@@ -4,12 +4,16 @@ import type { ReactNode } from 'react'
 import { AlertTriangle, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { errorText } from '@/lib/error-text'
+import { ErrorDetails } from './error-note'
+
+const COULD_NOT_LOAD = 'This could not be loaded.'
 
 export interface ErrorStateProps {
   title?: string
   /** Explicit message; falls back to `error`'s message, then a generic line. */
   description?: string
-  /** Raw error to derive a message from when `description` is absent. */
+  /** What was thrown, worded by `errorText` when `description` is absent; its raw words go under Details. */
   error?: unknown
   icon?: LucideIcon
   onRetry?: () => void
@@ -17,12 +21,6 @@ export interface ErrorStateProps {
   /** Custom action node; overrides the default retry button when provided. */
   action?: ReactNode
   className?: string
-}
-
-function messageFrom(error: unknown): string | undefined {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'string') return error
-  return undefined
 }
 
 /**
@@ -39,8 +37,7 @@ export function ErrorState({
   action,
   className,
 }: ErrorStateProps) {
-  const message =
-    description ?? messageFrom(error) ?? 'An unexpected error occurred. Please try again.'
+  const { message, details } = description !== undefined ? { message: description, details: undefined } : errorText(error, COULD_NOT_LOAD)
 
   return (
     <div
@@ -51,7 +48,10 @@ export function ErrorState({
         <Icon className="w-8 h-8 text-destructive" />
       </div>
       <h3 className="text-lg font-semibold mb-1">{title}</h3>
-      <p className="text-sm text-muted-foreground max-w-sm mb-6">{message}</p>
+      <div className="mb-6 max-w-sm text-sm text-muted-foreground">
+        <p>{message}</p>
+        <ErrorDetails details={details} />
+      </div>
       {action ?? (onRetry ? (
         <Button variant="outline" onClick={onRetry}>
           {retryLabel}

@@ -16,7 +16,7 @@ describe('a typed value', () => {
     ['2', { one_of: [1, 2] }, 2], ['a\n\n b \n', { list_of: 'text' }, ['a', 'b']], ['{"a": 1}', { a: 'number' }, { a: 1 }],
   ])('%j as %j', (typed, kind, value) => expect(read(typed, kind as never, 'It')).toEqual(value))
 
-  it.each([['twelve', 'number'], ['', 'number'], ['{a}', { a: 'number' }]])('%j is refused as %j', (typed, kind) =>
+  it.each([['twelve', 'number'], ['', 'number'], ['tomorrow', 'time'], ['tomorrow', { list_of: 'time' }], ['{a}', { a: 'number' }]])('%j is refused as %j', (typed, kind) =>
     expect(() => read(typed, kind as never, 'It')).toThrow(/^It /))
 
   it('is a moment with a time zone', () => expect(read('2026-12-25T09:30', 'time', 'It')).toBe(new Date('2026-12-25T09:30').toISOString()))

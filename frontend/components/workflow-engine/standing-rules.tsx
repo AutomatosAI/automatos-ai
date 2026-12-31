@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { useStandingRules, useTurnRuleOff } from '@/hooks/use-workflows-api'
 import type { StandingRule } from '@/types/workflows'
 import { NewRuleDialog } from './new-rule-dialog'
+import { ErrorNote } from '@/components/shared'
 import { failureOf, sayTime } from './say'
 
 const howItStands = (rule: StandingRule) =>
@@ -27,7 +28,7 @@ function Rule({ rule, may }: { rule: StandingRule; may: boolean }) {
       </div>
       <p className="break-words text-foreground">Says yes to: {rule.covers}</p>
       <p className="break-words text-muted-foreground">{howItStands(rule)}. Turned on by {rule.turned_on_by} at {sayTime(rule.turned_on_at)}, because: {rule.reason}</p>
-      {turnOff.isError && <p role="alert" className="text-destructive">{failureOf(turnOff.error)}</p>}
+      <ErrorNote error={failureOf(turnOff.error)} />
     </li>
   )
 }

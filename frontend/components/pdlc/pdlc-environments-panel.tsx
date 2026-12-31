@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Layers, Rocket, ShieldCheck } from 'lucide-react'
 
-import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -20,6 +20,7 @@ import {
   type PdlcAppEnvironmentsResponse,
   type PdlcGuardrailMode,
 } from '@/lib/api/pdlc-environments'
+import { errorText } from '@/lib/error-text'
 
 const GUARDRAIL_BADGE: Record<PdlcGuardrailMode, { label: string; status: StatusVariant }> = {
   sandbox: { label: 'sandbox', status: 'info' },
@@ -212,25 +213,26 @@ export function PdlcEnvironmentsPanel({
   const [applyingPreset, setApplyingPreset] = useState(false)
   const [activePromoteEnv, setActivePromoteEnv] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
+  const [loadError, setLoadError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
 
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
+    const failed = `Could not load the environments for ${appName}.`
     try {
       const res = await getPdlcAppEnvironments(appId)
       if (gen !== reqGenRef.current) return
-      if (res && Array.isArray(res.environments)) {
-        setData(res)
-        setErrorMsg(null)
-      }
-    } catch {
-      if (gen === reqGenRef.current) setData(null)
+      const loaded = Array.isArray(res?.environments)
+      if (loaded) setData(res)
+      setLoadError(loaded ? null : errorText(null, failed))
+    } catch (err) {
+      if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
-  }, [appId])
+  }, [appId, appName])
 
   useEffect(() => {
     if (!initialData) void load()
@@ -243,9 +245,10 @@ export function PdlcEnvironmentsPanel({
     try {
       const next = await applyPdlcEnvPreset(appId, 'three_stage_k8s')
       setData(next)
+      setLoadError(null)
       setStatusMsg('Applied 3-stage Kubernetes preset (dev → stg → prod).')
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not apply 3-stage preset.')
+      setErrorMsg(errorText(err, 'Could not apply 3-stage preset.'))
     } finally {
       setApplyingPreset(false)
     }
@@ -270,7 +273,7 @@ export function PdlcEnvironmentsPanel({
           )}
           {data?.env_preset && <StatusBadge status="neutral">{data.env_preset}</StatusBadge>}
         </div>
-        {canManage && (
+        {canManage && data && (
           <Button
             type="button"
             size="sm"
@@ -284,13 +287,15 @@ export function PdlcEnvironmentsPanel({
       </div>
 
       {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
-      {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+      <ErrorNote error={errorMsg} />
+      <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />
 
       {loading && envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading environments…</p>
-      ) : envs.length === 0 ? (
+      ) : !data ? null : envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No environments configured yet. Apply the 3-stage preset to seed dev, stg, and prod.
+          No environments configured yet.{' '}
+          {canManage ? 'Apply the 3-stage preset to seed dev, stg, and prod.' : 'Ask a workspace admin to set them up.'}
         </p>
       ) : (
         <div className="grid gap-3 md:grid-cols-3">

@@ -9,6 +9,7 @@ import { useAnswerCard } from '@/hooks/use-workflows-api'
 import { formatRelative } from '@/lib/format-relative'
 import type { CardAnswer, RunCard, TicketSaid } from '@/types/workflows'
 import { FactForm, isFilled, readAll, type Typed } from './fact-form'
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { failureOf, sayLength } from './say'
 import { StandIn } from './stand-in'
 import { Tickets } from './tickets'
@@ -75,7 +76,7 @@ function Answering({ run, card, onSaved }: { run: string; card: RunCard; onSaved
   const reasonId = useId()
   const [typed, setTyped] = useState<Typed>({})
   const [reason, setReason] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<ErrorNoteText | null>(null)
   const { good, bad } = ASKS[card.sort]
 
   const say = (said: CardAnswer, values: Record<string, unknown> = {}) =>
@@ -96,7 +97,7 @@ function Answering({ run, card, onSaved }: { run: string; card: RunCard; onSaved
         <Label htmlFor={reasonId}>A note, if you want to leave one</Label>
         <Textarea id={reasonId} rows={2} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
       </div>
-      {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+      <ErrorNote error={problem} className="text-sm" />
       <div className="flex flex-wrap gap-2">
         <Button disabled={answer.isLoading || !isFilled(card.gives, typed)} onClick={sayGood}>{good[1]}</Button>
         <Button variant="outline" disabled={answer.isLoading} onClick={() => say(bad[0])}>{bad[1]}</Button>

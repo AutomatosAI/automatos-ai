@@ -8,9 +8,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { ChangeTimelineCard } from '@/components/chatbot/change-timeline-card'
 import { Button } from '@/components/ui/button'
 import { getPdlcChangeTimeline, type ChangeTimelinePayload } from '@/lib/api/pdlc-environments'
+import { errorText } from '@/lib/error-text'
 
 export interface PdlcChangeTimelineProps {
   readonly runId: string
@@ -29,7 +31,7 @@ function isTimelinePayload(value: unknown): value is ChangeTimelinePayload {
 export function PdlcChangeTimeline({ runId, initialTimeline = null }: PdlcChangeTimelineProps) {
   const [timeline, setTimeline] = useState<ChangeTimelinePayload | null>(initialTimeline)
   const [loading, setLoading] = useState(!initialTimeline)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
 
   const load = useCallback(async () => {
@@ -42,7 +44,7 @@ export function PdlcChangeTimeline({ runId, initialTimeline = null }: PdlcChange
       setTimeline(isTimelinePayload(next) ? next : null)
     } catch (err) {
       if (gen !== reqGenRef.current) return
-      setError(err instanceof Error ? err.message : 'Could not load change timeline.')
+      setError(errorText(err, 'Could not load change timeline.'))
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
@@ -75,11 +77,7 @@ export function PdlcChangeTimeline({ runId, initialTimeline = null }: PdlcChange
         </Button>
       </div>
 
-      {error && (
-        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorNote error={error} className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2" />
 
       {timeline ? (
         <ChangeTimelineCard timeline={timeline} showStudioLink={false} showLearningItems />

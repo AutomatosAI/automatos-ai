@@ -5,7 +5,7 @@
  * - Per-cluster View Jobs (`GET .../jobs`), Rotate Keys (`POST .../rotate-keys`), and inline-confirmed Revoke (`POST .../revoke`)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -235,5 +235,22 @@ describe('PdlcClustersPanel', () => {
     expect(within(row).queryByRole('button', { name: 'Rotate Keys' })).not.toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
     expect(within(row).getByRole('button', { name: 'View Jobs' })).toBeInTheDocument()
+  })
+
+  it('does not let an older request that failed hide the jobs a newer one found', async () => {
+    let failFirst: (error: Error) => void = () => {}
+    api.get
+      .mockResolvedValueOnce({ clusters: [CLUSTER_ONLINE] })
+      .mockImplementationOnce(() => new Promise((_, reject) => { failFirst = reject }))
+      .mockResolvedValueOnce({ jobs: [] })
+    render(<PdlcClustersPanel canManage />)
+    const row = await screen.findByTestId(`cluster-row-${CLUSTER_ID_1}`)
+    fireEvent.click(within(row).getByRole('button', { name: 'View Jobs' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Hide Jobs' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'View Jobs' }))
+    await screen.findByText('No jobs dispatched to this cluster yet.')
+    await act(async () => failFirst(new Error('Internal Server Error')))
+    expect(screen.getByText('No jobs dispatched to this cluster yet.')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 })

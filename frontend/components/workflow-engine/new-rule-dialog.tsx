@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useTurnRuleOn } from '@/hooks/use-workflows-api'
 import type { StandingRules, WantedFact } from '@/types/workflows'
 import { read, type Typed } from './fact-form'
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { failureOf } from './say'
 
 type Checks = StandingRules['checks']
@@ -52,7 +53,7 @@ export function NewRuleDialog({ checks, onClose }: { checks: Checks; onClose: ()
   const [typed, setTyped] = useState<Typed>({})
   const [reason, setReason] = useState('')
   const [until, setUntil] = useState(dayFromNow(MONTH_DAYS))
-  const [wrong, setWrong] = useState<string | null>(null)
+  const [wrong, setWrong] = useState<ErrorNoteText | null>(null)
   const takes = checks.find((one) => one.name === chosen)?.takes ?? []
   const ready = name.trim() !== '' && reason.trim() !== '' && until !== '' && takes.some((one) => linesOf(typed[one.name]).length > 0)
 
@@ -95,7 +96,7 @@ export function NewRuleDialog({ checks, onClose }: { checks: Checks; onClose: ()
             <Textarea id={`${form}-reason`} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
           </div>
         </div>
-        {(wrong || turnOn.isError) && <p role="alert" className="text-sm text-destructive">{wrong ?? failureOf(turnOn.error)}</p>}
+        <ErrorNote error={wrong ?? failureOf(turnOn.error)} className="text-sm" />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={!ready || turnOn.isLoading} onClick={save}>{turnOn.isLoading ? 'Turning on…' : 'Turn it on'}</Button>

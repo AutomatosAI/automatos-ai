@@ -16,6 +16,7 @@ import { DraftRows, FilledIn } from './draft-parts'
 import { EditablePicture } from './editable-picture'
 import { FileEditor, useIsGood } from './file-editor'
 import { RunRows } from './run-rows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf, sayTime } from './say'
 import { StartDialog } from './start-dialog'
 import { WaitingForAYes } from './waiting-version'
@@ -31,7 +32,7 @@ function FileTab({ workflow, onSaved }: { workflow: Workflow; onSaved: () => voi
   return (
     <div className="space-y-3">
       <FileEditor source={source} onChange={setSource} />
-      {save.isError && <p role="alert" className="text-sm text-destructive">{failureOf(save.error)}</p>}
+      <ErrorNote error={failureOf(save.error)} className="text-sm" />
       <div className="flex gap-2">
         <Button
           disabled={!changed || !good || save.isLoading}
@@ -87,7 +88,7 @@ function Head({ workflow, onStart }: { workflow: Workflow; onStart: () => void }
         {facts.length > 0 && <p className="text-sm text-muted-foreground">It asks for {facts.map((one) => `${one.label} (${one.says})`).join(', ')}.</p>}
         <FilledIn given={given} />
         {workflow.module_is_off ? <p className="text-sm text-foreground">{workflow.module_is_off}</p> : workflow.kept_elsewhere && <p className="text-sm text-muted-foreground">{workflow.kept_elsewhere}</p>}
-        {archive.isError && <p role="alert" className="text-sm text-destructive">{failureOf(archive.error)}</p>}
+        <ErrorNote error={failureOf(archive.error)} className="text-sm" />
       </div>
       {canAct && (
         <div className="flex gap-2">

@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
 
-import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,27 +17,11 @@ import {
   type PdlcProvenanceInfo,
   type PdlcReleaseRecord,
 } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 import { formatImageRefWithoutDigest, formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
 
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/i
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-function extractReleaseError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
-}
 
 function alertRulesBadge(info: PdlcAlertRulesInfo): { label: string; status: StatusVariant } {
   if (info.outcome === 'could not check') return { label: 'Could not check', status: 'warning' }
@@ -339,7 +323,7 @@ function StartReleaseForm({
     : ''
   const [digest, setDigest] = useState(prefill)
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const handleSubmit = async (event: FormEvent) => {
@@ -365,7 +349,7 @@ function StartReleaseForm({
         onRefresh?.()
       }
     } catch (err) {
-      setError(extractReleaseError(err, 'Could not start signed release.'))
+      setError(errorText(err, 'Could not start signed release.'))
     } finally {
       setSubmitting(false)
     }
@@ -400,7 +384,7 @@ function StartReleaseForm({
         </Button>
       </div>
       {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <ErrorNote error={error} />
     </form>
   )
 }
@@ -551,7 +535,7 @@ function LinkIncidentForm({
 }: {
   runId: string
   releases: readonly PdlcReleaseRecord[]
-  onError: (msg: string | null) => void
+  onError: (msg: ErrorNoteText | null) => void
   onLinked?: () => void
 }) {
   const [targetType, setTargetType] = useState<'ticket' | 'room'>('ticket')
@@ -580,7 +564,7 @@ function LinkIncidentForm({
       setMatchReason('')
       onLinked?.()
     } catch (err) {
-      onError(extractReleaseError(err, 'Could not link incident.'))
+      onError(errorText(err, 'Could not link incident.'))
     } finally {
       setBusy(false)
     }
@@ -672,7 +656,7 @@ export function LinkedIncidentsCard({
   const releases = proof.releases ?? []
   const incidents = proof.incidents ?? []
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   if (incidents.length === 0 && releases.length === 0) return null
 
@@ -683,7 +667,7 @@ export function LinkedIncidentsCard({
       await unlinkPdlcReleaseIncident(item.release_id, item.link_id)
       onRefresh?.()
     } catch (err) {
-      setError(extractReleaseError(err, 'Could not unlink incident.'))
+      setError(errorText(err, 'Could not unlink incident.'))
     } finally {
       setUnlinkingId(null)
     }
@@ -719,7 +703,7 @@ export function LinkedIncidentsCard({
         <p className="text-xs text-muted-foreground">No incidents linked to this release yet.</p>
       )}
 
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <ErrorNote error={error} />
 
       {canAct && releases.length > 0 && (
         <LinkIncidentForm

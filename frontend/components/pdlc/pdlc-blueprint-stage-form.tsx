@@ -7,8 +7,7 @@
  */
 import { useState } from 'react'
 
-import { extractBlueprintError } from '@/components/chatbot/blueprint-approval-summary'
-import { StatusBadge } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -16,6 +15,7 @@ import {
   type PdlcBlueprintRecord,
   type StageBlueprintResponse,
 } from '@/lib/api/pdlc-blueprints'
+import { errorText } from '@/lib/error-text'
 
 function parseAllowlist(raw: string): string[] {
   return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
@@ -35,7 +35,7 @@ export function PdlcBlueprintStageForm({
   const [allowlistText, setAllowlistText] = useState((blueprint.allowlist ?? []).join(', '))
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   const connectorAction = blueprint.connector_action ?? ''
   const redactFields = blueprint.redact_fields ?? []
@@ -61,7 +61,7 @@ export function PdlcBlueprintStageForm({
       })
       onStaged(res)
     } catch (err) {
-      setError(extractBlueprintError(err, 'Could not stage automation blueprint.'))
+      setError(errorText(err, 'Could not stage automation blueprint.'))
     } finally {
       setBusy(false)
     }
@@ -136,7 +136,7 @@ export function PdlcBlueprintStageForm({
         </span>
       </label>
 
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <ErrorNote error={error} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" disabled={!confirmed || !allowlistReady || busy}>
           {busy ? 'Staging…' : 'Stage for Staging'}

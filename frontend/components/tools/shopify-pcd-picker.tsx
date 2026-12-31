@@ -14,6 +14,7 @@ import { StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { apiClient } from '@/lib/api-client'
+import { WORKFLOWS_HREF } from '@/lib/workflow-links'
 
 export const SHOPIFY_PCD_REDACT_FIELDS = [
   'customer.email',
@@ -143,10 +144,10 @@ export function ShopifyPcdPicker({
             <code className="font-mono text-foreground">redact_fields</code> ({SHOPIFY_PCD_REDACT_FIELDS.join(', ')}).
           </p>
           <p className="text-xs text-muted-foreground">
-            Setup: 1) Create a workflow in <strong>Workflows</strong> with <code className="font-mono text-foreground">profile: shopify_hmac</code> and all four <code className="font-mono text-foreground">redact_fields</code> above; 2) In <strong>Shopify Admin → Settings → Notifications → Webhooks</strong>, point your order/fulfilment webhook to that workflow trigger URL.
+            Setup: 1) Create a workflow in <strong>Workflows</strong> with <code className="font-mono text-foreground">profile: shopify_hmac</code> and all four <code className="font-mono text-foreground">redact_fields</code> above; 2) In <strong>Shopify Admin → Settings → Notifications → Webhooks</strong>, add your order/fulfilment webhook with a temporary https address on a site you control (real orders may be sent there until you change it), and copy the key shown under the list; 3) Paste that key into the workflow, turn it on, and give Shopify the address it shows.
           </p>
           <Button asChild size="sm" variant="outline">
-            <Link href="/workflows">Open Webhook Workflows</Link>
+            <Link href={WORKFLOWS_HREF}>Open Webhook Workflows</Link>
           </Button>
         </div>
 

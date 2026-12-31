@@ -8,14 +8,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Workflow } from 'lucide-react'
 
-import { extractBlueprintError } from '@/components/chatbot/blueprint-approval-summary'
 import {
   getPdlcBlueprint,
   listPdlcBlueprints,
   type BlueprintApprovalCardPayload,
   type PdlcBlueprintRecord,
 } from '@/lib/api/pdlc-blueprints'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
+import { errorText } from '@/lib/error-text'
 import { PdlcBlueprintRow } from './pdlc-blueprint-row'
+
 
 export interface PdlcBlueprintPanelProps {
   readonly appId?: string
@@ -36,17 +38,22 @@ export function PdlcBlueprintPanel({
   const [approvalCards, setApprovalCards] = useState<Record<string, BlueprintApprovalCardPayload>>({})
   const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
+  const [loadError, setLoadError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
 
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
+    const failed = `Could not load the automation blueprints${appName ? ` for ${appName}` : ''}.`
     try {
       const res = await listPdlcBlueprints(appId)
-      if (gen === reqGenRef.current && res && Array.isArray(res.blueprints)) setItems(res.blueprints)
-    } catch {
-      if (gen === reqGenRef.current) setItems([])
+      if (gen !== reqGenRef.current) return
+      const loaded = Array.isArray(res?.blueprints)
+      if (loaded) setItems(res.blueprints)
+      setLoadError(loaded ? null : errorText(null, failed))
+    } catch (err) {
+      if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
@@ -73,28 +80,30 @@ export function PdlcBlueprintPanel({
       setApprovalCards((prev) => ({ ...prev, [bp.id]: detail.approval_card }))
       setExpandedApprovalId(bp.id)
     } catch (err) {
-      setErrorMsg(extractBlueprintError(err, 'Could not load blueprint approval card.'))
+      setErrorMsg(errorText(err, 'Could not load blueprint approval card.'))
     }
   }
 
   return (
     <section
+      id={appId ? `blueprints-${appId}` : undefined}
       aria-label={appName ? `Automation blueprints for ${appName}` : 'Automation blueprints'}
       data-testid={appId ? `pdlc-blueprint-panel-${appId}` : 'pdlc-blueprint-panel'}
-      className="border-t border-border pt-3 space-y-3"
+      className="scroll-mt-6 border-t border-border pt-3 space-y-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Workflow className="h-4 w-4 text-primary" aria-hidden="true" />
           <h4 className="text-xs font-semibold text-foreground">Automation Blueprints</h4>
         </div>
-        <span className="text-xs text-muted-foreground">{items.length} configured</span>
+        {!loadError && <span className="text-xs text-muted-foreground">{items.length} configured</span>}
       </div>
       {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
-      {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+      <ErrorNote error={errorMsg} />
+      <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />
       {loading && items.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading automation blueprints…</p>
-      ) : items.length === 0 ? (
+      ) : loadError && items.length === 0 ? null : items.length === 0 ? (
         <p className="text-xs text-muted-foreground">No automation blueprints composed yet.</p>
       ) : (
         <div className="space-y-2.5">

@@ -17,6 +17,7 @@ import { useWorkflow, useWorkflowDraft, useWorkflowRuns } from '@/hooks/use-work
 import { workflowDraftHref, workflowHref, workflowRunHref } from '@/lib/workflow-links'
 import type { TurnWorkflowCard } from '@/types'
 import type { Draft, Workflow, WorkflowRunRow } from '@/types/workflows'
+import { ErrorDetails } from '@/components/shared'
 import { Changes, DraftEnd, HowItStarts, Warnings } from './draft-parts'
 import { failureOf } from './say'
 import { StartForm } from './start-form'
@@ -112,7 +113,13 @@ function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<stri
 
 /** What a read says until its answer is here. */
 function NotHere({ error }: { error: unknown }) {
-  return <section className={CARD}><p role={error ? 'alert' : 'status'} className="text-sm text-muted-foreground">{error ? failureOf(error) : 'Loading the workflow…'}</p></section>
+  const failed = failureOf(error)
+  return (
+    <section className={CARD}>
+      <p role={failed ? 'alert' : 'status'} className="text-sm text-muted-foreground">{failed?.message ?? 'Loading the workflow…'}</p>
+      <ErrorDetails details={failed?.details} />
+    </section>
+  )
 }
 
 function OfDraft({ id }: { id: string }) {

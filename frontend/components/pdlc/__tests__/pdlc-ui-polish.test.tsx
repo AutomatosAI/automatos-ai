@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => window.location.pathname,
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({

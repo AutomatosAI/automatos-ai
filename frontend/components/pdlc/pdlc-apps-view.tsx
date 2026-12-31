@@ -5,9 +5,10 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { FolderGit2, GitPullRequest } from 'lucide-react'
 
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
+import { EmptyState, ErrorNote, type ErrorNoteText, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
 import {
@@ -27,6 +28,8 @@ import {
   type PdlcGithubLinkResponse,
   type PdlcModuleStatus,
 } from '@/lib/api/pdlc'
+import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
+import { errorText } from '@/lib/error-text'
 import { PdlcAppEditor } from './pdlc-app-editor'
 import { PdlcBlueprintPanel } from './pdlc-blueprint-panel'
 import { PdlcDeployTargetsPanel } from './pdlc-deploy-targets-panel'
@@ -36,6 +39,10 @@ import { PdlcCompoundQueueTab } from './pdlc-compound-queue-tab'
 import { PdlcReviewBotPanel } from './pdlc-review-bot-panel'
 import { PdlcSettingsPanel } from './pdlc-settings-panel'
 import { PdlcTicketBar } from './pdlc-ticket-bar'
+import { useCanActPdlc } from './pdlc-change-proof-helpers'
+import { usePdlcTab, type PdlcTab } from './use-pdlc-tab'
+
+const VIEW_ONLY = 'You can look here, but not connect apps or start checks. Ask a workspace admin for editor access.'
 
 const LEVEL_BADGE: Record<PdlcAppLevel, { label: string; status: StatusVariant }> = {
   connected: { label: 'Connected', status: 'neutral' },
@@ -56,23 +63,6 @@ function waitWithRef(ms: number, timerRef: { current: ReturnType<typeof setTimeo
   })
 }
 
-function extractApiError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
-}
-
 function AppLevelVerifyControls({
   app,
   canManage,
@@ -87,7 +77,7 @@ function AppLevelVerifyControls({
   const [verifyingTraceable, setVerifyingTraceable] = useState(false)
   const [verifyingReleasable, setVerifyingReleasable] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const mountedRef = useRef(true)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -159,7 +149,7 @@ function AppLevelVerifyControls({
     } catch (err) {
       if (mountedRef.current) {
         setStatusMsg(null)
-        setErrorMsg(extractApiError(err, 'Traceable verification failed.'))
+        setErrorMsg(errorText(err, 'Traceable verification failed.'))
       }
     } finally {
       if (mountedRef.current) setVerifyingTraceable(false)
@@ -191,7 +181,7 @@ function AppLevelVerifyControls({
     } catch (err) {
       if (mountedRef.current) {
         setStatusMsg(null)
-        setErrorMsg(extractApiError(err, 'Releasable verification failed.'))
+        setErrorMsg(errorText(err, 'Releasable verification failed.'))
       }
     } finally {
       if (mountedRef.current) setVerifyingReleasable(false)
@@ -223,7 +213,7 @@ function AppLevelVerifyControls({
         )}
       </div>
       {statusMsg && !errorMsg && <p role="status" className="text-muted-foreground">{statusMsg}</p>}
-      {errorMsg && <p role="alert" className="text-destructive">{errorMsg}</p>}
+      <ErrorNote error={errorMsg} />
     </div>
   )
 }
@@ -247,7 +237,8 @@ function AppCard({
   const [running, setRunning] = useState(false)
   const [pendingRun, setPendingRun] = useState<{ commit: string; runId: string } | null>(null)
   const [baselineMsg, setBaselineMsg] = useState<string | null>(null)
-  const [baselineError, setBaselineError] = useState<string | null>(null)
+  const [baselineError, setBaselineError] = useState<ErrorNoteText | null>(null)
+  const canAct = useCanActPdlc()
   const mountedRef = useRef(true)
   const baselineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const level = LEVEL_BADGE[app.level]
@@ -295,7 +286,7 @@ function AppCard({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setBaselineError(err instanceof Error ? err.message : 'Baseline check failed.')
+        setBaselineError(errorText(err, 'Baseline check failed.'))
       }
     } finally {
       if (mountedRef.current) setRunning(false)
@@ -321,7 +312,7 @@ function AppCard({
             {app.repository} · folder {app.folder} · branch {app.default_branch}
           </p>
         </div>
-        <Button size="sm" variant="outline" onClick={onEdit}>Edit</Button>
+        {canAct && <Button size="sm" variant="outline" onClick={onEdit}>Edit</Button>}
       </div>
 
       {protection && !protection.protected && protection.missing_reasons.length > 0 && (
@@ -349,7 +340,7 @@ function AppCard({
             <span>No main baseline recorded yet.</span>
           )}
         </div>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:justify-end">
+        {canAct && <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:justify-end">
           <Input
             aria-label={`Baseline commit SHA for ${app.name}`}
             className="h-8 min-w-0 flex-1 font-mono text-xs sm:min-w-[280px]"
@@ -366,10 +357,10 @@ function AppCard({
               Retry resume
             </Button>
           )}
-        </div>
+        </div>}
       </div>
       {baselineMsg && !baselineError && <p role="status" className="text-xs text-muted-foreground">{baselineMsg}</p>}
-      {baselineError && <p role="alert" className="text-xs text-destructive">{baselineError}</p>}
+      <ErrorNote error={baselineError} />
       <AppLevelVerifyControls
         app={app}
         canManage={canManage}
@@ -383,11 +374,18 @@ function AppCard({
 }
 
 function RecentChangesSection({ changes }: { changes: readonly PdlcChangeSummary[] }) {
+  const canAct = useCanActPdlc()
   return (
     <section aria-label="Recent pull request proofs" className="space-y-3">
       <h2 className="text-lg font-semibold text-foreground">Recent changes</h2>
       {changes.length === 0 ? (
-        <EmptyState icon={GitPullRequest} title="No pull request proofs yet" description="Paste a GitHub pull request URL above to run checks, evaluate risk, and collect approvals." />
+        <EmptyState
+          icon={GitPullRequest}
+          title="No pull request proofs yet"
+          description={canAct
+            ? 'Paste a GitHub pull request URL above to run checks, evaluate risk, and collect approvals.'
+            : 'Checks appear here once someone with editor access starts one.'}
+        />
       ) : (
         <div className="divide-y divide-border rounded-xl border border-border bg-card">
           {changes.map((item) => (
@@ -422,8 +420,6 @@ function RecentChangesSection({ changes }: { changes: readonly PdlcChangeSummary
   )
 }
 
-export type PdlcTab = 'apps' | 'targets' | 'clusters' | 'reviews' | 'compound'
-
 export interface PdlcAppsViewProps {
   moduleStatus?: PdlcModuleStatus
   baselinePollMs?: number
@@ -443,10 +439,12 @@ function PdlcStatusBanners({
   return (
     <>
       {error ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          <span>{error instanceof Error ? error.message : 'Could not refresh PDLC data.'}</span>
+        <ErrorNote
+          error={errorText(error, 'Could not refresh PDLC data.')}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
+        >
           <Button size="sm" variant="outline" onClick={onRetry}>Retry</Button>
-        </div>
+        </ErrorNote>
       ) : null}
       {sandboxesEnabled === false && (
         <div role="status" className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm text-foreground">
@@ -465,7 +463,7 @@ async function fetchOptionalGithubLink(): Promise<{
     return { link: await getPdlcGithubLink(), unavailable: null }
   } catch (err) {
     if ((err as { status?: number })?.status === 403) {
-      return { link: null, unavailable: extractApiError(err, 'Pair this browser to link your GitHub account.') }
+      return { link: null, unavailable: errorText(err, 'Pair this browser to link your GitHub account.').message }
     }
     throw err
   }
@@ -486,6 +484,7 @@ function ConnectedAppsSection({
   onEdit: (app: PdlcApp) => void
   onBaselineDone: () => void
 }) {
+  const canAct = useCanActPdlc()
   return (
     <section aria-label="Connected apps" className="space-y-3">
       <h2 className="text-lg font-semibold text-foreground">Connected apps</h2>
@@ -493,7 +492,9 @@ function ConnectedAppsSection({
         <EmptyState
           icon={FolderGit2}
           title="No apps connected yet"
-          description="Connect a repository to detect setup and check commands from its protected branch."
+          description={canAct
+            ? 'Connect a repository to detect setup and check commands from its protected branch.'
+            : 'Apps appear here once someone with editor access connects one.'}
         />
       ) : (
         <div className="space-y-3">
@@ -512,27 +513,6 @@ function ConnectedAppsSection({
       )}
     </section>
   )
-}
-
-const VALID_PDLC_TABS = new Set<string>(['apps', 'targets', 'reviews', 'compound'])
-const PDLC_TAB_HREF: Readonly<Record<string, string>> = {
-  apps: '/pdlc',
-  targets: '/pdlc/targets',
-  reviews: '/pdlc/reviews',
-  compound: '/pdlc/compound',
-}
-
-function normalizePdlcTab(tab?: string | null): string | null {
-  if (!tab) return null
-  const mapped = tab === 'clusters' ? 'targets' : tab
-  return VALID_PDLC_TABS.has(mapped) ? mapped : null
-}
-
-function resolveInitialPdlcTab(initialTab?: PdlcTab): string {
-  const fromProp = normalizePdlcTab(initialTab)
-  if (fromProp) return fromProp
-  if (typeof window === 'undefined') return 'apps'
-  return normalizePdlcTab(new URLSearchParams(window.location.search).get('tab')) ?? 'apps'
 }
 
 function useScrollIntoViewOnOpen(active: boolean, trigger: number, focusSelector?: string) {
@@ -614,6 +594,7 @@ export function PdlcAppsView({
   const wsCtx = useWorkspaceOptional()
   const role = wsCtx?.workspace?.role ?? 'viewer'
   const canManage = role === 'owner' || role === 'admin'
+  const canAct = useCanActPdlc()
   const {
     apps, protections, changes, policy, setPolicy, githubLink, setGithubLink,
     githubLinkUnavailable, loading, error, loadAll,
@@ -621,30 +602,15 @@ export function PdlcAppsView({
 
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
   const [editorFocusTick, setEditorFocusTick] = useState(0)
-  const [activeTab, setActiveTab] = useState<string>(() => resolveInitialPdlcTab(initialTab))
+  const { activeTab, opened, selectTab } = usePdlcTab(initialTab)
   const isInitialLoading = loading && apps.length === 0 && !policy
+  useScrollToHash(!isInitialLoading)
   const editorRef = useScrollIntoViewOnOpen(Boolean(editing) && !isInitialLoading, editorFocusTick, '#pdlc-app-name')
-  const selectTab = (nextTab: string) => {
-    setActiveTab(nextTab)
-    const targetHref = PDLC_TAB_HREF[nextTab]
-    if (targetHref && typeof window !== 'undefined' && window.location.pathname !== targetHref) {
-      router.replace(targetHref as never)
-    }
-  }
   const openEditor = (target: PdlcApp | 'new') => {
-    setActiveTab('apps')
+    selectTab('apps')
     setEditing(target)
     setEditorFocusTick((n) => n + 1)
-    if (typeof window !== 'undefined' && window.location.pathname !== PDLC_TAB_HREF.apps) {
-      const nextHref = target === 'new' ? `${PDLC_TAB_HREF.apps}?open=connect` : PDLC_TAB_HREF.apps
-      router.replace(nextHref as never)
-    }
   }
-
-  useEffect(() => {
-    const normalized = normalizePdlcTab(initialTab)
-    if (normalized) setActiveTab(normalized)
-  }, [initialTab])
 
   const consumedOpenQueryRef = useRef(false)
   useEffect(() => {
@@ -652,9 +618,7 @@ export function PdlcAppsView({
     const params = new URLSearchParams(window.location.search)
     if (params.get('open') !== 'connect') return
     consumedOpenQueryRef.current = true
-    setActiveTab('apps')
-    setEditing('new')
-    setEditorFocusTick((n) => n + 1)
+    if (canAct) openEditor('new')
     params.delete('open')
     const qs = params.toString()
     router.replace((qs ? `${window.location.pathname}?${qs}` : window.location.pathname) as never)
@@ -675,12 +639,9 @@ export function PdlcAppsView({
         title="Apps &"
         titleAccent="Change Proofs"
         subtitle="Connect repositories, verify branch protection, and prove pull requests in isolated sandboxes."
-        actions={
-          <Button onClick={() => openEditor('new')}>
-            Connect app
-          </Button>
-        }
+        actions={canAct ? <Button onClick={() => openEditor('new')}>Connect app</Button> : undefined}
       />
+      {!canAct && <ReadOnlyLine label={VIEW_ONLY} />}
 
       <Tabs value={activeTab} onValueChange={selectTab} className="space-y-4">
         <TabsList aria-label="PDLC sections">
@@ -697,7 +658,7 @@ export function PdlcAppsView({
             onRetry={() => void loadAll()}
           />
 
-          {editing && (
+          {editing && canAct && (
             <div ref={editorRef} data-testid="pdlc-app-editor-anchor">
               <PdlcAppEditor
                 key={editing === 'new' ? 'new' : editing.id}
@@ -712,10 +673,12 @@ export function PdlcAppsView({
             </div>
           )}
 
-          <div className="grid gap-4 xl:grid-cols-2">
-            <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
-            <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
-          </div>
+          {canAct && (
+            <div className="grid gap-4 xl:grid-cols-2">
+              <PdlcProvePrBar apps={apps} onStarted={() => void loadAll()} />
+              <PdlcTicketBar apps={apps} onStarted={() => void loadAll()} />
+            </div>
+          )}
 
           <ConnectedAppsSection
             apps={apps}
@@ -738,16 +701,16 @@ export function PdlcAppsView({
           />
         </TabsContent>
 
-        <TabsContent value="targets" className="mt-0">
-          {activeTab === 'targets' && <PdlcDeployTargetsPanel canManage={canManage} />}
+        <TabsContent value="targets" forceMount className="mt-0 data-[state=inactive]:hidden">
+          {opened.has('targets') && <PdlcDeployTargetsPanel canManage={canManage} />}
         </TabsContent>
 
-        <TabsContent value="reviews" className="mt-0">
-          {activeTab === 'reviews' && <PdlcReviewBotPanel apps={apps} />}
+        <TabsContent value="reviews" forceMount className="mt-0 data-[state=inactive]:hidden">
+          {opened.has('reviews') && <PdlcReviewBotPanel apps={apps} />}
         </TabsContent>
 
-        <TabsContent value="compound" className="mt-0">
-          {activeTab === 'compound' && <PdlcCompoundQueueTab />}
+        <TabsContent value="compound" forceMount className="mt-0 data-[state=inactive]:hidden">
+          {opened.has('compound') && <PdlcCompoundQueueTab active={activeTab === 'compound'} />}
         </TabsContent>
       </Tabs>
     </div>

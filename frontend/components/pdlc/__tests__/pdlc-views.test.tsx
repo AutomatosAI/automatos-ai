@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  usePathname: () => window.location.pathname,
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
@@ -624,7 +625,9 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     render(<PdlcAppsView />)
     expect(await screen.findByText(APP_CHECKABLE.name)).toBeTruthy()
     expect(screen.getByText('Unavailable')).toBeTruthy()
-    expect(screen.getByTestId('pdlc-github-link-unavailable').textContent).toContain('Forbidden')
+    expect(screen.getByTestId('pdlc-github-link-unavailable').textContent).toContain(
+      'Pair this browser to link your GitHub account. You may not have permission.',
+    )
     expect(screen.queryByRole('button', { name: 'Link GitHub' })).toBeNull()
   })
 
@@ -782,6 +785,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     const scrollSpy = vi.fn()
     Element.prototype.scrollIntoView = scrollSpy
 
+    window.history.replaceState({}, '', '/pdlc/clusters')
     render(<PdlcAppsView initialTab="clusters" />)
     await screen.findByTestId('pdlc-clusters-panel')
     fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
@@ -792,7 +796,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
   })
 
 
-  it('navigates with ?open=connect from /pdlc/targets and auto-opens Connect an app on /pdlc?open=connect (#2256)', async () => {
+  it('opens the editor in place from /pdlc/targets, and on /pdlc?open=connect (#2256)', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
       if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
@@ -810,7 +814,9 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     render(<PdlcAppsView initialTab="targets" />)
     await screen.findByTestId('pdlc-clusters-panel')
     fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
-    expect(nav.replace).toHaveBeenCalledWith('/pdlc?open=connect')
+    expect(await screen.findByTestId('pdlc-app-editor-anchor')).toBeTruthy()
+    expect(window.location.pathname).toBe('/pdlc')
+    expect(nav.replace).not.toHaveBeenCalled()
     cleanup()
 
     // Mounting /pdlc?open=connect opens the editor, scrolls/focuses once loaded, and strips ?open=connect

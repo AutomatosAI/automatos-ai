@@ -14,6 +14,7 @@ import type { CardKind, RepeatAttempt, RunStep, Value, WorkflowRun } from '@/typ
 import { BackToWorkflows } from './back'
 import { RunCardPanel } from './run-card'
 import { RunControls } from './run-controls'
+import { ErrorNote } from '@/components/shared'
 import { ENGINE, failureOf, NOBODY_CAN, RUN_STATES, sayTime, sayWhoStarted } from './say'
 import { Items } from './step-items'
 import { Tickets } from './tickets'
@@ -30,7 +31,7 @@ function Approvals({ step, run }: { step: RunStep; run: string }) {
           {yes.can_take_back && <Button size="sm" variant="outline" disabled={takeBack.isLoading} onClick={() => takeBack.mutate(yes.card)}>Take this yes back</Button>}
         </div>
       ))}
-      {takeBack.isError && <p role="alert" className="text-destructive">{failureOf(takeBack.error)}</p>}
+      <ErrorNote error={failureOf(takeBack.error)} />
     </>
   )
 }

@@ -10,6 +10,7 @@ import { useCreateWorkflow } from '@/hooks/use-workflows-api'
 import { workflowHref } from '@/lib/workflow-links'
 import type { Example } from '@/types/workflows'
 import { FileEditor, useIsGood } from './file-editor'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 /** The file with another agent in the steps that name ``was``. The name is quoted, so it may have any sign in it. */
@@ -58,7 +59,7 @@ export function NewWorkflowDialog({ example, onClose }: { example: Example | nul
         </DialogHeader>
         {example?.agents.map((was) => <AgentChoice key={was} was={was} onChoose={(now) => choose(was, now)} />)}
         <FileEditor source={source} onChange={setSource} />
-        {create.isError && <p role="alert" className="text-sm text-destructive">{failureOf(create.error)}</p>}
+        <ErrorNote error={failureOf(create.error)} className="text-sm" />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button

@@ -146,7 +146,7 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
     show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
 
     fireEvent.change(screen.getByLabelText('Signature profile'), { target: { value: 'stripe_v1' } })
-    fireEvent.change(screen.getByLabelText('Vendor secret (optional)'), { target: { value: 'whsec_stripe_123' } })
+    fireEvent.change(screen.getByLabelText('Vendor secret (required)'), { target: { value: 'whsec_stripe_123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
 
     await waitFor(() => {
@@ -180,15 +180,62 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
     expect(call?.body).toEqual({ secret: 'shpss_super_secret', signature_profile: 'shopify_hmac' })
   })
 
+  it.each([
+    ['shopify_hmac', /Settings, Notifications, Webhooks/],
+    ['github_hmac', /when you add the webhook in GitHub/],
+    ['stripe_v1', /signing secret is on your endpoint/],
+  ])('says %s needs its own secret, where it is, and holds Turn on until it is given', (profile, where) => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    const turnOn = screen.getByRole('button', { name: 'Turn on' })
+    expect(turnOn).toBeEnabled()
+
+    fireEvent.change(screen.getByLabelText('Signature profile'), { target: { value: profile } })
+    const secret = screen.getByLabelText('Vendor secret (required)')
+    expect(secret).toHaveAccessibleDescription(where)
+    expect(turnOn).toBeDisabled()
+    fireEvent.change(secret, { target: { value: 'x'.repeat(15) } })
+    expect(turnOn).toBeDisabled()
+    fireEvent.change(secret, { target: { value: 'x'.repeat(16) } })
+    expect(turnOn).toBeEnabled()
+  })
+
+  it('can show the secret being typed, and hides the next one', () => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    const box = screen.getByLabelText('Vendor secret') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'a_long_password_1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show vendor secret' }))
+    expect(box.type).toBe('text')
+    fireEvent.change(box, { target: { value: '' } })
+    fireEvent.change(box, { target: { value: 'x' } })
+    expect(box.type).toBe('password')
+  })
+
+  it('says to use a stand-in address only while the workflow has none', () => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    fireEvent.change(screen.getByLabelText('Signature profile'), { target: { value: 'stripe_v1' } })
+    expect(screen.getByLabelText('Vendor secret (required)')).toHaveAccessibleDescription(/temporary https address on a site you control/)
+    cleanup()
+    const on = { ...WEBHOOK_ON, signature_profile: 'stripe_v1' }
+    show(<StartsByItself workflow={workflow(on)} itself={on} />)
+    expect(screen.getByLabelText('Vendor secret')).not.toHaveAccessibleDescription(/temporary https address/)
+  })
+
+  it('holds a rotation until the sending system\'s own secret is given', () => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    expect(screen.getByRole('button', { name: 'Confirm rotate secret' })).toBeDisabled()
+  })
+
   it('rotates secret with grace_minutes and displays one-time auto-generated secret', async () => {
     handlers['/webhook/rotate-secret'] = () => ({
       ok: true,
-      signature_profile: 'github_hmac',
+      signature_profile: 'standard_webhooks',
       secret_configured: true,
       secret: 'whsec_rotated_once',
       grace_expires_at: '2026-12-29T12:00:00Z',
     })
-    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    const itself = { ...WEBHOOK_ON, signature_profile: 'standard_webhooks' }
+    show(<StartsByItself workflow={workflow(itself)} itself={itself} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }))
     const region = screen.getByRole('region', { name: 'Rotate webhook secret' })
@@ -213,12 +260,12 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }))
     const region = screen.getByRole('region', { name: 'Rotate webhook secret' })
     fireEvent.change(within(region).getByLabelText('Grace window'), { target: { value: '0' } })
-    fireEvent.change(within(region).getByLabelText('New secret (optional)'), { target: { value: 'my_custom_key' } })
+    fireEvent.change(within(region).getByLabelText('New secret (required)'), { target: { value: 'my_custom_key_16' } })
     fireEvent.click(within(region).getByRole('button', { name: 'Confirm rotate secret' }))
 
     expect(await within(region).findByText(/Previous secret revoked immediately/)).toBeInTheDocument()
-    expect(within(region).queryByText('my_custom_key')).toBeNull()
-    expect((within(region).getByLabelText('New secret (optional)') as HTMLInputElement).value).toBe('')
+    expect(within(region).queryByText('my_custom_key_16')).toBeNull()
+    expect((within(region).getByLabelText('New secret (required)') as HTMLInputElement).value).toBe('')
   })
 })
 
@@ -266,8 +313,10 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
     expect(screen.getByText('rejected_auth')).toBeInTheDocument()
     expect(screen.getByText('rejected_payload')).toBeInTheDocument()
     expect(screen.getByText('failed_start')).toBeInTheDocument()
-    expect(screen.getByText('Redacted payloads retained for 7 days.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Replay delivery dlv-2' })).toBeDisabled()
+    expect(screen.getByText(/Redacted payloads retained for 7 days\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Replay delivery dlv-2' })).toBeNull()
+    expect(screen.getByText('Signature was wrong')).toBeInTheDocument()
+    expect(screen.getByText('Not kept')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Replay delivery dlv-4' })).not.toBeDisabled()
 
     // Expand payload preview
@@ -286,6 +335,13 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
       const replayCalls = calls.filter((c) => c.path.includes('/dlv-1/replay'))
       expect(replayCalls[1]?.body).toEqual({ override_fields: { priority: 'high' } })
     })
+  })
+
+  it('says a list of calls that could not load failed, not that there were none', async () => {
+    handlers['/webhook/deliveries'] = () => { throw Object.assign(new Error('Internal Server Error'), { status: 500 }) }
+    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByText('No webhook deliveries recorded yet.')).toBeNull()
   })
 
   it('filters deliveries by exact backend outcome values', async () => {
@@ -358,6 +414,7 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
     expect((screen.getByLabelText('Signature profile') as HTMLSelectElement).value).toBe('stripe_v1')
 
     // Turn on -> receive activation secret -> save secret clears banner
+    fireEvent.change(screen.getByLabelText(/^Vendor secret \(/), { target: { value: 'whsec_stripe_1234' } })
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
     expect(await screen.findByText('whsec_activation_once')).toBeInTheDocument()
@@ -369,11 +426,13 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
 
     // Turn on again -> confirm banner visible -> rotate secret clears banner
     view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    fireEvent.change(screen.getByLabelText(/^Vendor secret \(/), { target: { value: 'whsec_stripe_1234' } })
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     view.rerenderNode(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
     expect(await screen.findByText('whsec_activation_once')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    fireEvent.change(screen.getByLabelText('New secret (required)'), { target: { value: 'another_vendor_secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm rotate secret' }))
     await waitFor(() => expect(screen.queryByText('whsec_activation_once')).toBeNull())
     expect(screen.getByText(/Previous secret/)).toBeInTheDocument()

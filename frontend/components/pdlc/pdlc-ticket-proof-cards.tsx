@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -13,6 +13,7 @@ import {
   type PdlcPeopleCard,
   type PdlcReviewRoundItem,
 } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 
 const BUILD_BADGE: Record<PdlcBuildOutcome, { label: string; status: StatusVariant }> = {
   built: { label: 'Built (unsigned)', status: 'success' },
@@ -71,7 +72,7 @@ function PeopleCardAction({
 }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   const submit = async (decision: 'done' | 'no') => {
     setBusy(true)
@@ -83,7 +84,7 @@ function PeopleCardAction({
       })
       onAnswered?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record response.')
+      setError(errorText(err, 'Could not record response.'))
     } finally {
       setBusy(false)
     }
@@ -95,7 +96,7 @@ function PeopleCardAction({
       {card.yours ? (
         <div className="space-y-2">
           <Textarea rows={2} placeholder="Optional note" value={reason} onChange={(e) => setReason(e.target.value)} />
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          <ErrorNote error={error} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={busy} onClick={() => void submit('done')}>{confirmLabel}</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit('no')}>{declineLabel}</Button>

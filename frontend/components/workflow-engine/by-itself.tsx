@@ -20,18 +20,54 @@ import {
 } from '@/hooks/use-workflows-api'
 import { apiClient } from '@/lib/api-client'
 import type { ByItself, WebhookTestResponse, Workflow } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf, sayTime } from './say'
 import { WebhookDeliveries } from './webhook-deliveries'
 
 const SELECT_CLS = 'h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-const SIGNATURE_PROFILES = [
+interface SignatureProfile {
+  readonly value: string
+  readonly label: string
+  /** Where to find the secret, where one must be given. The others get one made here when none is. */
+  readonly whereSecretIs?: string
+  /** True when that system shows its secret only after it has been given an address to call. */
+  readonly needsAddress?: boolean
+  /** What the empty box says. */
+  readonly placeholder?: string
+}
+
+const SIGNATURE_PROFILES: readonly SignatureProfile[] = [
   { value: 'standard_webhooks', label: 'Standard Webhooks' },
-  { value: 'shopify_hmac', label: 'Shopify HMAC' },
-  { value: 'github_hmac', label: 'GitHub HMAC' },
-  { value: 'stripe_v1', label: 'Stripe v1' },
+  {
+    value: 'shopify_hmac',
+    label: 'Shopify HMAC',
+    whereSecretIs: 'In Shopify, open Settings, Notifications, Webhooks. The key is below the list, once it has a webhook in it.',
+    needsAddress: true,
+  },
+  {
+    value: 'github_hmac',
+    label: 'GitHub HMAC',
+    whereSecretIs: 'Choose a long password. Enter the same one as the secret when you add the webhook in GitHub.',
+    placeholder: 'Choose a password',
+  },
+  {
+    value: 'stripe_v1',
+    label: 'Stripe v1',
+    whereSecretIs: "In Stripe, open Developers, Webhooks. The signing secret is on your endpoint's page.",
+    needsAddress: true,
+  },
   { value: 'bearer_secret', label: 'Bearer Secret' },
-] as const
+]
+/** The server's own floor for a supplied secret (`HMAC_MIN_SECRET`, services/workflow_engine/webhook_profiles.py). */
+const MIN_SUPPLIED_SECRET = 16
+
+const profileOf = (value: string) => SIGNATURE_PROFILES.find((one) => one.value === value)
+const whereSecretIs = (profile: string) => profileOf(profile)?.whereSecretIs
+
+/** True when `secret` is one the server would take: long enough, or left out where one is made for you. */
+const secretWillDo = (profile: string, secret: string) =>
+  whereSecretIs(profile) === undefined || secret.trim().length >= MIN_SUPPLIED_SECRET
 
 const GRACE_OPTIONS = [
   { value: 0, label: '0 minutes (immediate revoke)' },
@@ -81,7 +117,72 @@ function ProfilePicker({
   )
 }
 
-function RotateSecretPanel({ workflowId, onRotated }: { workflowId: string; onRotated: () => void }) {
+/** Where to find the secret, where one must be given. Nothing for the others. */
+function SecretHint({ id, profile, hasAddress }: { id: string; profile: string; hasAddress: boolean }) {
+  const where = whereSecretIs(profile)
+  if (!where) return null
+  return (
+    <p id={id} className="text-xs text-muted-foreground">
+      {where}
+      {!hasAddress && profileOf(profile)?.needsAddress && ' It asks for an address first: give a temporary https address on a site you control, because real events may be sent there, and swap in the one you get here as soon as the workflow is on.'}
+      {' '}It must be at least {MIN_SUPPLIED_SECRET} characters.
+    </p>
+  )
+}
+
+/** A webhook's secret. It says whether one is needed, and where to find it, before the button is pressed. */
+function SecretField({
+  id,
+  name,
+  profile,
+  value,
+  onChange,
+  hasAddress = false,
+  mustType = false,
+}: {
+  id: string
+  name: string
+  profile: string
+  value: string
+  onChange: (value: string) => void
+  /** The workflow is on, so its address is already known. */
+  hasAddress?: boolean
+  /** Nothing is made here when it is left blank, whatever the profile. */
+  mustType?: boolean
+}) {
+  const where = whereSecretIs(profile)
+  const hintId = `${id}-hint`
+  const required = mustType || where !== undefined
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (value === '') setShown(false)
+  }, [value])
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs font-medium text-foreground">{mustType ? name : `${name} (${required ? 'required' : 'optional'})`}</label>
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          type={shown ? 'text' : 'password'}
+          autoComplete="off"
+          required={required}
+          aria-describedby={where ? hintId : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={required ? profileOf(profile)?.placeholder ?? 'Paste the signing secret' : 'Leave blank to auto-generate'}
+        />
+        {value !== '' && (
+          <Button type="button" size="sm" variant="outline" aria-label={`${shown ? 'Hide' : 'Show'} ${name.toLowerCase()}`} onClick={() => setShown(!shown)}>
+            {shown ? 'Hide' : 'Show'}
+          </Button>
+        )}
+      </div>
+      <SecretHint id={hintId} profile={profile} hasAddress={hasAddress} />
+    </div>
+  )
+}
+
+function RotateSecretPanel({ workflowId, profile, onRotated }: { workflowId: string; profile: string; onRotated: () => void }) {
   const rotate = useRotateWebhookSecret(workflowId)
   const [open, setOpen] = useState(false)
   const [graceMinutes, setGraceMinutes] = useState<number>(60)
@@ -141,24 +242,14 @@ function RotateSecretPanel({ workflowId, onRotated }: { workflowId: string; onRo
                 ))}
               </select>
             </div>
-            <div className="space-y-1">
-              <label htmlFor={secretId} className="block text-xs font-medium text-foreground">New secret (optional)</label>
-              <Input
-                id={secretId}
-                type="password"
-                autoComplete="new-password"
-                value={customSecret}
-                onChange={(event) => setCustomSecret(event.target.value)}
-                placeholder="Leave blank to auto-generate"
-              />
-            </div>
+            <SecretField id={secretId} name="New secret" hasAddress profile={profile} value={customSecret} onChange={setCustomSecret} />
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" size="sm" disabled={rotate.isLoading} onClick={handleSubmit}>
+            <Button type="button" size="sm" disabled={rotate.isLoading || !secretWillDo(profile, customSecret)} onClick={handleSubmit}>
               {rotate.isLoading ? 'Rotating…' : 'Confirm rotate secret'}
             </Button>
           </div>
-          {rotate.isError && <p role="alert" className="text-xs text-destructive">{failureOf(rotate.error)}</p>}
+          <ErrorNote error={failureOf(rotate.error)} />
           {generatedSecret && (
             <div className="rounded-md border border-border bg-background p-2.5">
               <Copied label="New secret (copy now: it is not shown again)" text={generatedSecret} />
@@ -282,7 +373,7 @@ function TestWebhookPanel({ workflowId }: { workflowId: string }) {
         </div>
       </div>
       {inputError && <p role="alert" className="text-xs text-destructive">{inputError}</p>}
-      {test.isError && <p role="alert" className="text-xs text-destructive">{failureOf(test.error)}</p>}
+      <ErrorNote error={failureOf(test.error)} />
       <Button type="button" size="sm" variant="outline" disabled={test.isLoading} onClick={handleSend}>
         <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
         {test.isLoading ? 'Sending…' : 'Send test payload'}
@@ -369,35 +460,33 @@ function SignedCall({
         <div className="space-y-3 border-t border-border pt-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <ProfilePicker id={profileId} value={profile} onChange={setProfile} />
-            <div className="space-y-1">
-              <label htmlFor={vendorSecretId} className="block text-xs font-medium text-foreground">Vendor secret</label>
-              <Input
-                id={vendorSecretId}
-                type="password"
-                autoComplete="new-password"
-                value={vendorSecret}
-                onChange={(event) => {
-                  setVendorSecret(event.target.value)
-                  if (secretSaved) setSecretSaved(false)
-                }}
-                placeholder="Paste signing secret"
-              />
-            </div>
+            <SecretField
+              id={vendorSecretId}
+              name="Vendor secret"
+              hasAddress
+              mustType
+              profile={profile}
+              value={vendorSecret}
+              onChange={(value) => {
+                setVendorSecret(value)
+                if (secretSaved) setSecretSaved(false)
+              }}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={!vendorSecret.trim() || setSecret.isLoading}
+              disabled={!vendorSecret.trim() || !secretWillDo(profile, vendorSecret) || setSecret.isLoading}
               onClick={handleSaveSecret}
             >
               {setSecret.isLoading ? 'Saving…' : 'Save secret'}
             </Button>
             {secretSaved && <span role="status" className="text-xs text-foreground">Secret saved.</span>}
           </div>
-          {setSecret.isError && <p role="alert" className="text-xs text-destructive">{failureOf(setSecret.error)}</p>}
-          <RotateSecretPanel workflowId={workflowId} onRotated={onSecretChanged} />
+          <ErrorNote error={failureOf(setSecret.error)} />
+          <RotateSecretPanel workflowId={workflowId} profile={itself.signature_profile || 'standard_webhooks'} onRotated={onSecretChanged} />
         </div>
       )}
     </div>
@@ -516,7 +605,7 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
         {canAct && (
           <div className="flex gap-2">
             {can_turn_off && <Button variant="outline" disabled={turnOff.isLoading} onClick={() => turnOff.mutate(undefined, { onSuccess: turnOn.reset })}>{turnOff.isLoading ? 'Turning off…' : 'Turn off'}</Button>}
-            {can_turn_on && <Button disabled={turnOn.isLoading} onClick={handleTurnOn}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
+            {can_turn_on && <Button disabled={turnOn.isLoading || (isWebhook && !secretWillDo(setupProfile, setupSecret))} onClick={handleTurnOn}>{turnOn.isLoading ? 'Turning on…' : 'Turn on'}</Button>}
           </div>
         )}
       </div>
@@ -525,17 +614,7 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
       {isWebhook && canAct && can_turn_on && !itself.on && (
         <div className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
           <ProfilePicker id={setupProfileId} value={setupProfile} onChange={setSetupProfile} />
-          <div className="space-y-1">
-            <label htmlFor={setupSecretId} className="block text-xs font-medium text-foreground">Vendor secret (optional)</label>
-            <Input
-              id={setupSecretId}
-              type="password"
-              autoComplete="new-password"
-              value={setupSecret}
-              onChange={(event) => setSetupSecret(event.target.value)}
-              placeholder="Leave blank to auto-generate"
-            />
-          </div>
+          <SecretField id={setupSecretId} name="Vendor secret" profile={setupProfile} value={setupSecret} onChange={setSetupSecret} />
         </div>
       )}
       {address && itself.on && (
@@ -550,7 +629,7 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
       )}
       {isWebhook && canManageWebhooks && <TestWebhookPanel workflowId={workflow.id} />}
       {isWebhook && canManageWebhooks && <WebhookDeliveries workflowId={workflow.id} retentionDays={itself.replay_retention_days} />}
-      {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
+      <ErrorNote error={failureOf(failed)} className="text-sm" />
     </section>
   )
 }

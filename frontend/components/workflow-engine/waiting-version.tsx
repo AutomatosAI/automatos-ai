@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useLetRun } from '@/hooks/use-workflows-api'
 import type { WaitingVersion, Workflow } from '@/types/workflows'
 import { Changes, Warnings } from './draft-parts'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 /** Who has to say it, for somebody whose yes does not count or who is on their own here. */
@@ -39,7 +40,7 @@ export function WaitingForAYes({ workflow, waiting }: { workflow: Workflow; wait
       {canAct && waiting.may && (
         <Button disabled={letRun.isLoading} onClick={() => letRun.mutate(version)}>{letRun.isLoading ? 'Saving…' : `Let version ${version} run`}</Button>
       )}
-      {letRun.isError && <p role="alert" className="text-sm text-destructive">{failureOf(letRun.error)}</p>}
+      <ErrorNote error={failureOf(letRun.error)} className="text-sm" />
     </section>
   )
 }

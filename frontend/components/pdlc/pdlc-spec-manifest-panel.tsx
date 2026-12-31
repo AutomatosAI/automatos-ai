@@ -11,9 +11,10 @@ export function PdlcSpecManifestPanel({ proof }: { proof: PdlcChangeProof }) {
 
   return (
     <section
+      id="spec"
       aria-label="Living Spec and Context Manifest"
       data-testid="pdlc-spec-manifest-panel"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
+      className="scroll-mt-6 rounded-xl border border-border bg-card p-5 space-y-4"
     >
       <h2 className="text-base font-semibold text-foreground">Living Spec &amp; Context Manifest</h2>
       {!hasContent ? (

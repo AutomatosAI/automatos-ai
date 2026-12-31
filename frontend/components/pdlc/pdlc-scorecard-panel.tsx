@@ -9,9 +9,10 @@ export function PdlcScorecardPanel({ proof }: { proof: PdlcChangeProof }) {
 
   return (
     <section
+      id="scorecard"
       aria-label="Verification Scorecard"
       data-testid="pdlc-scorecard-panel"
-      className="rounded-xl border border-border bg-card p-5 space-y-4"
+      className="scroll-mt-6 rounded-xl border border-border bg-card p-5 space-y-4"
     >
       {!scorecard ? (
         <>

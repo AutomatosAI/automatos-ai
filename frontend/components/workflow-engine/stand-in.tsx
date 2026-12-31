@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useNameStandIn } from '@/hooks/use-workflows-api'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 /** An owner or admin lets someone else answer for a named person who is away. */
@@ -30,7 +31,7 @@ export function StandIn({ run, card, people }: { run: string; card: number; peop
         <Input aria-label="Why" placeholder="Why" className="w-56" value={reason} onChange={(event) => setReason(event.target.value)} />
         <Button type="submit" variant="outline" disabled={!person || !reason.trim() || name.isLoading}>Name them</Button>
       </form>
-      {name.isError && <p role="alert" className="mt-2 text-destructive">{failureOf(name.error)}</p>}
+      <ErrorNote error={failureOf(name.error)} className="mt-2" />
     </details>
   )
 }
