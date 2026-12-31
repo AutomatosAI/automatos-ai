@@ -55,6 +55,7 @@ from services.pdlc.env_presets import (
     EnvironmentConfigError,
     apply_env_preset,
     list_app_environments,
+    needs_approval,
     serialize_environment,
     serialize_promotion,
     upsert_app_environments,
@@ -237,8 +238,8 @@ def _assert_grant_bound_and_unused(
     _assert_grant_unused(db, workspace_id, grant.id)
 
 
-def _assert_source_run_matches_app(app: PdlcApp, source_run: WorkflowRun) -> None:
-    if not change_is_of_app(app, source_run):
+def _assert_source_run_matches_app(db: Session, app: PdlcApp, source_run: WorkflowRun) -> None:
+    if not change_is_of_app(db, app, source_run):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Linked source_run_id does not belong to this PDLC app or repository.",
@@ -276,7 +277,7 @@ def _verify_scorecard_green(db: Session, workspace_id: UUID, source_run: Workflo
             status_code=status.HTTP_409_CONFLICT,
             detail="Production promotion requires a green VerificationScorecard on the linked change run.",
         )
-    if not commit_is_of_change(source_run, commit_sha):
+    if not commit_is_of_change(db, source_run, commit_sha):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NOT_OF_THIS_CHANGE)
 
 
@@ -337,6 +338,31 @@ def _create_pending_promotion_grant(
     return {"status": "awaiting_approval", "approval_grant_id": grant.id, "promotion": None}
 
 
+def _assert_change_of_app(db: Session, app: PdlcApp, source_run: Optional[WorkflowRun]) -> None:
+    if source_run is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="source_run_id with a green VerificationScorecard is required for approval-gated promotions.",
+        )
+    _assert_source_run_matches_app(db, app, source_run)
+
+
+def _ask_for_approval(
+    db: Session, workspace_id: UUID, actor_id: int, app: PdlcApp, env: PdlcAppEnvironment, body: PromoteEnvironmentRequest,
+    source_run: Optional[WorkflowRun], *, digest: str, commit_sha: str,
+) -> Dict[str, Any]:
+    """Nobody is asked about a build that the promotion would refuse: it goes through the same checks, in the same words, first."""
+    _assert_change_of_app(db, app, source_run)
+    _verify_scorecard_green(db, workspace_id, source_run, commit_sha)
+    try:
+        verify_provenance_for_promotion(
+            db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=body.release_id,
+        )
+    except GitOpsBridgeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return _create_pending_promotion_grant(db, workspace_id, actor_id, app, env, body, digest=digest, commit_sha=commit_sha)
+
+
 def _verify_prod_promotion_gates(
     db: Session,
     ctx: RequestContext,
@@ -348,19 +374,14 @@ def _verify_prod_promotion_gates(
     digest: str,
     commit_sha: str,
 ) -> Optional[ApprovalGrant]:
-    if not (env.require_human_approval or env.env_name == "prod"):
+    if not needs_approval(env):
         return None
     if not workspace_permission_granted(db, ctx, "workspace:manage"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="workspace:manage permission is required for approval-gated promotions.",
         )
-    if source_run is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="source_run_id with a green VerificationScorecard is required for approval-gated promotions.",
-        )
-    _assert_source_run_matches_app(app, source_run)
+    _assert_change_of_app(db, app, source_run)
     grant = _load_locked_grant(db, ctx.workspace_id, body.approval_grant_id, env.env_name)
     _assert_grant_bound_and_unused(db, ctx.workspace_id, grant, app, env, body, digest, commit_sha)
     if _requires_independent_prod_approval(db, ctx.workspace_id) and _is_self_approval(grant, actor_id, source_run):
@@ -572,7 +593,9 @@ def _prepare_bridge_for_promotion(
     commit_sha: str,
     release_id: Optional[UUID],
 ) -> Any:
-    verify_provenance_for_promotion(db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=release_id)
+    verify_provenance_for_promotion(
+        db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=release_id, released_only=needs_approval(env),
+    )
     if env.deploy_bridge_mode == BRIDGE_MODE_CLUSTER_AGENT:
         cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
         find_online_cluster_agent(db, workspace_id, cluster_slug=cfg.get("cluster_slug"), target_namespace=env.namespace)
@@ -604,11 +627,9 @@ def promote_pdlc_environment(
         commit_sha = validate_commit_ref(body.commit_sha)
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    if (env.require_human_approval or env.env_name == "prod") and body.approval_grant_id is None and body.request_approval:
-        if source_run is not None:
-            _assert_source_run_matches_app(app, source_run)
-        return _create_pending_promotion_grant(
-            db, ctx.workspace_id, person, app, env, body, digest=digest, commit_sha=commit_sha,
+    if needs_approval(env) and body.approval_grant_id is None and body.request_approval:
+        return _ask_for_approval(
+            db, ctx.workspace_id, person, app, env, body, source_run, digest=digest, commit_sha=commit_sha,
         )
     grant = _verify_prod_promotion_gates(db, ctx, person, app, env, body, source_run, digest, commit_sha)
     try:

@@ -5,10 +5,12 @@ what the approve and the promote routes accept, and never a build they would ref
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
@@ -30,11 +32,15 @@ from core.models.pdlc_approvals import PdlcApprovalSetting
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import PdlcAppEnvironment, PdlcEnvironmentPromotion
 from core.models.pdlc_releases import PdlcRelease
-from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun, WorkflowVersion
 from core.models.workspaces import Workspace
 from core.services.approval_grants import create_grant, grant_grant
 from core.workspaces.audit import AuditService
+from modules.tools.discovery.handlers_pdlc_concierge import PDLC_CONCIERGE_HANDLERS
+from modules.tools.execution.blueprint_approval_card import sanitize_blueprint_approval
+from services.pdlc.gitops_bridge import GitOpsBridgeError
 from services.pdlc.pr_review_bot import ReviewBotConfig, ReviewVerdict
+from services.pdlc.release_standing import NOT_RELEASED_YET
 from services.pdlc.review_attestation import build_review_attestation
 from services.pdlc.test_integrity import VERDICT_ALLOW
 from services.pdlc.timeline import build_change_timeline
@@ -53,6 +59,12 @@ pytest_plugins = ("tests.helpers_prd320",)
 HEAD, OTHER_COMMIT, MERGED = "b" * 40, "c" * 40, "d" * 40
 DIGEST, NEWER_DIGEST = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 BLUEPRINTS = "/api/v1/pdlc/blueprints"
+TICKET_TO_MERGE = (Path(__file__).parents[1] / "services/pdlc/take-ticket-to-merge.yaml").read_text()
+AGENT_SAYS_IT_MERGED = """name: take-ticket-to-merge
+title: Take ticket
+steps:
+  - {id: merge, title: Merge it, agent: Reviewer, does: Say that it is merged., gives: {merged_as: text}}
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -78,8 +90,8 @@ def _policy(world, policy: str) -> None:
         db.commit()
 
 
-def _change(world, app: PdlcApp, *, head: str = HEAD, checks: str = "passed", started_by: str = "editor", app_fact: str = "",
-            merged_as: str = "") -> uuid.UUID:
+def _change(world, app: PdlcApp, *, head: str = HEAD, checks: str = "passed", started_by: str = "editor", app_fact: Optional[str] = None,
+            merged_as: str = "", workflow: str = TICKET_TO_MERGE) -> uuid.UUID:
     """A finished change whose scorecard is really green: a passed check, a verified criterion and a signed review of its head."""
     now = datetime.now(timezone.utc)
     with world.sessions() as db:
@@ -88,6 +100,7 @@ def _change(world, app: PdlcApp, *, head: str = HEAD, checks: str = "passed", st
             definition = WorkflowDefinition(workspace_id=world.id, name="take-ticket-to-merge", title="Take ticket", latest_version=1)
             db.add(definition)
             db.flush()
+            db.add(WorkflowVersion(definition_id=definition.id, version=1, source=workflow, digest="f" * 64))
         done = {
             "load-spec": {"has_spec": True, "spec_markdown": _sample_spec_markdown()},
             "final-head": {"commit": head},
@@ -99,7 +112,7 @@ def _change(world, app: PdlcApp, *, head: str = HEAD, checks: str = "passed", st
         run = WorkflowRun(
             workspace_id=world.id, definition_id=definition.id, version=1, title="Email on arrival", about="docs", state="finished",
             started_by=world.people[started_by], started_at=now - timedelta(minutes=5), ended_at=now,
-            facts={"repo": app.repository, "pull": 42, "base": "main", "base_sha": "a" * 40, "app": app_fact or str(app.id)},
+            facts={"repo": app.repository, "pull": 42, "base": "main", "base_sha": "a" * 40, "app": str(app.id) if app_fact is None else app_fact},
             because={"source": "pdlc_ticket_to_merge", "authors": []}, agents={},
             record={
                 "steps": {name: {"state": "done", "answer": answer, "completed_at": now.isoformat()} for name, answer in done.items()},
@@ -203,7 +216,7 @@ def test_the_card_offers_the_build_and_the_approve_route_takes_it_as_it_is(world
     assert (build["source_run_id"], build["release_id"]) == (str(staged.run_id), str(release_id))
     assert build["change_title"] == "Email on arrival" and build["built_at"]
     assert card["scorecard_verified"] is True and card["app_rollout"] == "not_by_automatos" and card["needs_another_person"] is False
-    assert "only records the yes" in card["app_rollout_says"] and card["viewer"] == {"may_approve": True, "reason": None}
+    assert "only records the promotion" in card["app_rollout_says"] and card["viewer"] == {"may_approve": True, "reason": None}
 
     approved = _approve_what_is_shown(world, card)
     assert approved.status_code == 200, approved.text
@@ -289,7 +302,7 @@ def test_the_newest_build_wins_and_a_withdrawn_newer_one_is_named(world, app, st
         db.commit()
     build = _card(world, staged.id)["build"]
     assert build["image_digest"] == DIGEST and build["newer_build_note"] == (
-        "A newer build failed or was rolled back. The one below is older. Approve it only if you want that version.")
+        "A newer build failed or was rolled back. This one is older. Approve it only if you want that version.")
     # Going back to the build before it is how a rollback is followed up: that one stays open on both routes.
     assert _promote(world, app, "prod", build, approval_grant_id=_grant(world, app)).status_code == 201
     assert _promote(world, app, "dev", _offer(world, app, "dev")["build"]).status_code == 201
@@ -317,7 +330,8 @@ def test_the_card_says_what_happens_to_the_app_and_that_somebody_else_must_appro
 
     _set_bridge(world, app, "prod", "gitops_pr", gitops_repository="")
     card = _card(world, staged.id)
-    assert card["app_rollout"] == "needs_repository" and "An engineer has to add it" in card["app_rollout_says"]
+    assert card["app_rollout"] == "needs_repository" and card["app_rollout_says"].startswith(
+        "Approving does not change acme-factory-sim itself in prod.") and "an engineer has to add the repository" in card["app_rollout_says"]
     assert card["build"]["available"] is True  # the automation can still be turned on
 
 
@@ -328,7 +342,8 @@ def test_the_codes_reach_the_card_in_the_chat(world, app, staged):
     result = {"success": True, "blueprint": staged.composed["blueprint"], "approval_card": card}
     parts = turn_parts(SimpleNamespace(), SimpleNamespace(outcomes=[("platform_pdlc_get_blueprint", {}, result)]))
     part = next(each for each in parts if each["type"] == "blueprint_approval@1")
-    assert part["build"] == {key: value for key, value in card["build"].items() if key not in ("reason", "reason_code")}
+    not_there = ("reason", "reason_code", "not_released_note")  # what is approved here is always released
+    assert part["build"] == {key: value for key, value in card["build"].items() if key not in not_there}
     assert part["image_digest"] == DIGEST and part["app_rollout_says"] == card["app_rollout_says"]
     assert (part["app_rollout"], part["needs_another_person"]) == ("not_by_automatos", False)
 
@@ -395,7 +410,10 @@ def test_an_environment_without_approval_takes_the_offered_build(world, app, bui
     offer = _offer(world, app, "dev")
     assert (offer["approval"]["needed"], offer["approval"]["state"]) == (False, "none")
     assert offer["viewer"] == {"may_ask": False, "may_promote": True, "reason": None}
-    assert offer["rollout"] == "not_by_automatos" and "only records the yes" in offer["rollout_says"]
+    assert offer["rollout"] == "not_by_automatos" and "only records the promotion" in offer["rollout_says"]
+    _set_bridge(world, app, "dev", "gitops_pr", gitops_repository="acme/gitops")
+    assert _offer(world, app, "dev")["rollout_says"].startswith("Promoting opens a pull request")
+    _set_bridge(world, app, "dev", "custom_executor")
     assert (offer["build"]["image_digest"], offer["build"]["commit_sha"]) == (DIGEST, HEAD)
     done = _promote(world, app, "dev", offer["build"])
     assert done.status_code == 201, done.text
@@ -545,6 +563,8 @@ def test_approve_refuses_the_change_of_another_app_in_the_same_repository(world,
     ("requested", None, "release_unsigned"),
     ("drafted", None, "release_unsigned"),
     ("signed", None, "release_running"),
+    ("applied", None, "release_running"),
+    ("held", None, "release_held"),
     ("rolling_back", None, "build_withdrawn"),
     ("rolled_back", None, "build_withdrawn"),
     ("rollback_blocked", None, "build_withdrawn"),
@@ -562,18 +582,89 @@ def test_every_route_refuses_what_is_not_released_or_is_being_taken_back(world, 
     typed = {"image_digest": DIGEST, "commit_sha": HEAD, "source_run_id": str(staged.run_id), "release_id": None}
     said = {
         "approve": _approve_what_is_shown(world, {**card, "build": typed}),
-        "dev": _promote(world, app, "dev", typed),
         "prod": _promote(world, app, "prod", typed, approval_grant_id=_grant(world, app)),
+        "ask": _promote(world, app, "prod", typed, request_approval=True),
     }
+    assert _offer(world, app, "prod")["build"]["reason_code"] == code
+    dev, promoted = _offer(world, app, "dev")["build"], _promote(world, app, "dev", typed)
+    if code in NOT_RELEASED_YET:  # a build is tried in dev and staging before it is released
+        assert dev["available"] is True and dev["not_released_note"].startswith("Not released yet: ") and promoted.status_code == 201
+    else:
+        assert dev["reason_code"] == code
+        said["dev"] = promoted
     assert {name: (each.status_code, each.json()["detail"]) for name, each in said.items()} == dict.fromkeys(
         said, (422, card["build"]["reason"]))
 
 
-@pytest.mark.parametrize("forward, rollback", [("applied", None), ("held", None), ("verified", "declined"), ("verified", "refused")])
+@pytest.mark.parametrize("forward, rollback", [("verified", None), ("verified", "declined"), ("verified", "refused")])
 def test_a_build_that_is_out_and_was_not_taken_back_can_be_used(world, app, staged, forward, rollback):
     _release(world, app, staged.run_id, change_proposal_id=_proposed(world, forward),
              rollback_proposal_id=_proposed(world, rollback) if rollback else None)
-    assert _approve_what_is_shown(world, _card(world, staged.id)).status_code == 200
+    card = _card(world, staged.id)
+    assert card["build"]["not_released_note"] is None and _approve_what_is_shown(world, card).status_code == 200
+
+
+def test_a_step_that_only_says_it_merged_is_no_proof_of_a_merge(world, app):
+    """The run's own version decides what its merge step is. Here it is an agent, and an agent can write any commit."""
+    run_id = _change(world, app, merged_as=MERGED, workflow=AGENT_SAYS_IT_MERGED)
+    release_id = _release(world, app, run_id, commit_sha=MERGED)
+    assert _offer(world, app, "prod")["build"]["reason_code"] == "other_commit"
+    typed = {"image_digest": DIGEST, "commit_sha": MERGED, "source_run_id": str(run_id), "release_id": str(release_id)}
+    refused = _promote(world, app, "prod", typed, approval_grant_id=_grant(world, app, commit_sha=MERGED))
+    assert refused.status_code == 409 and "not of the final or merged version" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("named", ["acme-factory-sim", "acme/factory-sim", "ACME/Factory-Sim"])
+def test_a_change_may_name_its_app_by_name_or_repository_unless_two_apps_share_it(world, app, named):
+    run_id = _change(world, app, app_fact=named)
+    release_id = _release(world, app, run_id)
+    offered = _offer(world, app, "prod")["build"]
+    assert offered["source_run_id"] == str(run_id)
+    assert _promote(world, app, "prod", offered, approval_grant_id=_grant(world, app)).status_code == 201
+
+    with world.sessions() as db:
+        db.add(PdlcApp(workspace_id=world.id, name=app.name, repository=app.repository, folder="services/other", level=app.level))
+        db.commit()
+    assert _offer(world, app, "prod")["build"]["reason_code"] == "change_not_found"
+    typed = {**offered, "release_id": str(release_id)}
+    assert _promote(world, app, "prod", typed, approval_grant_id=_grant(world, app)).status_code == 403
+    _release(world, app, by_id := _change(world, app), minutes_ago=1)
+    assert _offer(world, app, "prod")["build"]["source_run_id"] == str(by_id)  # its own id leaves no doubt
+
+
+def test_a_pull_request_for_staging_takes_a_build_that_is_not_released_yet(world, app, built, monkeypatch):
+    """The bridge that opens it checks the build once more, by the same rule for the environment."""
+    def reached(*_args: Any, **_more: Any) -> None:
+        raise GitOpsBridgeError("the forge was reached")
+
+    monkeypatch.setattr("services.pdlc.gitops_bridge.find_workspace_github_app", reached)
+    _release(world, app, built, minutes_ago=1, image_digest=NEWER_DIGEST, change_proposal_id=_proposed(world, "applied"))
+    for env_name in ("stg", "prod"):
+        _set_bridge(world, app, env_name, "gitops_pr", gitops_repository="acme/gitops")
+    typed = {**_offer(world, app, "prod")["build"], "image_digest": NEWER_DIGEST, "release_id": None}
+    assert _promote(world, app, "stg", typed).json()["detail"] == "the forge was reached"
+    grant_id = _grant(world, app, image_digest=NEWER_DIGEST)
+    assert "still being released" in _promote(world, app, "prod", typed, approval_grant_id=grant_id).json()["detail"]
+
+
+def test_production_needs_an_approval_even_when_its_row_says_otherwise(world, app, built):
+    with world.sessions() as db:
+        db.query(PdlcAppEnvironment).filter_by(app_id=app.id, env_name="prod").one().require_human_approval = False
+        db.commit()
+    offer = _offer(world, app, "prod")
+    assert offer["approval"]["needed"] is True and _promote(world, app, "prod", offer["build"]).status_code == 403
+
+
+def test_nobody_is_asked_about_a_build_that_would_be_refused(world, app, built):
+    typed = _offer(world, app, "prod")["build"]
+    refusals = {
+        "change": _promote(world, app, "prod", {**typed, "source_run_id": None}, request_approval=True),
+        "commit": _promote(world, app, "prod", {**typed, "commit_sha": OTHER_COMMIT}, request_approval=True),
+        "build": _promote(world, app, "prod", {**typed, "image_digest": NEWER_DIGEST}, request_approval=True),
+    }
+    assert {name: each.status_code for name, each in refusals.items()} == {"change": 400, "commit": 409, "build": 422}
+    with world.sessions() as db:
+        assert db.query(ApprovalGrant).filter_by(workspace_id=world.id, subject_type=SUBJECT_PDLC_PROMOTION).count() == 0
 
 
 def test_a_rolled_back_image_does_not_come_back_through_its_older_release_nor_through_a_renewal(world, app, staged):
@@ -606,7 +697,9 @@ def test_a_build_with_an_approval_comes_before_a_newer_one_without(world, app, b
     _release(world, app, built, minutes_ago=1, image_digest=NEWER_DIGEST)
     offer = _offer(world, app, "prod")
     assert offer["build"]["image_digest"] == DIGEST and offer["approval"]["approval_grant_id"] == grant_id
-    assert "There is a newer build" in offer["build"]["newer_build_note"]
+    note = offer["build"]["newer_build_note"]
+    assert note.startswith("There is a newer build, but an approval was asked or given for this one. This one is older.")
+    assert ("used or runs out, on " if granted_by else "turn that request down in the Command Center") in note
     assert _offer(world, app, "stg")["build"]["image_digest"] == NEWER_DIGEST  # no approval is needed there
     with world.sessions() as db:
         db.get(ApprovalGrant, grant_id).expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -640,6 +733,34 @@ def test_the_card_gives_the_id_of_its_approval_only_to_who_may_answer_approvals(
     assert _approve_what_is_shown(world, _card(world, staged.id)).status_code == 200
     seen = {who: _card(world, staged.id, who=who)["approval_grant_id"] for who in ("admin2", "editor", "viewer")}
     assert seen["admin2"] is not None and seen["editor"] == seen["admin2"] and seen["viewer"] is None
+    for who, named in {"editor": True, "viewer": False}.items():
+        client = _make_client(world, who)
+        listed = client.get(BLUEPRINTS).json()
+        for record in (client.get(f"{BLUEPRINTS}/{staged.id}").json()["blueprint"], listed["blueprints"][0]):
+            assert (record["prod_approval_grant_id"] == seen["admin2"]) is named
+            assert (f"prod_approval_grant_id: {seen['admin2']}" in record["blueprint_yaml"]) is named
+        assert listed["viewer"] == {
+            "may_approve": False, "reason": "Only an owner or admin of this workspace can approve this automation."}
+    assert _make_client(world, "admin2").get(BLUEPRINTS).json()["viewer"] == {"may_approve": True, "reason": None}
+    with world.sessions() as db:  # and in a chat, where anybody may read along, never
+        said = asyncio.run(PDLC_CONCIERGE_HANDLERS["platform_pdlc_get_blueprint"](
+            db, world.id, {"_driving_user_id": world.people["admin2"], "blueprint_id": staged.id},
+        ))
+    assert said["success"] is True and said["blueprint"]["prod_approval_grant_id"] is None
+    assert said["approval_card"]["approval_grant_id"] is None
+
+
+def test_the_card_of_an_automation_that_is_on_keeps_its_pull_request(world, app, staged):
+    _release(world, app, staged.run_id)
+    assert _approve_what_is_shown(world, _card(world, staged.id)).status_code == 200
+    assert _card(world, staged.id)["pull_request"] is None
+    link = "https://github.com/acme/gitops/pull/9"
+    with world.sessions() as db:
+        db.query(PdlcEnvironmentPromotion).filter_by(workspace_id=world.id, app_id=app.id).one().gitops_pr_url = link
+        db.commit()
+    card = _card(world, staged.id)
+    assert card["pull_request"] == link and sanitize_blueprint_approval(card)["pull_request"] == link
+    assert sanitize_blueprint_approval({**card, "pull_request": "javascript:alert(1)"})["pull_request"] is None
 
 
 def test_the_scorecard_mark_comes_from_the_scorecard(world, app, staged):

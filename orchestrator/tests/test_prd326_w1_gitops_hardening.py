@@ -225,7 +225,12 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
         )
         db.add(rel)
         # Real PDLC run stores app UUID under facts["app"]
-        run_real = _seed_run(db, ws.id, {"app": str(app.id), "repo": app.repository}, users["admin"].id)
+        run_real = _seed_run(
+            db, ws.id, {"app": str(app.id), "repo": app.repository, "commit": COMMIT_A}, users["admin"].id,
+        )
+        other_run = _seed_run(
+            db, ws.id, {"app": str(app.id), "repo": app.repository, "commit": COMMIT_B}, users["admin"].id,
+        )
         grant = create_grant(
             db, ws.id, subject_type=SUBJECT_PDLC_PROMOTION, subject_id=str(app.id),
             details={"app_id": str(app.id), "env_name": "prod", "image_digest": DIGEST_A, "commit_sha": COMMIT_A},
@@ -237,7 +242,7 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
             verify_provenance_for_promotion(db, ws.id, app, digest=DIGEST_A, commit_sha=COMMIT_B, release_id=rel.id)
         assert verify_provenance_for_promotion(db, ws.id, app, digest=DIGEST_A, commit_sha=COMMIT_A, release_id=rel.id)["verified"] is True
 
-        ws_id, app_id, run_id, rel_id, gid = ws.id, app.id, run_real.id, rel.id, grant.id
+        ws_id, app_id, run_id, other_run_id, rel_id, gid = ws.id, app.id, run_real.id, other_run.id, rel.id, grant.id
         owner = SimpleNamespace(id=users["owner"].id, clerk_user_id=users["owner"].clerk_user_id, email=users["owner"].email)
         db.commit()
 
@@ -251,10 +256,11 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
     assert r_deny.status_code == 403
 
     # With request_approval=True -> creates pending bound ApprovalGrant and returns awaiting_approval
-    r_req = client.post(
-        f"/api/v1/pdlc/apps/{app_id}/environments/prod/promote",
-        json={"image_digest": DIGEST_A, "commit_sha": COMMIT_A, "source_run_id": str(run_id), "request_approval": True},
-    )
+    with patch("api.pdlc_environments.build_verification_scorecard", return_value={"is_verified_good": True}):
+        r_req = client.post(
+            f"/api/v1/pdlc/apps/{app_id}/environments/prod/promote",
+            json={"image_digest": DIGEST_A, "commit_sha": COMMIT_A, "source_run_id": str(run_id), "request_approval": True},
+        )
     assert r_req.status_code == 201, r_req.text
     req_data = r_req.json()
     assert req_data["status"] == "awaiting_approval" and req_data["promotion"] is None
@@ -263,7 +269,7 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
         assert pending.status == GrantStatus.PENDING.value
         assert pending.details["app_id"] == str(app_id) and pending.details["commit_sha"] == COMMIT_A
 
-    # Scorecard head_sha mismatch rejected with 409 Conflict (while facts["app"] matched cleanly!)
+    # A commit that is not the change's own is rejected with 409 Conflict (while facts["app"] matched cleanly!)
     with patch(
         "api.pdlc_environments.build_verification_scorecard",
         return_value={"is_verified_good": True, "head_sha": COMMIT_B},
@@ -272,7 +278,7 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
             f"/api/v1/pdlc/apps/{app_id}/environments/prod/promote",
             json={
                 "image_digest": DIGEST_A, "commit_sha": COMMIT_A,
-                "source_run_id": str(run_id), "release_id": str(rel_id), "approval_grant_id": gid,
+                "source_run_id": str(other_run_id), "release_id": str(rel_id), "approval_grant_id": gid,
             },
         )
         assert r_sha.status_code == 409

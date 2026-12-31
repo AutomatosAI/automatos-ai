@@ -6,6 +6,7 @@ is what that route takes. It checks all of them again when a person presses the 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -45,6 +46,7 @@ from services.pdlc.build_to_approve import (
     rollout_of,
 )
 from services.pdlc.change_build import commit_is_of_change
+from services.pdlc.env_presets import needs_approval
 
 APPROVAL_NONE = "none"
 APPROVAL_PENDING = "pending"
@@ -53,7 +55,6 @@ APPROVAL_EXPIRED = "expired"
 APPROVAL_USED = "used"
 APPROVAL_BY_AN_ASKER = "given_by_an_asker"  # by who asked for it or worked on the change, where a second person is needed
 APPROVAL_NOT_SHOWN = "not_shown"  # to someone who may not read this workspace's approvals
-_WAITS_OR_GIVEN = frozenset({APPROVAL_PENDING, APPROVAL_GRANTED})
 _TOLD_OF = (GrantStatus.GRANTED.value, GrantStatus.PENDING.value, GrantStatus.EXPIRED.value)
 
 
@@ -63,8 +64,18 @@ class _Approval:
     grant: Optional[ApprovalGrant] = None
 
 
-def _needs_approval(env: PdlcAppEnvironment) -> bool:
-    return bool(env.require_human_approval) or env.env_name == "prod"
+def _way_out(approval: _Approval) -> Optional[str]:
+    """How to get from the build an approval holds on to, to the newer one. None when no approval holds this build."""
+    if approval.state == APPROVAL_PENDING:
+        return (
+            "To get the newer one, turn that request down in the Command Center, under Governance, Approvals, and then choose Check again."
+        )
+    if approval.state != APPROVAL_GRANTED or approval.grant is None:
+        return None
+    if approval.grant.expires_at is None:
+        return "The newer one is offered once this approval is used."
+    until = approval.grant.expires_at.astimezone(timezone.utc)
+    return f"The newer one is offered once this approval is used or runs out, on {until.day} {until:%B %Y at %H:%M} UTC."
 
 
 class _Offers:
@@ -87,8 +98,8 @@ class _Offers:
             run = _load_source_run(self.db, self.workspace_id, release.source_run_id)
             if run is None:
                 raise change_not_found()
-            _assert_source_run_matches_app(self.app, run)
-            if not commit_is_of_change(run, release.commit_sha):
+            _assert_source_run_matches_app(self.db, self.app, run)
+            if not commit_is_of_change(self.db, run, release.commit_sha):
                 raise other_commit()
             _verify_scorecard_green(self.db, self.workspace_id, run, release.commit_sha)
         except HTTPException as exc:
@@ -100,7 +111,7 @@ class _Offers:
         try:
             run = _load_source_run(self.db, self.workspace_id, release.source_run_id)
             if run is not None:
-                _assert_source_run_matches_app(self.app, run)
+                _assert_source_run_matches_app(self.db, self.app, run)
         except HTTPException:
             return None
         return run
@@ -109,19 +120,19 @@ class _Offers:
         """The newest build, or where an approval waits or was given for an older one, that one."""
         if (why := nowhere_to_deploy(self.db, self.workspace_id, env)) is not None:
             raise why
-        if not _needs_approval(env):
-            return find_build(self.db, self.workspace_id, self.app, change_for=self._any_change)
+        if not needs_approval(env):
+            return find_build(self.db, self.workspace_id, self.app, change_for=self._any_change, released_only=False)
         alive = any(not is_lapsed(grant) and grant.status != GrantStatus.EXPIRED.value for grant in grants)
         return find_build(
             self.db, self.workspace_id, self.app, change_for=self._checked_change,
-            prefer=(lambda build: self.approval_of(env, build, grants).state in _WAITS_OR_GIVEN) if alive else None,
+            pinned=(lambda build: _way_out(self.approval_of(env, build, grants))) if alive else None,
         )
 
     # --- its approval
 
     def grants_for(self, env: PdlcAppEnvironment) -> List[ApprovalGrant]:
         """The approvals asked or given for this app and environment, the newest first. None to who may not read approvals."""
-        if not self.may_answer or not _needs_approval(env):
+        if not self.may_answer or not needs_approval(env):
             return []
         details = ApprovalGrant.details
         return (
@@ -180,7 +191,7 @@ class _Offers:
             return only_a_person()
         if not self.may_run:
             return "You may look here, but not promote. Ask an owner, admin or editor of this workspace."
-        if not _needs_approval(env):
+        if not needs_approval(env):
             return None
         if not self.may_manage:
             return f"Only an owner or admin of this workspace can promote to {env.env_name}."
@@ -201,11 +212,11 @@ class _Offers:
             shown = offered(build, verb="Promote")
         except NotOffered as why:
             shown = not_offered(why)
-        needed = _needs_approval(env)
+        needed = needs_approval(env)
         if build is not None and needed:
             approval = self.approval_of(env, build, grants)
         why_not = self.why_not_promote(env, build, approval.grant)
-        rollout, says = rollout_of(env, self.app)
+        rollout, says = rollout_of(env, self.app, "Promoting")
         return {
             "build": shown, "rollout": rollout, "rollout_says": says,
             "approval": {

@@ -26,6 +26,7 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
 _TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]{5,18}(?:Z|[+-]\d{2}:\d{2})?$")
+_WEB_LINK_RE = re.compile(r"^https://[^\s<>\"']{1,400}$")
 _ALLOWED_ROLLOUTS = frozenset({"deploys_now", "pull_request", "needs_repository", "not_by_automatos"})
 _MAX_REDACT = 30
 
@@ -126,6 +127,7 @@ def sanitize_blueprint_approval(raw: Any) -> Optional[Dict[str, Any]]:
         "image_digest": _clean_shape(raw.get("image_digest"), _DIGEST_RE),
         "build": _clean_build(raw.get("build")),
         "approved_build": _clean_approved(raw.get("approved_build")),
+        "pull_request": _clean_shape(raw.get("pull_request"), _WEB_LINK_RE),
         "app_rollout": rollout if rollout in _ALLOWED_ROLLOUTS else None,
         "app_rollout_says": _clean_text(raw.get("app_rollout_says"), 400),
         "needs_another_person": raw.get("needs_another_person") is True,

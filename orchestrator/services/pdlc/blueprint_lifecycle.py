@@ -383,7 +383,7 @@ def _load_and_verify_source_run(
     )
     if run is None:
         raise BlueprintError("Linked PDLC change run not found in this workspace.", status_code=404)
-    if not change_is_of_app(app, run):
+    if not change_is_of_app(db, app, run):
         raise BlueprintError("Linked source_run_id does not belong to this PDLC app.", status_code=403)
     if not build_verification_scorecard(db, workspace_id, run).get("is_verified_good"):
         raise BlueprintError("Production approval requires a green VerificationScorecard on source_run_id.", status_code=409)
@@ -520,7 +520,7 @@ def _verify_prod_prerequisites(
     try:
         digest, full_ref = validate_immutable_image_ref(app, image_digest, image_ref)
         clean_sha = validate_commit_ref(commit_sha)
-        if not commit_is_of_change(run, clean_sha):
+        if not commit_is_of_change(db, run, clean_sha):
             raise BlueprintError(NOT_OF_THIS_CHANGE, status_code=409)
         verify_provenance_for_promotion(db, workspace_id, app, digest=digest, commit_sha=clean_sha, release_id=release_id)
     except GitOpsBridgeError as exc:

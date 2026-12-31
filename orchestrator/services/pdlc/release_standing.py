@@ -26,19 +26,27 @@ from services.pdlc.release_state import read_release_live_state
 RELEASED = "released"
 UNSIGNED = "release_unsigned"
 RELEASING = "release_running"
+HELD = "release_held"
 NOT_MADE = "release_not_made"
 WITHDRAWN = "build_withdrawn"
 
-# ``watching`` is a change that was applied, and only a signed change can be (``services.changes.states.moves_on``).
+# ``watching`` is a change that was applied and is still under check: the Executor may yet take it back.
 _BY_STATUS: Dict[str, str] = {
-    RELEASE_STATUS_RELEASED: RELEASED, RELEASE_STATUS_WATCHING: RELEASED, RELEASE_STATUS_RELEASING: RELEASING,
+    RELEASE_STATUS_RELEASED: RELEASED, RELEASE_STATUS_WATCHING: RELEASING, RELEASE_STATUS_RELEASING: RELEASING,
     RELEASE_STATUS_FAILED: WITHDRAWN, RELEASE_STATUS_ROLLED_BACK: WITHDRAWN,
 }
 _WHY_NOT: Dict[str, str] = {
     UNSIGNED: "The release of this build is waiting to be signed. Somebody has to sign it on its ticket first.",
-    RELEASING: "The release of this build is signed and still running. Come back when it is done.",
+    RELEASING: "This build is still being released. Come back when its release is done and checked.",
+    HELD: "The release of this build is held until somebody looks at it. Look at its ticket first.",
     NOT_MADE: "The release of this build was turned down or ran out before anything was released. Start a new signed release first.",
     WITHDRAWN: "This build failed or was rolled back, or a rollback of it was asked for. Start a new signed release first.",
+}
+# Fit for an environment that needs no approval, where a build is tried before it is released. Said next to the build there.
+NOT_RELEASED_YET: Dict[str, str] = {
+    UNSIGNED: "Not released yet: its release is waiting to be signed.",
+    RELEASING: "Not released yet: it is still being released.",
+    HELD: "Not released yet: its release is held until somebody looks at it.",
 }
 
 
@@ -57,6 +65,8 @@ def standing_of(db: Session, release: PdlcRelease) -> str:
         return WITHDRAWN
     if proposal is not None and _nothing_was_applied(proposal):
         return NOT_MADE
+    if proposal is not None and proposal.state == states.HELD:
+        return HELD
     return _BY_STATUS.get(status, UNSIGNED)
 
 
@@ -66,8 +76,9 @@ def _refuse(standing: str) -> BuildNotUsableError:
 
 def release_to_use(
     db: Session, workspace_id: UUID, app_id: UUID, *, digest: str, commit_sha: str, release_id: Optional[UUID] = None,
-) -> Optional[PdlcRelease]:
-    """The verified release that lets this image be deployed. None when there is no such release at all.
+    released_only: bool = True,
+) -> Optional[Tuple[PdlcRelease, str]]:
+    """The verified release that lets this image be deployed, and where it stands. None when there is no such release at all.
 
     Raises ``BuildNotUsableError`` when there is one and it may not be used. What happened last to the image counts, so one that was
     rolled back does not come back through an older release of it."""
@@ -89,10 +100,12 @@ def release_to_use(
         return None
     if next((standing for _row, standing in stands if standing in (RELEASED, WITHDRAWN)), None) == WITHDRAWN:
         raise _refuse(WITHDRAWN)
-    found = next((row for row, standing in asked if standing == RELEASED), None)
+    found = next((each for each in asked if each[1] == RELEASED), None)
+    if found is None and not released_only:
+        found = next((each for each in asked if each[1] in NOT_RELEASED_YET), None)
     if found is None:
         raise _refuse(asked[0][1])
     return found
 
 
-__all__ = ["NOT_MADE", "RELEASED", "RELEASING", "UNSIGNED", "WITHDRAWN", "release_to_use", "standing_of"]
+__all__ = ["HELD", "NOT_MADE", "NOT_RELEASED_YET", "RELEASED", "RELEASING", "UNSIGNED", "WITHDRAWN", "release_to_use", "standing_of"]

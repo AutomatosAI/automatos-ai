@@ -46,7 +46,7 @@ from core.workspaces.audit import AuditService
 from services.native_github import _github_request, find_workspace_github_app
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.build_provenance import ProvenanceVerificationError, validate_digest
-from services.pdlc.env_presets import app_slug_for
+from services.pdlc.env_presets import app_slug_for, needs_approval
 from services.pdlc.k8s_manifest_renderer import (
     SECRET_SYNC_EXTERNAL_SECRETS,
     SECRET_SYNC_SEALED_SECRETS,
@@ -175,8 +175,12 @@ def verify_provenance_for_promotion(
     commit_sha: str,
     release_id: Optional[UUID] = None,
     provenance_verifier: Optional[ProvenanceVerifierFn] = None,
+    released_only: bool = True,
 ) -> Dict[str, Any]:
-    """Verify image digest provenance via a verified ``PdlcRelease`` that was released and still stands, or ``provenance_verifier``."""
+    """Verify image digest provenance via a verified ``PdlcRelease`` that still stands, or ``provenance_verifier``.
+
+    ``released_only`` off is for an environment that needs no approval: a build is tried there before it is released. One that failed
+    or was rolled back is refused everywhere."""
     if provenance_verifier is not None:
         result = provenance_verifier(app, digest, commit_sha)
         if not result or not result.get("verified"):
@@ -185,9 +189,13 @@ def verify_provenance_for_promotion(
     from services.pdlc.release_standing import release_to_use
 
     clean_sha = validate_commit_ref(commit_sha)
-    rel = release_to_use(db, workspace_id, app.id, digest=digest, commit_sha=clean_sha, release_id=release_id)
-    if rel is not None:
+    found = release_to_use(
+        db, workspace_id, app.id, digest=digest, commit_sha=clean_sha, release_id=release_id, released_only=released_only,
+    )
+    if found is not None:
+        rel, standing = found
         return {
+            "standing": standing,
             "verified": True,
             "mode": app.provenance_mode,
             "release_id": str(rel.id),
@@ -427,7 +435,7 @@ def open_gitops_promotion_pr(
     digest, full_ref = validate_immutable_image_ref(app, image_digest, image_ref)
     verify_provenance_for_promotion(
         db, workspace_id, app, digest=digest, commit_sha=clean_sha,
-        release_id=release_id, provenance_verifier=provenance_verifier,
+        release_id=release_id, provenance_verifier=provenance_verifier, released_only=needs_approval(env),
     )
     bridge_cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
     gitops_repo = str(bridge_cfg.get("gitops_repository") or "").strip()

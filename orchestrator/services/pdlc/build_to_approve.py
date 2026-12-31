@@ -21,7 +21,12 @@ from core.models.pdlc_blueprints import (
     BLUEPRINT_STATUS_STAGED,
     PdlcAutomationBlueprint,
 )
-from core.models.pdlc_environments import BRIDGE_MODE_CLUSTER_AGENT, BRIDGE_MODE_GITOPS_PR, PdlcAppEnvironment
+from core.models.pdlc_environments import (
+    BRIDGE_MODE_CLUSTER_AGENT,
+    BRIDGE_MODE_GITOPS_PR,
+    PdlcAppEnvironment,
+    PdlcEnvironmentPromotion,
+)
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowRun
 from services.pdlc.blueprint_composer import BlueprintError
@@ -42,7 +47,7 @@ from services.pdlc.gitops_bridge import (
     verify_provenance_for_promotion,
 )
 from services.pdlc.release_build import commits_of_change
-from services.pdlc.release_standing import NOT_MADE, RELEASING, UNSIGNED, WITHDRAWN
+from services.pdlc.release_standing import HELD, NOT_MADE, NOT_RELEASED_YET, RELEASING, UNSIGNED, WITHDRAWN
 from services.pdlc.scorecard import build_verification_scorecard
 
 # The newest signed builds of one app that are looked at. Each one costs a scorecard, on a page that people open often.
@@ -60,8 +65,9 @@ _NEWER: Dict[str, str] = {
     NOT_MADE: "A newer build was not released.",
     UNSIGNED: "A newer build is waiting to be signed.",
     RELEASING: "A newer build is still being released.",
+    HELD: "The release of a newer build is held until somebody looks at it.",
 }
-_NEWER_WITHOUT_APPROVAL = "There is a newer build, but an approval was asked or given for the one below."
+_NEWER_WITHOUT_APPROVAL = "There is a newer build, but an approval was asked or given for this one."
 _NEWER_NOT_USABLE = "A newer build cannot be used yet."
 
 
@@ -111,6 +117,8 @@ class Build:
     commit_sha: str
     run: Optional[WorkflowRun]
     newer: Optional[str] = None  # why a newer build is not this one, as a sentence
+    way_out: Optional[str] = None  # how to get to the newer one, where the person can do something about it
+    not_released: Optional[str] = None  # said where a build is tried before it is released
 
 
 ChangeRule = Callable[[PdlcRelease], Optional[WorkflowRun]]
@@ -125,17 +133,22 @@ def offered(build: Build, *, verb: str = "Approve") -> Dict[str, Any]:
         "release_id": str(build.release.id),
         "built_at": build.release.created_at.isoformat() if build.release.created_at else None,
         "change_title": build.run.title if build.run is not None else None,
-        "newer_build_note": (
-            f"{build.newer} The one below is older. {verb} it only if you want that version." if build.newer else None
-        ),
+        "newer_build_note": _newer_note(build, verb), "not_released_note": build.not_released,
     }
+
+
+def _newer_note(build: Build, verb: str) -> Optional[str]:
+    if build.newer is None:
+        return None
+    note = f"{build.newer} This one is older. {verb} it only if you want that version."
+    return f"{note} {build.way_out}" if build.way_out else note
 
 
 def not_offered(why: NotOffered) -> Dict[str, Any]:
     return {
         "available": False, "reason_code": why.code, "reason": why.reason,
         "image_digest": None, "commit_sha": None, "source_run_id": None, "release_id": None,
-        "built_at": None, "change_title": None, "newer_build_note": None,
+        "built_at": None, "change_title": None, "newer_build_note": None, "not_released_note": None,
     }
 
 
@@ -152,8 +165,8 @@ def _signed_releases(
     return query.order_by(PdlcRelease.created_at.desc(), PdlcRelease.id.desc()).limit(MAX_BUILDS_LOOKED_AT).all()
 
 
-def _signed_digest(db: Session, workspace_id: UUID, app: PdlcApp, release: PdlcRelease) -> str:
-    """The digest as the write path pins it, once that path's provenance check says yes to this very release."""
+def _checked_build(db: Session, workspace_id: UUID, app: PdlcApp, release: PdlcRelease, released_only: bool) -> Build:
+    """The build with the digest as the write path pins it, once that path's provenance check says yes to this very release."""
     try:
         digest, _ref = validate_immutable_image_ref(app, release.image_digest)
     except GitOpsBridgeError:
@@ -162,70 +175,72 @@ def _signed_digest(db: Session, workspace_id: UUID, app: PdlcApp, release: PdlcR
             "This app does not say where its builds are kept. Add its image repository in the app's settings, then come back.",
         ) from None
     try:
-        verify_provenance_for_promotion(
-            db, workspace_id, app, digest=digest, commit_sha=release.commit_sha, release_id=release.id,
+        verified = verify_provenance_for_promotion(
+            db, workspace_id, app, digest=digest, commit_sha=release.commit_sha, release_id=release.id, released_only=released_only,
         )
     except BuildNotUsableError as why:
         raise NotOffered(why.code, str(why)) from None
     except GitOpsBridgeError:
         raise no_signed_build() from None
-    return digest
+    return Build(release, digest, release.commit_sha.lower(), None, not_released=NOT_RELEASED_YET.get(verified.get("standing", "")))
 
 
 def _each_build(
     db: Session, workspace_id: UUID, app: PdlcApp, change_for: ChangeRule, commits: Optional[Sequence[str]],
+    released_only: bool,
 ) -> Iterator[Tuple[Optional[Build], Optional[NotOffered]]]:
     for release in _signed_releases(db, workspace_id, app.id, commits):
         try:
-            digest = _signed_digest(db, workspace_id, app, release)
-            yield Build(release, digest, release.commit_sha.lower(), change_for(release)), None
+            build = _checked_build(db, workspace_id, app, release, released_only)
+            yield replace(build, run=change_for(release)), None
         except NotOffered as why:
             yield None, why
 
 
 def find_build(
     db: Session, workspace_id: UUID, app: PdlcApp, *, change_for: ChangeRule, commits: Optional[Sequence[str]] = None,
-    prefer: Optional[Callable[[Build], bool]] = None,
+    pinned: Optional[Callable[[Build], Optional[str]]] = None, released_only: bool = True,
 ) -> Build:
-    """The newest signed build of ``app`` that ``change_for`` accepts, or the newest of those that ``prefer`` likes.
+    """The newest signed build of ``app`` that ``change_for`` accepts, or the newest of those that are ``pinned`` by an approval.
+    ``pinned`` answers with how to get to the newer build, or None for one that nothing holds.
 
     Raises ``NotOffered`` with what stopped the newest one."""
     refusal: Optional[NotOffered] = None
     newest: Optional[Build] = None
-    for build, why in _each_build(db, workspace_id, app, change_for, commits):
+    for build, why in _each_build(db, workspace_id, app, change_for, commits, released_only):
         if build is None:
             refusal = refusal or (why if newest is None else None)
             continue
-        if newest is not None:
-            build = replace(build, newer=_NEWER_WITHOUT_APPROVAL)
-        elif refusal is not None:
-            build = replace(build, newer=_NEWER.get(refusal.code, _NEWER_NOT_USABLE))
-        if prefer is None or prefer(build):
-            return build
-        newest = newest or build
+        way_out = pinned(build) if pinned is not None else None
+        if newest is not None and way_out is not None:
+            return replace(build, newer=_NEWER_WITHOUT_APPROVAL, way_out=way_out)
+        if newest is None:
+            newest = replace(build, newer=_NEWER.get(refusal.code, _NEWER_NOT_USABLE)) if refusal is not None else build
+            if pinned is None or way_out is not None:
+                return newest
     if newest is None:
         raise refusal or no_signed_build()
     return newest
 
 
-def rollout_of(env: PdlcAppEnvironment, app: PdlcApp) -> Tuple[str, str]:
-    """What a promotion to ``env`` does to the app: a code, and the sentence that the card and Promote both show."""
+def rollout_of(env: PdlcAppEnvironment, app: PdlcApp, doing: str = "Approving") -> Tuple[str, str]:
+    """What a promotion to ``env`` does to the app: a code, and the sentence that the card (``Approving``) and Promote both show."""
     settings = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
     if env.deploy_bridge_mode == BRIDGE_MODE_CLUSTER_AGENT:
-        return ROLLOUT_DEPLOYS_NOW, f"This puts the build of {app.name} into {env.env_name} right away, on the connected cluster."
+        return ROLLOUT_DEPLOYS_NOW, f"{doing} puts this build of {app.name} into {env.env_name} right away, on the connected cluster."
     if env.deploy_bridge_mode != BRIDGE_MODE_GITOPS_PR:
         return ROLLOUT_NOT_BY_AUTOMATOS, (
-            f"Automatos does not put {app.name} into {env.env_name} itself: it only records the yes. Your own deployment has to "
+            f"Automatos does not put {app.name} into {env.env_name} itself: it only records the promotion. Your own deployment has to "
             "bring this build there."
         )
     if str(settings.get("gitops_repository") or "").strip():
         return ROLLOUT_PULL_REQUEST, (
-            f"This opens a pull request that puts the build of {app.name} into {env.env_name}. The app changes there when somebody "
+            f"{doing} opens a pull request that puts this build of {app.name} into {env.env_name}. The app changes there when somebody "
             "merges it."
         )
     return ROLLOUT_NEEDS_REPOSITORY, (
-        f"{app.name} itself does not change in {env.env_name}: Automatos does not know which repository holds its deployment "
-        "settings. An engineer has to add it to the environment first."
+        f"{doing} does not change {app.name} itself in {env.env_name}. To release it there, an engineer has to add the repository that "
+        "holds its deployment settings to the environment."
     )
 
 
@@ -292,11 +307,11 @@ def _find_for_blueprint(
         raise why
     if bp.source_run_id is not None:  # the change the automation was made for: only a build of that one will do
         run = _change_of_blueprint(db, workspace_id, app, bp.source_run_id)
-        return find_build(db, workspace_id, app, change_for=lambda _release: run, commits=commits_of_change(run))
+        return find_build(db, workspace_id, app, change_for=lambda _release: run, commits=commits_of_change(db, run))
 
     def change_for(release: PdlcRelease) -> WorkflowRun:
         found = _change_of_blueprint(db, workspace_id, app, release.source_run_id)
-        if not commit_is_of_change(found, release.commit_sha):
+        if not commit_is_of_change(db, found, release.commit_sha):
             raise other_commit()
         return found
 
@@ -326,7 +341,7 @@ def approval_card_fields(
     run = _change_on_card(db, workspace_id, bp, found)
     rollout, says = rollout_of(prod_env, app) if prod_env is not None else (None, None)
     return {
-        "build": build, "approved_build": None, "image_digest": build["image_digest"],
+        "build": build, "approved_build": None, "pull_request": None, "image_digest": build["image_digest"],
         "app_rollout": rollout, "app_rollout_says": says,
         "needs_another_person": _requires_independent_approval(db, workspace_id, run),
         "scorecard_verified": run is not None and bool(build_verification_scorecard(db, workspace_id, run).get("is_verified_good")),
@@ -341,12 +356,18 @@ def approved_card_fields(db: Session, workspace_id: UUID, bp: PdlcAutomationBlue
         .first()
         if bp.prod_approval_grant_id is not None else None
     )
+    last = (
+        db.query(PdlcEnvironmentPromotion)
+        .filter(PdlcEnvironmentPromotion.blueprint_id == bp.id, PdlcEnvironmentPromotion.workspace_id == workspace_id)
+        .order_by(PdlcEnvironmentPromotion.created_at.desc())
+        .first()
+    )
     details = grant.details if grant is not None and isinstance(grant.details, Mapping) else {}
     digest, commit = details.get("image_digest"), details.get("commit_sha")
     run = _change_on_card(db, workspace_id, bp, None)
     return {
         "build": None, "approved_build": {"image_digest": digest, "commit_sha": commit} if digest and commit else None,
-        "image_digest": digest, "app_rollout": None, "app_rollout_says": None, "needs_another_person": False,
+        "pull_request": last.gitops_pr_url if last is not None else None, "image_digest": digest, "app_rollout": None, "app_rollout_says": None, "needs_another_person": False,
         "scorecard_verified": run is not None and bool(build_verification_scorecard(db, workspace_id, run).get("is_verified_good")),
     }
 

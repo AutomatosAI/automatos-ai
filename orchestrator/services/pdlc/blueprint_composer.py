@@ -585,6 +585,15 @@ def serialize_blueprint(bp: PdlcAutomationBlueprint) -> Dict[str, Any]:
     }
 
 
+_APPROVAL_ID_LINE_RE = re.compile(r"^prod_approval_grant_id: \d+$", re.MULTILINE)
+
+
+def without_approval_id(record: Dict[str, Any]) -> Dict[str, Any]:
+    """The same blueprint for somebody who may not answer approvals. Its YAML names the approval too."""
+    yaml_text = _APPROVAL_ID_LINE_RE.sub("prod_approval_grant_id: withheld", record["blueprint_yaml"] or "")
+    return {**record, "prod_approval_grant_id": None, "blueprint_yaml": yaml_text}
+
+
 def _build_initial_blueprint_row(
     db: Session,
     workspace_id: UUID,
