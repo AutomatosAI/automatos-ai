@@ -428,7 +428,8 @@ async def pdlc_home(db: Session, workspace_id: UUID, params: Params) -> Answer:
     if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:read"):
         return {"success": False, "error_code": "not_allowed", "error": "playbooks:read permission required."}
     may_run = await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:execute")
-    viewer = Viewer(_actor_id_from_params(params), may_run=may_run)
+    may_edit = await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:update")
+    viewer = Viewer(_actor_id_from_params(params), may_run=may_run, may_edit=may_edit)
     return {"success": True, **await run_in_threadpool(home, db, workspace_id, viewer)}
 
 

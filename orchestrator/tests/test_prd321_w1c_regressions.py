@@ -171,7 +171,7 @@ def test_fetch_pr_metadata_fails_closed_on_commit_error_and_truncation(monkeypat
         yield _ask
 
     monkeypatch.setattr(prove_pr_mod.github, "reading", _fake_commits_error)
-    with pytest.raises(ProvePrError, match="commits"):
+    with pytest.raises(ProvePrError, match="GitHub did not answer"):
         asyncio.run(fetch_pr_metadata(ws_id, "acme/checkout", 102))
 
     @asynccontextmanager
@@ -184,7 +184,7 @@ def test_fetch_pr_metadata_fails_closed_on_commit_error_and_truncation(monkeypat
         yield _ask
 
     monkeypatch.setattr(prove_pr_mod.github, "reading", _fake_too_many)
-    with pytest.raises(ProvePrError, match="exceeds"):
+    with pytest.raises(ProvePrError, match="more than 1000 commits"):
         asyncio.run(fetch_pr_metadata(ws_id, "acme/checkout", 103))
 
 

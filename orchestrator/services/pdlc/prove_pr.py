@@ -15,7 +15,9 @@ from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from services.module_host.states import state_for
+from services.pdlc import refusals
 from services.pdlc.app_yaml import validate_branch_name
+from services.pdlc.github_words import NO_ANSWER, in_words
 from services.sandbox.protocol import validate_commit_sha
 from services.ticket_pull_request import (
     GITHUB_HOST,
@@ -252,6 +254,12 @@ def is_pdlc_enabled(db: Session, workspace_id: UUID) -> bool:
     return enabled
 
 
+def why_switched_off(db: Session, workspace_id: UUID) -> Optional[str]:
+    """None while PDLC is on, and otherwise what a person can do about it."""
+    enabled, source, _ = _resolve_enablement(db, workspace_id)
+    return None if enabled else refusals.switched_off(source)
+
+
 def ensure_prove_pr_workflow(
     db: Session, workspace_id: UUID, *, saved_by: int,
 ) -> Tuple[WorkflowDefinition, bool]:
@@ -268,10 +276,7 @@ def ensure_prove_pr_workflow(
                 note="Built-in PDLC Prove a pull request workflow",
             )
         except store.NameTaken:
-            raise ProvePrError(
-                "The 'Prove a pull request' workflow is archived in this workspace. "
-                "Restore it on the Workflows page first."
-            ) from None
+            raise ProvePrError(refusals.archived("Prove a pull request")) from None
         found = store.definition(db, workspace_id, saved.definition_id)
         just_created = True
     else:
@@ -300,9 +305,7 @@ def parse_github_pr_address(pr_url: str) -> PullRequestAddress:
         or not parsed.owner
         or not parsed.repo
     ):
-        raise ProvePrError(
-            "Invalid GitHub pull request URL. Expected https://github.com/<owner>/<repo>/pull/<number>."
-        )
+        raise ProvePrError(refusals.NOT_AN_ADDRESS)
     return parsed
 
 
@@ -358,20 +361,19 @@ async def _fetch_pr_commits(ask: Any, address: PullRequestAddress) -> List[Mappi
                 },
             )
         except Exception as exc:  # noqa: BLE001 — fail closed so commit authors are never silently omitted
-            raise ProvePrError(
-                f"Could not read pull request commits from GitHub to verify authorship: {exc}"
-            ) from exc
+            raise ProvePrError(in_words(exc)) from exc
         raw = resp.get("commits") if isinstance(resp, Mapping) else None
         if not isinstance(raw, list) and isinstance(resp, Mapping):
             raw = resp.get("files")
         if not isinstance(raw, list):
-            raise ProvePrError("GitHub pull request commits response was unreadable.")
+            logger.warning("[pdlc] GitHub gave no list of commits for %s#%s", address.repository, address.number)
+            raise ProvePrError(NO_ANSWER)
         commits.extend(item for item in raw if isinstance(item, Mapping))
         if len(raw) < PR_COMMITS_PER_PAGE:
             return commits
     raise ProvePrError(
-        f"Pull request exceeds {MAX_PR_COMMIT_PAGES * PR_COMMITS_PER_PAGE} commits; "
-        "complete authorship cannot be verified."
+        f"This change is made of more than {MAX_PR_COMMIT_PAGES * PR_COMMITS_PER_PAGE} commits, so we can't tell who made all of it. "
+        "Whoever made it has to split it into smaller changes."
     )
 
 
@@ -386,8 +388,10 @@ async def fetch_pr_metadata(workspace_id: UUID, repo: str, pull_number: int) -> 
                 {"owner": address.owner, "repo": address.repo, "pull_number": address.number},
             )
             commits = await _fetch_pr_commits(ask, address)
+    except ProvePrError:
+        raise
     except Exception as exc:  # noqa: BLE001 — surfaced as ProvePrError to route
-        raise ProvePrError(f"Could not read pull request from GitHub: {exc}") from exc
+        raise ProvePrError(in_words(exc)) from exc
 
     return _build_pr_metadata(address, pr_url, pull_data, commits)
 
@@ -404,7 +408,8 @@ def _build_pr_metadata(
         commit = validate_commit_sha(str(head.get("sha") or "").strip())
         branch = validate_branch_name(str(base.get("ref") or "").strip(), field="branch")
     except Exception as exc:  # noqa: BLE001 — validate external GitHub fields
-        raise ProvePrError(f"GitHub pull request returned invalid commit or branch: {exc}") from exc
+        logger.warning("[pdlc] GitHub gave no usable commit or branch for %s#%s: %s", address.repository, address.number, exc)
+        raise ProvePrError(NO_ANSWER) from exc
 
     head_repo = head.get("repo") if isinstance(head.get("repo"), Mapping) else {}
     base_repo = base.get("repo") if isinstance(base.get("repo"), Mapping) else {}
@@ -465,8 +470,7 @@ def start_prove_pr_run(
     defn, waits_confirmation = ensure_prove_pr_workflow(db, workspace_id, saved_by=actor_id)
     if waits_confirmation:
         raise WorkflowConfirmationRequiredError(
-            "The 'Prove a pull request' workflow requires a second person to confirm version "
-            f"{defn.latest_version} before runs can start.",
+            refusals.second_person(db, defn, actor_id),
             definition_id=defn.id,
             version=defn.latest_version,
         )

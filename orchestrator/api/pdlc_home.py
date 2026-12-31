@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -18,9 +18,10 @@ from core.database.database import get_db
 from core.models.pdlc_apps import PdlcApp
 from services.pdlc import send_back
 from services.pdlc.change_facts import LivePull
+from services.pdlc.github_words import GithubSaysNo
 from services.pdlc.home import home
 from services.pdlc.open_changes import with_checks
-from services.pdlc.pull_requests import GithubSaysNo, open_pulls, read_pull, write_comment
+from services.pdlc.pull_requests import open_pulls, read_pull, write_comment
 
 router = APIRouter(prefix="/api/v1/pdlc", tags=["pdlc-home"])
 
@@ -84,15 +85,15 @@ def _in_own_session(request: Request, ctx: RequestContext, do: Callable[[Session
         return found
 
 
-async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_back.Target, note: Optional[str]) -> LivePull:
-    """Write the comment and note it. The pull request, as GitHub gave it."""
+async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_back.Target, note: Optional[str]) -> Tuple[LivePull, bool]:
+    """Write the comment and note it. The pull request, as GitHub gave it, and whether this comment was written."""
     def in_session(do: Callable[[Session], Found]) -> Any:
         return asyncio.to_thread(_in_own_session, request, ctx, do)
 
     pull = await read_pull(ctx.workspace_id, to.repository, to.number)
     letter = await in_session(lambda db: send_back.begin(db, ctx.workspace_id, run_id, viewer_of(db, ctx), note, pull))
     if letter.body is None:
-        return pull
+        return pull, False
     try:
         url = await write_comment(ctx.workspace_id, to.repository, to.number, letter.body)
     except BaseException:
@@ -100,7 +101,7 @@ async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_ba
         raise
     await in_session(lambda db: send_back.finish(db, ctx.workspace_id, run_id, viewer_of(db, ctx), letter, url=url, has_note=bool(note and note.strip())))
     await in_session(lambda db: send_back.say_no(db, ctx.workspace_id, run_id, viewer_of(db, ctx), letter.to))
-    return pull
+    return pull, True
 
 
 @router.post("/changes/{run_id}/send-back", dependencies=[EXECUTOR])
@@ -110,10 +111,11 @@ async def send_pdlc_change_back(
 ) -> Dict[str, Any]:
     """Tell whoever made a change what is wrong with it, once for each version, as one comment on its pull request."""
     to = await asyncio.to_thread(_in_own_session, request, ctx, lambda db: send_back.target(db, ctx.workspace_id, run_id, viewer_of(db, ctx)))
-    latest = None
+    latest, is_written = None, False
     if to is not None:
         try:
-            latest = await _send(request, ctx, run_id, to, body.note)
+            latest, is_written = await _send(request, ctx, run_id, to, body.note)
         except GithubSaysNo as problem:
             raise _github_no(problem) from None
-    return await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest, latest is not None)
+    view = await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest, latest is not None)
+    return {**view, "note_added": is_written and bool(body.note and body.note.strip())}

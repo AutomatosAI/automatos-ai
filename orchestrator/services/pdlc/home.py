@@ -16,17 +16,20 @@ from core.models.pdlc_environments import GUARDRAIL_LIVE, PROMOTION_STATUS_LIVE,
 from core.models.pdlc_releases import RELEASE_STATUS_RELEASED, PdlcRelease
 from core.models.sandbox_sessions import OWNER_KIND_APP_BASELINE, STATUS_ACTIVE, SandboxSession
 from core.models.workflow_definitions import ENDED_STATES, OPEN_STATES, WorkflowDefinition, WorkflowRun
-from services.pdlc import plain_words
+from services.pdlc import plain_apps, plain_words
 from services.pdlc.app_check import app_tag_of
-from services.pdlc.change_facts import at_of
+from services.pdlc.change_facts import at_of, facts_in
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.change_words import Told, Viewer, apps_in, told
 from services.pdlc.plain_text import plain
-from services.pdlc.plain_words import APPROVAL, CHECKING, NOT_YET, RELEASE, SAFE, UNKNOWN
+from services.pdlc.plain_words import APPROVAL, CANNOT_DO, CHECKING, NOT_YET, RELEASE, SAFE, TICKET, UNCLEAR, UNKNOWN
 
 MOST_RUNS = 100
 WAITING_SHOWN, CHECKING_SHOWN, FINISHED_SHOWN = 10, 5, 10
 STILL_ASKED, THIS_WEEK = timedelta(days=30), timedelta(days=7)
+WAITS_FOR_ANOTHER = "Waiting for someone else to approve"
+# How the board says that nobody wants a ticket built any more.
+_TICKET_IS_OVER = ("done", "cancelled", "closed")
 _LAST_RELEASED, _LAST_CHECKED = "Last released", "Last checked"
 
 
@@ -34,13 +37,15 @@ def home(db: Session, workspace_id: UUID, viewer: Viewer, *, now: Optional[datet
     now = now or datetime.now(timezone.utc)
     apps = apps_in(db, workspace_id)
     changes = told(db, workspace_id, _runs(db, workspace_id, now), viewer, apps=apps)
-    waiting = sorted((one for one in changes if _waits_for(one, viewer)), key=_at, reverse=True)
+    again = _started_again(changes)
+    waiting = sorted((one for one in changes if one.run.id not in again and _waits_for(one, viewer)), key=_at, reverse=True)
     waiting.sort(key=_how_urgent)
     shown = {one.run.id for one in waiting}
-    going = sorted((one for one in changes if one.said.verdict == CHECKING and one.run.id not in shown), key=_at, reverse=True)
+    going = [one for one in changes if one.run.id not in shown and (one.said.verdict == CHECKING or _waits_for_another(one, viewer))]
+    going.sort(key=_at, reverse=True)
     return {
         "waiting": [one.words for one in waiting[:WAITING_SHOWN]], "waiting_total": len(waiting),
-        "checking": [one.words for one in going[:CHECKING_SHOWN]], "apps": _apps(db, workspace_id, apps, now),
+        "checking": [_going_words(one) for one in going[:CHECKING_SHOWN]], "apps": _apps(db, workspace_id, apps, viewer, now),
         "finished": _finished(changes, now),
     }
 
@@ -67,7 +72,29 @@ def _waits_for(one: Told, viewer: Viewer) -> bool:
         return False
     if one.reader.card is not None and one.reader.card.no is None:
         return True
+    if one.facts.ended_early in (UNCLEAR, CANNOT_DO):
+        return one.run.started_by == viewer.person and one.rows.ticket is not None and one.rows.ticket[1] not in _TICKET_IS_OVER
     return one.said.verdict in (NOT_YET, UNKNOWN) and _is_theirs(one, viewer.person)
+
+
+def _started_again(changes: Sequence[Told]) -> Set[UUID]:
+    """The runs of a ticket that a later run of the same ticket takes the place of."""
+    ours = sorted((one for one in changes if one.facts.kind == TICKET), key=lambda one: one.run.started_at)
+    newest = {_ticket_of(one): one.run.id for one in ours}
+    return {one.run.id for one in ours if one.run.state in ENDED_STATES and newest[_ticket_of(one)] != one.run.id}
+
+
+def _ticket_of(one: Told) -> str:
+    return str(facts_in(one.run).get("ticket") or one.run.id)
+
+
+def _waits_for_another(one: Told, viewer: Viewer) -> bool:
+    """A safe change of theirs, that somebody else has to approve."""
+    return viewer.person is not None and one.said.verdict == SAFE and one.reader.card is not None and _is_theirs(one, viewer.person)
+
+
+def _going_words(one: Told) -> Dict[str, Any]:
+    return {**one.words, "headline": WAITS_FOR_ANOTHER} if one.said.verdict == SAFE else one.words
 
 
 def _is_theirs(one: Told, person: int) -> bool:
@@ -85,18 +112,21 @@ def _how_urgent(one: Told) -> int:
 
 # --- the apps ---------------------------------------------------------------------------------------------------------------------
 
-def _apps(db: Session, workspace_id: UUID, apps: Sequence[PdlcApp], now: datetime) -> List[Dict[str, Any]]:
+def _apps(db: Session, workspace_id: UUID, apps: Sequence[PdlcApp], viewer: Viewer, now: datetime) -> List[Dict[str, Any]]:
     if not apps:
         return []
     released, checking = _last_released(db, workspace_id), _being_checked(db, workspace_id, now)
-    return [_app(app, released.get(app.id), app_tag_of(app.id) in checking) for app in apps]
+    return [_app(app, released.get(app.id), app_tag_of(app.id) in checking, viewer.may_edit) for app in apps]
 
 
-def _app(app: PdlcApp, released: Optional[datetime], is_checking: bool) -> Dict[str, Any]:
+def _app(app: PdlcApp, released: Optional[datetime], is_checking: bool, may_edit: bool) -> Dict[str, Any]:
     main = app.main_baseline if isinstance(app.main_baseline, Mapping) else None
     checked_at = str(main["checked_at"]) if main and main.get("checked_at") else None
     at, said = (released.isoformat(), _LAST_RELEASED) if released is not None else (checked_at, _LAST_CHECKED if checked_at else None)
-    return {"id": str(app.id), "name": plain(app.name), "href": f"/pdlc/apps/{app.id}", **plain_words.app_words(main, is_checking),
+    has_command = bool((app.check_command or "").strip())
+    return {"id": str(app.id), "name": plain(app.name), "href": f"/pdlc/apps/{app.id}", **plain_apps.app_words(main, is_checking),
+            "failing": plain_apps.failing(main), "fix": plain_apps.fix(main, is_checking=is_checking, has_command=has_command),
+            "check_again": plain_apps.check_again(may=may_edit, is_checking=is_checking, has_command=has_command),
             "at": at, "at_text": said, "commit": None}
 
 

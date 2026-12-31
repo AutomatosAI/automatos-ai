@@ -28,6 +28,7 @@ from services.pdlc.app_yaml import (
     validate_image_ref,
     validate_relative_repo_path,
 )
+from services.pdlc.github_words import in_words
 from services.workflow_engine.checks import github
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 
@@ -81,7 +82,11 @@ _CI_TEST_PATTERNS = (
 
 
 class DetectionError(RuntimeError):
-    """Raised when a repository cannot be read for detection."""
+    """Raised when a repository cannot be read for detection. ``said``: the same for the person who asked."""
+
+    def __init__(self, message: str, said: str = "We could not read this repository. You can still connect it, and fill in how to test it yourself.") -> None:
+        super().__init__(message)
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -583,7 +588,8 @@ async def _ensure_trusted_branch(ask: Any, repository: str, branch: str, branch_
         return
     raise DetectionError(
         f"Branch '{branch}' of {repository} is neither protected nor the default branch; "
-        "refusing to detect configuration from an untrusted branch."
+        "refusing to detect configuration from an untrusted branch.",
+        f"Anybody who works on this repository can change “{branch}”, so we don't take settings from it. Pick its main branch.",
     )
 
 
@@ -607,12 +613,13 @@ async def detect_app_from_github(
             await _ensure_trusted_branch(ask, repository, clean_branch, branch_data)
             commit_sha = str((branch_data.get("commit") or {}).get("sha") or "")
             if not commit_sha:
-                raise DetectionError(f"Could not resolve branch '{clean_branch}' in {repository}.")
+                raise DetectionError(
+                    f"Could not resolve branch '{clean_branch}' in {repository}.", f"GitHub has no branch “{clean_branch}” in this repository. Pick another one.")
             tree = await ask(_GET_TREE, {"tree_sha": commit_sha, "recursive": "1"})
             entries = tree.get("tree") if isinstance(tree.get("tree"), list) else []
             files = await _fetch_manifest_blobs(ask, entries, clean_folder)
     except (NoAnswer, CheckFailed) as exc:
-        raise DetectionError(f"Could not read {repository} ({clean_branch}): {exc}") from exc
+        raise DetectionError(f"Could not read {repository} ({clean_branch}): {exc}", in_words(exc)) from exc
     return detect_app_from_files(files, repository=repository, folder=clean_folder)
 
 

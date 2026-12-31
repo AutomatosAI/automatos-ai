@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -30,6 +31,7 @@ from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditService
 from core.workspaces.models import WorkspaceMember
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
+from services.pdlc import refusals
 from services.pdlc.alert_rules import alert_config_fingerprint, execute_alert_rules_check
 from services.pdlc.app_check import AppCheckRunningError, execute_app_check
 from services.pdlc.baseline_collector import baseline_run_lock, record_baseline_and_audit, schedule_baseline_collection
@@ -44,7 +46,7 @@ from services.pdlc.build_provenance import ProvenanceVerificationError, normaliz
 from services.pdlc.detect import DetectionError, detect_app_from_github
 from services.pdlc.env_presets import seed_default_environments_for_app
 from services.pdlc.github_checks import check_branch_protection
-from services.pdlc.pull_requests import in_words
+from services.pdlc.github_words import in_words
 from services.pdlc.release_state import (
     ReleaseNotFoundError, build_traceability_artifact_checks, verify_releasable_readiness,
 )
@@ -52,6 +54,7 @@ from services.sandbox.protocol import SandboxError, SandboxPolicyError, validate
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
 from services.workflow_engine.checks.github_pr import _fetch_branch_head_raw
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/pdlc/apps", tags=["pdlc-apps"])
 
 VIEWER = Depends(require_workspace_permission("playbooks:read"))
@@ -204,7 +207,7 @@ def _validate_mirror_url(raw: Optional[str]) -> Optional[str]:
     try:
         return validate_package_mirror_url(str(raw))
     except SandboxPolicyError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+        raise HTTPException(status_code=400, detail=refusals.setting(exc, "package_mirror_url")) from None
 
 
 def _validate_owner_member(db: Session, workspace_id: UUID, owner_user_id: Optional[int]) -> Optional[int]:
@@ -224,7 +227,7 @@ def _validate_owner_member(db: Session, workspace_id: UUID, owner_user_id: Optio
     ws_owner = db.query(Workspace.owner_id).filter(Workspace.id == workspace_id).scalar()
     if ws_owner is not None and int(ws_owner) == int(owner_user_id):
         return owner_user_id
-    raise HTTPException(status_code=400, detail="owner_user_id must belong to an active member of this workspace.")
+    raise HTTPException(status_code=400, detail="The owner of an app has to be someone in this workspace. Pick someone else.")
 
 
 def _validate_app_fields(values: Dict[str, Any], *, is_update: bool = False) -> Dict[str, Any]:
@@ -235,8 +238,10 @@ def _validate_app_fields(values: Dict[str, Any], *, is_update: bool = False) -> 
                 raise HTTPException(status_code=422, detail=f"{key} cannot be null.")
     try:
         _validate_text_fields(cleaned)
-    except (GitGrantError, AppYamlError, ProvenanceVerificationError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except GitGrantError:
+        raise HTTPException(status_code=400, detail=refusals.NOT_A_REPOSITORY) from None
+    except (AppYamlError, ProvenanceVerificationError) as exc:
+        raise HTTPException(status_code=400, detail=refusals.setting(exc)) from None
     if "package_mirror_url" in cleaned:
         cleaned["package_mirror_url"] = _validate_mirror_url(cleaned["package_mirror_url"])
     return cleaned
@@ -328,21 +333,18 @@ def _enforce_policy(db: Session, ctx: RequestContext, fields: Dict[str, Any]) ->
     if fields.get("allow_public_registries") is True and not caps.allows_public_package_registries:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Public package registries are disabled in this edition; configure package_mirror_url instead.",
+            detail="This copy of Automatos does not let apps fetch packages from the internet. Give the address of your own package mirror instead.",
         )
     if fields.get("merge_enabled") is True and not caps.core_pr_merge:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Enterprise workflow PR merge is disabled by the operator (ENTERPRISE_CORE_PR_MERGE_ENABLED is off).",
+            detail="Merging from here is switched off on this server. Whoever looks after the server can switch it on (ENTERPRISE_CORE_PR_MERGE_ENABLED).",
         )
     has_admin_field = any(k in ADMIN_ONLY_FIELDS for k in fields)
     if has_admin_field and not workspace_permission_granted(db, ctx, "workspace:manage"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Permission denied: workspace:manage is required to modify commands, image, mirror, "
-                "forks, container build, merge policy, or sensitive paths."
-            ),
+            detail=refusals.ONLY_ADMINS,
         )
     return has_admin_field
 
@@ -400,7 +402,7 @@ def _serialize_app(row: PdlcApp) -> Dict[str, Any]:
 def _get_app_or_404(db: Session, workspace_id: UUID, app_id: UUID) -> PdlcApp:
     row = db.query(PdlcApp).filter(PdlcApp.id == app_id, PdlcApp.workspace_id == workspace_id).first()
     if row is None:
-        raise HTTPException(status_code=404, detail="PDLC app not found.")
+        raise HTTPException(status_code=404, detail=refusals.NO_APP)
     return row
 
 
@@ -479,23 +481,24 @@ def _validate_detected_config(db: Session, workspace_id: UUID, raw: Any) -> Any:
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise HTTPException(status_code=400, detail="detected_config must be a JSON object.")
+        raise HTTPException(status_code=400, detail="We can't use what was found in the repository. Look at the repository again.")
     cleaned = dict(raw)
     if "sandbox_mode" in cleaned and cleaned["sandbox_mode"] is not None:
         try:
             cleaned["sandbox_mode"] = validate_sandbox_mode(cleaned["sandbox_mode"])
         except AppYamlError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            raise HTTPException(status_code=400, detail=refusals.setting(exc, "sandbox_mode")) from None
     if "deploy_credential_id" in cleaned and cleaned["deploy_credential_id"] is not None:
         from services.pdlc.zero_to_site import ZeroToSiteError, validate_firebase_deploy_credential
 
         raw_cid = cleaned["deploy_credential_id"]
         if isinstance(raw_cid, bool) or not isinstance(raw_cid, int):
-            raise HTTPException(status_code=400, detail="deploy_credential_id must be an integer.")
+            raise HTTPException(status_code=400, detail="We don't know that sign-in for hosting. Pick one from the list.")
         try:
             cred = validate_firebase_deploy_credential(db, workspace_id, raw_cid)
         except ZeroToSiteError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            logger.info("[pdlc] a sign-in for hosting was refused: %s", exc)
+            raise HTTPException(status_code=400, detail="We can't use that sign-in for hosting. Pick another one, or make a new one under Settings, then Credentials.") from None
         cleaned["deploy_credential_id"] = int(cred.id)
     return cleaned
 
@@ -522,7 +525,7 @@ def create_pdlc_app(
             db.add(row)
             db.flush()
     except IntegrityError:
-        raise HTTPException(status_code=409, detail="An app for this repository and folder already exists.") from None
+        raise HTTPException(status_code=409, detail="This folder of the repository is connected already. You find it on the Apps page.") from None
     seed_default_environments_for_app(db, ctx.workspace_id, row)
     if is_admin_change:
         AuditService(db).add(
@@ -597,14 +600,19 @@ async def detect_pdlc_app(
         repo = validate_repo_slug(body.repository)
         branch = validate_branch_name(body.branch, field="branch")
         folder = validate_relative_repo_path(body.folder, field="folder", allow_dot=True)
-    except (GitGrantError, AppYamlError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except GitGrantError:
+        raise HTTPException(status_code=400, detail=refusals.NOT_A_REPOSITORY) from None
+    except AppYamlError as exc:
+        raise HTTPException(status_code=400, detail=refusals.setting(exc)) from None
     try:
         detected = await detect_app_from_github(
             ctx.workspace_id, repository=repo, branch=branch, folder=folder,
         )
-    except (DetectionError, AppYamlError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except DetectionError as exc:
+        logger.warning("[pdlc] nothing could be found in %s: %s", repo, exc)
+        raise HTTPException(status_code=422, detail=exc.said) from None
+    except AppYamlError as exc:
+        raise HTTPException(status_code=422, detail=refusals.settings_file(exc)) from None
     return detected.to_dict()
 
 
@@ -661,7 +669,7 @@ async def run_pdlc_app_baseline(
     row, actor_id = _get_app_or_404(db, ctx.workspace_id, app_id), the_person(db, ctx)
     repository, branch, run_id = str(row.repository), str(row.default_branch), body.run_id or uuid4()
     if body.run_id is not None and body.commit is None:
-        raise HTTPException(status_code=422, detail="Send the commit that the first answer named, together with its run_id.")
+        raise HTTPException(status_code=422, detail="We don't know which version this check is about. Start a new check on the app's own page.")
     db.commit()  # No session is held while GitHub is asked.
     commit = await _resolve_traceable_commit(ctx.workspace_id, repository, branch, body.commit)
     async with baseline_run_lock(run_id):
@@ -697,8 +705,8 @@ async def _resolve_traceable_commit(
     if raw_commit:
         try:
             return validate_commit_sha(raw_commit)
-        except SandboxError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except SandboxError:
+            raise HTTPException(status_code=400, detail="We don't know that version of the app. Start a new check on the app's own page.") from None
     owner, repo_name = repository.split("/", 1)
     try:
         exists, head_sha = await _fetch_branch_head_raw(workspace_id, owner, repo_name, default_branch)
@@ -723,7 +731,7 @@ def _lock_and_check_traceable_app(
         .first()
     )
     if row is None:
-        raise HTTPException(status_code=404, detail="PDLC app not found.")
+        raise HTTPException(status_code=404, detail=refusals.NO_APP)
     current_fp = alert_config_fingerprint(row)
     result_fp = str(result.get("config_fingerprint") or "")
     if current_fp != expected_fingerprint or (result_fp and result_fp != current_fp):

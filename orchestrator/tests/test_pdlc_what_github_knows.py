@@ -1,6 +1,8 @@
 """Whose check it is when two apps share a repository, what GitHub says about a pull request now, and what must not be sent back."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from config import config
@@ -84,11 +86,11 @@ def test_a_check_that_could_be_of_either_app_is_nobodys_and_never_safe(place, tw
     unclear = place.check(waits=True)
     unclear.facts = {**unclear.facts, "app": place.app.repository}
     place.db.flush()
-    failed = place.check(suite("failed", failed=FAILED))
+    older = [place.check(suite("failed", failed=FAILED), app=app, ago=timedelta(hours=5)) for app in (place.app, twin)]
     words = _words(place, unclear, latest=False)
     assert (words["app"], words["verdict"], words["send_back"]["may"]) == (None, "could_not_check", False)
     assert "We don't know which app" in words["why"] and "We don't know which app" in words["check_again"]["why_not"]
-    assert "checked again" not in _words(place, failed, latest=False)["why"]
+    assert all("checked again" not in _words(place, one, latest=False)["why"] for one in older)
 
 
 # --- merged, closed, or no answer --------------------------------------------------------------------------------------------------------

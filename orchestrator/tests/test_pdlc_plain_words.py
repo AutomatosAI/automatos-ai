@@ -7,7 +7,7 @@ import pytest
 
 from core.models.workflow_definitions import ENDED_STATES, OPEN_STATES
 from services.changes import states as release_states
-from services.pdlc import plain_checks, plain_words as words
+from services.pdlc import plain_apps, plain_checks, plain_words as words
 from services.pdlc.app_check import ALL_CHECK_OUTCOMES, OUTCOME_FAILED, OUTCOME_PASSED, OUTCOME_PASSED_UNCOUNTED
 from services.pdlc.plain_text import NO_NAME, code_span, plain, quoted, readable_test_name
 from services.pdlc.plain_words import APPROVAL, PROVE, RELEASE, TICKET, Asked, Card, ChangeFacts, Reader, SentBack, Suite, say
@@ -134,7 +134,7 @@ def test_why_it_could_not_be_checked_never_repeats_the_log(log, why):
 
 
 @pytest.mark.parametrize(("ending", "said"), [
-    ({"ended": words.SAID_NO, "ended_by": "Bob", "stage": APPROVAL, "ended_why": "Too\nrisky"}, ("stopped", "Not approved", "Bob said no: “Too risky”")),
+    ({"ended": words.SAID_NO, "ended_by": "Bob", "stage": APPROVAL, "ended_why": "Too\nrisky"}, ("stopped", "Not approved", "Bob said no: “Too risky”.")),
     ({"ended": words.BY_HAND, "ended_by": "Bob"}, ("stopped", "Stopped", "Bob stopped it before it was done. So we can't say whether it is safe.")),
     ({"ended": words.BROKE, "state": "failed", "complete": False},
      ("could_not_check", "We can't tell if this is safe", "Our check broke off before it was done. So we can't say whether it is safe.")),
@@ -156,9 +156,11 @@ def test_approved_and_merged_say_what_is_left_to_do():
 
 def test_what_a_yes_does_follows_the_kind_of_run_and_the_rules():
     assert "Someone still has to merge it there." in plain_checks.does(GOOD, 1)
-    assert plain_checks.does(replace(GOOD, kind=TICKET, merges_itself=True), 1).startswith("It is merged into the app's main version straight away.")
-    assert plain_checks.does(GOOD, 2).startswith("It needs 2 approvals, and yours is one.")
+    assert plain_checks.does(replace(GOOD, kind=TICKET, merges_itself=True), 1).startswith("When you approve, we merge it into the app's main version straight away.")
+    assert plain_checks.does(GOOD, 2).startswith("It needs 2 approvals, and yours is one. After the last one, we tell GitHub. ")
     assert "signed on its ticket" in plain_checks.does(replace(GOOD, kind=RELEASE), 1)
+    assert plain_checks.does(replace(GOOD, stage=words.PLAN), 1) == "When you say yes, we start building it, from this plan."
+    assert plain_checks.does(replace(GOOD, stage=words.HELP), 1).startswith("When you say yes, you take over from here.")
     assert all("customer" not in plain_checks.does(replace(GOOD, stage=stage), 1).lower() for stage in (APPROVAL, words.PLAN, words.HELP))
 
 
@@ -251,7 +253,7 @@ def test_many_failed_tests_are_cut_short():
     ({"outcome": "something new"}, False, "not_checked", "Not checked yet."), ({}, False, "not_checked", "Not checked yet."),
 ])
 def test_how_an_app_stands(main, checking, state, text):
-    assert words.app_words(main, checking) == {"state": state, "text": text}
+    assert plain_apps.app_words(main, checking) == {"state": state, "text": text}
 
 
 def test_who_may_send_back_and_when():

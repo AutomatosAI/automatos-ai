@@ -9,11 +9,15 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from services.changes import states as release_states
 from services.pdlc import plain_words as words
 from services.pdlc.app_check import (
+    NO_COMMAND,
+    NO_FORKS,
     OUTCOME_COULD_NOT_CHECK,
     OUTCOME_FAILED,
     OUTCOME_NO_TESTS,
     OUTCOME_PASSED,
     OUTCOME_PASSED_UNCOUNTED,
+    SETUP_FAILED,
+    TOOK_TOO_LONG,
 )
 from services.pdlc.plain_text import MAX_ITEMS, code_span, few, quoted
 from services.pdlc.plain_words import DONE, NOT_YET, PROVE, RELEASE, SAFE, TICKET, UNKNOWN, ChangeFacts, Reader, Said
@@ -214,9 +218,9 @@ def coming(facts: ChangeFacts, said: Said) -> List[str]:
 
 NOT_RELEASED = "Automatos does not release it: that is a separate step."
 _DOES: Mapping[str, str] = {
-    words.PLAN: "We start building it, from this plan.",
-    words.HELP: "You tell us that you take over from here. Nothing is merged or released.",
-    words.ASKING: "You tell us whether the last step worked on GitHub.",
+    words.PLAN: "When you say yes, we start building it, from this plan.",
+    words.HELP: "When you say yes, you take over from here. Nothing is merged or released.",
+    words.ASKING: "Your answer tells us whether the last step worked on GitHub.",
 }
 
 
@@ -227,11 +231,11 @@ def does(facts: ChangeFacts, needed: int) -> str:
     if facts.stage in _DOES:
         return _DOES[facts.stage]
     if facts.merges_itself:
-        what = "It is merged into the app's main version straight away."
+        what = "we merge it into the app's main version straight away."
     else:
-        what = "GitHub is told that it is approved. Someone still has to merge it there."
-    count = f"It needs {needed} approvals, and yours is one. After the last one: " if needed > 1 else ""
-    return f"{count}{what[0].lower() + what[1:] if count and not what.startswith('GitHub') else what} {NOT_RELEASED}"
+        what = "we tell GitHub. Someone still has to merge it there."
+    when = f"It needs {needed} approvals, and yours is one. After the last one" if needed > 1 else "When you approve"
+    return f"{when}, {what} {NOT_RELEASED}"
 
 
 def _over_there(facts: ChangeFacts) -> Optional[str]:
@@ -262,9 +266,11 @@ def as_it_stands(facts: ChangeFacts, reader: Reader) -> Reader:
     return reader if no is None or reader.card is None else replace(reader, card=replace(reader.card, no=no))
 
 
-def _no_card(facts: ChangeFacts, said: Said) -> str:
+def _no_card(facts: ChangeFacts, said: Said) -> Optional[str]:
     if facts.kind == RELEASE:
         return "A release is signed on its ticket, not here."
+    if facts.kind == TICKET and facts.tests.outcome is None and not facts.has_pull:
+        return None  # Nothing is built, so there is nothing that anybody could approve.
     if (facts.merged_there or facts.closed) and (over := _over_there(facts)) is not None:
         return over
     if facts.approved or facts.merged:
@@ -273,7 +279,7 @@ def _no_card(facts: ChangeFacts, said: Said) -> str:
         return _SENT_BACK
     if said.verdict == words.CHECKING:
         return "We are not done checking it."
-    if facts.is_open or facts.ended is None:
+    if facts.ended is None:
         return "It can't be approved, because it did not pass every check."
     return "This check is over. Check it again first."
 
@@ -297,13 +303,13 @@ NOT_A_CHECK = "There is no one to send it to: Automatos made this change itself.
 
 
 _NOT_ITS_FAULT = "Nothing shows that the change itself is wrong."
-_IN_SETTINGS = f"{_NOT_ITS_FAULT} An editor or admin has to say in the app's settings"
+_IN_SETTINGS = f"{_NOT_ITS_FAULT} An owner or admin has to say in the app's settings"
 # Why a check that could not be made is nobody's fault who made the change, by what its log begins with (``app_check``).
 _OURS: Tuple[Tuple[str, str], ...] = (
-    ("App check timed out", f"{_NOT_ITS_FAULT} Its tests took too long. Check it again, or an editor or admin gives them more time in the app's settings."),
-    ("Setup command failed", f"{_IN_SETTINGS} how the app is set up."),
-    ("App has no check_command", f"{_IN_SETTINGS} how to run its tests."),
-    ("Pull requests from forks are disabled", f"{_IN_SETTINGS} whether changes from someone else's copy are checked."),
+    (TOOK_TOO_LONG, f"{_NOT_ITS_FAULT} Its tests took too long. Check it again, or an owner or admin gives them more time in the app's settings."),
+    (SETUP_FAILED, f"{_IN_SETTINGS} how the app is set up."),
+    (NO_COMMAND, f"{_IN_SETTINGS} how to run its tests."),
+    (NO_FORKS, f"{_IN_SETTINGS} whether changes from someone else's copy are checked."),
 )
 
 
@@ -313,7 +319,7 @@ def _whose(facts: ChangeFacts) -> str:
         return words.APP_NOT_CLEAR
     outcome = facts.tests.outcome
     if outcome == OUTCOME_PASSED_UNCOUNTED:
-        return f"{_IN_SETTINGS} where its tests write their results."
+        return f"{_NOT_ITS_FAULT} An editor or admin has to say in the app's settings where its tests write their results."
     if outcome == OUTCOME_NO_TESTS:
         return f"{_IN_SETTINGS} how to run its tests."
     if outcome == OUTCOME_COULD_NOT_CHECK:
@@ -347,6 +353,7 @@ def send_back(facts: ChangeFacts, reader: Reader, said: Said, failed: Sequence[s
     return {
         "may": no is None, "to": sent.to if sent is not None else (facts.maker if facts.kind == PROVE else None), "why_not": no,
         "preview": comment(facts, failed) if no is None else "", "sent_at": sent.at if sent is not None else None,
+        "sent_by": sent.by if sent is not None else None,
     }
 
 
@@ -369,7 +376,8 @@ def check_again(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any
 # --- the comment on GitHub ------------------------------------------------------------------------------------------------------
 
 def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = None) -> str:
-    """What is written on the pull request: only what is wrong with the change, not what we could not find out. A test's name stands in a code span, and the note in a quote (``plain_text``)."""
+    """What is written on the pull request: only what is wrong with the change, not what we could not find out. A test's name
+    stands in a code span, and the note in a quote (``plain_text``)."""
     against = [text for verdict, text in words.reasons(facts) if verdict == NOT_YET]
     lines = ["Automatos checked this change, and it is not ready to release.", ""]
     if failed and facts.tests.outcome == OUTCOME_FAILED:

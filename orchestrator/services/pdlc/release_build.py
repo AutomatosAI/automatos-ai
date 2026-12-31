@@ -728,6 +728,7 @@ def start_release_build_run(
     commit: Optional[str] = None,
 ) -> WorkflowRun:
     """Start a ``release-a-build`` workflow run and emit ``pdlc_release:started`` audit row."""
+    from services.pdlc import refusals
     from services.pdlc.prove_pr import WorkflowConfirmationRequiredError, is_pdlc_enabled
     from services.workflow_engine import start
 
@@ -741,8 +742,7 @@ def start_release_build_run(
     defn, waits_confirmation = ensure_release_build_workflow(db, workspace_id, saved_by=actor_id)
     if waits_confirmation:
         raise WorkflowConfirmationRequiredError(
-            "The 'Release a build' workflow requires a second person to confirm version "
-            f"{defn.latest_version} before runs can start.",
+            refusals.second_person(db, defn, actor_id),
             definition_id=defn.id,
             version=defn.latest_version,
         )

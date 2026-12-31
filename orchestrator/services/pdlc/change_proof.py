@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -720,8 +720,10 @@ def _summarize_run(run: WorkflowRun) -> Dict[str, Any]:
 
 def list_change_proofs(
     db: Session, workspace_id: UUID, *, limit: int = 20, offset: int = 0,
+    in_words: Optional[Callable[[List[WorkflowRun]], Mapping[UUID, Any]]] = None,
 ) -> Dict[str, Any]:
-    """List recent PDLC runs (Prove PR and Take a ticket to a merge) directly from ``workflow_runs``."""
+    """List recent PDLC runs (Prove PR and Take a ticket to a merge) directly from ``workflow_runs``. ``in_words``: the same runs in
+    words for whoever reads (``change_words.in_words_of``)."""
     defn_ids = [
         row.id
         for row in db.query(WorkflowDefinition.id).filter(
@@ -738,4 +740,5 @@ def list_change_proofs(
     )
     total = base.count()
     rows = base.order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).offset(offset).limit(limit).all()
-    return {"items": [_summarize_run(r) for r in rows], "total": total}
+    said = in_words(rows) if in_words is not None else None
+    return {"items": [{**_summarize_run(r), **({"in_words": said[r.id]} if said is not None else {})} for r in rows], "total": total}

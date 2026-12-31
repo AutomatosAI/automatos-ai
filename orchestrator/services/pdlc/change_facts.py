@@ -13,6 +13,7 @@ from core.models.change_proposals import ChangeProposal
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_releases import RELEASE_STATUS_RELEASED, RELEASE_STATUS_ROLLED_BACK, PdlcRelease
 from core.models.workflow_definitions import FAILED, OPEN_STATES, STOPPED, WorkflowRun
+from core.services.approval_grants import is_authorising
 from core.workspaces.audit import AuditLog
 from services.changes import states as release_states
 from services.pdlc import plain_words as words
@@ -79,6 +80,8 @@ class Rows:
     source: Optional[WorkflowRun] = None
     newer_check: bool = False
     test_copy: bool = False
+    # The ticket that it was built from, or that its release is signed on: its id, and how it stands on the board.
+    ticket: Optional[Tuple[int, str]] = None
     # ``pull`` None although GitHub was asked: it did not answer.
     asked_github: bool = False
     pull: Optional[LivePull] = None
@@ -183,6 +186,24 @@ def _complete(run: WorkflowRun, kind: str) -> bool:
     return state_of(run, "final-check") == journal.DONE and all(built)
 
 
+# --- an answer that the engine has not come to yet ------------------------------------------------------------------------------------
+
+def _cards_at(rows: Rows, stage: str) -> List[ApprovalGrant]:
+    """The newest card of each yes that the question of this stage needs."""
+    at_stage = [card for card in rows.cards if _question_stage([str(card.details.get("step"))]) == stage]
+    return list({(card.details.get("step"), card.details.get("part"), card.details.get("number")): card for card in at_stage}.values())
+
+
+def _said_yes(rows: Rows, stage: str) -> bool:
+    """Every yes is there. The engine moves on in its next round, and until then the step itself still waits."""
+    asked = _cards_at(rows, stage)
+    return stage in (words.APPROVAL, words.PLAN) and bool(asked) and all(is_authorising(card) for card in asked)
+
+
+# Where a run goes on after the yes.
+_AFTER_YES: Mapping[str, str] = {words.APPROVAL: words.AFTER_APPROVAL, words.PLAN: words.BUILDING}
+
+
 # --- what was found ------------------------------------------------------------------------------------------------------------------
 
 def _number(raw: Any) -> int:
@@ -250,13 +271,14 @@ def _passed(run: WorkflowRun, step_id: str) -> Optional[bool]:
 # --- how it ended ---------------------------------------------------------------------------------------------------------------------------
 
 def _ending(run: WorkflowRun, rows: Rows) -> Dict[str, Any]:
-    if run.state in OPEN_STATES:
-        return {}
     refused = next((card for card in rows.cards if card.status == GrantStatus.DENIED.value), None)
-    if refused is not None and run.state == STOPPED:
-        stage = _question_stage([str(refused.details.get("step"))]) or words.OVER
+    stage = _question_stage([str(refused.details.get("step"))]) or words.OVER if refused is not None else words.OVER
+    # A no ends the run in the engine's next round. A plan that is refused ends it as a failure, which it is not.
+    if refused is not None and (run.state == STOPPED or stage in (words.APPROVAL, words.PLAN)):
         return {"ended": words.SAID_NO, "ended_by": rows.names.get(person_in(refused.revoked_by) or 0), "stage": stage,
                 "ended_why": refused.details.get("reason")}
+    if run.state in OPEN_STATES:
+        return {}
     if run.state == STOPPED:
         said = str(run.outcome or "")
         return {"ended": words.BY_HAND, "ended_by": plain(said[len(STOPPED_BY):], MAX_NAME) if said.startswith(STOPPED_BY) else None}
@@ -352,9 +374,11 @@ def facts_of(run: WorkflowRun, rows: Rows) -> ChangeFacts:
     read, (tests, check) = read_blocks(run, rows.review), _tests(run)
     review, found = _review(read)
     risk, complete = _extract_risk(run), _complete(run, kind)
-    approved = any(state_of(run, step) == journal.DONE for step in APPROVAL_STEP_IDS)
+    stage = stage_of(run, kind)
+    has_yes = _said_yes(rows, stage)
+    approved = (has_yes and stage == words.APPROVAL) or any(state_of(run, step) == journal.DONE for step in APPROVAL_STEP_IDS)
     return ChangeFacts(**{
-        **base, "maker": maker, "stage": stage_of(run, kind), "stuck": any(isinstance(one, Mapping) and one.get("stuck") for one in run.waits or ()),
+        **base, "maker": maker, "stage": _AFTER_YES[stage] if has_yes else stage, "stuck": any(isinstance(one, Mapping) and one.get("stuck") for one in run.waits or ()),
         "tests": tests, "blocks": _blocks(run, read, check, is_open=run.state in OPEN_STATES), "complete": complete,
         "review": review, "review_count": found, "asked": _asked(run, read), "sensitive": risk["is_sensitive"], "risks": tuple(risk["reasons"]),
         "build": _passed(run, "build"), "alerts": _passed(run, "alert-rules-check"),

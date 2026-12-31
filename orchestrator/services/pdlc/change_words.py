@@ -15,12 +15,14 @@ from sqlalchemy.orm import Session
 from core import editions
 from core.models.approval_grants import SUBJECT_WORKFLOW_STEP, ApprovalGrant
 from core.models.change_proposals import ChangeProposal
+from core.models.core import BoardTask
 from core.models.pdlc_approvals import UserGithubLink
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import ENV_STATUS_LIVE, GUARDRAIL_LIVE, PROMOTION_STATUS_LIVE, PdlcAppEnvironment, PdlcEnvironmentPromotion
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, WorkflowRun
 from core.services.approval_grants import is_authorising
+from core.services.notification_links import PAGES
 from core.workspaces.audit import AuditLog
 from services.pdlc import change_facts, plain_checks, plain_words
 from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
@@ -47,6 +49,8 @@ class Viewer:
 
     person: Optional[int]
     may_run: bool = False
+    # May change the apps' settings, and check an app's main version.
+    may_edit: bool = False
 
 
 class Told(NamedTuple):
@@ -208,6 +212,24 @@ def _is_replaced(run: WorkflowRun, key: Optional[PullKey], newest: Mapping[PullK
     return kind == PROVE or (kind == TICKET and run.state not in OPEN_STATES)
 
 
+def _ticket_ids(runs: Sequence[WorkflowRun], releases: Mapping[UUID, Mapping[str, Any]]) -> Dict[UUID, int]:
+    found = {}
+    for run in runs:
+        kind, proposal = _workflow_kind(run), releases.get(run.id, {}).get("proposal")
+        raw = change_facts.because_of(run).get("ticket_id") if kind == TICKET else proposal.task_id if kind == RELEASE and proposal is not None else None
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            found[run.id] = raw
+    return found
+
+
+def _tickets(db: Session, workspace_id: UUID, wanted: Mapping[UUID, int]) -> Dict[UUID, Tuple[int, str]]:
+    if not wanted:
+        return {}
+    there = {row.id: (row.id, row.status) for row in db.query(BoardTask.id, BoardTask.status).filter(
+        BoardTask.workspace_id == workspace_id, BoardTask.id.in_(set(wanted.values()))).all()}
+    return {run: there[ticket] for run, ticket in wanted.items() if ticket in there}
+
+
 def _on_a_test_copy(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun]) -> Set[UUID]:
     """Runs whose build is what a place that is not the live one runs now."""
     rows = db.query(PdlcEnvironmentPromotion.source_run_id).join(
@@ -250,6 +272,7 @@ def load(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], apps: Seq
         return {}
     sources, asked, reviews = (find(db, workspace_id, runs) for find in (_sources, _cards, _reviews))
     releases, on_copy = _releases(db, workspace_id, runs), _on_a_test_copy(db, workspace_id, runs)
+    tickets = _tickets(db, workspace_id, _ticket_ids(runs, releases))
     versions, pulls = {run.id: key_of(run, apps) for run in runs}, {run.id: pull_key(run, apps) for run in runs}
     sent = sent_back_rows(db, workspace_id, {key for key in versions.values() if key})
     newest = newest_checks(db, workspace_id, {key for key in pulls.values() if key}, apps)
@@ -257,7 +280,7 @@ def load(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], apps: Seq
     found = {run.id: Rows(
         app=fits[run.id][0] if len(fits[run.id]) == 1 else None, is_app_clear=len(fits[run.id]) < 2, cards=asked.get(run.id, ()), review=reviews.get(run.id),
         sent_back=sent.get(versions[run.id] or ""), source=sources.get(run.id), newer_check=_is_replaced(run, pulls[run.id], newest), test_copy=run.id in on_copy,
-        **releases.get(run.id, {})) for run in runs}
+        ticket=tickets.get(run.id), **releases.get(run.id, {})) for run in runs}
     makers = _makers(db, workspace_id, runs)
     names = people.names(db, _people_in(runs, found.values()) | set(makers.values()))
     called = {login: names[person] for login, person in makers.items() if person in names}
@@ -323,6 +346,7 @@ def _words(run: WorkflowRun, rows: Rows, facts: ChangeFacts, reader: Reader, sai
         "app": {"id": str(rows.app.id), "name": plain(rows.app.name)} if rows.app is not None else None,
         "what": facts.what, "made_by": facts.maker, "at": change_facts.at_of(run), "verdict": said.verdict, "headline": said.headline,
         "why": said.why, "action": plain_words.action(facts, reader, said.verdict),
+        "ticket": {"href": PAGES["task"][0].format(id=rows.ticket[0]), "label": "Open the ticket"} if rows.ticket is not None else None,
     }
 
 
@@ -359,6 +383,11 @@ def in_words(one: Told) -> Dict[str, Any]:
     }
 
 
+def in_words_of(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], viewer: Viewer) -> Dict[UUID, Dict[str, Any]]:
+    """The same for a list of runs, with as many queries as for one. GitHub is not asked."""
+    return {one.run.id: in_words(one) for one in told(db, workspace_id, runs, viewer)}
+
+
 def failed_tests(run: WorkflowRun) -> List[str]:
     return _extract_check(run)["failed_tests"]
 
@@ -372,5 +401,5 @@ def change_view(
     return {**proof, "in_words": in_words(one)}
 
 
-__all__ = ["APPROVAL", "Told", "Viewer", "apps_in", "change_view", "failed_tests", "in_words", "key_of", "linked_names",
+__all__ = ["APPROVAL", "Told", "Viewer", "apps_in", "change_view", "failed_tests", "in_words", "in_words_of", "key_of", "linked_names",
            "newest_checks", "pull_key", "sent_back_rows", "told"]

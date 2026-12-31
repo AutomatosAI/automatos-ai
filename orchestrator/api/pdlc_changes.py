@@ -25,14 +25,16 @@ from services.pdlc.change_proof import (
     _resolve_pull,
     list_change_proofs,
 )
+from services.pdlc import refusals
 from services.pdlc.change_facts import LivePull
-from services.pdlc.change_words import Viewer, change_view
+from services.pdlc.change_words import Viewer, change_view, in_words_of
+from services.pdlc.plain_text import plain
 from services.pdlc.prove_pr import (
     ProvePrError,
     PullRequestMetadata,
     WorkflowConfirmationRequiredError,
     fetch_pr_metadata,
-    is_pdlc_enabled,
+    why_switched_off,
     parse_github_pr_address,
     pdlc_module_status,
     start_prove_pr_run,
@@ -68,7 +70,8 @@ class FromTicketRequest(BaseModel):
 
 def viewer_of(db: Session, ctx: RequestContext) -> Viewer:
     """Who reads, and whether this router's own rules let them start a check."""
-    return Viewer(the_person(db, ctx), may_run=workspace_permission_granted(db, ctx, "playbooks:execute"))
+    return Viewer(the_person(db, ctx), may_run=workspace_permission_granted(db, ctx, "playbooks:execute"),
+                  may_edit=workspace_permission_granted(db, ctx, "playbooks:update"))
 
 
 def _resolve_repo_and_pull(body: ProvePrRequest) -> Tuple[str, int]:
@@ -79,14 +82,11 @@ def _resolve_repo_and_pull(body: ProvePrRequest) -> Tuple[str, int]:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         return addr.repository, addr.number
     if not body.repo or body.pull is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Provide pr_url or both repo (owner/name) and pull (number).",
-        )
+        raise HTTPException(status_code=400, detail=refusals.NO_ADDRESS)
     try:
         clean_repo = validate_repo_slug(body.repo)
-    except GitGrantError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except GitGrantError:
+        raise HTTPException(status_code=400, detail=refusals.NOT_A_REPOSITORY) from None
     return clean_repo, int(body.pull)
 
 
@@ -94,11 +94,11 @@ def _resolve_app(db: Session, workspace_id: UUID, *, app_id: Optional[UUID], rep
     if app_id is not None:
         app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == app_id).first()
         if app is None:
-            raise HTTPException(status_code=404, detail="PDLC app not found in this workspace.")
+            raise HTTPException(status_code=404, detail=refusals.NO_APP)
         if app.repository.lower() != repo.lower():
             raise HTTPException(
                 status_code=400,
-                detail=f"App '{app.name}' belongs to repository '{app.repository}', not '{repo}'.",
+                detail=f"That change is in {repo}, and {plain(app.name)} is in {app.repository}. Pick the other app, or another change.",
             )
         return app
     app = (
@@ -110,7 +110,7 @@ def _resolve_app(db: Session, workspace_id: UUID, *, app_id: Optional[UUID], rep
     if app is None:
         raise HTTPException(
             status_code=404,
-            detail=f"No connected PDLC app found for '{repo}'. Connect it on the Apps page first.",
+            detail=f"{repo} is not connected here. Connect it on the Apps page first.",
         )
     return app
 
@@ -122,20 +122,14 @@ async def _fetch_verified_pr(
     if expected_commit is not None and expected_commit.strip():
         try:
             pinned_commit = validate_commit_sha(expected_commit.strip())
-        except SandboxError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except SandboxError:
+            raise HTTPException(status_code=400, detail=refusals.NOT_THAT_VERSION) from None
     try:
         meta = await fetch_pr_metadata(workspace_id, repo, pull)
     except ProvePrError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     if pinned_commit is not None and meta.commit.lower() != pinned_commit.lower():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Pull request head commit moved to {meta.commit[:12]} "
-                f"(expected {pinned_commit[:12]})."
-            ),
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusals.IT_MOVED)
     return meta
 
 
@@ -171,11 +165,8 @@ def _open_route_db(request: Request) -> Iterator[Session]:
 
 def _check_prereqs_sync(request: Request, workspace_id: UUID, app_id: Optional[UUID], repo: str) -> UUID:
     with _open_route_db(request) as db:
-        if not is_pdlc_enabled(db, workspace_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="PDLC is not enabled for this workspace. Enable the PDLC module or coding sandboxes first.",
-            )
+        if (off := why_switched_off(db, workspace_id)) is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=off)
         app = _resolve_app(db, workspace_id, app_id=app_id, repo=repo)
         return app.id
 
@@ -221,17 +212,14 @@ def _start_ticket_and_build_sync(
     ticket_id: int,
 ) -> Dict[str, Any]:
     with _open_route_db(request) as db:
-        if not is_pdlc_enabled(db, workspace_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="PDLC is not enabled for this workspace. Enable the PDLC module or coding sandboxes first.",
-            )
+        if (off := why_switched_off(db, workspace_id)) is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=off)
         app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == app_id).first()
         if app is None:
-            raise HTTPException(status_code=404, detail="PDLC app not found in this workspace.")
+            raise HTTPException(status_code=404, detail=refusals.NO_APP)
         ticket = resolve_workspace_ticket(db, workspace_id, ticket_id)
         if ticket is None:
-            raise HTTPException(status_code=404, detail="Ticket not found in this workspace.")
+            raise HTTPException(status_code=404, detail=refusals.NO_TICKET)
         try:
             run = start_ticket_to_merge_run(
                 db, workspace_id, actor_id=actor_id, created_by=created_by, app=app, ticket=ticket,
@@ -267,7 +255,7 @@ def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) ->
             .first()
         )
         if run is None:
-            raise HTTPException(status_code=404, detail="Change proof run not found.")
+            raise HTTPException(status_code=404, detail=refusals.NO_CHANGE)
         facts = run.facts if isinstance(run.facts, dict) else {}
         repo = str(facts["repo"]) if facts.get("repo") else None
         pull = _resolve_pull(run, facts)
@@ -289,7 +277,7 @@ def _build_change_view_sync(
             .first()
         )
         if run is None:
-            raise HTTPException(status_code=404, detail="Change proof run not found.")
+            raise HTTPException(status_code=404, detail=refusals.NO_CHANGE)
         return change_view(db, ctx.workspace_id, run, viewer_of(db, ctx), asked_github=asked_github, latest=latest)
 
 
@@ -310,7 +298,9 @@ def get_pdlc_changes(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """List recent PDLC change-proof runs for this workspace (derived from workflow_runs)."""
-    return list_change_proofs(db, ctx.workspace_id, limit=limit, offset=offset)
+    viewer = viewer_of(db, ctx)
+    return list_change_proofs(
+        db, ctx.workspace_id, limit=limit, offset=offset, in_words=lambda runs: in_words_of(db, ctx.workspace_id, runs, viewer))
 
 
 @router.post("/prove", status_code=status.HTTP_201_CREATED, dependencies=[EXECUTOR])
@@ -372,7 +362,7 @@ def get_pdlc_change_scorecard(
         .first()
     )
     if run is None:
-        raise HTTPException(status_code=404, detail="Change proof run not found.")
+        raise HTTPException(status_code=404, detail=refusals.NO_CHANGE)
     return build_verification_scorecard(db, ctx.workspace_id, run)
 
 
@@ -394,7 +384,7 @@ def get_pdlc_change_timeline(
         .first()
     )
     if run is None:
-        raise HTTPException(status_code=404, detail="Change proof run not found.")
+        raise HTTPException(status_code=404, detail=refusals.NO_CHANGE)
     return build_change_timeline(db, ctx.workspace_id, run)
 
 

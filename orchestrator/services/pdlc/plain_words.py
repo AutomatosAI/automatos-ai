@@ -8,16 +8,21 @@ rule is that every sentence is true. A change is called safe only when every fac
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Mapping, NamedTuple, Optional, Tuple
+from typing import Callable, Mapping, NamedTuple, Optional, Tuple
 
 from core.models.workflow_definitions import FAILED, OPEN_STATES, PAUSED, STOPPED
 from services.changes import states as release_states
 from services.pdlc.app_check import (
+    CANCELLED,
+    NO_COMMAND,
+    NO_FORKS,
     OUTCOME_COULD_NOT_CHECK,
     OUTCOME_FAILED,
     OUTCOME_NO_TESTS,
     OUTCOME_PASSED,
     OUTCOME_PASSED_UNCOUNTED,
+    SETUP_FAILED,
+    TOOK_TOO_LONG,
 )
 from services.pdlc.plain_text import in_a_sentence, listed, plain
 
@@ -198,11 +203,11 @@ def _on_main_words(tests: Suite) -> str:
 
 # What the log of a check that could not be made begins with (``app_check``), and why that is in words.
 _COULD_NOT: Tuple[Tuple[str, str], ...] = (
-    ("App check timed out", "The tests took too long, so we stopped them."),
-    ("App check was cancelled", "The check was stopped before the tests were done."),
-    ("Setup command failed", "The app could not be set up, so its tests never ran."),
-    ("Pull requests from forks are disabled", "It comes from a copy of the app that belongs to someone else, and this app does not run those."),
-    ("App has no check_command", "Nobody has told us how to test this app."),
+    (TOOK_TOO_LONG, "The tests took too long, so we stopped them."),
+    (CANCELLED, "The check was stopped before the tests were done."),
+    (SETUP_FAILED, "The app could not be set up, so its tests never ran."),
+    (NO_FORKS, "It comes from a copy of the app that belongs to someone else, and this app does not run those."),
+    (NO_COMMAND, "Nobody has told us how to test this app."),
     ("PDLC app", "This app is not connected any more."),
 )
 TESTS_WORDS: Mapping[str, Callable[[Suite], str]] = {
@@ -237,7 +242,7 @@ def review_words(facts: ChangeFacts) -> str:
     return {
         REVIEW_NONE: "Nobody has looked for security problems in this change.",
         REVIEW_CLEAN: "No security problems found.",
-        REVIEW_NOTES: f"The review found {count(number, 'thing', 'things')} to look at. None of them has to be fixed first.",
+        REVIEW_NOTES: f"The review found {count(number, 'thing', 'things')} to look at. {'It does not have' if number == 1 else 'None of them has'} to be fixed first.",
         REVIEW_BLOCKING: f"The review found {count(number, 'problem', 'problems')} that must be fixed first." if number
         else "The review found problems that must be fixed first.",
         REVIEW_STALE: "The security review looked at another version, not at this one.",
@@ -357,7 +362,7 @@ _EARLY: Mapping[str, Said] = {
 
 def _with_reason(said: str, why: Optional[str]) -> str:
     reason = plain(why, 300)
-    return f"{said}: “{reason}”" if reason else f"{said}."
+    return f"{said}: “{reason.rstrip('.')}”." if reason else f"{said}."
 
 
 def _ended_early(facts: ChangeFacts) -> Optional[Said]:
@@ -469,32 +474,6 @@ def action(facts: ChangeFacts, reader: Reader, verdict: str) -> str:
     if reader.card is not None and reader.card.no is None:
         return {APPROVAL: "Review and approve" if verdict == SAFE else "Review it", PLAN: "Read the plan"}.get(facts.stage, "See what is needed")
     return _ACTIONS[verdict]
-
-
-# --- apps ---------------------------------------------------------------------------------------------------------------------------------
-
-WORKING, FAILING, APP_CHECKING, NOT_CHECKED = "working", "failing", "checking", "not_checked"
-_APP_WORDS: Mapping[str, str] = {
-    OUTCOME_PASSED_UNCOUNTED: "Not checked yet. Its tests ran, but we could not count them.",
-    OUTCOME_NO_TESTS: "Not checked yet. We found no tests to run.",
-    OUTCOME_COULD_NOT_CHECK: "Not checked yet. The last check could not be done.",
-}
-
-
-def app_words(main: Optional[Mapping[str, Any]], is_checking: bool) -> Dict[str, str]:
-    """How an app stands, from the last check of its main version. The day is in ``at``, because only the reader's screen knows
-    what day it is there."""
-    outcome = (main or {}).get("outcome")
-    again = " A new check is running." if is_checking else ""
-    if outcome == OUTCOME_PASSED:
-        return {"state": WORKING, "text": f"Working. Its tests passed the last time we checked.{again}"}
-    if outcome == OUTCOME_FAILED:
-        failed, ran = len(main.get("failing_tests") or ()), int(main.get("tests_run") or 0)
-        said = f"{failed} of its {ran} tests failed" if failed and ran > 1 else "Its tests failed"
-        return {"state": FAILING, "text": f"{said} the last time we checked.{again}"}
-    if is_checking:
-        return {"state": APP_CHECKING, "text": "Not checked yet. The first check is running." if not outcome else "Not checked yet. A new check is running."}
-    return {"state": NOT_CHECKED, "text": _APP_WORDS.get(outcome or "", "Not checked yet.")}
 
 
 # --- what happened this week ------------------------------------------------------------------------------------------------------------------

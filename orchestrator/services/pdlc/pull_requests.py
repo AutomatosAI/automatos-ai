@@ -11,6 +11,7 @@ from uuid import UUID
 from services import ticket_pr_merge as github
 from services.native_github import NativeGitHubExecutor
 from services.pdlc.change_facts import LivePull
+from services.pdlc.github_words import MAY_NOT_WRITE, NO_ANSWER, NOT_CONNECTED, NOT_TAKEN, GithubSaysNo, words_for
 from services.pdlc.plain_text import MAX_NAME, plain
 from services.workflow_engine.checks import github as github_checks
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
@@ -22,32 +23,6 @@ MOST_OPEN = 30
 READ_AT_ONCE = 100
 # The GitHub App and Composio have their own names for the same call.
 APP_COMMENT, COMPOSIO_COMMENT = "GITHUB_CREATE_ISSUE_COMMENT", "GITHUB_CREATE_AN_ISSUE_COMMENT"
-NOT_CONNECTED = "GitHub is not connected. Connect it under Tools, and then try again."
-NOT_ALLOWED = "GitHub does not let us do that. Someone has to give our connection the right to write on pull requests."
-NOT_FOUND = "GitHub can't find it, or does not let us see it."
-NO_ANSWER = "GitHub did not answer. Try again in a moment."
-NOT_TAKEN = "GitHub did not say that it took the comment, so nothing is noted here. Look there before you try again."
-
-
-class GithubSaysNo(Exception):
-    """GitHub did not do it. The message is for the person who asked. ``is_connected`` False: there is no connection to ask through."""
-
-    def __init__(self, message: str, *, is_connected: bool = True) -> None:
-        super().__init__(message)
-        self.is_connected = is_connected
-
-
-def in_words(problem: Exception) -> str:
-    """Why GitHub could not be read. What it said itself goes to the log."""
-    logger.warning("[pdlc] GitHub could not be read: %s", problem)
-    return NOT_CONNECTED if isinstance(problem, CheckFailed) else _in_words(str(problem), NO_ANSWER)
-
-
-def _in_words(error: str, otherwise: str) -> str:
-    low = error.lower()
-    if any(one in low for one in ("403", "401", "not accessible", "permission", "forbidden")):
-        return NOT_ALLOWED
-    return NOT_FOUND if "404" in low or "not found" in low else otherwise
 
 
 async def _ask(workspace_id: UUID, action: str, params: Mapping[str, Any], *, otherwise: str = NO_ANSWER) -> Mapping[str, Any]:
@@ -59,7 +34,7 @@ async def _ask(workspace_id: UUID, action: str, params: Mapping[str, Any], *, ot
         raise GithubSaysNo(NOT_CONNECTED, is_connected=False) from None
     except NoAnswer as problem:
         logger.warning("[pdlc] %s got no answer: %s", action, problem)
-        raise GithubSaysNo(_in_words(str(problem), otherwise)) from None
+        raise GithubSaysNo(words_for(str(problem), otherwise)) from None
 
 
 async def read_pull(workspace_id: UUID, repository: str, number: int) -> LivePull:
@@ -94,7 +69,7 @@ async def write_comment(workspace_id: UUID, repository: str, number: int, body: 
         raise GithubSaysNo(NOT_CONNECTED, is_connected=False) from None
     if answer is None or not answer.get("id"):
         logger.warning("[pdlc] a comment on %s#%s was not taken: %s", repository, number, error or "no id in the answer")
-        raise GithubSaysNo(_in_words(error, NOT_TAKEN))
+        raise GithubSaysNo(words_for(error, NOT_TAKEN, MAY_NOT_WRITE))
     return str(answer.get("html_url") or "")
 
 
@@ -124,4 +99,4 @@ async def open_pulls(workspace_id: UUID, repository: str) -> List[Dict[str, Any]
     return sorted(found, key=lambda one: one["updated_at"], reverse=True)[:MOST_OPEN]
 
 
-__all__ = ["GithubSaysNo", "in_words", "open_pulls", "pull_or_nothing", "read_pull", "write_comment"]
+__all__ = ["GithubSaysNo", "open_pulls", "pull_or_nothing", "read_pull", "write_comment"]
