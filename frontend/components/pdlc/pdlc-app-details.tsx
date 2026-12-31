@@ -45,7 +45,7 @@ function ProtectionNote({ protection }: { readonly protection: PdlcBranchProtect
   const missing = protection.missing_reasons ?? []
   if (protection.protected || missing.length === 0) return null
   return (
-    <div role="status" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
+    <div role="note" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
       <p className="font-medium text-foreground">Branch protection is incomplete ({protection.expected_check_name}):</p>
       <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
         {missing.map((reason) => <li key={reason}>{reason}</li>)}

@@ -6,6 +6,7 @@ import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { verifyPdlcAppReleasable, verifyPdlcAppTraceable, type PdlcApp } from '@/lib/api/pdlc'
 import { errorText } from '@/lib/error-text'
+import { SaidLine } from './front/front-parts'
 
 const MAX_POLLS = 120
 const DEFAULT_POLL_MS = 2000
@@ -169,7 +170,7 @@ export function PdlcAppLevelControls({
           </Button>
         )}
       </div>
-      {statusMsg && !errorMsg && <p role="status" className="text-muted-foreground">{statusMsg}</p>}
+      <SaidLine className="text-muted-foreground">{errorMsg ? null : statusMsg}</SaidLine>
       <ErrorNote error={errorMsg} />
     </div>
   )

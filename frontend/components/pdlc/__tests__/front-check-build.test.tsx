@@ -117,6 +117,16 @@ describe('checking a change', () => {
   })
 })
 
+it('offers no check of an app nobody has said how to test', async () => {
+  show(<PdlcCheckPage status={STATUS_ON} />, [{ ...PORTAL, check_command: null }])
+  expect(await screen.findByText('New address form')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull()
+  cleanup()
+  // A link can be to another app, one that can be checked.
+  show(<PdlcCheckPage status={STATUS_ON} />, [TRACKER, PORTAL])
+  expect(await screen.findByRole('button', { name: 'Check it' })).toBeTruthy()
+})
+
 describe('building something new', () => {
   const text = 'Customers can choose a delivery day.\nA full day is greyed out.'
   const type = async () => fireEvent.change(await screen.findByLabelText('What do you want?'), { target: { value: text } })
@@ -195,6 +205,26 @@ describe('building something new', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(BUILD, { app_id: 'app-1', ticket_id: 42 }))
   })
 
+  it('says what is missing when a ticket cannot be built yet, instead of a button that does nothing', async () => {
+    show(<PdlcBuildPage status={STATUS_ON} />, [PORTAL, TRACKER])
+    api.request.mockResolvedValue({ tasks: [TICKET] })
+    const part = (await screen.findByText('Or pick a ticket you already have')).closest('details') as HTMLDetailsElement
+    part.open = true
+    fireEvent(part, new Event('toggle'))
+    const ticket = await screen.findByRole('radio', { name: /Delivery day/ })
+    const alert = () => within(part).getByRole('alert').textContent
+    press('Build this ticket')
+    expect(alert()).toBe('Pick a ticket first.')
+    fireEvent.click(ticket)
+    expect(within(part).queryByRole('alert')).toBeNull()
+    press('Build this ticket')
+    expect(alert()).toBe('Pick an app first.')
+    fireEvent.click(screen.getByRole('radio', { name: 'Order Tracker' }))
+    press('Build this ticket')
+    expect(alert()).toBe('Someone has to say how Order Tracker is tested first.')
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['Add a field. Then test it.', 'Add a field.'],
     ['One line\nand more', 'One line'],
@@ -226,4 +256,16 @@ describe.each([
     expect(screen.queryByRole('button')).toBeNull()
     expect(api.get).not.toHaveBeenCalled()
   })
+})
+
+it.each([
+  ['Check a change', <PdlcCheckPage key="check" status={{ ...STATUS_ON, sandboxes_enabled: false }} />],
+  ['Build something new', <PdlcBuildPage key="build" status={{ ...STATUS_ON, sandboxes_enabled: false }} />],
+])('%s offers nothing while checks are switched off, and says why: no ticket is made for nothing', async (title, page) => {
+  show(page)
+  expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
+  expect(screen.getByText(/^Checks are switched off on this installation/)).toBeTruthy()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
 })

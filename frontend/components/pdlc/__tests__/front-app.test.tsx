@@ -70,11 +70,20 @@ describe('the app', () => {
         { pull: 18, title: 'New address form', made_by: 'Priya', updated_at: '2020-03-04T10:00:00Z', last_check: null },
       ] },
     })
+    expect(changes().getByRole('link', { name: /^See what to do/ }).className).toMatch(/(^| )bg-primary( |$)/)
     const rows = changes().getAllByRole('listitem').map((row) => row.textContent)
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain("Don't release this yet")
     expect(rows[1]).toContain('New address formNot checked yet.Made by Priya. Changed in March 2020.')
     expect(changes().getByRole('link', { name: /^Check it/ })).toHaveAttribute('href', '/pdlc/check?app=app-1&change=18')
+  })
+
+  it('has a quiet button on a change that does not wait for this person', async () => {
+    await open({
+      [HOME]: home({ apps: [appWords()], checking: [changeWords({ action: 'See how it is going' })] }),
+      '/api/v1/pdlc/apps/app-1/open-changes': { items: [{ pull: 18, title: 'New address form', made_by: 'Priya', updated_at: '2020-03-04T10:00:00Z', last_check: changeWords({ run_id: 'run-43', action: 'See the result' }) }] },
+    })
+    for (const name of [/^See how it is going/, /^See the result/]) expect(changes().getByRole('link', { name }).className).not.toMatch(/(^| )bg-primary( |$)/)
   })
 
   it("takes GitHub's word over the front page's for the same check", async () => {
@@ -158,6 +167,97 @@ describe('the first check', () => {
     set()
     await open(more, status)
     expect(screen.queryByRole('button', { name: 'Run the first check' })).toBeNull()
+  })
+})
+
+describe('a last check that did not pass', () => {
+  const FAILS = appWords({
+    state: 'failing', text: '2 of its 48 tests failed the last time we checked.', at_text: 'Last checked',
+    failing: ['Signing in with a saved password', 'Paying by card'], fix: 'Ask the team that builds it to fix these, then check it again.', check_again: { may: true, why_not: null },
+  })
+  const UNDONE = appWords({ state: 'not_checked', text: 'Not checked yet. The last check could not be done.', failing: [], fix: 'Ask an admin to say how it is tested.', check_again: { may: true, why_not: null } })
+  const LAST = { ...PORTAL, main_baseline: { ...PORTAL.main_baseline, outcome: 'could not check' } }
+
+  it('names what failed and says what to do, in the plain part, and can be done again without a version', async () => {
+    await open({ [HOME]: home({ apps: [FAILS] }) })
+    const part = within(screen.getByRole('region', { name: 'The last check' }))
+    expect(part.getAllByRole('listitem').map((one) => one.textContent)).toEqual(['Signing in with a saved password', 'Paying by card'])
+    expect(part.getByText('Ask the team that builds it to fix these, then check it again.')).toBeTruthy()
+    expect(headingsInOrder()).toBe(true)
+    api.post.mockResolvedValue({ status: 'completed', run_id: 'run-5', app_id: 'app-1', commit: COMMIT_A })
+    fireEvent.click(part.getByRole('button', { name: 'Check it again' }))
+    await screen.findByText('The check of Customer Portal is finished.')
+    expect(api.post.mock.calls).toEqual([[FIRST_CHECK, {}]])
+  })
+
+  it('that could not be done at all is no dead end either', async () => {
+    await open({ [APP]: LAST, [HOME]: home({ apps: [UNDONE] }) })
+    expect(screen.getByText('Ask an admin to say how it is tested.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check it again' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Run the first check' })).toBeNull()
+  })
+
+  it('says why it cannot be checked again, and offers no button for it', async () => {
+    await open({ [APP]: LAST, [HOME]: home({ apps: [{ ...UNDONE, check_again: { may: false, why_not: 'An admin has to connect GitHub first.' } }] }) })
+    expect(screen.getByText('An admin has to connect GitHub first.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Check it again' })).toBeNull()
+  })
+
+  it.each([
+    ['someone may only look', () => { member.role = 'viewer' }, STATUS_ON],
+    ['checks are switched off', () => undefined, { ...STATUS_ON, sandboxes_enabled: false }],
+  ])('is still told, but not offered again, when %s', async (_why, set, status) => {
+    set()
+    await open({ [HOME]: home({ apps: [FAILS] }) }, status)
+    expect(screen.getByText('Paying by card')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Check it again' })).toBeNull()
+  })
+
+  it('keeps the 40 characters among the details for engineers', async () => {
+    await open({ [HOME]: home({ apps: [FAILS] }) })
+    expect(screen.getByLabelText(/^Baseline commit SHA/).closest('details')).toBeTruthy()
+    expect(screen.getByText('Run main baseline').closest('details')).toBeTruthy()
+  })
+})
+
+it('has its line for news of a check before there is any', async () => {
+  await open(UNCHECKED)
+  const lines = [...document.querySelectorAll('[role="status"]')]
+  api.post.mockReturnValue(new Promise(() => undefined))
+  fireEvent.click(screen.getByRole('button', { name: 'Run the first check' }))
+  const said = await screen.findByText(/^The check of Customer Portal is running\./)
+  expect(lines).toContain(said.closest('[role="status"]'))
+})
+
+it.each([
+  ['checks are switched off', {}, { ...STATUS_ON, sandboxes_enabled: false }],
+  ['nobody said how it is tested', { [APP]: { ...PORTAL, check_command: null } }, STATUS_ON],
+])('starts nothing that can only be refused when %s', async (_why, more, status) => {
+  await open({ ...more, '/api/v1/pdlc/apps/app-1/open-changes': { items: [{ pull: 18, title: 'New address form', made_by: 'Priya', updated_at: '2020-03-04T10:00:00Z', last_check: null }] } }, status)
+  expect(screen.getByText('New address form')).toBeTruthy()
+  for (const name of [/^Check a change/, /^Build something new/, /^Check it/]) expect(screen.queryByRole('link', { name })).toBeNull()
+})
+
+describe('earlier checks', () => {
+  const run = { run_id: 'run-1', title: 'Prove a pull request', about: 'acme/checkout#42 (main)', state: 'finished', outcome: null, started_at: '2020-12-19T10:00:00Z', ended_at: null, repo: 'acme/checkout' }
+  async function openEarlier(items: unknown[]) {
+    await open({ '/api/v1/pdlc/changes': { items, total: items.length } })
+    const part = screen.getByText('Earlier checks').closest('details') as HTMLDetailsElement
+    part.open = true
+    fireEvent(part, new Event('toggle'))
+    await waitFor(() => expect(within(part).queryAllByRole('listitem').length).toBeGreaterThan(0))
+    return within(part)
+  }
+
+  it('are called what the change is called, with what we found', async () => {
+    const part = await openEarlier([{ ...run, in_words: changeWords({ at: '2020-12-19T10:00:00Z' }) }, { ...run, run_id: 'run-2', in_words: changeWords({ app: { id: 'app-2', name: 'Same place, other app' }, what: 'Not this app' }) }])
+    expect(part.getAllByRole('listitem').map((row) => row.textContent)).toEqual(["Add card paymentsDon't release this yeton 19 December 2020"])
+    expect(part.getByRole('link', { name: 'Add card payments' })).toHaveAttribute('href', '/pdlc/changes/run-1')
+  })
+
+  it('from a server that has no words for them are still listed', async () => {
+    const part = await openEarlier([run])
+    expect(part.getByRole('link', { name: 'acme/checkout#42 (main)' })).toBeTruthy()
   })
 })
 

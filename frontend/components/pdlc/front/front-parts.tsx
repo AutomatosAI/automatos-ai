@@ -163,7 +163,7 @@ export function ViewOnlyLine() {
 export function ChecksOffNote({ enabled }: { readonly enabled: boolean | undefined }) {
   if (enabled !== false) return null
   return (
-    <p role="status" className="rounded-[10px] border border-warning/50 bg-warning/10 px-4 py-3">
+    <p role="note" className="rounded-[10px] border border-warning/50 bg-warning/10 px-4 py-3">
       Checks are switched off on this installation, so nothing can be tested or built until its operator switches them on.
     </p>
   )

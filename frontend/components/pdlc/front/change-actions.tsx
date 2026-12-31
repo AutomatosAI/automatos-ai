@@ -32,6 +32,8 @@ export interface ChangeActionsProps {
   readonly words: PdlcChangeInWords
   readonly proof: PdlcChangeProof
   readonly acts: ChangeActsState
+  /** False when checks are switched off on this installation: then none can start. */
+  readonly checksOn: boolean
 }
 
 /** The names nobody here has claimed as theirs, for the card this person is asked to answer. */
@@ -161,11 +163,11 @@ interface Offered {
  * Approve is loud only when the change is safe. When we could not check it, that is not the fault of whoever made it, so
  * the next step is a new check, not sending it back. Once it is sent back the next step is theirs.
  */
-function offered(words: PdlcChangeInWords, proof: PdlcChangeProof): Offered {
+function offered({ words, proof, checksOn }: ChangeActionsProps): Offered {
   const { approve: card, send_back: back } = words
   const approve = card.may && card.card_id !== null && card.answer !== null
   const sendBack = back.may
-  const check = words.check_again.may && proof.pr_url !== null
+  const check = checksOn && words.check_again.may && proof.pr_url !== null
   const pick = (): MainButton => {
     if (approve && (words.verdict === 'safe' || !isApproval(proof))) return 'approve'
     if (sendBack && !(check && words.verdict === 'could_not_check')) return 'send_back'
@@ -174,7 +176,7 @@ function offered(words: PdlcChangeInWords, proof: PdlcChangeProof): Offered {
   return { approve, sendBack, check, main: pick() }
 }
 
-interface BarProps extends ChangeActionsProps {
+interface BarProps extends Omit<ChangeActionsProps, 'checksOn'> {
   readonly offer: Offered
   readonly note: string
   readonly refusing: boolean
@@ -233,13 +235,14 @@ function useRefusing() {
 }
 
 /** The result's buttons: one is loud. A person who may do nothing here sees why, and no button. */
-export function ChangeActions({ words, proof, acts }: ChangeActionsProps) {
+export function ChangeActions(props: ChangeActionsProps) {
+  const { words, proof, acts } = props
   const [note, setNote] = useState('')
   const [notMine, setNotMine] = useState(false)
   const [askedToTick, setAskedToTick] = useState(false)
   const { refusing, noButton, refuse, cancel } = useRefusing()
   const { approve } = words
-  const offer = offered(words, proof)
+  const offer = offered(props)
   const approveIsMain = offer.main === 'approve'
   const none = whyNoButton(words)
 

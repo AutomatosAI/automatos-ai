@@ -325,7 +325,7 @@ function AuditTrailCard({ proof }: { proof: PdlcChangeProof }) {
 
 function NewerCommitNote({ proof }: { proof: PdlcChangeProof }) {
   return (
-    <div role="status" className="space-y-0.5 rounded-xl border border-warning bg-warning/10 p-4 text-sm">
+    <div role="note" className="space-y-0.5 rounded-xl border border-warning bg-warning/10 p-4 text-sm">
       <p className="font-semibold text-foreground">Newer commit detected on this pull request</p>
       <p className="text-xs text-muted-foreground">
         This proof covers <span className="font-mono">{proof.commit?.slice(0, 10)}</span>; PR head is now{' '}

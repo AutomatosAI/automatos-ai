@@ -15,7 +15,7 @@ import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { AppChoice, NoAppYet, UntestedNote, usePickedApp } from './app-choice'
 import { ChoiceList } from './choice-list'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { ChecksOffNote, ClosedPart, FRONT_BUTTON, FRONT_LINK, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
+import { ChecksOffNote, ClosedPart, FRONT_BUTTON, FRONT_LINK, FrontColumn, SaidLine, ViewOnlyLine } from './front-parts'
 import { useBuild, type BuildState, type OpenTicket } from './use-build'
 import { useLoaded } from './use-loaded'
 
@@ -98,6 +98,12 @@ function Describe({ app, build }: { readonly app: PdlcApp | null; readonly build
 function TicketPicker({ app, build }: { readonly app: PdlcApp | null; readonly build: BuildState }) {
   const [search, setSearch] = useState('')
   const [picked, setPicked] = useState<OpenTicket | null>(null)
+  const [missing, setMissing] = useState<string | null>(null)
+  const start = () => {
+    const lacks = !picked ? 'Pick a ticket first.' : whyNotIn(app)
+    setMissing(lacks)
+    if (app && picked && !lacks) void build.fromTicket(app.id, picked)
+  }
   const asked = useSettled(search.trim())
   const load = useCallback(() => openTickets(asked), [asked])
   const { data, error, loading, reload } = useLoaded(load, 'Could not load the tickets.')
@@ -107,27 +113,24 @@ function TicketPicker({ app, build }: { readonly app: PdlcApp | null; readonly b
       <Input id="pdlc-build-search" type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPicked(null) }} className="h-12 rounded-lg bg-card px-4 text-base" />
       <LoadFailedNote error={error} loading={loading} onRetry={() => void reload()} />
       {!data && loading && <LoadingState label="Loading the tickets" />}
-      {data && data.length === 0 && <p role="status" className="text-muted-foreground">{asked ? 'No open ticket matches that.' : 'There is no open ticket.'}</p>}
+      <SaidLine className="text-muted-foreground">
+        {data?.length === 0 ? (asked ? 'No open ticket matches that.' : 'There is no open ticket.') : null}
+      </SaidLine>
       {data && data.length > 0 && (
         <ChoiceList
           legend="Open tickets"
           name="pdlc-ticket"
           choices={data.map((ticket) => ({ id: String(ticket.id), label: ticket.title, aside: ticketNumber(ticket) }))}
           picked={picked ? String(picked.id) : null}
-          onPick={(id) => setPicked(data.find((ticket) => String(ticket.id) === id) ?? null)}
+          onPick={(id) => { setPicked(data.find((ticket) => String(ticket.id) === id) ?? null); setMissing(null) }}
           disabled={build.busy}
         />
       )}
       {data?.length === TICKETS_SHOWN && <p className="text-sm text-muted-foreground">These are the newest {TICKETS_SHOWN}. Search to find an older one.</p>}
-      <Button
-        type="button"
-        variant="outline"
-        className={`${FRONT_BUTTON} self-start`}
-        disabled={build.busy || !picked || whyNotIn(app) !== null}
-        onClick={() => { if (picked && app) void build.fromTicket(app.id, picked) }}
-      >
+      <Button type="button" variant="outline" className={`${FRONT_BUTTON} self-start`} disabled={build.busy} onClick={start}>
         {build.busy ? 'Starting…' : 'Build this ticket'}
       </Button>
+      {missing && <p role="alert" className="text-sm text-destructive">{missing}</p>}
       <ErrorNote error={build.error} className="text-sm" />
     </div>
   )
@@ -160,8 +163,9 @@ function Build({ apps }: { readonly apps: readonly PdlcApp[] }) {
 /** `/pdlc/build`: say what you want, or pick a ticket, and have it built. */
 export function PdlcBuildPage({ status }: { readonly status: PdlcModuleStatus }) {
   const canAct = useCanActPdlc()
+  const canBuild = canAct && status.sandboxes_enabled !== false
   const load = useCallback(() => listPdlcApps(), [])
-  const { data, error, loading, reload } = useLoaded(canAct ? load : null, 'Could not load your apps.')
+  const { data, error, loading, reload } = useLoaded(canBuild ? load : null, 'Could not load your apps.')
   return (
     <FrontColumn>
       <FrontHeader back title="Build something new" lede="Describe it, or point to a ticket. You approve it before it goes live." />

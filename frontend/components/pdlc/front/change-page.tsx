@@ -6,7 +6,7 @@ import { CheckCircle2, XCircle } from 'lucide-react'
 
 import { LoadFailedNote, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
-import type { PdlcChangeProof } from '@/lib/api/pdlc'
+import type { PdlcChangeProof, PdlcModuleStatus } from '@/lib/api/pdlc'
 import type { PdlcChangeInWords, PdlcCheckedWords } from '@/lib/api/pdlc-words'
 import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
 import { dayAndTimeWords } from '@/lib/pdlc/day-words'
@@ -17,7 +17,7 @@ import { filledProof } from '../pdlc-old-records'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { ChangeActions } from './change-actions'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { CheckedIcon, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LINK, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
+import { CheckedIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LINK, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
 import { useChange, type ChangeDecision, type ChangeState } from './use-change'
 
 /** "Customer Portal. Made by Sam, checked today at 09:41." When it was made isn't known, so no time stands next to that. */
@@ -30,7 +30,14 @@ function whoAndWhen(words: PdlcChangeInWords): string {
   return [words.app?.name, ...about].filter(Boolean).map((part) => `${part}.`).join(' ')
 }
 
-function Result({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+interface PlainProps {
+  readonly words: PdlcChangeInWords
+  readonly proof: PdlcChangeProof
+  readonly state: ChangeState
+  readonly checksOn: boolean
+}
+
+function Result({ words, proof, state, checksOn }: PlainProps) {
   const canAct = useCanActPdlc()
   return (
     <section aria-label="Result" className={cn('flex flex-col gap-[18px] rounded-[10px] border p-5 sm:p-7', verdictBox(words.verdict))}>
@@ -41,7 +48,8 @@ function Result({ words, proof, state }: { readonly words: PdlcChangeInWords; re
           {words.why && <p className="mt-1.5 text-base sm:text-[17px]">{words.why}</p>}
         </div>
       </div>
-      {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} />}
+      {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} checksOn={checksOn} />}
+      {canAct && words.check_again.may && <ChecksOffNote enabled={checksOn} />}
       {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.ticket.label}</Link>}
     </section>
   )
@@ -110,10 +118,11 @@ function Plan({ proof }: { readonly proof: PdlcChangeProof }) {
   )
 }
 
-function PlainPart({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+function PlainPart(props: PlainProps) {
+  const { words, proof } = props
   return (
     <>
-      <Result words={words} proof={proof} state={state} />
+      <Result {...props} />
       <Plan proof={proof} />
       {words.checked.length > 0 && (
         <FrontSection title="What we checked">
@@ -125,7 +134,7 @@ function PlainPart({ words, proof, state }: { readonly words: PdlcChangeInWords;
   )
 }
 
-function Change({ proof: recorded, state }: { readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+function Change({ proof: recorded, state, checksOn }: { readonly proof: PdlcChangeProof; readonly state: ChangeState; readonly checksOn: boolean }) {
   const proof = useMemo(() => filledProof(recorded), [recorded])
   const canAct = useCanActPdlc()
   const words = proof.in_words ?? null
@@ -142,7 +151,7 @@ function Change({ proof: recorded, state }: { readonly proof: PdlcChangeProof; r
           {!canAct && <ViewOnlyLine />}
           <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />
           {words
-            ? <PlainPart words={words} proof={proof} state={state} />
+            ? <PlainPart words={words} proof={proof} state={state} checksOn={checksOn} />
             : <p>There is no summary of this change. Everything that was recorded is below.</p>}
           <EngineersPart open={!words}>
             <PdlcChangeDetails proof={proof} onRefresh={() => void state.reload()} />
@@ -155,19 +164,22 @@ function Change({ proof: recorded, state }: { readonly proof: PdlcChangeProof; r
 
 export interface PdlcChangePageProps {
   readonly runId: string
+  /** Whether checks are switched on here. Without it, the server says so when one is asked for. */
+  readonly status?: PdlcModuleStatus
   /** How often the page asks again while the check runs. */
   readonly pollMs?: number
 }
 
 /** `/pdlc/changes/<run>`: one sentence about a change, what you can do about it, and everything else underneath. */
-export function PdlcChangePage({ runId, pollMs }: PdlcChangePageProps) {
+export function PdlcChangePage({ runId, status, pollMs }: PdlcChangePageProps) {
   const state = useChange(runId, pollMs)
+  const checksOn = status?.sandboxes_enabled !== false
   const { proof, decision } = state
   return (
     <>
       {/* The result is said aloud when it is there, and again when a check that runs while the page is open ends. */}
       <p role="status" className="sr-only">{decision ? '' : proof?.in_words?.headline}</p>
-      {proof ? <Change proof={proof} state={state} /> : (
+      {proof ? <Change proof={proof} state={state} checksOn={checksOn} /> : (
         <FrontColumn>
           <FrontHeader back title="Change" />
           <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />

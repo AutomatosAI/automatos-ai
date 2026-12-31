@@ -61,6 +61,8 @@ function OpenChanges({ app, check }: { readonly app: PdlcApp; readonly check: St
   const { data, error, loading, reload } = useLoaded(load, `Could not load the changes of ${app.name}.`)
   const [picked, setPicked] = useState<number | null>(askedChange)
   const items = data?.items ?? []
+  // Until someone says how it is tested, its changes can be read here, but a check would only be refused.
+  const testable = Boolean(app.check_command)
   const change = items.find((one) => one.pull === picked) ?? (items.length === 1 ? items[0] : null)
 
   return (
@@ -76,16 +78,18 @@ function OpenChanges({ app, check }: { readonly app: PdlcApp; readonly check: St
             choices={items.map((one) => ({ id: String(one.pull), label: one.title, under: aboutChange(one) }))}
             picked={change ? String(change.pull) : null}
             onPick={(id) => setPicked(Number(id))}
-            disabled={check.starting}
+            disabled={check.starting || !testable}
           />
-          <Button
-            type="button"
-            className={`${FRONT_BUTTON} self-start`}
-            disabled={check.starting || change === null}
-            onClick={() => { if (change) void check.start({ app_id: app.id, repo: app.repository, pull: change.pull }) }}
-          >
-            {check.starting ? 'Starting…' : 'Check this change'}
-          </Button>
+          {testable && (
+            <Button
+              type="button"
+              className={`${FRONT_BUTTON} self-start`}
+              disabled={check.starting || change === null}
+              onClick={() => { if (change) void check.start({ app_id: app.id, repo: app.repository, pull: change.pull }) }}
+            >
+              {check.starting ? 'Starting…' : 'Check this change'}
+            </Button>
+          )}
         </>
       )}
     </FrontSection>
@@ -134,7 +138,7 @@ function PickAndCheck({ apps }: { readonly apps: readonly PdlcApp[] }) {
       {app && <UntestedNote app={app}>so a check can&apos;t say whether a change is safe.</UntestedNote>}
       {app && <OpenChanges key={app.id} app={app} check={check} />}
       <ErrorNote error={check.error} className="text-sm" />
-      <PasteLink app={app} check={check} />
+      {apps.some((one) => one.check_command) && <PasteLink app={app} check={check} />}
     </>
   )
 }
@@ -142,8 +146,9 @@ function PickAndCheck({ apps }: { readonly apps: readonly PdlcApp[] }) {
 /** `/pdlc/check`: pick an app, pick one of its changes, and find out whether it is safe to release. */
 export function PdlcCheckPage({ status }: { readonly status: PdlcModuleStatus }) {
   const canAct = useCanActPdlc()
+  const canCheck = canAct && status.sandboxes_enabled !== false
   const load = useCallback(() => listPdlcApps(), [])
-  const { data, error, loading, reload } = useLoaded(canAct ? load : null, 'Could not load your apps.')
+  const { data, error, loading, reload } = useLoaded(canCheck ? load : null, 'Could not load your apps.')
   return (
     <FrontColumn>
       <FrontHeader back title="Check a change" lede="Find out whether a change is safe to release, in one sentence." />

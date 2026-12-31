@@ -130,6 +130,13 @@ describe('every day', () => {
     expect(plainText()).not.toMatch(ENGINEERS_WORDS)
   })
 
+  it('has a loud button on what waits, and a quiet one where there is nothing to do', async () => {
+    await open()
+    const isLoud = (name: RegExp) => /(^| )bg-primary( |$)/.test(screen.getByRole('link', { name }).className)
+    expect(isLoud(/^Review and approve/)).toBe(true)
+    expect(isLoud(/^See how it goes/)).toBe(false)
+  })
+
   it('has both ways to start, another app and the settings within reach', async () => {
     await open()
     const goes = Object.fromEntries(screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]))
@@ -147,6 +154,12 @@ describe('every day', () => {
     expect(screen.getByTestId('read-only-line').textContent).toContain('You can look here')
     for (const name of ['Check a change', 'Build something new', 'Connect another app']) expect(screen.queryByRole('link', { name })).toBeNull()
     expect(screen.getByRole('link', { name: 'Customer Portal' })).toBeTruthy()
+  })
+
+  it('starts nothing while checks are switched off, and says so', async () => {
+    await open(SET_UP, 'Apps', { ...STATUS_ON, sandboxes_enabled: false })
+    expect(screen.getByText(/^Checks are switched off on this installation/)).toBeTruthy()
+    for (const name of ['Check a change', 'Build something new']) expect(screen.queryByRole('link', { name })).toBeNull()
   })
 
   it('says how many more wait than are shown, and that nothing does when nothing does', async () => {

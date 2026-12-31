@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { ErrorNote, LoadFailedNote, LoadingState } from '@/components/shared'
+import { LoadFailedNote, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { getPdlcApp, getPdlcProtection, type PdlcApp, type PdlcModuleStatus } from '@/lib/api/pdlc'
-import { getPdlcHome, type PdlcAppWords, type PdlcHome } from '@/lib/api/pdlc-words'
+import { getPdlcHome, type PdlcHome } from '@/lib/api/pdlc-words'
 import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
 import { PDLC_HREF, pdlcAppHref } from '@/lib/pdlc/old-links'
 import { PdlcAppDetails } from '../pdlc-app-details'
@@ -18,6 +18,7 @@ import { AppChanges } from './app-changes'
 import { ConfirmTesting } from './confirm-testing'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
 import { AppStateIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
+import { LastCheck } from './last-check'
 import { appSentence } from './plain-app'
 import { useFirstCheck, type CheckRun, type FirstCheck } from './use-first-check'
 import { useAskAgain, useLoaded } from './use-loaded'
@@ -41,26 +42,6 @@ function useFollowed(appId: string, check: FirstCheck): void {
     void start({ run: followed })
     router.replace(`${pdlcAppHref(appId)}${window.location.hash}` as never)
   }, [followed, start, router, appId])
-}
-
-function FirstCheckPart({ app, words, check, canRun }: { readonly app: PdlcApp; readonly words: PdlcAppWords | null; readonly check: FirstCheck; readonly canRun: boolean }) {
-  const offered = canRun && !check.running && !check.left && words?.state === 'not_checked' && Boolean(app.check_command)
-  return (
-    <div className="flex flex-col gap-3 empty:hidden">
-      {check.running && <p role="status">The check of {app.name} is running. It can take a few minutes, and you can leave this page.</p>}
-      {check.finished && <p role="status">The check of {app.name} is finished.</p>}
-      <ErrorNote error={check.error} className="text-sm" />
-      {check.left && !check.running && (
-        <div className="flex flex-wrap items-center gap-4">
-          <p>The check was still running when we last looked.</p>
-          <Button type="button" variant="outline" className={FRONT_BUTTON} onClick={() => { if (check.left) void check.start({ run: check.left }) }}>Look again</Button>
-        </div>
-      )}
-      {offered && (
-        <Button type="button" className={`${FRONT_BUTTON} self-start`} onClick={() => void check.start()}>Run the first check</Button>
-      )}
-    </div>
-  )
 }
 
 function StartButtons({ appId }: { readonly appId: string }) {
@@ -136,6 +117,8 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
   const checksOn = status.sandboxes_enabled !== false
   const check = useFirstCheck(app.id, reload, pollMs)
   const [editing, setEditing] = useState(false)
+  // Without either of these a check or a build can only be refused.
+  const canStart = canAct && checksOn && Boolean(app.check_command)
   const words = home?.apps.find((one) => one.id === app.id) ?? null
   useFollowed(app.id, check)
   useScrollToHash(true)
@@ -145,7 +128,7 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         back
         title={app.name}
         lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{appSentence(words)}</span> : undefined}
-        actions={canAct ? <StartButtons appId={app.id} /> : undefined}
+        actions={canStart ? <StartButtons appId={app.id} /> : undefined}
       />
       {homeNote}
       {!canAct && <ViewOnlyLine />}
@@ -156,8 +139,8 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         onConfirmed={(runnable) => { reload(); if (runnable && checksOn) void check.start() }}
         onEdit={() => setEditing(true)}
       />
-      <FirstCheckPart app={app} words={words} check={check} canRun={canAct && checksOn} />
-      <AppChanges app={app} home={home} canAct={canAct} />
+      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} />
+      <AppChanges app={app} home={home} canCheck={canStart} />
       <AppSetup app={app} check={check} onChanged={reload} editing={editing} onEditing={setEditing} pollMs={pollMs} />
     </FrontColumn>
   )

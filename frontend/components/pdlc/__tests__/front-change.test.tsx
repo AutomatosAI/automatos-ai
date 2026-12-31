@@ -23,7 +23,7 @@ import type { PdlcChangeInWords, PdlcVerdict } from '@/lib/api/pdlc-words'
 import { PdlcChangePage } from '../front/change-page'
 import { comeBackAfter } from './support/away'
 import { ENGINEERS_WORDS, headingsInOrder, plainText } from './support/plain-page'
-import { inWords, makeProof, refused } from './support/pdlc-fixtures'
+import { inWords, makeProof, refused, STATUS_ON } from './support/pdlc-fixtures'
 
 beforeEach(() => {
   member.role = 'editor'
@@ -436,4 +436,11 @@ it('has an empty line for what is said aloud before there is anything to say', a
   answer(makeProof({ in_words: SAFE }))
   await waitFor(() => expect(line.textContent).toBe('Safe to release'))
   expect(line.isConnected).toBe(true)
+})
+
+it('offers no new check while checks are switched off, and says so', async () => {
+  api.get.mockResolvedValue(makeProof({ in_words: NOT_YET }))
+  render(<PdlcChangePage runId="run-42" status={{ ...STATUS_ON, sandboxes_enabled: false }} />)
+  expect(await screen.findByText(/^Checks are switched off on this installation/)).toBeTruthy()
+  expect(names()).toEqual(['Send back to Sam'])
 })

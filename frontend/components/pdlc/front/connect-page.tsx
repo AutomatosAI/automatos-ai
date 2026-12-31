@@ -32,7 +32,8 @@ function useConnectedRepos(): ReadonlySet<string> {
   return useMemo(() => new Set(names), [names])
 }
 
-/** Said before someone starts, not refused at the end: what an editor can do here, and what waits for an admin. */
+/** Said before someone starts, not refused at the end: what an editor can do here, and what waits for an admin. Only with a
+ * list to pick from: before that, an editor's one next step is to have GitHub connected. */
 function AdminNeeded({ canManage }: { readonly canManage: boolean }) {
   if (canManage) return null
   return (
@@ -68,7 +69,7 @@ function Connect({ status }: { readonly status: PdlcModuleStatus }) {
   const [picked, setPicked] = useState<GithubRepo | null>(null)
   const [step, setStep] = useState<'pick' | 'found'>('pick')
   const page = useTitleFocus(step)
-  const note = <><AdminNeeded canManage={canManage} /><ChecksOffNote enabled={status.sandboxes_enabled} /></>
+  const checksOff = <ChecksOffNote enabled={status.sandboxes_enabled} />
 
   return (
     <div ref={page}>
@@ -78,8 +79,8 @@ function Connect({ status }: { readonly status: PdlcModuleStatus }) {
         ) : (
           <>
             {github.notConnected
-              ? <SignInFirst onConnected={github.reload} note={note} />
-              : <PickRepo github={github} picked={picked} onPick={setPicked} onNext={() => setStep('found')} connected={connected} note={note} />}
+              ? <SignInFirst canManage={canManage} onConnected={github.reload} note={checksOff} />
+              : <PickRepo github={github} picked={picked} onPick={setPicked} onNext={() => setStep('found')} connected={connected} note={<><AdminNeeded canManage={canManage} />{checksOff}</>} />}
             <FullForm canManage={canManage} />
           </>
         )}

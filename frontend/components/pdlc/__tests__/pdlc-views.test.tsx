@@ -546,3 +546,9 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     })
   })
 })
+
+it('says that a GitHub name is not set as a fact, not as a warning', async () => {
+  api.get.mockImplementation(answers({ '/api/v1/pdlc/approval-policy': POLICY_SEPARATE, '/api/v1/pdlc/github-link': GITHUB_UNLINKED }))
+  render(<PdlcSettingsPage />)
+  expect((await screen.findByText('Not set')).closest('[class*="warning"]')).toBeNull()
+})

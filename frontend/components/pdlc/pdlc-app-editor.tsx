@@ -26,6 +26,7 @@ import {
   wave3CreateFields,
   type Wave3EditorState,
 } from './pdlc-app-wave3-fields'
+import { SaidLine } from './front/front-parts'
 
 export interface PdlcAppEditorProps {
   existing?: PdlcApp | null
@@ -472,7 +473,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
         onPatchWave3={patchWave3}
       />
 
-      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+      <SaidLine className="text-sm text-muted-foreground">{notice}</SaidLine>
       <ErrorNote error={error} className="text-sm" />
 
       <div className="flex flex-wrap gap-2">

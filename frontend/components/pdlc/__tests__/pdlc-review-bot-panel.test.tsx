@@ -200,7 +200,7 @@ describe('PdlcReviewBotPanel', () => {
     expect(within(row2).queryByRole('link', { name: /Check run/i })).toBeNull()
   })
 
-  it('starts an ad-hoc PR review on happy path, refreshes list, and shows 409/422 error alerts', async () => {
+  it('starts a review of one change on happy path, refreshes list, and shows 409/422 error alerts', async () => {
     api.get
       .mockResolvedValueOnce(SAMPLE_RUNS_RESPONSE)
       .mockResolvedValueOnce(SAMPLE_RUNS_RESPONSE)
@@ -221,9 +221,10 @@ describe('PdlcReviewBotPanel', () => {
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
-    const input = await screen.findByLabelText(/GitHub PR or GitLab MR URL/i)
+    expect(await screen.findByRole('heading', { name: 'Review a change now' })).toBeTruthy()
+    const input = await screen.findByLabelText('The link to it, on GitHub or GitLab')
     fireEvent.change(input, { target: { value: 'https://github.com/acme/checkout/pull/4' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Run PR Review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review it' }))
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/reviews/start', {
@@ -231,14 +232,14 @@ describe('PdlcReviewBotPanel', () => {
       })
       expect(api.get).toHaveBeenCalledTimes(2)
     })
-    expect(await screen.findByText(/rev-new-4/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /Open PR/i })).toHaveAttribute(
+    expect(await screen.findByText(/^The review of/)).toHaveTextContent('The review of acme/checkout#4 has started.')
+    expect(screen.getByRole('link', { name: 'Open the change' })).toHaveAttribute(
       'href',
       'https://github.com/acme/checkout/pull/4',
     )
 
     fireEvent.change(input, { target: { value: 'https://github.com/acme/checkout/pull/4' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Run PR Review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review it' }))
     expect(await screen.findByText('Review already running for acme/checkout#4.')).toBeTruthy()
   })
 

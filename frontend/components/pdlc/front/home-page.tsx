@@ -46,9 +46,10 @@ function StartButtons() {
 
 function SetUp({ home, status }: { readonly home: PdlcHome; readonly status: PdlcModuleStatus }) {
   const canAct = useCanActPdlc()
+  const checksOn = status.sandboxes_enabled !== false
   return (
     <>
-      <FrontHeader title="Apps" lede={waitingWords(home.waiting_total)} actions={canAct ? <StartButtons /> : undefined} />
+      <FrontHeader title="Apps" lede={waitingWords(home.waiting_total)} actions={canAct && checksOn ? <StartButtons /> : undefined} />
       {!canAct && <ViewOnlyLine />}
       <ChecksOffNote enabled={status.sandboxes_enabled} />
       <EveryDay home={home} underApps={<UnderApps canAct={canAct} />} />

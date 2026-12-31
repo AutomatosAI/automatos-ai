@@ -152,7 +152,7 @@ export function PdlcSettingsPanel({
       <section aria-label="Your GitHub name" className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-foreground">Your GitHub name</h2>
-          <StatusBadge status={githubLinkUnavailable ? 'neutral' : githubLink?.linked ? 'success' : 'warning'}>
+          <StatusBadge status={!githubLinkUnavailable && githubLink?.linked ? 'success' : 'neutral'}>
             {githubLinkUnavailable ? 'Unavailable' : githubLink?.linked ? `@${githubLink.link?.github_login}` : 'Not set'}
           </StatusBadge>
         </div>

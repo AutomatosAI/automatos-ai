@@ -12,7 +12,7 @@ import type { GithubRepo } from '@/lib/api/pdlc-words'
 import { changedWords } from '@/lib/pdlc/day-words'
 import { ChoiceList } from './choice-list'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { FRONT_BUTTON, FRONT_LINK } from './front-parts'
+import { FRONT_BUTTON, FRONT_LINK, SaidLine } from './front-parts'
 import { readableAppName } from './plain-app'
 import type { GithubRepos } from './use-github-repos'
 
@@ -37,16 +37,21 @@ function matches(repo: GithubRepo, search: string): boolean {
   return !wanted || repo.full_name.toLowerCase().includes(wanted) || readableAppName(repo.name).toLowerCase().includes(wanted)
 }
 
-/** GitHub first: without it there is no list to pick from. */
-export function SignInFirst({ onConnected, note }: { readonly onConnected: () => void; readonly note: ReactNode }) {
+const SIGN_IN = 'Sign in to GitHub first, so that we can show you your apps.'
+const NOT_SIGNED_IN = "This workspace is not signed in to GitHub yet, so we can't show you its apps."
+
+/** GitHub first: without it there is no list to pick from. The card has the button, or says whom to ask for it. */
+export function SignInFirst({ canManage, onConnected, note }: { readonly canManage: boolean; readonly onConnected: () => void; readonly note: ReactNode }) {
   return (
     <>
-      <FrontHeader back title="Which app?" lede="Sign in to GitHub first, so that we can show you your apps." />
+      <FrontHeader back title="Which app?" lede={canManage ? SIGN_IN : NOT_SIGNED_IN} />
       {note}
       <ConnectAppCard appName="GITHUB" displayName="GitHub" onConnected={onConnected} />
-      <p className="text-sm text-muted-foreground">
-        Does your organisation connect GitHub another way? <Link href="/tools" className={FRONT_LINK}>Open Tools</Link> to see how, then come back here.
-      </p>
+      {canManage && (
+        <p className="text-sm text-muted-foreground">
+          Does your organisation connect GitHub another way? <Link href="/tools" className={FRONT_LINK}>Open Tools</Link> to see how, then come back here.
+        </p>
+      )}
     </>
   )
 }
@@ -62,13 +67,15 @@ export interface PickRepoProps {
   readonly note: ReactNode
 }
 
-function RepoList({ github, picked, onPick, connected, search }: Omit<PickRepoProps, 'onNext' | 'note'> & { readonly search: string }) {
+/** What the list lacks, if anything. The line it is said in is there before there is a list. */
+function noRepos(github: GithubRepos, shown: number): string | null {
+  if (!github.answered || shown > 0) return null
+  const none = github.repos.length === 0 ? 'Your GitHub account can see no apps.' : 'No app here matches that.'
+  return github.more ? `${none} There may be more: show them below.` : none
+}
+
+function RepoList({ github, picked, onPick, connected, shown }: Omit<PickRepoProps, 'onNext' | 'note'> & { readonly shown: readonly GithubRepo[] }) {
   const labels = useMemo(() => labelsOf(github.repos), [github.repos])
-  const shown = github.repos.filter((repo) => matches(repo, search))
-  if (shown.length === 0) {
-    const none = github.repos.length === 0 ? 'Your GitHub account can see no apps.' : 'No app here matches that.'
-    return <p role="status" className="text-muted-foreground">{none}{github.more && ' There may be more: show them below.'}</p>
-  }
   return (
     <ChoiceList
       legend="Apps in your GitHub account"
@@ -94,6 +101,7 @@ function RepoList({ github, picked, onPick, connected, search }: Omit<PickRepoPr
 /** Step one: one choice from the list GitHub gives. */
 export function PickRepo({ github, picked, onPick, onNext, connected, note }: PickRepoProps) {
   const [search, setSearch] = useState('')
+  const shown = github.repos.filter((repo) => matches(repo, search))
   const searchable = github.repos.length >= SEARCH_FROM || github.more
   return (
     <>
@@ -111,7 +119,8 @@ export function PickRepo({ github, picked, onPick, onNext, connected, note }: Pi
           <Input id="pdlc-repo-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} className="h-12 rounded-lg bg-card px-4 text-base" />
         </div>
       )}
-      {github.answered && <RepoList github={github} picked={picked} onPick={onPick} connected={connected} search={search} />}
+      {shown.length > 0 && <RepoList github={github} picked={picked} onPick={onPick} connected={connected} shown={shown} />}
+      <SaidLine className="text-muted-foreground">{noRepos(github, shown.length)}</SaidLine>
       <LoadFailedNote error={github.error} loading={github.loading} onRetry={github.reload} />
       {github.loading && !github.error && <LoadingState variant={github.answered ? 'inline' : 'list'} label="Loading your apps from GitHub" />}
       {github.more && !github.error && !github.loading && (

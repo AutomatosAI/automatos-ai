@@ -196,6 +196,16 @@ describe('someone who may connect and set up an app', () => {
 })
 
 describe('an editor', () => {
+  it('reads one thing when nobody has signed in to GitHub: whom to ask', async () => {
+    api.get.mockImplementation(answers({ [CREATE]: { items: [], total: 0 } }))
+    api.listGithubRepos.mockRejectedValue(refused(424, 'GitHub is not connected.'))
+    render(<PdlcConnectPage status={STATUS_ON} />)
+    expect(await screen.findByText("This workspace is not signed in to GitHub yet, so we can't show you its apps.")).toBeTruthy()
+    expect(screen.queryByText(/You can connect an app/)).toBeNull()
+    expect(screen.queryByText(/^Sign in to GitHub first/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open Tools' })).toBeNull()
+  })
+
   it('is told before starting what an admin has to do, and sends nothing kept for admins', async () => {
     await openList()
     expect(screen.getByRole('note').textContent).toContain('a workspace admin has to confirm how it is tested')

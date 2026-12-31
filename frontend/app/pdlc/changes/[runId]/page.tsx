@@ -9,5 +9,5 @@ export const dynamic = 'force-dynamic'
 
 export default function ChangePage() {
   const runId = useParams<{ runId: string }>()?.runId ?? ''
-  return <PdlcPage><PdlcChangePage key={runId} runId={runId} /></PdlcPage>
+  return <PdlcPage>{(status) => <PdlcChangePage key={runId} runId={runId} status={status} />}</PdlcPage>
 }

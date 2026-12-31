@@ -16,13 +16,13 @@ function changeName(change: PdlcChangeWords): string {
 
 /** Where a row's button and links go. The example draws the same page with nothing to press. */
 export interface EveryDayLinks {
-  readonly button: (href: string, label: string, about: string) => ReactNode
+  readonly button: (href: string, label: string, about: string, quiet: boolean) => ReactNode
   readonly link: (href: string, label: string, className?: string) => ReactNode
 }
 
 export const REAL_LINKS: EveryDayLinks = {
-  button: (href, label, about) => (
-    <Button asChild className={cn(FRONT_BUTTON, 'w-full sm:w-auto')}>
+  button: (href, label, about, quiet) => (
+    <Button asChild variant={quiet ? 'outline' : 'default'} className={cn(FRONT_BUTTON, 'w-full sm:w-auto')}>
       <Link href={href}>
         {label}
         <span className="sr-only">: {about}</span>
@@ -34,7 +34,13 @@ export const REAL_LINKS: EveryDayLinks = {
   ),
 }
 
-export function ChangeRow({ change, links = REAL_LINKS }: { readonly change: PdlcChangeWords; readonly links?: EveryDayLinks }) {
+interface RowLook {
+  readonly links?: EveryDayLinks
+  /** Nothing has to be done by this person: its button only looks. */
+  readonly quiet?: boolean
+}
+
+export function ChangeRow({ change, links = REAL_LINKS, quiet = false }: RowLook & { readonly change: PdlcChangeWords }) {
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-4 px-4 py-[22px] sm:px-6">
       <div className="flex min-w-0 flex-[1_1_260px] gap-3.5 sm:flex-[1_1_380px]">
@@ -45,17 +51,17 @@ export function ChangeRow({ change, links = REAL_LINKS }: { readonly change: Pdl
           <p className="mt-1.5 text-sm text-muted-foreground">{changeName(change)}</p>
         </div>
       </div>
-      {links.button(change.href, change.action, changeName(change))}
+      {links.button(change.href, change.action, changeName(change), quiet)}
     </li>
   )
 }
 
-export function ChangeRows({ title, changes, links }: { readonly title: string; readonly changes: readonly PdlcChangeWords[]; readonly links?: EveryDayLinks }) {
+export function ChangeRows({ title, changes, links, quiet }: RowLook & { readonly title: string; readonly changes: readonly PdlcChangeWords[] }) {
   if (changes.length === 0) return null
   return (
     <FrontSection title={title}>
       <ul className={FRONT_LIST}>
-        {changes.map((change) => <ChangeRow key={change.run_id} change={change} links={links} />)}
+        {changes.map((change) => <ChangeRow key={change.run_id} change={change} links={links} quiet={quiet} />)}
       </ul>
     </FrontSection>
   )
@@ -118,7 +124,7 @@ export function EveryDay({ home, links = REAL_LINKS, underApps }: EveryDayProps)
           </p>
         )}
       </div>
-      <ChangeRows title="Happening now" changes={home.checking} links={links} />
+      <ChangeRows title="Happening now" changes={home.checking} links={links} quiet />
       <FrontSection title="Your apps">
         {home.apps.length > 0
           ? <AppRows apps={home.apps} links={links} />
