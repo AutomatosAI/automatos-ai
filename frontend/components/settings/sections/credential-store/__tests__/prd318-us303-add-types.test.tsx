@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
+const apiClientMock = vi.hoisted(() => ({ get: vi.fn(), requestBlob: vi.fn() }))
 const workspace = vi.hoisted(() => ({ workspaceId: 'ws-a' as string | null, loading: false, error: null as string | null }))
 
 vi.mock('@/lib/api/credentials', () => ({
@@ -34,6 +35,7 @@ vi.mock('@/lib/api/credentials', () => ({
   createCredential: api.create,
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/lib/api-client', () => ({ apiClient: apiClientMock }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => workspace }))
 vi.mock('next/navigation', () => ({
@@ -250,5 +252,44 @@ describe('PRD-318 US-303 Add credential grouped list and pointers', () => {
     workspace.error = 'Failed to load workspace configuration'
     renderSection('new')
     expect(await screen.findByTestId('credential-types-failed')).toBeInTheDocument()
+  })
+
+
+  it('renders AwsAmplifySetupSection in Settings CredentialAdd when aws_amplify_hosting is pre-selected or chosen (#2256)', async () => {
+    const AMPLIFY = makeType({
+      id: 430,
+      name: 'aws_amplify_hosting',
+      display_name: 'AWS Amplify Hosting',
+      category: 'deploy_target',
+      use_group: 'deploy_target',
+      use_group_label: 'Deploy targets',
+      offer_in_add: true,
+    })
+    api.types.mockResolvedValue([PG, AMPLIFY])
+    apiClientMock.get.mockResolvedValue({
+      provider: 'aws_amplify_hosting',
+      external_id: 'amts-ws-settings-2256',
+      quick_create_available: false,
+      quick_create_url: null,
+      default_region: 'eu-north-1',
+      recommended_regions: ['eu-north-1'],
+      template_download_url: '/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template',
+      cli_deploy_command: 'aws cloudformation deploy --region eu-north-1',
+    })
+
+    // Direct link ?open=new&type=aws_amplify_hosting pre-selects Amplify and renders setup card
+    nav.search = 'open=new&type=aws_amplify_hosting'
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CredentialStoreSection isOperator readOnly={false} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByTestId('aws-amplify-setup-section')).toBeInTheDocument()
+    expect(screen.getByTestId('aws-amplify-external-id')).toHaveTextContent('amts-ws-settings-2256')
+    expect(screen.getByTestId('aws-amplify-download-yaml')).toBeInTheDocument()
+
+    // Switching away to PostgreSQL hides the Amplify setup card
+    fireEvent.change(screen.getByLabelText(/Type/), { target: { value: String(PG.id) } })
+    expect(screen.queryByTestId('aws-amplify-setup-section')).toBeNull()
   })
 })

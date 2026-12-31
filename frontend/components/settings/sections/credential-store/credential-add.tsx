@@ -10,6 +10,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
+import { AwsAmplifySetupSection } from '@/components/onboarding/aws-amplify-setup-section'
 import { Button } from '@/components/ui/button'
 import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
@@ -61,6 +62,7 @@ function AddForm({
     <form onSubmit={(event) => { event.preventDefault(); void form.create() }} className="flex flex-col gap-4" data-testid="credential-add-form">
       <SettingsCard alwaysOpen title={ADD_TITLE} description={ADD_LINE} testId="credential-add">
         <AddMeta form={form} types={types} />
+        {form.type?.name === 'aws_amplify_hosting' && <AwsAmplifySetupSection />}
         <SourceKindSelector value={form.values.sourceKind} onChange={(sourceKind) => form.set({ sourceKind })} />
         {form.type && form.values.sourceKind === 'internal_encrypted' && (
           <AddFields type={form.type} data={form.values.data} onChange={form.setField} />

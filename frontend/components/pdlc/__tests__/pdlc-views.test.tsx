@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 const workspaceState = vi.hoisted(() => ({ id: 'ws-1', role: 'admin' as 'owner' | 'admin' | 'editor' | 'viewer' }))
-const nav = vi.hoisted(() => ({ push: vi.fn() }))
+const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 const api = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
@@ -789,5 +789,40 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     const proveHeading = screen.getByText('Prove a pull request')
     expect(Boolean(anchor.compareDocumentPosition(proveHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
     expect(scrollSpy).toHaveBeenCalled()
+  })
+
+
+  it('navigates with ?open=connect from /pdlc/targets and auto-opens Connect an app on /pdlc?open=connect (#2256)', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
+      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
+      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
+      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
+      if (path === '/api/v1/pdlc/github-link') return { linked: false, github_login: null }
+      if (path === '/api/v1/pdlc/clusters') return { clusters: [], total: 0 }
+      if (path.startsWith('/api/v1/pdlc/deploy-targets')) return { targets: [], providers: [] }
+      if (path.includes('/environments')) return { environments: [] }
+      if (path.includes('/blueprints')) return { blueprints: [] }
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    nav.replace.mockReset()
+    window.history.replaceState({}, '', '/pdlc/targets')
+    render(<PdlcAppsView initialTab="targets" />)
+    await screen.findByTestId('pdlc-clusters-panel')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
+    expect(nav.replace).toHaveBeenCalledWith('/pdlc?open=connect')
+    cleanup()
+
+    // Mounting /pdlc?open=connect opens the editor, scrolls/focuses once loaded, and strips ?open=connect
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+    nav.replace.mockReset()
+    window.history.replaceState({}, '', '/pdlc?open=connect')
+    render(<PdlcAppsView />)
+    expect(await screen.findByTestId('pdlc-app-editor-anchor')).toBeInTheDocument()
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled())
+    expect(document.activeElement?.id).toBe('pdlc-app-name')
+    expect(nav.replace).toHaveBeenCalledWith('/pdlc')
+    window.history.replaceState({}, '', '/')
   })
 })
