@@ -6,7 +6,7 @@
  * (`sandbox` / `allowlist` / `live`), deploy bridge badge, "Apply 3-Stage Preset" action,
  * and inline Promote form backed by `/api/v1/pdlc/apps/{app_id}/environments*`.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Layers, Rocket, ShieldCheck } from 'lucide-react'
 
 import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
@@ -18,8 +18,8 @@ import {
   type PdlcAppEnvironmentsResponse,
   type PdlcGuardrailMode,
 } from '@/lib/api/pdlc-environments'
-import { errorText } from '@/lib/error-text'
-import { PdlcPromoteForm } from './pdlc-promote-form'
+import { errorText, reloadErrorText } from '@/lib/error-text'
+import { PdlcPromoteForm, type PdlcPromoteFormProps } from './pdlc-promote-form'
 
 const GUARDRAIL_BADGE: Record<PdlcGuardrailMode, { label: string; status: StatusVariant }> = {
   sandbox: { label: 'sandbox', status: 'info' },
@@ -33,26 +33,16 @@ function shortDigest(digest: string | null | undefined): string {
 }
 
 function EnvironmentStageCard({
-  appId,
-  appName,
-  env,
   canManage,
   promoting,
   onTogglePromote,
-  onPromoted,
-  onAsked,
-  onCheckAgain,
-}: {
-  readonly appId: string
-  readonly appName: string
-  readonly env: PdlcAppEnvironment
+  ...form
+}: Omit<PdlcPromoteFormProps, 'onCancel'> & {
   readonly canManage: boolean
   readonly promoting: boolean
   readonly onTogglePromote: () => void
-  readonly onPromoted: (msg: string) => void
-  readonly onAsked: (msg: string) => void
-  readonly onCheckAgain: () => void
 }) {
+  const { env } = form
   const guardrail = GUARDRAIL_BADGE[env.guardrail_mode] ?? { label: env.guardrail_mode, status: 'neutral' as const }
   return (
     <div
@@ -89,17 +79,7 @@ function EnvironmentStageCard({
           Promote
         </Button>
       )}
-      {canManage && promoting && (
-        <PdlcPromoteForm
-          appId={appId}
-          appName={appName}
-          env={env}
-          onPromoted={onPromoted}
-          onAsked={onAsked}
-          onCheckAgain={onCheckAgain}
-          onCancel={onTogglePromote}
-        />
-      )}
+      {canManage && promoting && <PdlcPromoteForm {...form} onCancel={onTogglePromote} />}
     </div>
   )
 }
@@ -121,23 +101,26 @@ export function PdlcEnvironmentsPanel({
   const [loading, setLoading] = useState(!initialData)
   const [applyingPreset, setApplyingPreset] = useState(false)
   const [activePromoteEnv, setActivePromoteEnv] = useState<string | null>(null)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [statusMsg, setStatusMsg] = useState<ReactNode>(null)
   const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const [loadError, setLoadError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
+  const hasDataRef = useRef(Boolean(initialData))
 
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
-    const failed = `Could not load the environments for ${appName}.`
+    const sayFailed = (err: unknown) =>
+      setLoadError(hasDataRef.current ? reloadErrorText(err) : errorText(err, `Could not load the environments for ${appName}.`))
     try {
       const res = await getPdlcAppEnvironments(appId)
       if (gen !== reqGenRef.current) return
-      const loaded = Array.isArray(res?.environments)
-      if (loaded) setData(res)
-      setLoadError(loaded ? null : errorText(null, failed))
+      if (!Array.isArray(res?.environments)) return sayFailed(null)
+      hasDataRef.current = true
+      setData(res)
+      setLoadError(null)
     } catch (err) {
-      if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
+      if (gen === reqGenRef.current) sayFailed(err)
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
@@ -153,6 +136,7 @@ export function PdlcEnvironmentsPanel({
     setStatusMsg(null)
     try {
       const next = await applyPdlcEnvPreset(appId, 'three_stage_k8s')
+      hasDataRef.current = true
       setData(next)
       setLoadError(null)
       setStatusMsg('Applied 3-stage Kubernetes preset (dev → stg → prod).')
@@ -195,9 +179,9 @@ export function PdlcEnvironmentsPanel({
         )}
       </div>
 
-      {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
+      {statusMsg && <p role="status" data-testid="environments-said" className="text-xs text-foreground">{statusMsg}</p>}
       <ErrorNote error={errorMsg} />
-      <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />
+      {!(data && activePromoteEnv) && <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />}
 
       {loading && envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading environments…</p>
@@ -216,6 +200,8 @@ export function PdlcEnvironmentsPanel({
               env={env}
               canManage={canManage}
               promoting={activePromoteEnv === env.env_name}
+              checking={loading}
+              loadError={loadError}
               onTogglePromote={() =>
                 setActivePromoteEnv((prev) => (prev === env.env_name ? null : env.env_name))
               }
@@ -224,11 +210,11 @@ export function PdlcEnvironmentsPanel({
                 setStatusMsg(msg)
                 void load()
               }}
-              onAsked={(msg) => {
+              onAsked={async (msg) => {
                 setStatusMsg(msg)
-                void load()
+                await load()
               }}
-              onCheckAgain={() => void load()}
+              onCheckAgain={load}
             />
           ))}
         </div>

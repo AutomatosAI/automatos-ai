@@ -55,7 +55,7 @@ const SAMPLE_TIMELINE: ChangeTimelinePayload = {
     { key: 'stg', label: 'Staging (Allowlist)', status: 'completed', ref: '[STG] audit passed', environment: 'stg' },
     {
       key: 'prod_approval',
-      label: 'Approve for Production',
+      label: 'Approve automation',
       status: 'action_required',
       approval_grant_id: 914,
       blueprint_id: '33333333-3333-4333-8333-333333333333',
@@ -129,7 +129,7 @@ describe('ChangeTimelineCard & turn-parts change_timeline@1', () => {
     expect(screen.getByTestId('timeline-summary').textContent).toContain('Tested in Dev (sandbox)')
 
     const callout = screen.getByTestId('timeline-action-callout')
-    expect(callout.textContent).toContain('Approve for Production')
+    expect(callout.textContent).toContain('Approve automation')
     expect(callout.textContent).toContain('Grant #914')
 
     expect(screen.getByTestId('timeline-stage-code_pr')).toHaveAttribute('data-status', 'completed')
@@ -350,7 +350,7 @@ describe('PdlcEnvironmentsPanel', () => {
       target: { value: SAMPLE_TIMELINE.run_id },
     })
     fireEvent.change(screen.getByLabelText('Approval grant ID for prod'), { target: { value: '914' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send these details for prod', hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send these details', hidden: true }))
 
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
@@ -364,7 +364,7 @@ describe('PdlcEnvironmentsPanel', () => {
       ),
     )
     await waitFor(() =>
-      expect(screen.getByRole('status').textContent).toContain('Promotion to prod started: pr_opened'),
+      expect(screen.getByTestId('environments-said').textContent).toContain('A pull request that puts this build into prod was opened.'),
     )
   })
 })

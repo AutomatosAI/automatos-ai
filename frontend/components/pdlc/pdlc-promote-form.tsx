@@ -4,18 +4,22 @@
  * Promote one environment (PRD-326 Wave 1, US-104): the build the server offers, in plain words, and one button. Where an approval is
  * needed the button asks for it first, waits, and then promotes the build that was approved.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
+import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { sayTime } from '@/components/workflow-engine/say'
 import {
   promotePdlcEnvironment,
   type PdlcAppEnvironment,
   type PdlcPromoteRequest,
-  type PdlcPromotionApproval,
+  type PdlcPromotionApprovalState,
+  type PdlcPromotionOffer,
 } from '@/lib/api/pdlc-environments'
+import { errorText } from '@/lib/error-text'
 import type { FoundBuild } from '@/types/pdlc-build'
-import { BuildByHand, BuildInWords, NoBuildYet, type TypedBuild } from './build-to-approve'
+import { BuildByHand, BuildDetails, BuildInWords, CheckAgain, NoBuildYet, WRAPPING_BUTTON, type TypedBuild } from './build-to-approve'
+import { PromotionStarted } from './promotion-started'
 
 const WHERE_APPROVED = 'Someone who may approve can say yes in the Command Center, under Governance, Approvals.'
 
@@ -43,65 +47,71 @@ interface NextStep {
   readonly button: string
   /** What the button adds to the build. Null: there is nothing for this person to press now. */
   readonly sends: Partial<PdlcPromoteRequest> | null
-  readonly checkAgain: boolean
 }
 
-function nextStep(envName: string, approval: PdlcPromotionApproval): NextStep {
-  const promote = `Promote to ${envName}`
-  if (!approval.needed) return { says: null, button: promote, sends: {}, checkAgain: false }
-  const grantId = approval.approval_grant_id
-  if (approval.state === 'granted' && grantId) {
-    const until = approval.expires_at ? ` The approval lasts until ${sayTime(approval.expires_at)}.` : ''
-    return { says: `This build is approved for ${envName}.${until}`, button: promote, sends: { approval_grant_id: grantId }, checkAgain: false }
+/** Why the approval has to be asked for: there was none, or the last one does not count. */
+function whyAsk(envName: string, state: PdlcPromotionApprovalState, twoPeople: boolean): string {
+  switch (state) {
+    case 'expired':
+      return `The last approval of this build for ${envName} ran out. Ask for a new one.`
+    case 'used':
+      return `The last approval of this build for ${envName} was used already, and each one counts once. Ask for a new one.`
+    case 'given_by_an_asker':
+      return 'This build was approved by somebody who asked for it or worked on the change. This workspace wants a second person, so that yes does not count. Ask for a new one.'
+    default:
+      return `${envName} needs an approval before anything goes there.${
+        twoPeople ? ' It has to be approved and promoted by people who did not ask for it or work on the change.' : ''
+      }`
   }
-  if (approval.state === 'granted_for_someone_else') {
+}
+
+function nextStep(envName: string, { approval, viewer }: PdlcPromotionOffer): NextStep {
+  const promote = `Promote to ${envName}`
+  if (approval.needed && approval.state === 'pending') return { says: WHERE_APPROVED, button: 'Waiting for approval', sends: null }
+  const readyToPromote = !approval.needed || approval.state === 'granted' || approval.state === 'not_shown'
+  if (!readyToPromote) {
+    const says = whyAsk(envName, approval.state, Boolean(approval.needs_another_person))
     return {
-      says: `This build is approved for ${envName}. You asked for it or worked on the change, so somebody else has to promote it.`,
-      button: promote, sends: null, checkAgain: false,
+      says: viewer.may_ask ? says : `${says} ${viewer.reason ?? ''}`.trim(),
+      button: 'Ask for approval', sends: viewer.may_ask ? { request_approval: true } : null,
     }
   }
-  if (approval.state === 'pending') return { says: WHERE_APPROVED, button: 'Waiting for approval', sends: null, checkAgain: true }
-  if (approval.state === 'not_shown') {
-    return { says: 'You may not see the approvals of this workspace. Ask an owner or admin to promote it.', button: promote, sends: null, checkAgain: false }
+  if (!viewer.may_promote) return { says: viewer.reason, button: promote, sends: null }
+  if (!approval.needed) return { says: null, button: promote, sends: {} }
+  if (!approval.approval_grant_id) {
+    return { says: 'You may not see the approvals of this workspace. Ask an owner or admin to promote it.', button: promote, sends: null }
   }
-  const somebodyElse = approval.needs_another_person
-    ? ' It has to be approved and promoted by people who did not ask for it or work on the change.'
-    : ''
-  return {
-    says: `${envName} needs an approval before anything goes there.${somebodyElse}`,
-    button: 'Ask for approval', sends: { request_approval: true }, checkAgain: false,
-  }
+  const until = approval.expires_at ? ` The approval lasts until ${sayTime(approval.expires_at)}.` : ''
+  return { says: `This build is approved for ${envName}.${until}`, button: promote, sends: { approval_grant_id: approval.approval_grant_id } }
 }
 
-function OfferedBuild({
-  appName, env, build, busy, onSend, onCheckAgain,
-}: {
+function OfferedBuild({ appName, env, offer, build, busy, held, onSend }: {
   readonly appName: string
   readonly env: PdlcAppEnvironment
+  readonly offer: PdlcPromotionOffer
   readonly build: FoundBuild
   readonly busy: boolean
+  readonly held: boolean
   readonly onSend: (request: PdlcPromoteRequest) => void
-  readonly onCheckAgain: () => void
 }) {
-  const step = nextStep(env.env_name, env.promotion_offer?.approval ?? { needed: env.require_human_approval, state: 'none' })
+  const step = nextStep(env.env_name, offer)
   return (
     <div className="space-y-2">
-      <BuildInWords appName={appName} build={build} />
-      {env.last_deployed_digest === build.image_digest && (
-        <p className="text-muted-foreground">This build is already the one in {env.env_name}.</p>
-      )}
-      {step.says && <p className="text-foreground">{step.says}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button" size="sm" disabled={busy || step.sends === null}
-          onClick={() => { if (step.sends) onSend({ ...requestOf(build), ...step.sends }) }}
-        >
-          {busy ? 'Working…' : step.button}
-        </Button>
-        {step.checkAgain && (
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCheckAgain}>Check again</Button>
+      <div role="status" className="space-y-2">
+        <BuildInWords appName={appName} build={build} />
+        {env.last_deployed_digest === build.image_digest && (
+          <p className="text-muted-foreground">This build is already the one in {env.env_name}.</p>
         )}
+        <p className="text-foreground">{offer.rollout_says}</p>
+        {step.says && <p className="text-foreground">{step.says}</p>}
       </div>
+      <BuildDetails build={build} />
+      <Button
+        type="button" size="sm" className={WRAPPING_BUTTON} disabled={busy || held || step.sends === null}
+        onClick={() => { if (step.sends) onSend({ ...requestOf(build), ...step.sends }) }}
+      >
+        {busy ? 'Working…' : step.button}
+      </Button>
     </div>
   )
 }
@@ -110,18 +120,22 @@ export interface PdlcPromoteFormProps {
   readonly appId: string
   readonly appName: string
   readonly env: PdlcAppEnvironment
-  readonly onPromoted: (msg: string) => void
-  /** The approval was asked for: the form stays, and shows that it waits. */
-  readonly onAsked: (msg: string) => void
-  readonly onCheckAgain: () => void
+  readonly checking: boolean
+  /** The last look failed: what is on screen is what it was before. */
+  readonly loadError: ErrorNoteText | null
+  readonly onPromoted: (msg: ReactNode) => void
+  /** The approval was asked for: the form stays, and shows that it waits. Done once the newest state is on screen. */
+  readonly onAsked: (msg: string) => Promise<void>
+  readonly onCheckAgain: () => Promise<void>
   readonly onCancel: () => void
 }
 
-export function PdlcPromoteForm({ appId, appName, env, onPromoted, onAsked, onCheckAgain, onCancel }: PdlcPromoteFormProps) {
+export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
+  const { appId, appName, env, checking, loadError, onPromoted, onAsked, onCheckAgain, onCancel } = props
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const build = env.promotion_offer?.build
-  const needsApproval = env.promotion_offer?.approval.needed ?? env.require_human_approval
+  const [error, setError] = useState<ErrorNoteText | null>(null)
+  const offer = env.promotion_offer
+  const needsApproval = offer?.approval.needed ?? env.require_human_approval
 
   const send = async (request: PdlcPromoteRequest) => {
     setBusy(true)
@@ -129,31 +143,39 @@ export function PdlcPromoteForm({ appId, appName, env, onPromoted, onAsked, onCh
     try {
       const answer = await promotePdlcEnvironment(appId, env.env_name, request)
       if (request.request_approval) {
-        onAsked(`Approval asked for. ${WHERE_APPROVED}`)
+        await onAsked(`Approval asked for. ${WHERE_APPROVED}`)
         return
       }
-      const link = 'gitops_pr_url' in answer && answer.gitops_pr_url ? ` (${answer.gitops_pr_url})` : ''
-      onPromoted(`Promotion to ${env.env_name} started: ${answer.status}${link}.`)
+      const pullRequest = 'gitops_pr_url' in answer ? answer.gitops_pr_url : null
+      onPromoted(<PromotionStarted envName={env.env_name} rollout={offer?.rollout} pullRequest={pullRequest} />)
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Could not promote to ${env.env_name}.`)
+      setError(errorText(err, `Could not promote to ${env.env_name}.`))
     } finally {
       setBusy(false)
     }
   }
+  const look = () => {
+    setError(null)
+    void onCheckAgain()
+  }
 
   return (
     <div data-testid={`promote-form-${env.env_name}`} className="mt-2 space-y-2 border-t border-border pt-2">
-      {build?.available ? (
-        <OfferedBuild appName={appName} env={env} build={build} busy={busy} onSend={(request) => void send(request)} onCheckAgain={onCheckAgain} />
+      {offer?.build.available ? (
+        <OfferedBuild appName={appName} env={env} offer={offer} build={offer.build} busy={busy} held={checking} onSend={(request) => void send(request)} />
       ) : (
-        <NoBuildYet reason={build?.reason} onCheckAgain={onCheckAgain} />
+        <div role="status"><NoBuildYet reason={offer?.build.available === false ? offer.build.reason : null} /></div>
       )}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <ErrorNote error={error} />
+      <LoadFailedNote error={loadError} loading={checking} onRetry={look} />
       <BuildByHand
-        of={env.env_name} submitLabel={`Send these details for ${env.env_name}`} runRequired={needsApproval} withGrant={needsApproval}
-        disabled={busy} onSubmit={(typed) => void send(typedRequestOf(typed, needsApproval))}
+        of={env.env_name} submitLabel="Send these details" runRequired={needsApproval} withGrant={needsApproval}
+        busy={busy} held={checking} onSubmit={(typed) => void send(typedRequestOf(typed, needsApproval))}
       />
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <div className="flex flex-wrap gap-2">
+        {!loadError && <CheckAgain checking={checking} disabled={busy} onCheckAgain={look} />}
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </div>
     </div>
   )
 }

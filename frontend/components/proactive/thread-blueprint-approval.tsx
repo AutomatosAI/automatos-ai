@@ -16,7 +16,7 @@ export function ThreadBlueprintApproval({
 }: ThreadBlueprintApprovalProps) {
   return (
     <div className={className} data-testid="thread-blueprint-approval">
-      <BlueprintApprovalCard card={card} />
+      <BlueprintApprovalCard blueprintId={card.blueprint_id} card={card} />
     </div>
   )
 }

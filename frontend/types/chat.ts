@@ -1,7 +1,7 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
 import type { DashboardDraft, PageMessage } from '@/lib/dashboards/types'
-import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
+import type { AppRollout, BuildCodes, BuildToApprove } from '@/types/pdlc-build'
 
 /**
  * Artifact types supported by the system
@@ -260,7 +260,9 @@ export interface TurnBlueprintApproval {
   readonly approval_grant_id?: number | null
   readonly connect_app_needed?: boolean
   readonly build?: BuildToApprove | null
+  readonly approved_build?: BuildCodes | null
   readonly app_rollout?: AppRollout | null
+  readonly app_rollout_says?: string | null
   readonly needs_another_person?: boolean
 }
 

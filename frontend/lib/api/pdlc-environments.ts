@@ -4,7 +4,7 @@
  * All HTTP calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
-import type { BuildToApprove } from '@/types/pdlc-build'
+import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
 
 export type PdlcGuardrailMode = 'sandbox' | 'allowlist' | 'live'
 export type PdlcDeployBridgeMode = 'gitops_pr' | 'cluster_agent' | 'custom_executor'
@@ -19,8 +19,16 @@ export type PdlcPromotionStatus =
   | 'failed'
   | 'rolled_back'
 
-/** Where the approval of one environment's build stands, for the person who asks. */
-export type PdlcPromotionApprovalState = 'none' | 'pending' | 'granted' | 'granted_for_someone_else' | 'not_shown'
+/** Where the approval of one environment's build stands. */
+export type PdlcPromotionApprovalState =
+  | 'none'
+  | 'pending'
+  | 'granted'
+  | 'expired'
+  | 'used'
+  /** By who asked for it or worked on the change, where the workspace wants a second person. */
+  | 'given_by_an_asker'
+  | 'not_shown'
 
 export interface PdlcPromotionApproval {
   readonly needed: boolean
@@ -34,6 +42,10 @@ export interface PdlcPromotionApproval {
 export interface PdlcPromotionOffer {
   readonly build: BuildToApprove
   readonly approval: PdlcPromotionApproval
+  readonly rollout: AppRollout
+  readonly rollout_says: string
+  /** What the person who asked may do, and in words why they may not promote. */
+  readonly viewer: { readonly may_ask: boolean; readonly may_promote: boolean; readonly reason: string | null }
 }
 
 export interface PdlcAppEnvironment {

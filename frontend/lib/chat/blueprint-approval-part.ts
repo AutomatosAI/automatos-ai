@@ -4,7 +4,7 @@
  */
 import { recordOf } from '@/lib/proactive/wire'
 import type { TurnBlueprintApproval } from '@/types'
-import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
+import type { AppRollout, BuildCodes, BuildToApprove } from '@/types/pdlc-build'
 
 export const BLUEPRINT_APPROVAL_PART = 'blueprint_approval@1'
 
@@ -30,7 +30,14 @@ function posInt(value: unknown): number | undefined {
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const COMMIT = /^[0-9a-f]{7,64}$/
-const ROLLOUTS: readonly AppRollout[] = ['deploys_now', 'pull_request', 'record_only']
+const ROLLOUTS: readonly AppRollout[] = ['deploys_now', 'pull_request', 'needs_repository', 'not_by_automatos']
+
+function codesOf(build: Record<string, unknown> | undefined | null): BuildCodes | null {
+  const image_digest = optText(build?.image_digest, 128)
+  const commit_sha = optText(build?.commit_sha, 64)
+  if (!image_digest || !DIGEST.test(image_digest) || !commit_sha || !COMMIT.test(commit_sha)) return null
+  return { image_digest, commit_sha }
+}
 
 /** The build to approve. One without its digest, commit and change is not a build, so nothing is offered. */
 function buildOf(value: unknown): BuildToApprove | null {
@@ -39,19 +46,17 @@ function buildOf(value: unknown): BuildToApprove | null {
   if (build.available !== true) {
     return { available: false, reason_code: optText(build.reason_code, 40), reason: optText(build.reason, 280) }
   }
-  const image_digest = optText(build.image_digest, 128)
-  const commit_sha = optText(build.commit_sha, 64)
+  const codes = codesOf(build)
   const source_run_id = optText(build.source_run_id, 128)
-  if (!image_digest || !DIGEST.test(image_digest) || !commit_sha || !COMMIT.test(commit_sha) || !source_run_id) return null
+  if (!codes || !source_run_id) return null
   return {
     available: true,
-    image_digest,
-    commit_sha,
+    ...codes,
     source_run_id,
     release_id: optText(build.release_id, 128),
     built_at: optText(build.built_at, 40),
     change_title: optText(build.change_title, 200),
-    newer_build_skipped: optText(build.newer_build_skipped, 280),
+    newer_build_note: optText(build.newer_build_note, 280),
   }
 }
 
@@ -111,6 +116,8 @@ export function blueprintApprovalOfPart(value: unknown): TurnBlueprintApproval |
     approval_grant_id: posInt(part.approval_grant_id) ?? null,
     ...(typeof part.connect_app_needed === 'boolean' ? { connect_app_needed: part.connect_app_needed } : {}),
     build: buildOf(part.build),
+    approved_build: codesOf(recordOf(part.approved_build)),
+    app_rollout_says: optText(part.app_rollout_says, 400),
     app_rollout: ROLLOUTS.find((rollout) => rollout === part.app_rollout) ?? null,
     needs_another_person: part.needs_another_person === true,
   }

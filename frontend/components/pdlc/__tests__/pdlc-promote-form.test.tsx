@@ -19,7 +19,7 @@ const BUILD: FoundBuild = {
   release_id: '44444444-4444-4444-8444-444444444444',
   built_at: '2026-12-30T10:00:00+00:00',
   change_title: 'Show the parcel number',
-  newer_build_skipped: null,
+  newer_build_note: null,
 }
 const SENT = {
   image_digest: BUILD.image_digest,
@@ -35,9 +35,11 @@ function environment(env_name: string, promotion_offer: PdlcPromotionOffer | und
   }
 }
 
-const needs = (approval: Partial<PdlcPromotionApproval>): PdlcPromotionOffer => ({
-  build: BUILD, approval: { needed: true, state: 'none', needs_another_person: false, ...approval },
+const RECORDS_ONLY = { rollout: 'not_by_automatos', rollout_says: 'Automatos only records the yes.', viewer: { may_ask: true, may_promote: true, reason: null } } as const
+const needs = (approval: Partial<PdlcPromotionApproval>, more: Partial<PdlcPromotionOffer> = {}): PdlcPromotionOffer => ({
+  ...RECORDS_ONLY, build: BUILD, approval: { needed: true, state: 'none', needs_another_person: false, ...approval }, ...more,
 })
+const FREE: PdlcPromotionOffer = { ...RECORDS_ONLY, build: BUILD, approval: { needed: false, state: 'none' } }
 const served = (env: PdlcAppEnvironment) => ({ app_id: APP_ID, env_preset: 'custom', deploy_bridge_mode: 'gitops_pr', environments: [env] })
 
 async function openPromote(env: PdlcAppEnvironment) {
@@ -55,7 +57,7 @@ afterEach(cleanup)
 
 describe('PdlcPromoteForm', () => {
   it('promotes the offered build with one button where no approval is needed', async () => {
-    const form = await openPromote(environment('dev', { build: BUILD, approval: { needed: false, state: 'none' } }))
+    const form = await openPromote(environment('dev', FREE))
     expect(form.textContent).toContain('Signed build of Shop, from the change “Show the parcel number”')
     expect(form.textContent).toContain('Commit bbbbbbb')
     expect((within(form).getByTestId('build-by-hand') as HTMLDetailsElement).open).toBe(false)
@@ -63,7 +65,7 @@ describe('PdlcPromoteForm', () => {
     api.post.mockResolvedValueOnce({ id: 'promo-1', status: 'pending', gitops_pr_url: null })
     fireEvent.click(within(form).getByRole('button', { name: 'Promote to dev' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/api/v1/pdlc/apps/${APP_ID}/environments/dev/promote`, SENT))
-    expect((await screen.findByRole('status')).textContent).toContain('Promotion to dev started: pending')
+    expect((await screen.findByTestId('environments-said')).textContent).toBe('The promotion to dev is recorded. Automatos did not put the build there itself.')
   })
 
   it('asks for the approval first, and then waits for it', async () => {
@@ -78,7 +80,7 @@ describe('PdlcPromoteForm', () => {
       expect(api.post).toHaveBeenCalledWith(`/api/v1/pdlc/apps/${APP_ID}/environments/prod/promote`, { ...SENT, request_approval: true }),
     )
     expect(await screen.findByRole('button', { name: 'Waiting for approval' })).toBeDisabled()
-    expect(screen.getByRole('status').textContent).toContain('Approval asked for.')
+    expect(screen.getByTestId('environments-said').textContent).toContain('Approval asked for.')
 
     api.get.mockResolvedValue(served(environment('prod', needs({ state: 'granted', approval_grant_id: 7 }))))
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
@@ -94,17 +96,20 @@ describe('PdlcPromoteForm', () => {
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(`/api/v1/pdlc/apps/${APP_ID}/environments/prod/promote`, { ...SENT, approval_grant_id: 914 }),
     )
+    const said = await screen.findByTestId('environments-said')
+    expect(said.textContent).toContain('A pull request that puts this build into prod was opened.')
+    expect(within(said).getByRole('link', { name: 'Open the pull request' })).toHaveAttribute('href', 'https://github.com/acme/gitops/pull/9')
   })
 
   it('holds the button back from someone who may not use the approval', async () => {
-    const form = await openPromote(environment('prod', needs({ state: 'granted_for_someone_else', approval_grant_id: 914 })))
+    const form = await openPromote(environment('prod', needs({ state: 'granted', approval_grant_id: 914 }, { viewer: { may_ask: true, may_promote: false, reason: 'You asked for it, so somebody else has to promote it.' } })))
     expect(form.textContent).toContain('somebody else has to promote it')
     expect(within(form).getByRole('button', { name: 'Promote to prod' })).toBeDisabled()
   })
 
   it('says why there is no build, and looks again when asked', async () => {
     const reason = 'There is no signed build of this change yet. Start a signed release first.'
-    const form = await openPromote(environment('prod', { build: { available: false, reason }, approval: { needed: true, state: 'none' } }))
+    const form = await openPromote(environment('prod', needs({}, { build: { available: false, reason } })))
     expect(within(form).getByTestId('no-build-yet').textContent).toContain(reason)
     expect(within(form).queryByRole('button', { name: /^(Promote to|Ask for)/ })).toBeNull()
 
@@ -118,7 +123,7 @@ describe('PdlcPromoteForm', () => {
     const type = (label: string, value: string) => fireEvent.change(within(form).getByLabelText(`${label} for prod`), { target: { value } })
     type('Image digest', DIGEST)
     type('Commit SHA', 'c'.repeat(40))
-    const send = within(form).getByRole('button', { name: 'Send these details for prod', hidden: true })
+    const send = within(form).getByRole('button', { name: 'Send these details', hidden: true })
     expect(send).toBeDisabled()
     type('Source run ID', BUILD.source_run_id!)
     type('Approval grant ID', 'soon')
@@ -133,7 +138,59 @@ describe('PdlcPromoteForm', () => {
   })
 
   it('says so when the offered build is the one that is there already', async () => {
-    const form = await openPromote(environment('dev', { build: BUILD, approval: { needed: false, state: 'none' } }, { last_deployed_digest: DIGEST }))
+    const form = await openPromote(environment('dev', FREE, { last_deployed_digest: DIGEST }))
     expect(form.textContent).toContain('This build is already the one in dev.')
+  })
+  it.each([
+    ['expired', 'ran out'],
+    ['used', 'was used already'],
+    ['given_by_an_asker', 'wants a second person, so that yes does not count'],
+  ] as const)('says in one sentence that the last approval is %s, and asks for a new one', async (state, says) => {
+    const form = await openPromote(environment('prod', needs({ state })))
+    expect(form.textContent).toContain(says)
+    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeEnabled()
+    expect(within(form).queryByRole('button', { name: 'Promote to prod' })).toBeNull()
+  })
+
+  it('tells someone who may do neither why', async () => {
+    const reason = 'You may look here, but not promote. Ask an owner, admin or editor of this workspace.'
+    const form = await openPromote(environment('prod', needs({}, { viewer: { may_ask: false, may_promote: false, reason } })))
+    expect(form.textContent).toContain(reason)
+    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeDisabled()
+  })
+
+  it('says what promoting does to the app, and gives the whole digest and commit', async () => {
+    const form = await openPromote(environment('dev', FREE))
+    expect(form.textContent).toContain('Automatos only records the yes.')
+    expect(within(form).getByTestId('build-image-digest').textContent).toBe(DIGEST)
+    expect(within(form).getByTestId('build-commit').textContent).toBe(BUILD.commit_sha)
+    expect(within(form).getByTestId('build-in-words').closest('[role="status"]')).not.toBeNull()
+  })
+
+  it('keeps the button held until the newest state is there, so nobody asks twice', async () => {
+    const form = await openPromote(environment('prod', needs({})))
+    let answer: (value: unknown) => void = () => undefined
+    api.post.mockResolvedValueOnce({ status: 'awaiting_approval', approval_grant_id: 7, promotion: null })
+    api.get.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    fireEvent.click(within(form).getByRole('button', { name: 'Ask for approval' }))
+    await screen.findByTestId('environments-said')
+    expect(within(form).getByRole('button', { name: 'Working…' })).toBeDisabled()
+    answer(served(environment('prod', needs({ state: 'pending', approval_grant_id: 7 }))))
+    expect(await within(form).findByRole('button', { name: 'Waiting for approval' })).toBeDisabled()
+  })
+
+  it('keeps the form and what was typed when a new look fails, and tries again', async () => {
+    const form = await openPromote(environment('prod', needs({})))
+    const typed = within(form).getByLabelText('Commit SHA for prod')
+    fireEvent.change(typed, { target: { value: 'abc' } })
+    api.get.mockRejectedValueOnce({ status: 503, message: 'Service Unavailable' })
+    fireEvent.click(within(form).getByRole('button', { name: 'Check again' }))
+    expect(within(form).getByRole('button', { name: 'Checking…' })).toHaveAttribute('aria-busy', 'true')
+    expect((await within(form).findByRole('alert')).textContent).toMatch(/^Could not reload\./)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(within(form).getByTestId('build-in-words')).toBeInTheDocument()
+    fireEvent.click(within(form).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(typed).toHaveValue('abc')
   })
 })

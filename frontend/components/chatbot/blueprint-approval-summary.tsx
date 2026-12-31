@@ -17,28 +17,6 @@ export function blueprintStatusVariant(status: string): StatusVariant {
   return 'info'
 }
 
-export function formatBlueprintDigest(digest: string | null | undefined): string {
-  if (!digest) return 'Pending build attestation'
-  return digest.length > 28 ? `${digest.slice(0, 24)}…` : digest
-}
-
-export function extractBlueprintError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
-}
-
 export function BlueprintWorkflowSummary({ card }: { readonly card: BlueprintApprovalCardPayload }) {
   return (
     <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2 text-xs">
@@ -64,17 +42,7 @@ export function BlueprintWorkflowSummary({ card }: { readonly card: BlueprintApp
       <dl className="grid gap-1.5 sm:grid-cols-2 text-muted-foreground">
         <div>
           <dt className="text-[11px] uppercase tracking-wide">Connector action</dt>
-          <dd className="font-mono text-foreground">{card.connector_action}</dd>
-        </div>
-        <div>
-          <dt className="text-[11px] uppercase tracking-wide">Attested image digest</dt>
-          <dd
-            data-testid="blueprint-image-digest"
-            className="font-mono text-foreground"
-            title={card.image_digest ?? undefined}
-          >
-            {formatBlueprintDigest(card.image_digest)}
-          </dd>
+          <dd className="break-all font-mono text-foreground">{card.connector_action}</dd>
         </div>
         <div>
           <dt className="text-[11px] uppercase tracking-wide">Prod target</dt>

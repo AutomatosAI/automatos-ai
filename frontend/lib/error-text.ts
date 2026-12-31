@@ -82,3 +82,11 @@ export function errorText(err: unknown, failed: string): ErrorText {
   if (!sent) return { message: `${failed} ${known ?? NEXT_STEP_WITHOUT_DETAILS}` }
   return { message: `${failed} ${known ?? NEXT_STEP_OTHERWISE}`, details: sent.slice(0, MAX_DETAILS) }
 }
+
+const COULD_NOT_RELOAD = 'Could not reload.'
+
+/** For a page that still shows what it had: it always says first that this is not the newest. */
+export function reloadErrorText(err: unknown): ErrorText {
+  const told = errorText(err, COULD_NOT_RELOAD)
+  return told.message.startsWith(COULD_NOT_RELOAD) ? told : { ...told, message: `${COULD_NOT_RELOAD} ${told.message}` }
+}

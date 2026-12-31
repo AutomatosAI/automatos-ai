@@ -2,16 +2,19 @@
  * The signed build the server offers for an approval or a promotion (`services/pdlc/build_to_approve.py`), so that nobody types its
  * codes. `image_digest` and `commit_sha` go back exactly as they came: the server checks them again before it does anything.
  */
-export interface FoundBuild {
-  readonly available: true
+export interface BuildCodes {
   readonly image_digest: string
   readonly commit_sha: string
+}
+
+export interface FoundBuild extends BuildCodes {
+  readonly available: true
   readonly source_run_id: string | null
   readonly release_id: string | null
   readonly built_at: string | null
   readonly change_title: string | null
-  /** Why a newer build than this one is not the one offered. */
-  readonly newer_build_skipped: string | null
+  /** Why this is not the newest build, as whole sentences. */
+  readonly newer_build_note: string | null
 }
 
 export interface NoBuild {
@@ -23,5 +26,5 @@ export interface NoBuild {
 
 export type BuildToApprove = FoundBuild | NoBuild
 
-/** What approving an automation does to the app itself. */
-export type AppRollout = 'deploys_now' | 'pull_request' | 'record_only'
+/** What a yes does to the app itself. The server says it in words next to this. */
+export type AppRollout = 'deploys_now' | 'pull_request' | 'needs_repository' | 'not_by_automatos'

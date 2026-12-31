@@ -9,12 +9,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Workflow } from 'lucide-react'
 
 import {
-  getPdlcBlueprint,
   listPdlcBlueprints,
   type BlueprintApprovalCardPayload,
   type PdlcBlueprintRecord,
 } from '@/lib/api/pdlc-blueprints'
-import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
+import { type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { errorText } from '@/lib/error-text'
 import { PdlcBlueprintRow } from './pdlc-blueprint-row'
 
@@ -38,7 +37,6 @@ export function PdlcBlueprintPanel({
   const [approvalCards, setApprovalCards] = useState<Record<string, BlueprintApprovalCardPayload>>({})
   const [expandedApprovalId, setExpandedApprovalId] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const [loadError, setLoadError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
 
@@ -57,32 +55,11 @@ export function PdlcBlueprintPanel({
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
-  }, [appId])
+  }, [appId, appName])
 
   useEffect(() => {
     if (initialBlueprints === undefined) void load()
   }, [initialBlueprints, load])
-
-  const openApproval = async (bp: PdlcBlueprintRecord) => {
-    setErrorMsg(null)
-    if (expandedApprovalId === bp.id) {
-      setExpandedApprovalId(null)
-      return
-    }
-    const cached = approvalCards[bp.id] ?? bp.approval_card
-    if (cached) {
-      setApprovalCards((prev) => ({ ...prev, [bp.id]: cached }))
-      setExpandedApprovalId(bp.id)
-      return
-    }
-    try {
-      const detail = await getPdlcBlueprint(bp.id)
-      setApprovalCards((prev) => ({ ...prev, [bp.id]: detail.approval_card }))
-      setExpandedApprovalId(bp.id)
-    } catch (err) {
-      setErrorMsg(errorText(err, 'Could not load blueprint approval card.'))
-    }
-  }
 
   return (
     <section
@@ -99,7 +76,6 @@ export function PdlcBlueprintPanel({
         {!loadError && <span className="text-xs text-muted-foreground">{items.length} configured</span>}
       </div>
       {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
-      <ErrorNote error={errorMsg} />
       <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />
       {loading && items.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading automation blueprints…</p>
@@ -116,7 +92,7 @@ export function PdlcBlueprintPanel({
               isApprovalOpen={expandedApprovalId === bp.id}
               approvalCard={approvalCards[bp.id] ?? bp.approval_card ?? null}
               onToggleStage={() => setStagingId((cur) => (cur === bp.id ? null : bp.id))}
-              onToggleApproval={() => void openApproval(bp)}
+              onToggleApproval={() => setExpandedApprovalId((cur) => (cur === bp.id ? null : bp.id))}
               onStaged={(res) => {
                 setStagingId(null)
                 setItems((prev) => prev.map((it) => (it.id === bp.id ? res.blueprint : it)))
@@ -126,7 +102,8 @@ export function PdlcBlueprintPanel({
               }}
               onApproved={(res) => {
                 setItems((prev) => prev.map((it) => (it.id === bp.id ? res.blueprint : it)))
-                setStatusMsg(`Approved production workflow ${res.prod_workflow_id} (Grant #${res.approval_grant_id}).`)
+                setApprovalCards((prev) => ({ ...prev, [bp.id]: res.approval_card }))
+                setStatusMsg(null) // the card itself says what was done
               }}
             />
           ))}

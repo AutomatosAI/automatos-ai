@@ -7,12 +7,16 @@
 import { useId, useState } from 'react'
 import { PackageCheck } from 'lucide-react'
 
+import { CopyLine } from '@/components/settings/sections/session-mode/copy-line'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { sayTime } from '@/components/workflow-engine/say'
-import type { FoundBuild } from '@/types/pdlc-build'
+import type { BuildCodes, FoundBuild } from '@/types/pdlc-build'
 
 const SHORT_COMMIT = 7
+
+/** A button that may hold a long label: it wraps instead of being wider than a phone. */
+export const WRAPPING_BUTTON = 'h-auto min-h-9 max-w-full whitespace-normal py-1.5'
 
 export function BuildInWords({ appName, build }: { readonly appName: string; readonly build: FoundBuild }) {
   return (
@@ -25,35 +29,54 @@ export function BuildInWords({ appName, build }: { readonly appName: string; rea
         </p>
         <p className="text-muted-foreground">
           {build.built_at ? `Release made ${sayTime(build.built_at)} · ` : null}
-          Commit{' '}
-          <span className="font-mono" title={`${build.commit_sha} · ${build.image_digest}`}>
-            {build.commit_sha.slice(0, SHORT_COMMIT)}
-          </span>
+          Commit <span className="font-mono">{build.commit_sha.slice(0, SHORT_COMMIT)}</span>
         </p>
-        {build.newer_build_skipped && (
-          <p className="text-warning">There is a newer build, but it is not offered. {build.newer_build_skipped}</p>
-        )}
+        {build.newer_build_note && <p className="text-warning">{build.newer_build_note}</p>}
       </div>
     </div>
   )
 }
 
-export function NoBuildYet({
-  reason,
-  onCheckAgain,
-  checking = false,
-}: {
-  readonly reason: string | null | undefined
+/** The whole digest and commit, to compare or copy. Closed until somebody opens it. */
+export function BuildDetails({ build }: { readonly build: BuildCodes }) {
+  return (
+    <details className="text-xs" data-testid="build-details">
+      <summary className="cursor-pointer text-muted-foreground">Build details</summary>
+      <div className="mt-2 space-y-2">
+        <div className="space-y-1">
+          <p className="font-medium text-foreground">Image digest</p>
+          <CopyLine value={build.image_digest} label="Copy the image digest" testId="build-image-digest" />
+        </div>
+        <div className="space-y-1">
+          <p className="font-medium text-foreground">Commit</p>
+          <CopyLine value={build.commit_sha} label="Copy the commit" testId="build-commit" />
+        </div>
+      </div>
+    </details>
+  )
+}
+
+export function NoBuildYet({ reason }: { readonly reason: string | null | undefined }) {
+  return (
+    <p data-testid="no-build-yet" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
+      {reason || 'Automatos has not looked for a signed build of this change yet. Check again to look now.'}
+    </p>
+  )
+}
+
+export function CheckAgain({ checking, disabled = false, onCheckAgain }: {
+  readonly checking: boolean
+  readonly disabled?: boolean
   readonly onCheckAgain: () => void
-  readonly checking?: boolean
 }) {
   return (
-    <div data-testid="no-build-yet" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-foreground">
-      <p>{reason || 'Automatos has not looked for a signed build of this change yet. Check again to look now.'}</p>
-      <Button type="button" size="sm" variant="outline" disabled={checking} onClick={onCheckAgain}>
-        {checking ? 'Checking…' : 'Check again'}
-      </Button>
-    </div>
+    // Not `disabled` while it looks: that would drop the keyboard's place.
+    <Button
+      type="button" size="sm" variant="outline" aria-disabled={checking} aria-busy={checking} disabled={disabled}
+      onClick={() => { if (!checking) onCheckAgain() }}
+    >
+      {checking ? 'Checking…' : 'Check again'}
+    </Button>
   )
 }
 
@@ -84,12 +107,15 @@ export interface BuildByHandProps {
   readonly runRequired: boolean
   readonly withGrant?: boolean
   readonly knownRunId?: string | null
-  readonly disabled: boolean
+  /** Something is being sent: nothing may change. */
+  readonly busy: boolean
+  /** It may not be sent now. What was typed stays, and can still be changed. */
+  readonly held?: boolean
   readonly onSubmit: (typed: TypedBuild) => void
 }
 
 /** Closed until somebody opens it. Nothing typed here changes what the button above it sends. */
-export function BuildByHand({ of, submitLabel, runRequired, withGrant = false, knownRunId, disabled, onSubmit }: BuildByHandProps) {
+export function BuildByHand({ of, submitLabel, runRequired, withGrant = false, knownRunId, busy, held = false, onSubmit }: BuildByHandProps) {
   const [typed, setTyped] = useState<TypedBuild>({ imageDigest: '', commitSha: '', sourceRunId: knownRunId ?? '', grantId: '' })
   const formId = useId()
   const fields: readonly HandField[] = [
@@ -111,7 +137,7 @@ export function BuildByHand({ of, submitLabel, runRequired, withGrant = false, k
         className="mt-2 space-y-2"
         onSubmit={(event) => {
           event.preventDefault()
-          if (complete) onSubmit(clean)
+          if (complete && !busy && !held) onSubmit(clean)
         }}
       >
         <p className="text-muted-foreground">For engineers who build this app somewhere else. The build still has to be a signed one.</p>
@@ -127,11 +153,11 @@ export function BuildByHand({ of, submitLabel, runRequired, withGrant = false, k
               placeholder={field.placeholder}
               value={typed[field.key]}
               onChange={(event) => setTyped((now) => ({ ...now, [field.key]: event.target.value }))}
-              disabled={disabled}
+              disabled={busy}
             />
           </div>
         ))}
-        <Button type="submit" size="sm" variant="outline" disabled={disabled || !complete}>{submitLabel}</Button>
+        <Button type="submit" size="sm" variant="outline" className={WRAPPING_BUTTON} disabled={busy || held || !complete}>{submitLabel}</Button>
       </form>
     </details>
   )
