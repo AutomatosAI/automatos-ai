@@ -26,7 +26,7 @@ function tabOfPath(pathname: string | null | undefined): ShownTab | null {
 /**
  * Which PDLC tab is open. The address follows the tab without a page change (`history.replaceState`, which Next
  * reads into `usePathname`), so what someone typed on one tab is still there when they come back to it. `opened`
- * holds the tabs opened so far: one with something to type in stays drawn, hidden, for the same reason.
+ * holds the tabs opened so far: they stay drawn, hidden, for the same reason.
  */
 export function usePdlcTab(initialTab?: PdlcTab) {
   const pathname = usePathname()

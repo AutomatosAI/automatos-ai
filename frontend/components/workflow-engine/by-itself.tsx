@@ -31,6 +31,8 @@ interface SignatureProfile {
   readonly label: string
   /** Where to find the secret, where one must be given. The others get one made here when none is. */
   readonly whereSecretIs?: string
+  /** True when that system shows its secret only after it has been given an address to call. */
+  readonly needsAddress?: boolean
   /** What the empty box says. */
   readonly placeholder?: string
 }
@@ -40,7 +42,8 @@ const SIGNATURE_PROFILES: readonly SignatureProfile[] = [
   {
     value: 'shopify_hmac',
     label: 'Shopify HMAC',
-    whereSecretIs: 'In Shopify, open Settings, Notifications, Webhooks and add a webhook. Use any https address for now, and swap in the address you get here. The key is below the list.',
+    whereSecretIs: 'In Shopify, open Settings, Notifications, Webhooks. The key is below the list, once it has a webhook in it.',
+    needsAddress: true,
   },
   {
     value: 'github_hmac',
@@ -51,7 +54,8 @@ const SIGNATURE_PROFILES: readonly SignatureProfile[] = [
   {
     value: 'stripe_v1',
     label: 'Stripe v1',
-    whereSecretIs: "In Stripe, open Developers, Webhooks and add an endpoint. Use any https address for now, and swap in the address you get here. The signing secret is on the endpoint's page.",
+    whereSecretIs: "In Stripe, open Developers, Webhooks. The signing secret is on your endpoint's page.",
+    needsAddress: true,
   },
   { value: 'bearer_secret', label: 'Bearer Secret' },
 ]
@@ -114,10 +118,16 @@ function ProfilePicker({
 }
 
 /** Where to find the secret, where one must be given. Nothing for the others. */
-function SecretHint({ id, profile }: { id: string; profile: string }) {
+function SecretHint({ id, profile, hasAddress }: { id: string; profile: string; hasAddress: boolean }) {
   const where = whereSecretIs(profile)
   if (!where) return null
-  return <p id={id} className="text-xs text-muted-foreground">{where} It must be at least {MIN_SUPPLIED_SECRET} characters.</p>
+  return (
+    <p id={id} className="text-xs text-muted-foreground">
+      {where}
+      {!hasAddress && profileOf(profile)?.needsAddress && ' Add it with any https address for now, then swap in the one you get here.'}
+      {' '}It must be at least {MIN_SUPPLIED_SECRET} characters.
+    </p>
+  )
 }
 
 /** A webhook's secret. It says whether one is needed, and where to find it, before the button is pressed. */
@@ -127,29 +137,39 @@ function SecretField({
   profile,
   value,
   onChange,
+  hasAddress = false,
+  mustType = false,
 }: {
   id: string
   name: string
   profile: string
   value: string
   onChange: (value: string) => void
+  /** The workflow is on, so its address is already known. */
+  hasAddress?: boolean
+  /** Nothing is made here when it is left blank, whatever the profile. */
+  mustType?: boolean
 }) {
   const where = whereSecretIs(profile)
   const hintId = `${id}-hint`
+  const required = mustType || where !== undefined
   const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (value === '') setShown(false)
+  }, [value])
   return (
     <div className="space-y-1">
-      <label htmlFor={id} className="block text-xs font-medium text-foreground">{name} ({where ? 'required' : 'optional'})</label>
+      <label htmlFor={id} className="block text-xs font-medium text-foreground">{mustType ? name : `${name} (${required ? 'required' : 'optional'})`}</label>
       <div className="flex gap-2">
         <Input
           id={id}
           type={shown ? 'text' : 'password'}
           autoComplete="off"
-          required={where !== undefined}
+          required={required}
           aria-describedby={where ? hintId : undefined}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={where ? profileOf(profile)?.placeholder ?? 'Paste the signing secret' : 'Leave blank to auto-generate'}
+          placeholder={required ? profileOf(profile)?.placeholder ?? 'Paste the signing secret' : 'Leave blank to auto-generate'}
         />
         {value !== '' && (
           <Button type="button" size="sm" variant="outline" aria-label={`${shown ? 'Hide' : 'Show'} ${name.toLowerCase()}`} onClick={() => setShown(!shown)}>
@@ -157,7 +177,7 @@ function SecretField({
           </Button>
         )}
       </div>
-      <SecretHint id={hintId} profile={profile} />
+      <SecretHint id={hintId} profile={profile} hasAddress={hasAddress} />
     </div>
   )
 }
@@ -222,7 +242,7 @@ function RotateSecretPanel({ workflowId, profile, onRotated }: { workflowId: str
                 ))}
               </select>
             </div>
-            <SecretField id={secretId} name="New secret" profile={profile} value={customSecret} onChange={setCustomSecret} />
+            <SecretField id={secretId} name="New secret" hasAddress profile={profile} value={customSecret} onChange={setCustomSecret} />
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" size="sm" disabled={rotate.isLoading || !secretWillDo(profile, customSecret)} onClick={handleSubmit}>
@@ -440,22 +460,18 @@ function SignedCall({
         <div className="space-y-3 border-t border-border pt-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <ProfilePicker id={profileId} value={profile} onChange={setProfile} />
-            <div className="space-y-1">
-              <label htmlFor={vendorSecretId} className="block text-xs font-medium text-foreground">Vendor secret</label>
-              <Input
-                id={vendorSecretId}
-                type="password"
-                autoComplete="new-password"
-                value={vendorSecret}
-                onChange={(event) => {
-                  setVendorSecret(event.target.value)
-                  if (secretSaved) setSecretSaved(false)
-                }}
-                placeholder="Paste signing secret"
-                aria-describedby={whereSecretIs(profile) ? `${vendorSecretId}-hint` : undefined}
-              />
-              <SecretHint id={`${vendorSecretId}-hint`} profile={profile} />
-            </div>
+            <SecretField
+              id={vendorSecretId}
+              name="Vendor secret"
+              hasAddress
+              mustType
+              profile={profile}
+              value={vendorSecret}
+              onChange={(value) => {
+                setVendorSecret(value)
+                if (secretSaved) setSecretSaved(false)
+              }}
+            />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

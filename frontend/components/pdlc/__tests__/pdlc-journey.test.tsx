@@ -145,6 +145,25 @@ describe('changing tab', () => {
     expect(box().value).toBe(link)
   })
 
+  it('keeps a reason half typed on a learning, and reads the list again', async () => {
+    const learning = {
+      id: 'l-1', title: 'Retry uploads', statement: 'Retry once.', kind: 'invariant', status: 'pending', decision: 'ACCEPT',
+      target_artifact: 'AGENTS.md', conflicting_rule_ids: [], stale_paths: [], stage_b1_decision: 'ACCEPT', stage_b2_nli: null,
+    }
+    api.get.mockImplementation(async (path: string) =>
+      path.startsWith('/api/v1/pdlc/compound') ? { items: [learning], total: 1 } : answer(path))
+    const reads = () => api.get.mock.calls.filter(([path]) => String(path).startsWith('/api/v1/pdlc/compound')).length
+    render(<PdlcAppsView />)
+    await screen.findByText('Checkout')
+    open(/Compound/)
+    fireEvent.change(await screen.findByLabelText('Reason for Retry uploads'), { target: { value: 'We already do' } })
+    const before = reads()
+    open(/^Apps/)
+    open(/Compound/)
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    expect(screen.getByLabelText<HTMLInputElement>('Reason for Retry uploads').value).toBe('We already do')
+  })
+
   it('loads a tab only once it is opened', async () => {
     render(<PdlcAppsView />)
     await screen.findByText('Checkout')

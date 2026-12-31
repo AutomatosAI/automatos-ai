@@ -183,7 +183,7 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
   it.each([
     ['shopify_hmac', /Settings, Notifications, Webhooks/],
     ['github_hmac', /when you add the webhook in GitHub/],
-    ['stripe_v1', /signing secret is on the endpoint/],
+    ['stripe_v1', /signing secret is on your endpoint/],
   ])('says %s needs its own secret, where it is, and holds Turn on until it is given', (profile, where) => {
     show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
     const turnOn = screen.getByRole('button', { name: 'Turn on' })
@@ -197,6 +197,27 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
     expect(turnOn).toBeDisabled()
     fireEvent.change(secret, { target: { value: 'x'.repeat(16) } })
     expect(turnOn).toBeEnabled()
+  })
+
+  it('can show the secret being typed, and hides the next one', () => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    const box = screen.getByLabelText('Vendor secret') as HTMLInputElement
+    fireEvent.change(box, { target: { value: 'a_long_password_1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show vendor secret' }))
+    expect(box.type).toBe('text')
+    fireEvent.change(box, { target: { value: '' } })
+    fireEvent.change(box, { target: { value: 'x' } })
+    expect(box.type).toBe('password')
+  })
+
+  it('says to use a stand-in address only while the workflow has none', () => {
+    show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
+    fireEvent.change(screen.getByLabelText('Signature profile'), { target: { value: 'stripe_v1' } })
+    expect(screen.getByLabelText('Vendor secret (required)')).toHaveAccessibleDescription(/any https address for now/)
+    cleanup()
+    const on = { ...WEBHOOK_ON, signature_profile: 'stripe_v1' }
+    show(<StartsByItself workflow={workflow(on)} itself={on} />)
+    expect(screen.getByLabelText('Vendor secret')).not.toHaveAccessibleDescription(/any https address/)
   })
 
   it('holds a rotation until the sending system\'s own secret is given', () => {

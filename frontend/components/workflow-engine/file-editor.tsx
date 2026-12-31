@@ -5,6 +5,7 @@ import { useDeferredValue } from 'react'
 import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { Textarea } from '@/components/ui/textarea'
 import { useDrawnFile } from '@/hooks/use-workflows-api'
+import { ErrorDetails } from '@/components/shared'
 import { failureOf } from './say'
 
 export interface FileEditorProps {
@@ -26,6 +27,7 @@ export function FileEditor({ source, onChange }: FileEditorProps) {
         <p role="status" className="text-sm text-foreground">
           {drawn.isError ? failureOf(drawn.error)?.message : problem ? `This cannot be saved yet: ${problem.message}` : null}
         </p>
+        <ErrorDetails details={failureOf(drawn.error)?.details} />
       </div>
       <section aria-label="What it does" className="max-h-[60vh] overflow-y-auto rounded-xl border border-border bg-background p-4">
         {drawn.data?.picture ? <WorkflowMap picture={drawn.data.picture} /> : <p className="text-sm text-muted-foreground">Its picture appears here once the file is right.</p>}

@@ -709,8 +709,8 @@ export function PdlcAppsView({
           {opened.has('reviews') && <PdlcReviewBotPanel apps={apps} />}
         </TabsContent>
 
-        <TabsContent value="compound" className="mt-0">
-          {activeTab === 'compound' && <PdlcCompoundQueueTab />}
+        <TabsContent value="compound" forceMount className="mt-0 data-[state=inactive]:hidden">
+          {opened.has('compound') && <PdlcCompoundQueueTab active={activeTab === 'compound'} />}
         </TabsContent>
       </Tabs>
     </div>

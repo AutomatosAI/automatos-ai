@@ -25,7 +25,7 @@ function togglePendingId(prev: ReadonlySet<string>, id: string, active: boolean)
 }
 
 /** Lazy-loaded Studio tab container wiring `/api/v1/pdlc/compound` to `PdlcCompoundQueuePanel`. */
-export function PdlcCompoundQueueTab() {
+export function PdlcCompoundQueueTab({ active = true }: { readonly active?: boolean }) {
   const [items, setItems] = useState<PdlcCompoundLearning[]>([])
   const [total, setTotal] = useState(0)
   const [decisionFilter, setDecisionFilter] = useState<'ALL' | PdlcCompoundDecision>('ALL')
@@ -52,13 +52,7 @@ export function PdlcCompoundQueueTab() {
       setItems((prev) => (append ? [...prev, ...res.items] : [...res.items]))
       setTotal(res.total)
     } catch (err) {
-      if (gen !== loadGenRef.current) return
-      if (append) {
-        setActionError(errorText(err, 'Could not load more learnings.'))
-        return
-      }
-      setItems([])
-      setLoadError(err)
+      if (gen === loadGenRef.current) setLoadError(err)
     } finally {
       if (gen === loadGenRef.current) {
         setLoading(false)
@@ -67,9 +61,16 @@ export function PdlcCompoundQueueTab() {
     }
   }, [])
 
+  // Read again each time the tab is opened: it stays drawn while hidden, and what it shows can be old by then.
   useEffect(() => {
-    void loadPage(decisionFilter, 0, false)
-  }, [decisionFilter, loadPage])
+    if (active) void loadPage(decisionFilter, 0, false)
+  }, [active, decisionFilter, loadPage])
+
+  const changeFilter = (next: 'ALL' | PdlcCompoundDecision) => {
+    if (next === decisionFilter) return
+    setItems([])
+    setDecisionFilter(next)
+  }
 
   const replaceItem = (updated: PdlcCompoundLearning) => {
     setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)))
@@ -107,14 +108,14 @@ export function PdlcCompoundQueueTab() {
     <PdlcCompoundQueuePanel
       items={items}
       decisionFilter={decisionFilter}
-      onDecisionFilterChange={setDecisionFilter}
+      onDecisionFilterChange={changeFilter}
       total={total}
-      loading={loading}
+      loading={loading && items.length === 0}
       loadingMore={loadingMore}
       onLoadMore={() => void loadPage(decisionFilter, items.length, true)}
       busyIds={pendingIds}
       patchDiffs={patchDiffs}
-      error={actionError}
+      error={actionError ?? (loadError ? errorText(loadError, 'Could not load the learnings.') : null)}
       onApproveSupersede={(id, reason) =>
         runMutation(id, () => approvePdlcCompoundSupersede(id, reason), 'Could not approve supersede.')
       }
