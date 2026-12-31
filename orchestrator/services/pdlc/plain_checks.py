@@ -167,12 +167,17 @@ def _approval_steps(facts: ChangeFacts) -> List[str]:
     return [who, "It is merged into the app's main version" if facts.merges_itself else "Someone merges it on GitHub"]
 
 
+def _next_check_steps(facts: ChangeFacts) -> List[str]:
+    """After a new check everybody is asked again: a yes to this one does not count there."""
+    return _approval_steps(replace(facts, approved_by=()))
+
+
 def _repair_steps(facts: ChangeFacts, said: Said) -> List[str]:
     maker = facts.maker or "Whoever made it"
     if facts.newer_check:
         return ["You look at the newest check"]
     if facts.newer_version:
-        return ["Someone checks the new version here", *_approval_steps(facts)]
+        return ["Someone checks the new version here", *_next_check_steps(facts)]
     if facts.kind == TICKET:
         return ["Someone takes over from here, on the ticket or on GitHub"]
     fix = _FIX.get(facts.tests.outcome or "") if said.verdict == UNKNOWN else None
@@ -182,8 +187,8 @@ def _repair_steps(facts: ChangeFacts, said: Said) -> List[str]:
     if said.verdict == UNKNOWN:
         if words.waits_only_for_github(facts):
             return ["Someone tries again when GitHub answers", *_approval_steps(facts)]
-        return [fix or "Someone finds out what stopped the check", "Someone checks it here again", *_approval_steps(facts)]
-    return [f"{maker} fixes it", "Someone checks the new version here", *_approval_steps(facts)]
+        return [fix or "Someone finds out what stopped the check", "Someone checks it here again", *_next_check_steps(facts)]
+    return [f"{maker} fixes it", "Someone checks the new version here", *_next_check_steps(facts)]
 
 
 def _going_steps(facts: ChangeFacts) -> List[str]:
@@ -205,7 +210,7 @@ def coming(facts: ChangeFacts, said: Said) -> List[str]:
     if facts.is_over_there:
         return []
     if facts.sent_back is not None:
-        return [f"{facts.sent_back.to or 'Whoever made it'} fixes it", "Someone checks the new version here", *_approval_steps(facts)]
+        return [f"{facts.sent_back.to or 'Whoever made it'} fixes it", "Someone checks the new version here", *_next_check_steps(facts)]
     if said.verdict == words.CHECKING:
         return _going_steps(facts)
     if said.verdict == SAFE:

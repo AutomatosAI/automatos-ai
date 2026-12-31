@@ -287,3 +287,14 @@ def test_when_only_github_is_silent_nobody_has_to_find_out_what_stopped_the_chec
     assert plain_checks.coming(silent, say(silent, MAY))[0] == "Someone tries again when GitHub answers"
     broken = replace(silent, tests=Suite("could not check"))
     assert plain_checks.coming(broken, say(broken, MAY))[0] == "Someone puts right what stopped the check"
+
+
+@pytest.mark.parametrize("change", [
+    {"newer_version": True}, {"tests": Suite(OUTCOME_FAILED, 3, 1), "blocks": ("check_failed",)}, {"tests": Suite("could not check"), "blocks": ("check_could not check",)},
+    {"sent_back": SentBack("2026-01-01T00:00:00+00:00", "Sam", "Bob")},
+])
+def test_a_yes_to_this_check_does_not_count_for_the_next_one(change):
+    one_yes = replace(GOOD, needs=2, approved_by=("Bob",))
+    assert plain_checks.coming(one_yes, say(one_yes, MAY))[0] == "One more person approves it"
+    again = replace(one_yes, **change)
+    assert "2 people approve it" in plain_checks.coming(again, say(again, MAY))
