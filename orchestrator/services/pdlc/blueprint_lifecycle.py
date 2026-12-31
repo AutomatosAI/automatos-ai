@@ -13,6 +13,7 @@ Implements:
 from __future__ import annotations
 
 import hmac
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
@@ -58,6 +59,7 @@ from services.pdlc.blueprint_composer import (
     slugify,
 )
 from services.pdlc.ha_guardrails import evaluate_app_multi_replica_advisories
+from services.pdlc.change_build import NOT_OF_THIS_CHANGE, change_is_of_app, commit_is_of_change
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.cluster_agent_service import ClusterAgentError, enqueue_promotion_deploy_job
 from services.pdlc.env_presets import serialize_promotion
@@ -80,6 +82,8 @@ from services.pdlc.secret_bridge import (
 from services.workflow_engine import by_itself, confirm, people, store
 from services.workflow_engine.approval_independence import stricter_org_lock
 from services.workflow_engine.checks import checks_to_read
+
+logger = logging.getLogger(__name__)
 
 
 def _effective_org_lock(source_run: Optional[WorkflowRun]) -> str:
@@ -143,12 +147,13 @@ def _assert_separation_of_duties(
     blocked, unlinked_authors = _blocked_self_approvers(db, workspace_id, bp, source_run, grant)
     if eff_lock != editions.LOCK_OFF and unlinked_authors:
         raise BlueprintError(
-            "Cannot verify independent approval under org lock: unlinked GitHub author(s) on source_run.",
+            "Automatos cannot tell who made this change: a GitHub account on it is not linked to anyone here. An admin has to link it first.",
             status_code=403,
         )
     if str(actor_id) in blocked or f"user:{actor_id}" in blocked:
         raise BlueprintError(
-            "Independent approval policy blocks self-approval by the PR author, blueprint composer, or workflow activator.",
+            "This workspace wants a second person here. You made this change, or set up or staged this automation, so somebody else has "
+            "to approve it.",
             status_code=403,
         )
     if grant is not None and grant.granted_by is not None and str(grant.granted_by) in blocked:
@@ -225,6 +230,15 @@ def _confirm_version_for_activation(
         version.confirmed_by = actor_id
         version.confirmed_at = now
         db.flush()
+
+
+def _could_not_activate(env_name: str, exc: Exception) -> BlueprintError:
+    """The workflow engine's own refusals are written for the person. Anything else (the database, a bug) goes to the log only."""
+    said = f"Failed to activate {env_name} companion workflow"
+    if isinstance(exc, (ValueError, LookupError, PermissionError)) and not isinstance(exc, (KeyError, IndexError)):
+        return BlueprintError(f"{said}: {exc}", status_code=409)
+    logger.error("%s", said, exc_info=exc)
+    return BlueprintError(f"{said}. The server's log says why.", status_code=409)
 
 
 def _register_and_activate_companion(
@@ -353,7 +367,7 @@ def stage_blueprint(
             secret_value=stg_secret, saved_by=actor_id, activated_by=actor_id, allow_same_actor_confirm=True,
         )
     except Exception as exc:  # noqa: BLE001 — map workflow engine errors cleanly
-        raise BlueprintError(f"Failed to activate staging companion workflow: {exc}", status_code=409) from None
+        raise _could_not_activate("staging", exc) from None
     _persist_stage_state_and_audit(
         db, workspace_id, app, bp, actor_id=actor_id, stg=stg, stg_def_id=stg_def_id,
         stg_secret=stg_secret, stg_fp=stg_fp, delivery_mode=delivery_mode, dispatch=dispatch,
@@ -381,15 +395,8 @@ def _load_and_verify_source_run(
     )
     if run is None:
         raise BlueprintError("Linked PDLC change run not found in this workspace.", status_code=404)
-    facts = run.facts if isinstance(run.facts, Mapping) else {}
-    run_app_id = str(facts.get("app_id") or "").strip()
-    if run_app_id:
-        if run_app_id != str(app.id):
-            raise BlueprintError("Linked source_run_id belongs to a different PDLC app.", status_code=403)
-    else:
-        run_repo = str(facts.get("repo") or "").strip().lower()
-        if not run_repo or run_repo != str(app.repository or "").strip().lower():
-            raise BlueprintError("Linked source_run_id does not belong to this PDLC app.", status_code=403)
+    if not change_is_of_app(db, app, run):
+        raise BlueprintError("Linked source_run_id does not belong to this PDLC app.", status_code=403)
     if not build_verification_scorecard(db, workspace_id, run).get("is_verified_good"):
         raise BlueprintError("Production approval requires a green VerificationScorecard on source_run_id.", status_code=409)
     return run
@@ -525,6 +532,8 @@ def _verify_prod_prerequisites(
     try:
         digest, full_ref = validate_immutable_image_ref(app, image_digest, image_ref)
         clean_sha = validate_commit_ref(commit_sha)
+        if not commit_is_of_change(db, run, clean_sha):
+            raise BlueprintError(NOT_OF_THIS_CHANGE, status_code=409)
         verify_provenance_for_promotion(db, workspace_id, app, digest=digest, commit_sha=clean_sha, release_id=release_id)
     except GitOpsBridgeError as exc:
         raise BlueprintError(str(exc), status_code=422) from None
@@ -644,7 +653,7 @@ def _activate_prod_companion(
             allow_same_actor_confirm=not _requires_independent_approval(db, workspace_id, source_run),
         )
     except Exception as exc:  # noqa: BLE001 — map workflow engine errors cleanly
-        raise BlueprintError(f"Failed to activate prod companion workflow: {exc}", status_code=409) from None
+        raise _could_not_activate("prod", exc) from None
     return prod_def_id, prod_start_id, prod_secret, prod_fp, delivery_mode, dispatch
 
 
@@ -702,9 +711,7 @@ def _renew_active_prod_grant(
         "approval_grant_id": grant.id, "renewed": True,
         "promotion": serialize_promotion(latest_promo, env_name="prod") if latest_promo else None,
         "secret_fingerprint_sha256": prod_fp,
-        "approval_card": build_approval_card(
-            db, workspace_id, app, bp, conn_check=conn_check, scorecard_verified_good=True, image_digest=digest,
-        ),
+        "approval_card": build_approval_card(db, workspace_id, app, bp, conn_check=conn_check),
     }
 
 
@@ -747,7 +754,5 @@ def approve_prod_blueprint(
         "approval_grant_id": grant.id, "renewed": False,
         "promotion": serialize_promotion(promo, env_name="prod"),
         "secret_fingerprint_sha256": prod_fp,
-        "approval_card": build_approval_card(
-            db, workspace_id, app, bp, conn_check=conn_check, scorecard_verified_good=True, image_digest=digest,
-        ),
+        "approval_card": build_approval_card(db, workspace_id, app, bp, conn_check=conn_check),
     }

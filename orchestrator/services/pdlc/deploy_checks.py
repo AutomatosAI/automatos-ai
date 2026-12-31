@@ -45,6 +45,7 @@ from services.deploy_targets.registry import (
     is_hosting_provider,
     list_hosting_provider_ids,
 )
+from services.pdlc.declared_steps import MERGE_CHECKS, steps_by_id
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.checks import github as gh_checks
 from services.workflow_engine.checks.base import Answer, Call, CheckFailed, NoAnswer
@@ -56,7 +57,6 @@ _GET_BLOB = "GITHUB_GET_A_BLOB"
 _ALLOWED_BLOB_MODES = frozenset({"100644", "100755"})
 _FORBIDDEN_TREE_MODES = frozenset({"120000", "160000"})
 _BLOB_FETCH_WORKERS = 8
-_ALLOWED_MERGE_CHECKS = frozenset({"pdlc.merge-site-pr", "github.merge"})
 _PREVIEW_OUTPUT_KEYS = (
     "commit_sha", "version_name", "site_id", "channel_id",
     "preview_url", "credential_id", "content_manifest_sha256",
@@ -454,22 +454,18 @@ def _verify_workflow_step_declarations(
     db: Any, run: WorkflowRun, *, preview_step_id: str, merge_step_id: str, approval_step_id: str
 ) -> Mapping[str, Any]:
     """Verify the saved WorkflowVersion binds preview, merge, and approval step IDs to real step kinds."""
-    from services.workflow_engine import store
-
     saved = db.get(WorkflowVersion, (run.definition_id, run.version))
     if saved is None:
         raise CheckFailed("Cannot promote: saved workflow version for this run could not be verified.")
     try:
-        body = store.body_of(saved)
+        by_id = steps_by_id(saved)
     except Exception as exc:  # noqa: BLE001 — fail closed on malformed saved workflow
         raise CheckFailed(f"Cannot promote: could not parse workflow version: {exc}") from None
-    steps = body.get("steps") if isinstance(body, Mapping) else ()
-    by_id = {str(s.get("id")): s for s in (steps or ()) if isinstance(s, Mapping) and s.get("id")}
     prev_decl = by_id.get(preview_step_id)
     if prev_decl is None or prev_decl.get("check") != "pdlc.deploy-preview":
         raise CheckFailed("Cannot promote: workflow version does not bind preview_step_id to pdlc.deploy-preview.")
     merge_decl = by_id.get(merge_step_id)
-    if merge_decl is None or merge_decl.get("check") not in _ALLOWED_MERGE_CHECKS:
+    if merge_decl is None or merge_decl.get("check") not in MERGE_CHECKS:
         raise CheckFailed("Cannot promote: workflow version does not bind merge_step_id to a PR merge check.")
     appr_decl = by_id.get(approval_step_id)
     if appr_decl is None or "approval" not in appr_decl:

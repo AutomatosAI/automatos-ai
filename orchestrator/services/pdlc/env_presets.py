@@ -84,6 +84,11 @@ class EnvironmentConfigError(ValueError):
     """Raised when environment preset or stage configuration fails validation."""
 
 
+def needs_approval(env: PdlcAppEnvironment) -> bool:
+    """Whether nothing goes to ``env`` without a yes. Production always needs one, whatever its row says."""
+    return bool(env.require_human_approval) or env.env_name == "prod"
+
+
 def app_slug_for(app: PdlcApp) -> str:
     """Derive a safe Kubernetes DNS-1123 slug for a PDLC app."""
     return sanitize_dns_slug(app.name or app.repository.split("/")[-1], fallback="app", max_len=40)

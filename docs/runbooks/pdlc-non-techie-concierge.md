@@ -79,17 +79,31 @@ Staging blocks any non-allowlisted recipient (`blocked_allowlist`) and prefixes 
 
 ### Step 7 — Single Unified Pre-Production Approval (`blueprint_approval@1`)
 Instead of approving a PR merge, workflow activation, secret rotation, and Kubernetes rollout in four separate screens, Automatos presents **one unified `blueprint_approval@1` card** in chat and PDLC Studio. It summarizes:
-- Verified PR, green `VerificationScorecard`, and attested OCI image digest (`sha256:...`)
-- Companion workflow profile (`ddef_hmac` / `shopify_hmac`), deterministic connector action (`$0.00` LLM cost), `write_approved` connection badge, and `redact_fields`
-- Staging verification proof (`[STG]` test passed)
-- Target `prod` namespace and replica count
+- Whether the automation was turned on in staging. The card does not know whether anybody tried it there, so look at the `[STG]` test yourself first
+- Whether the checks and the review of the change passed (green `VerificationScorecard`)
+- Whether the app it acts in is connected with permission to act (`write_approved`)
+- Which fields are hidden in the delivery receipts (`redact_fields`)
+- The signed build, in words, with its full digest and commit under **Build details**
+
+**Technical details** holds the codes: the companion workflow profile (`ddef_hmac` / `shopify_hmac`), the connector action (`$0.00` LLM cost), the permission, the raw `redact_fields`, and the target `prod` namespace and replica count.
 
 **Independent approval (separation of duties):** Production approval (`SUBJECT_PDLC_BLUEPRINT` / `SUBJECT_PDLC_PROMOTION`) enforces both edition-level `independent_approval_lock` (`production_and_sensitive` / `all`) and workspace `PdlcApprovalSetting`. When independent approval applies, **self-approval is blocked** if the approving user:
 1. Authored any commit on the PR,
 2. Composed the blueprint, or
 3. Staged/activated the companion workflow.
 
-Ask a second workspace admin to click **Approve for Production** (or run `automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:... --commit-sha <40-hex> --source-run-id <run_id>`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, starts the `prod` rollout, and writes signed audit events.
+Ask a second workspace admin to open the automation with **Review approval** and click **Approve automation** (the button reads **Approve automation and deploy app** where a connected cluster runs `prod`). The card finds the signed and released build of the change itself and shows it in plain words, so nobody types its digest or commit; when there is none, it says why and what to do next. It also says whether the person who reads it may approve, and why not. **Check again** looks for the newest state, and **Build details** holds the full digest and commit. An engineer can still open **Enter the build details by hand** (or run `automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:... --commit-sha <40-hex> --source-run-id <run_id>`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, records a `prod` promotion, and writes signed audit events. Approving an automation that is already on renews its approval and deploys nothing.
+
+What the approval does to the app itself depends on how its `prod` environment is deployed, and the card says which one applies:
+
+| `prod` is deployed by | What the approval does to the app |
+| --- | --- |
+| A connected cluster | Puts the build into `prod` right away. |
+| GitOps, with a repository set | Opens a pull request. The app changes when somebody merges it. |
+| GitOps, without a repository | Nothing. To release the app there, an engineer has to add the repository to the environment. |
+| Your own deployment (custom executor) | Nothing: Automatos records the promotion, and your own deployment has to bring the build there. |
+
+The build has to belong to the change (its merged commit or its final head), and its release has to be signed, finished and checked. A release that is still under check, or held until somebody looks at it, does not count yet. An environment that needs no approval (`dev` and `stg` by default) also takes a build that is not released yet, and says so. A build that failed, was rolled back, or has a rollback asked for is refused everywhere.
 
 ### Step 8 — Production Live Rollout & Multi-Replica Shared-State Checklist
 Production deploys with `replicas: 2` (high availability), a `PodDisruptionBudget`, non-root `SecurityContext`, `ResourceQuota`, and an egress `NetworkPolicy` annotated with the server-derived Automatos webhook host. On standard Kubernetes NetworkPolicy without configured `bridge_config.egress_proxy_cidrs`, public HTTPS egress permits TCP port 443; enforce strict FQDN egress via an egress proxy (`egress_proxy_cidrs`) or an FQDN-capable CNI (such as Cilium or Calico).

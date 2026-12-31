@@ -4,6 +4,7 @@
  */
 import { recordOf } from '@/lib/proactive/wire'
 import type { TurnBlueprintApproval } from '@/types'
+import type { AppRollout, BuildCodes, BuildToApprove } from '@/types/pdlc-build'
 
 export const BLUEPRINT_APPROVAL_PART = 'blueprint_approval@1'
 
@@ -25,6 +26,39 @@ function nonNegInt(value: unknown): number | undefined {
 
 function posInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+const DIGEST = /^sha256:[0-9a-f]{64}$/
+const PULL_REQUEST = /^https:\/\/[^\s<>"']{1,400}$/
+const COMMIT = /^[0-9a-f]{7,64}$/
+const ROLLOUTS: readonly AppRollout[] = ['deploys_now', 'pull_request', 'needs_repository', 'not_by_automatos']
+
+function codesOf(build: Record<string, unknown> | undefined | null): BuildCodes | null {
+  const image_digest = optText(build?.image_digest, 128)
+  const commit_sha = optText(build?.commit_sha, 64)
+  if (!image_digest || !DIGEST.test(image_digest) || !commit_sha || !COMMIT.test(commit_sha)) return null
+  return { image_digest, commit_sha }
+}
+
+/** The build to approve. One without its digest, commit and change is not a build, so nothing is offered. */
+function buildOf(value: unknown): BuildToApprove | null {
+  const build = recordOf(value)
+  if (!build) return null
+  if (build.available !== true) {
+    return { available: false, reason_code: optText(build.reason_code, 40), reason: optText(build.reason, 280) }
+  }
+  const codes = codesOf(build)
+  const source_run_id = optText(build.source_run_id, 128)
+  if (!codes || !source_run_id) return null
+  return {
+    available: true,
+    ...codes,
+    source_run_id,
+    release_id: optText(build.release_id, 128),
+    built_at: optText(build.built_at, 40),
+    change_title: optText(build.change_title, 200),
+    newer_build_note: optText(build.newer_build_note, 280),
+  }
 }
 
 function requiredTextFields(part: Record<string, unknown>) {
@@ -82,6 +116,12 @@ export function blueprintApprovalOfPart(value: unknown): TurnBlueprintApproval |
     ...(typeof part.scorecard_verified === 'boolean' ? { scorecard_verified: part.scorecard_verified } : {}),
     approval_grant_id: posInt(part.approval_grant_id) ?? null,
     ...(typeof part.connect_app_needed === 'boolean' ? { connect_app_needed: part.connect_app_needed } : {}),
+    build: buildOf(part.build),
+    approved_build: codesOf(recordOf(part.approved_build)),
+    pull_request: PULL_REQUEST.exec(optText(part.pull_request, 420) ?? '')?.[0] ?? null,
+    app_rollout_says: optText(part.app_rollout_says, 400),
+    app_rollout: ROLLOUTS.find((rollout) => rollout === part.app_rollout) ?? null,
+    needs_another_person: part.needs_another_person === true,
   }
 }
 

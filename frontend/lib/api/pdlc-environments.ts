@@ -4,6 +4,7 @@
  * All HTTP calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
+import type { AppRollout, BuildToApprove } from '@/types/pdlc-build'
 
 export type PdlcGuardrailMode = 'sandbox' | 'allowlist' | 'live'
 export type PdlcDeployBridgeMode = 'gitops_pr' | 'cluster_agent' | 'custom_executor'
@@ -17,6 +18,35 @@ export type PdlcPromotionStatus =
   | 'live'
   | 'failed'
   | 'rolled_back'
+
+/** Where the approval of one environment's build stands. */
+export type PdlcPromotionApprovalState =
+  | 'none'
+  | 'pending'
+  | 'granted'
+  | 'expired'
+  | 'used'
+  /** By who asked for it or worked on the change, where the workspace wants a second person. */
+  | 'given_by_an_asker'
+  | 'not_shown'
+
+export interface PdlcPromotionApproval {
+  readonly needed: boolean
+  readonly state: PdlcPromotionApprovalState
+  readonly approval_grant_id?: number | null
+  readonly expires_at?: string | null
+  /** The workspace wants a yes from somebody who did not ask for it or work on the change. */
+  readonly needs_another_person?: boolean
+}
+
+export interface PdlcPromotionOffer {
+  readonly build: BuildToApprove
+  readonly approval: PdlcPromotionApproval
+  readonly rollout: AppRollout
+  readonly rollout_says: string
+  /** What the person who asked may do, and in words why they may not promote. */
+  readonly viewer: { readonly may_ask: boolean; readonly may_promote: boolean; readonly reason: string | null }
+}
 
 export interface PdlcAppEnvironment {
   readonly id?: string
@@ -34,6 +64,7 @@ export interface PdlcAppEnvironment {
   readonly last_deployed_digest?: string | null
   readonly last_release_id?: string | null
   readonly status?: string
+  readonly promotion_offer?: PdlcPromotionOffer
   readonly created_at?: string | null
   readonly updated_at?: string | null
 }
@@ -77,6 +108,15 @@ export interface PdlcPromoteRequest {
   readonly release_id?: string
   readonly blueprint_id?: string
   readonly approval_grant_id?: number
+  /** Ask for the approval instead of promoting. */
+  readonly request_approval?: true
+}
+
+/** The answer to `request_approval`: nothing was promoted. */
+export interface PdlcApprovalAsked {
+  readonly status: 'awaiting_approval'
+  readonly approval_grant_id: number
+  readonly promotion: null
 }
 
 export interface PdlcGitOpsPreviewRequest {
@@ -169,8 +209,8 @@ export async function promotePdlcEnvironment(
   appId: string,
   envName: string,
   body: PdlcPromoteRequest,
-): Promise<PdlcEnvironmentPromotion> {
-  return apiClient.post<PdlcEnvironmentPromotion>(
+): Promise<PdlcEnvironmentPromotion | PdlcApprovalAsked> {
+  return apiClient.post<PdlcEnvironmentPromotion | PdlcApprovalAsked>(
     `/api/v1/pdlc/apps/${encodeURIComponent(appId)}/environments/${encodeURIComponent(envName)}/promote`,
     body,
   )

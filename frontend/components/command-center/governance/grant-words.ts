@@ -13,6 +13,7 @@ import { ticketLabel } from '@/lib/grant-owner'
 const BOARD_TASK = 'board_task'
 const PLAYBOOK_RUN = 'playbook_run'
 const QUESTION = 'question'
+const PDLC_PROMOTION = 'pdlc_promotion'
 const SMALLEST_COST = 0.01
 
 /**
@@ -49,11 +50,23 @@ function watchLead(grant: ListedGrant): string {
   return name ? `${action}: ${name}` : action
 }
 
+/** A text the server put in the approval's details, or null. */
+function detail(grant: ListedGrant, name: string): string | null {
+  const value = grant.details?.[name]
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/** "Put Orders into prod": what somebody wants to do once this is approved. */
+function promotionLead(grant: ListedGrant): string {
+  return `Put ${detail(grant, 'app_name') ?? 'a build of an app'} into ${detail(grant, 'env_name') ?? 'an environment'}`
+}
+
 /** What the approval is about, said first: "Update a ticket", "#0042 Cafe questions", "Run a Playbook again: Digest". */
 export function approvalLead(grant: ListedGrant): string {
   if (grant.kind === QUESTION) return ticketLead(grant) ?? 'A question'
   if (isChangeGrant(grant)) return 'A change to your systems'
   if (grant.subject_type === PLAYBOOK_RUN) return watchLead(grant)
+  if (grant.subject_type === PDLC_PROMOTION) return promotionLead(grant)
   // `params` is the call itself: a tool that only carries another ("composio_execute") names the real one there.
   if (grant.tool_name) return approvalToolWords(grant.tool_name, grant.details?.params)
   return ticketLead(grant) ?? 'Something an agent wants to do'
@@ -86,6 +99,9 @@ export function answersDo(grant: ListedGrant): string {
   if (isChangeGrant(grant)) return 'Read and sign it to approve exactly that change. Reject and it is not made.'
   if (grant.subject_type === BOARD_TASK) {
     return `Approve and ${grant.owner?.agent?.name || 'its agent'} starts work on it. Reject and the ticket ends as failed.`
+  }
+  if (grant.subject_type === PDLC_PROMOTION) {
+    return 'Approve and this one build may be promoted. Nothing changes until somebody presses Promote. Reject and it may not be.'
   }
   if (grant.owner?.mission) return 'Approve and Auto makes this change. Reject and the Mission stays as it is.'
   return 'Approve and it runs. Reject and it does not.'

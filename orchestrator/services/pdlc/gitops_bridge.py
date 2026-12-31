@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import config
@@ -47,7 +46,7 @@ from core.workspaces.audit import AuditService
 from services.native_github import _github_request, find_workspace_github_app
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.build_provenance import ProvenanceVerificationError, validate_digest
-from services.pdlc.env_presets import app_slug_for
+from services.pdlc.env_presets import app_slug_for, needs_approval
 from services.pdlc.k8s_manifest_renderer import (
     SECRET_SYNC_EXTERNAL_SECRETS,
     SECRET_SYNC_SEALED_SECRETS,
@@ -69,10 +68,22 @@ _RECONCILE_STATUSES = frozenset({
 })
 _MAX_WEBHOOK_SKEW_SECONDS = 300
 _MAX_SEEN_DELIVERIES = 50
+NO_GITHUB_APP = (
+    "No GitHub App is connected to this workspace, so Automatos cannot open the pull request. "
+    "An admin has to connect one under Tools & Integrations first. Then try again."
+)
 
 
 class GitOpsBridgeError(ValueError):
     """Raised when GitOps overlay generation, attestation check, PR creation, or webhook auth fails."""
+
+
+class BuildNotUsableError(GitOpsBridgeError):
+    """Raised for a signed build whose release was not made yet, failed or was rolled back. ``code`` says which."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
 
 
 class ReconcileStateConflictError(GitOpsBridgeError):
@@ -168,28 +179,27 @@ def verify_provenance_for_promotion(
     commit_sha: str,
     release_id: Optional[UUID] = None,
     provenance_verifier: Optional[ProvenanceVerifierFn] = None,
+    released_only: bool = True,
 ) -> Dict[str, Any]:
-    """Verify image digest provenance via linked verified ``PdlcRelease`` or ``provenance_verifier``."""
+    """Verify image digest provenance via a verified ``PdlcRelease`` that still stands, or ``provenance_verifier``.
+
+    ``released_only`` off is for an environment that needs no approval: a build is tried there before it is released. One that failed
+    or was rolled back is refused everywhere."""
     if provenance_verifier is not None:
         result = provenance_verifier(app, digest, commit_sha)
         if not result or not result.get("verified"):
             raise GitOpsBridgeError(str((result or {}).get("reason") or "Build provenance verification failed."))
         return dict(result)
-    from core.models.pdlc_releases import PdlcRelease
+    from services.pdlc.release_standing import release_to_use
 
     clean_sha = validate_commit_ref(commit_sha)
-    query = db.query(PdlcRelease).filter(
-        PdlcRelease.workspace_id == workspace_id,
-        PdlcRelease.app_id == app.id,
-        PdlcRelease.image_digest == digest,
-        func.lower(PdlcRelease.commit_sha) == clean_sha,
-        PdlcRelease.provenance_verified.is_(True),
+    found = release_to_use(
+        db, workspace_id, app.id, digest=digest, commit_sha=clean_sha, release_id=release_id, released_only=released_only,
     )
-    if release_id is not None:
-        query = query.filter(PdlcRelease.id == release_id)
-    rel = query.order_by(PdlcRelease.created_at.desc()).first()
-    if rel is not None:
+    if found is not None:
+        rel, standing = found
         return {
+            "standing": standing,
             "verified": True,
             "mode": app.provenance_mode,
             "release_id": str(rel.id),
@@ -402,9 +412,7 @@ def _open_real_github_pr(db: Session, workspace_id: UUID, payload: Dict[str, Any
     """Create a real branch, commit rendered Kustomize overlay, and open a GitHub PR via GitHub App."""
     found = find_workspace_github_app(db, workspace_id)
     if found is None:
-        raise GitOpsBridgeError(
-            "No active GitHub App credential is configured in this workspace to open a GitOps PR."
-        )
+        raise GitOpsBridgeError(NO_GITHUB_APP)
     cred, cfg = found
     return asyncio.run(_open_real_github_pr_async(db, workspace_id, cred, cfg, payload))
 
@@ -429,7 +437,7 @@ def open_gitops_promotion_pr(
     digest, full_ref = validate_immutable_image_ref(app, image_digest, image_ref)
     verify_provenance_for_promotion(
         db, workspace_id, app, digest=digest, commit_sha=clean_sha,
-        release_id=release_id, provenance_verifier=provenance_verifier,
+        release_id=release_id, provenance_verifier=provenance_verifier, released_only=needs_approval(env),
     )
     bridge_cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
     gitops_repo = str(bridge_cfg.get("gitops_repository") or "").strip()

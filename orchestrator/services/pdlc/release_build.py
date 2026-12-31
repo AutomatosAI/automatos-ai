@@ -37,6 +37,7 @@ from services.changes.records import ChangeProblem, as_uuid, change_in, utc_now
 from services.changes.signing import decline
 from services.pdlc.app_check import find_pdlc_app
 from services.pdlc.build_provenance import ProvenanceVerificationError, validate_digest
+from services.pdlc.declared_steps import merges_for_real
 from services.pdlc.release_state import (
     ReleaseBuildError,
     ReleaseNotFoundError,
@@ -105,6 +106,7 @@ __all__ = [
     "ReleaseBuildError",
     "ReleaseNotFoundError",
     "already_release_change",
+    "commits_of_change",
     "do_release_change",
     "ensure_release_build_workflow",
     "map_proposal_state_to_release_status",
@@ -555,18 +557,33 @@ def _append_unique_sha(candidates: List[str], sha: str) -> None:
         candidates.append(sha)
 
 
-def _source_run_commits(source_run: WorkflowRun) -> Tuple[Optional[str], List[str]]:
+def _merged_and_head(db: Session, source_run: WorkflowRun) -> List[str]:
     record = source_run.record if isinstance(source_run.record, Mapping) else {}
     steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
-    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
     candidates: List[str] = []
-    _append_unique_sha(candidates, _step_answer_text(steps, "merge", "merged_as"))
-    for sid in _COMMIT_STEPS:
-        sha = _step_answer_text(steps, sid, "commit")
-        if sha:
-            _append_unique_sha(candidates, sha)
-            break
-    _append_unique_sha(candidates, str(facts.get("commit") or "").strip())
+    merged_as = _step_answer_text(steps, "merge", "merged_as")
+    if merged_as and merges_for_real(db, source_run):
+        _append_unique_sha(candidates, merged_as)
+    head = next((sha for sid in _COMMIT_STEPS if (sha := _step_answer_text(steps, sid, "commit"))), "")
+    _append_unique_sha(candidates, head or _fact_commit(source_run))
+    return candidates
+
+
+def _fact_commit(source_run: WorkflowRun) -> str:
+    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
+    return str(facts.get("commit") or "").strip()
+
+
+def commits_of_change(db: Session, source_run: WorkflowRun) -> List[str]:
+    """The commits a build of this change may be of: the merged one, then the head it ended on. Never one it started from.
+
+    The merged one counts only when the run's own version merges with a real merge check, not when a step just says so."""
+    return [sha.lower() for sha in _merged_and_head(db, source_run)]
+
+
+def _source_run_commits(db: Session, source_run: WorkflowRun) -> Tuple[Optional[str], List[str]]:
+    candidates = _merged_and_head(db, source_run)
+    _append_unique_sha(candidates, _fact_commit(source_run))
     return (candidates[0] if candidates else None), candidates
 
 
@@ -623,8 +640,8 @@ def _resolve_source_app(
     return app
 
 
-def _resolve_source_run_commit(source_run: WorkflowRun, commit: Optional[str]) -> str:
-    default_sha, allowed_shas = _source_run_commits(source_run)
+def _resolve_source_run_commit(db: Session, source_run: WorkflowRun, commit: Optional[str]) -> str:
+    default_sha, allowed_shas = _source_run_commits(db, source_run)
     if not allowed_shas:
         raise ReleaseBuildError("Source run has no verified or merged commit SHA.")
     if commit and commit.strip():
@@ -653,7 +670,7 @@ def _resolve_release_target(
         return app, _validate_commit_or_raise(commit or "")
     _validate_source_run(db, workspace_id, source_run)
     resolved_app = _resolve_source_app(db, workspace_id, source_run, app)
-    resolved_commit = _resolve_source_run_commit(source_run, commit)
+    resolved_commit = _resolve_source_run_commit(db, source_run, commit)
     return resolved_app, resolved_commit
 
 

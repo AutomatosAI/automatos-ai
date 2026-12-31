@@ -3,6 +3,7 @@
  * (`/api/v1/pdlc/blueprints*`). All HTTP calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
+import type { AppRollout, BuildCodes, BuildToApprove } from '@/types/pdlc-build'
 
 export type BlueprintWebhookProfile = 'ddef_hmac' | 'shopify_hmac' | 'standard_webhooks'
 export type BlueprintSecretDeliveryMode = 'external_secrets' | 'sealed_secrets' | 'cluster_agent'
@@ -28,6 +29,17 @@ export interface BlueprintApprovalCardPayload {
   readonly status: string
   readonly approval_grant_id?: number | null
   readonly connect_app_needed?: boolean
+  /** Null once it is approved, and on a card saved before builds were offered. */
+  readonly build?: BuildToApprove | null
+  /** The build that was approved, once the automation is on. */
+  readonly approved_build?: BuildCodes | null
+  /** The pull request that its approval opened, once the automation is on. */
+  readonly pull_request?: string | null
+  readonly app_rollout?: AppRollout | null
+  readonly app_rollout_says?: string | null
+  readonly needs_another_person?: boolean
+  /** What the person who asked may do. A card in a chat does not have it: it is saved for everybody who reads the chat. */
+  readonly viewer?: { readonly may_approve: boolean; readonly reason: string | null }
 }
 
 export interface PdlcBlueprintRecord {
@@ -77,6 +89,8 @@ export interface ComposeBlueprintResponse {
 
 export interface ListBlueprintsResponse {
   readonly blueprints: readonly PdlcBlueprintRecord[]
+  /** Whether the person who asked may approve automations here at all, and in words why not. */
+  readonly viewer?: { readonly may_approve: boolean; readonly reason: string | null }
 }
 
 export interface GetBlueprintResponse {
@@ -102,6 +116,7 @@ export interface ApproveProdBlueprintRequest {
   readonly image_digest: string
   readonly commit_sha: string
   readonly source_run_id: string
+  readonly release_id?: string
   readonly approval_grant_id?: number
   readonly confirm_approve?: boolean
 }
@@ -110,8 +125,11 @@ export interface ApproveProdBlueprintResponse {
   readonly blueprint: PdlcBlueprintRecord
   readonly prod_workflow_id: string
   readonly approval_grant_id: number
-  readonly promotion: Readonly<Record<string, unknown>>
+  /** True when the automation was on already: its approval was renewed, and nothing was deployed. */
+  readonly renewed: boolean
+  readonly promotion: Readonly<Record<string, unknown>> | null
   readonly secret_fingerprint_sha256: string
+  readonly approval_card: BlueprintApprovalCardPayload
 }
 
 export async function composePdlcBlueprint(

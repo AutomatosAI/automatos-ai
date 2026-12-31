@@ -87,8 +87,8 @@ _RESOLVE_PR_THREAD_MUTATION = (
 )
 
 
-def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any, Dict[str, Any]]]:
-    """Return ``(credential, decrypted_fields)`` for the workspace's active ``github_app``, or None."""
+def github_app_credential(db: Any, workspace_id: Any) -> Optional[Any]:
+    """The workspace's active ``github_app`` credential row, still sealed, or None. Reads no secret."""
     if db is None or workspace_id is None:
         return None
     from core.models.credentials import Credential, CredentialType
@@ -104,7 +104,13 @@ def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any,
         .order_by(Credential.updated_at.desc(), Credential.id.desc())
         .first()
     )
-    if row is None or str(getattr(row, "test_status", "") or "").lower() == "expired":
+    return None if row is None or str(getattr(row, "test_status", "") or "").lower() == "expired" else row
+
+
+def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any, Dict[str, Any]]]:
+    """Return ``(credential, decrypted_fields)`` for the workspace's active ``github_app``, or None."""
+    row = github_app_credential(db, workspace_id)
+    if row is None:
         return None
     from core.credentials.resolver import resolve_credential_row_sync
     fields = resolve_credential_row_sync(db, row, service_name="native_github")

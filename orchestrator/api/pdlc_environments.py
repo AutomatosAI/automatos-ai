@@ -25,9 +25,10 @@ from core import editions
 from core.auth.a_person import require_a_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.workspace_admin import may_answer_workspace_approvals
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
-from core.models.approval_grants import ApprovalGrant, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
+from core.models.approval_grants import ApprovalGrant, GrantStatus, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import (
     BRIDGE_MODE_CLUSTER_AGENT,
@@ -41,9 +42,10 @@ from core.models.pdlc_environments import (
 )
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
-from core.services.approval_grants import create_grant, is_authorising
+from core.services.approval_grants import create_grant, is_authorising, is_lapsed
 from core.workspaces.audit import AuditService
 from services.pdlc.approvals import get_approval_policy, policy_rules
+from services.pdlc.change_build import NOT_OF_THIS_CHANGE, change_is_of_app, commit_is_of_change
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.cluster_agent_service import (
     ClusterAgentError,
@@ -54,6 +56,7 @@ from services.pdlc.env_presets import (
     EnvironmentConfigError,
     apply_env_preset,
     list_app_environments,
+    needs_approval,
     serialize_environment,
     serialize_promotion,
     upsert_app_environments,
@@ -156,9 +159,9 @@ def _requires_independent_prod_approval(db: Session, workspace_id: UUID) -> bool
     return not bool(rules.get("asker_may_approve_sensitive", True))
 
 
-def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[WorkflowRun]) -> bool:
-    actor_label = f"user:{actor_id}"
-    details = grant.details if isinstance(grant.details, dict) else {}
+def _askers_and_authors(grant: Optional[ApprovalGrant], source_run: Optional[WorkflowRun]) -> set[str]:
+    """Who asked for the approval, or worked on the change: with a second person needed, none of them counts as one."""
+    details = grant.details if grant is not None and isinstance(grant.details, dict) else {}
     authors: set[str] = set()
     for key in ("requested_by", "pr_author_user_id", "author_user_id", "blueprint_composer_user_id"):
         val = details.get(key)
@@ -172,9 +175,15 @@ def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[
                 authors.update({str(val), f"user:{val}"})
         if source_run.started_by is not None:
             authors.update({str(source_run.started_by), f"user:{source_run.started_by}"})
-    return str(actor_id) in authors or actor_label in authors or (
-        grant.granted_by is not None and str(grant.granted_by) in authors
-    )
+    return authors
+
+
+def _given_by_an_asker(grant: ApprovalGrant, source_run: Optional[WorkflowRun]) -> bool:
+    return grant.granted_by is not None and str(grant.granted_by) in _askers_and_authors(grant, source_run)
+
+
+def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[WorkflowRun]) -> bool:
+    return str(actor_id) in _askers_and_authors(grant, source_run) or _given_by_an_asker(grant, source_run)
 
 
 def _assert_grant_unused(db: Session, workspace_id: UUID, grant_id: int) -> None:
@@ -230,23 +239,12 @@ def _assert_grant_bound_and_unused(
     _assert_grant_unused(db, workspace_id, grant.id)
 
 
-def _assert_source_run_matches_app(app: PdlcApp, source_run: WorkflowRun) -> None:
-    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
-    run_app_id = str(facts.get("app") or facts.get("app_id") or "").strip()
-    if run_app_id:
-        if run_app_id == str(app.id):
-            return
+def _assert_source_run_matches_app(db: Session, app: PdlcApp, source_run: WorkflowRun) -> None:
+    if not change_is_of_app(db, app, source_run):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Linked source_run_id belongs to a different PDLC app.",
+            detail="Linked source_run_id does not belong to this PDLC app or repository.",
         )
-    run_repo = str(facts.get("repo") or "").strip().lower()
-    if run_repo and run_repo == str(app.repository or "").strip().lower():
-        return
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Linked source_run_id does not belong to this PDLC app or repository.",
-    )
 
 
 def _load_locked_grant(db: Session, workspace_id: UUID, grant_id: Optional[int], env_name: str) -> ApprovalGrant:
@@ -280,12 +278,32 @@ def _verify_scorecard_green(db: Session, workspace_id: UUID, source_run: Workflo
             status_code=status.HTTP_409_CONFLICT,
             detail="Production promotion requires a green VerificationScorecard on the linked change run.",
         )
-    head_sha = str(scorecard.get("head_sha") or "").strip().lower()
-    if head_sha and head_sha != commit_sha.strip().lower():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="VerificationScorecard head_sha does not match promotion commit_sha.",
+    if not commit_is_of_change(db, source_run, commit_sha):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NOT_OF_THIS_CHANGE)
+
+
+def _pending_request_of(
+    db: Session, workspace_id: UUID, actor_id: int, app: PdlcApp, env: PdlcAppEnvironment, *, digest: str, commit_sha: str,
+) -> Optional[ApprovalGrant]:
+    """This person's own request for the same build in the same environment, if it still waits. Holds the environment's row until the
+    end of the transaction, so that of two clicks at once the second finds what the first one made."""
+    db.query(PdlcAppEnvironment.id).filter(
+        PdlcAppEnvironment.id == env.id, PdlcAppEnvironment.workspace_id == workspace_id,
+    ).with_for_update().one()
+    details = ApprovalGrant.details
+    waiting = (
+        db.query(ApprovalGrant)
+        .filter(
+            ApprovalGrant.workspace_id == workspace_id, ApprovalGrant.subject_type == SUBJECT_PDLC_PROMOTION,
+            ApprovalGrant.subject_id == str(app.id), ApprovalGrant.status == GrantStatus.PENDING.value,
+            details["env_name"].astext == env.env_name, details["image_digest"].astext == digest,
+            details["commit_sha"].astext == commit_sha, details["requested_by"].astext == str(actor_id),
+            details["blueprint_id"].astext.is_(None),
         )
+        .order_by(ApprovalGrant.id.desc())
+        .all()
+    )
+    return next((grant for grant in waiting if not is_lapsed(grant)), None)
 
 
 def _create_pending_promotion_grant(
@@ -299,6 +317,9 @@ def _create_pending_promotion_grant(
     digest: str,
     commit_sha: str,
 ) -> Dict[str, Any]:
+    asked_already = _pending_request_of(db, workspace_id, actor_id, app, env, digest=digest, commit_sha=commit_sha)
+    if asked_already is not None:
+        return {"status": "awaiting_approval", "approval_grant_id": asked_already.id, "promotion": None}
     grant = create_grant(
         db,
         workspace_id,
@@ -307,6 +328,7 @@ def _create_pending_promotion_grant(
         reason=f"Promote {app.name} to {env.env_name} ({commit_sha[:12]})",
         details={
             "app_id": str(app.id),
+            "app_name": app.name,
             "env_name": env.env_name,
             "image_digest": digest,
             "commit_sha": commit_sha,
@@ -316,6 +338,31 @@ def _create_pending_promotion_grant(
     )
     db.commit()
     return {"status": "awaiting_approval", "approval_grant_id": grant.id, "promotion": None}
+
+
+def _assert_change_of_app(db: Session, app: PdlcApp, source_run: Optional[WorkflowRun]) -> None:
+    if source_run is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="source_run_id with a green VerificationScorecard is required for approval-gated promotions.",
+        )
+    _assert_source_run_matches_app(db, app, source_run)
+
+
+def _ask_for_approval(
+    db: Session, workspace_id: UUID, actor_id: int, app: PdlcApp, env: PdlcAppEnvironment, body: PromoteEnvironmentRequest,
+    source_run: Optional[WorkflowRun], *, digest: str, commit_sha: str,
+) -> Dict[str, Any]:
+    """Nobody is asked about a build that the promotion would refuse: it goes through the same checks, in the same words, first."""
+    _assert_change_of_app(db, app, source_run)
+    _verify_scorecard_green(db, workspace_id, source_run, commit_sha)
+    try:
+        verify_provenance_for_promotion(
+            db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=body.release_id,
+        )
+    except GitOpsBridgeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return _create_pending_promotion_grant(db, workspace_id, actor_id, app, env, body, digest=digest, commit_sha=commit_sha)
 
 
 def _verify_prod_promotion_gates(
@@ -329,19 +376,14 @@ def _verify_prod_promotion_gates(
     digest: str,
     commit_sha: str,
 ) -> Optional[ApprovalGrant]:
-    if not (env.require_human_approval or env.env_name == "prod"):
+    if not needs_approval(env):
         return None
     if not workspace_permission_granted(db, ctx, "workspace:manage"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="workspace:manage permission is required for approval-gated promotions.",
         )
-    if source_run is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="source_run_id with a green VerificationScorecard is required for approval-gated promotions.",
-        )
-    _assert_source_run_matches_app(app, source_run)
+    _assert_change_of_app(db, app, source_run)
     grant = _load_locked_grant(db, ctx.workspace_id, body.approval_grant_id, env.env_name)
     _assert_grant_bound_and_unused(db, ctx.workspace_id, grant, app, env, body, digest, commit_sha)
     if _requires_independent_prod_approval(db, ctx.workspace_id) and _is_self_approval(grant, actor_id, source_run):
@@ -387,12 +429,18 @@ def _validate_scoped_release_id(db: Session, workspace_id: UUID, app_id: UUID, r
         raise HTTPException(status_code=404, detail="Linked PDLC release not found for this app and workspace.")
 
 
-def _env_response(app: PdlcApp, rows: List[PdlcAppEnvironment]) -> Dict[str, Any]:
+def _env_response(
+    db: Session, ctx: RequestContext, app: PdlcApp, rows: List[PdlcAppEnvironment],
+) -> Dict[str, Any]:
+    # Imported here: it reads this module's promotion rules.
+    from api.pdlc_promotion_offer import promotion_offers
+
+    offers = promotion_offers(db, ctx, app, rows)
     return {
         "app_id": str(app.id),
         "env_preset": app.env_preset,
         "deploy_bridge_mode": app.deploy_bridge_mode,
-        "environments": [serialize_environment(r) for r in rows],
+        "environments": [{**serialize_environment(r), "promotion_offer": offers[r.id]} for r in rows],
         "total": len(rows),
     }
 
@@ -405,7 +453,7 @@ def get_pdlc_app_environments(
 ) -> Dict[str, Any]:
     """List ordered deployment environments for a PDLC app (read-only)."""
     app = _get_app_or_404(db, ctx.workspace_id, app_id)
-    return _env_response(app, list_app_environments(db, ctx.workspace_id, app.id))
+    return _env_response(db, ctx, app, list_app_environments(db, ctx.workspace_id, app.id))
 
 
 @router.put("/apps/{app_id}/environments", dependencies=[HUMAN, MANAGER])
@@ -429,7 +477,7 @@ def put_pdlc_app_environments(
     except EnvironmentConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
-    return _env_response(app, rows)
+    return _env_response(db, ctx, app, rows)
 
 
 @router.post("/apps/{app_id}/environments/apply-preset", dependencies=[HUMAN, MANAGER])
@@ -450,7 +498,7 @@ def post_apply_env_preset(
     except EnvironmentConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     db.commit()
-    return _env_response(app, rows)
+    return _env_response(db, ctx, app, rows)
 
 
 def _load_active_env_or_404(db: Session, workspace_id: UUID, app_id: UUID, env_name: str) -> PdlcAppEnvironment:
@@ -547,7 +595,9 @@ def _prepare_bridge_for_promotion(
     commit_sha: str,
     release_id: Optional[UUID],
 ) -> Any:
-    verify_provenance_for_promotion(db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=release_id)
+    verify_provenance_for_promotion(
+        db, workspace_id, app, digest=digest, commit_sha=commit_sha, release_id=release_id, released_only=needs_approval(env),
+    )
     if env.deploy_bridge_mode == BRIDGE_MODE_CLUSTER_AGENT:
         cfg = env.bridge_config if isinstance(env.bridge_config, Mapping) else {}
         find_online_cluster_agent(db, workspace_id, cluster_slug=cfg.get("cluster_slug"), target_namespace=env.namespace)
@@ -579,11 +629,15 @@ def promote_pdlc_environment(
         commit_sha = validate_commit_ref(body.commit_sha)
     except GitOpsBridgeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    if (env.require_human_approval or env.env_name == "prod") and body.approval_grant_id is None and body.request_approval:
-        if source_run is not None:
-            _assert_source_run_matches_app(app, source_run)
-        return _create_pending_promotion_grant(
-            db, ctx.workspace_id, person, app, env, body, digest=digest, commit_sha=commit_sha,
+    if body.request_approval and not needs_approval(env):
+        # Asking never deploys, also when the setting was turned off after the page was opened.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{env.env_name} does not need an approval any more, so nobody was asked and nothing was promoted. Check again, then promote it.",
+        )
+    if body.approval_grant_id is None and body.request_approval:
+        return _ask_for_approval(
+            db, ctx.workspace_id, person, app, env, body, source_run, digest=digest, commit_sha=commit_sha,
         )
     grant = _verify_prod_promotion_gates(db, ctx, person, app, env, body, source_run, digest, commit_sha)
     try:
@@ -622,9 +676,10 @@ def list_pdlc_promotions(
         .limit(limit)
         .all()
     )
+    hidden = {} if may_answer_workspace_approvals(db, ctx) else {"approval_grant_id": None}
     return {
         "app_id": str(app.id),
-        "promotions": [serialize_promotion(r, env_name=envs_by_id.get(r.environment_id)) for r in rows],
+        "promotions": [{**serialize_promotion(r, env_name=envs_by_id.get(r.environment_id)), **hidden} for r in rows],
         "total": len(rows),
     }
 

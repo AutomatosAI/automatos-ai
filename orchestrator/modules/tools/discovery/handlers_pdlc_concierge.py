@@ -35,6 +35,7 @@ from services.pdlc.blueprint_composer import (
     build_approval_card,
     compose_blueprint,
     serialize_blueprint,
+    without_approval_id,
 )
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES, _resolve_pull
 from services.pdlc.cluster_agent_service import list_cluster_agents
@@ -524,10 +525,11 @@ def _get_blueprint_sync(db: Session, workspace_id: UUID, bp_uuid: UUID) -> Answe
     app = db.query(PdlcApp).filter(PdlcApp.workspace_id == workspace_id, PdlcApp.id == bp.app_id).first()
     if app is None:
         return {"success": False, "error": "Linked PDLC app not found in this workspace."}
-    card = build_approval_card(db, workspace_id, app, bp)
+    # Without the approval's id: a chat is read by people who may not answer approvals.
+    card = {**build_approval_card(db, workspace_id, app, bp), "approval_grant_id": None}
     return {
         "success": True,
-        "blueprint": serialize_blueprint(bp),
+        "blueprint": without_approval_id(serialize_blueprint(bp)),
         "approval_card": card,
         "frontend_data": {APPROVAL_CARD_KEY: card},
     }

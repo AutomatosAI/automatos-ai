@@ -149,11 +149,12 @@ def _seed_cluster_app_and_run(db, ws_id: UUID, owner_id: int, cluster_slug: str)
         workspace_id=ws_id, definition_id=defn.id, version=1,
         title="Ship feature via cluster agent", about="Cluster agent rollout", state="running", started_by=owner_id,
         facts={"app_id": str(app.id), "repo": app.repository},
+        record={"steps": {"final-head": {"state": "done", "answer": {"commit": COMMIT_OK}}}},
     )
     db.add(run)
     rel = PdlcRelease(
         workspace_id=ws_id, app_id=app.id, commit_sha=COMMIT_OK,
-        image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/factory@{DIGEST_OK}", provenance_verified=True,
+        image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/factory@{DIGEST_OK}", provenance_verified=True, status="released",
     )
     db.add(rel)
     db.flush()

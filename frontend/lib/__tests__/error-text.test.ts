@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { errorText } from '@/lib/error-text'
+import { errorText, reloadErrorText } from '@/lib/error-text'
 
 const FAILED = 'Could not load the environments.'
 const refused = (status: number, detail: unknown, message = `HTTP ${status}`) =>
@@ -62,5 +62,9 @@ describe('errorText', () => {
   it('says when the server cannot be reached, and says something for nothing at all', () => {
     expect(errorText(new TypeError('Failed to fetch'), FAILED).message).toContain("Automatos can't be reached")
     expect(errorText(undefined, FAILED)).toEqual({ message: `${FAILED} Try again.` })
+  })
+  it('always says first that a page could not reload, also before the server’s own words', () => {
+    expect(reloadErrorText(refused(503, 'Service Unavailable')).message).toMatch(/^Could not reload\. Try again\./)
+    expect(reloadErrorText(refused(403, 'Ask an owner to let you in.')).message).toBe('Could not reload. Ask an owner to let you in.')
   })
 })

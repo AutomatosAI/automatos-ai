@@ -6,21 +6,20 @@
  * (`sandbox` / `allowlist` / `live`), deploy bridge badge, "Apply 3-Stage Preset" action,
  * and inline Promote form backed by `/api/v1/pdlc/apps/{app_id}/environments*`.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Layers, Rocket, ShieldCheck } from 'lucide-react'
 
 import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   applyPdlcEnvPreset,
   getPdlcAppEnvironments,
-  promotePdlcEnvironment,
   type PdlcAppEnvironment,
   type PdlcAppEnvironmentsResponse,
   type PdlcGuardrailMode,
 } from '@/lib/api/pdlc-environments'
-import { errorText } from '@/lib/error-text'
+import { errorText, reloadErrorText } from '@/lib/error-text'
+import { PdlcPromoteForm, type PdlcPromoteFormProps } from './pdlc-promote-form'
 
 const GUARDRAIL_BADGE: Record<PdlcGuardrailMode, { label: string; status: StatusVariant }> = {
   sandbox: { label: 'sandbox', status: 'info' },
@@ -33,120 +32,30 @@ function shortDigest(digest: string | null | undefined): string {
   return digest.length > 22 ? `${digest.slice(0, 19)}…` : digest
 }
 
-function PromoteInlineForm({
-  appId,
-  env,
-  onPromoted,
-  onCancel,
-}: {
-  readonly appId: string
-  readonly env: PdlcAppEnvironment
-  readonly onPromoted: (msg: string) => void
-  readonly onCancel: () => void
-}) {
-  const [digest, setDigest] = useState('')
-  const [commitSha, setCommitSha] = useState('')
-  const [sourceRunId, setSourceRunId] = useState('')
-  const [grantId, setGrantId] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+const ASK_TO_PROMOTE = 'Ask an owner or admin of this workspace to promote.'
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const cleanDigest = digest.trim()
-    const cleanSha = commitSha.trim()
-    const cleanRunId = sourceRunId.trim()
-    if (!cleanDigest || !cleanSha) {
-      setError('Image digest (sha256:…) and commit SHA are required.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const parsedGrant = grantId.trim() ? Number(grantId.trim()) : undefined
-      const promo = await promotePdlcEnvironment(appId, env.env_name, {
-        image_digest: cleanDigest,
-        commit_sha: cleanSha,
-        ...(cleanRunId ? { source_run_id: cleanRunId } : {}),
-        ...(parsedGrant && Number.isSafeInteger(parsedGrant) ? { approval_grant_id: parsedGrant } : {}),
-      })
-      const suffix = promo?.gitops_pr_url ? ` (${promo.gitops_pr_url})` : ''
-      onPromoted(`Promotion to ${env.env_name} started: ${promo?.status ?? 'queued'}${suffix}.`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Could not promote to ${env.env_name}.`)
-    } finally {
-      setBusy(false)
-    }
-  }
+/** The server says who may ask or promote. Without its word, whoever manages the apps may. */
+function mayPromote({ promotion_offer }: PdlcAppEnvironment, canManage: boolean): boolean {
+  return promotion_offer ? promotion_offer.viewer.may_ask || promotion_offer.viewer.may_promote : canManage
+}
 
-  return (
-    <form
-      onSubmit={(e) => void handleSubmit(e)}
-      data-testid={`promote-form-${env.env_name}`}
-      className="mt-2 space-y-2 border-t border-border pt-2"
-    >
-      <Input
-        aria-label={`Image digest for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder="sha256:…"
-        value={digest}
-        onChange={(e) => setDigest(e.target.value)}
-        disabled={busy}
-      />
-      <Input
-        aria-label={`Commit SHA for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder="40-char commit SHA"
-        value={commitSha}
-        onChange={(e) => setCommitSha(e.target.value)}
-        disabled={busy}
-      />
-      <Input
-        aria-label={`Source run ID for ${env.env_name}`}
-        className="h-8 font-mono text-xs"
-        placeholder={env.require_human_approval ? 'Source run UUID (required for prod scorecard)' : 'Source run UUID (optional)'}
-        value={sourceRunId}
-        onChange={(e) => setSourceRunId(e.target.value)}
-        disabled={busy}
-      />
-      {env.require_human_approval && (
-        <Input
-          aria-label={`Approval grant ID for ${env.env_name}`}
-          className="h-8 font-mono text-xs"
-          placeholder="Approval grant ID (required for prod)"
-          value={grantId}
-          onChange={(e) => setGrantId(e.target.value)}
-          disabled={busy}
-        />
-      )}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={busy}>
-          {busy ? 'Promoting…' : `Promote to ${env.env_name}`}
-        </Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  )
+/** Who can promote, for somebody who cannot: each reason once, not once for each environment. */
+function whoCanPromote(envs: readonly PdlcAppEnvironment[], canManage: boolean): readonly string[] {
+  const barred = envs.filter((env) => !mayPromote(env, canManage))
+  return [...new Set(barred.map((env) => env.promotion_offer?.viewer.reason ?? ASK_TO_PROMOTE))]
 }
 
 function EnvironmentStageCard({
-  appId,
-  env,
-  canManage,
+  allowed,
   promoting,
   onTogglePromote,
-  onPromoted,
-}: {
-  readonly appId: string
-  readonly env: PdlcAppEnvironment
-  readonly canManage: boolean
+  ...form
+}: Omit<PdlcPromoteFormProps, 'onCancel'> & {
+  readonly allowed: boolean
   readonly promoting: boolean
   readonly onTogglePromote: () => void
-  readonly onPromoted: (msg: string) => void
 }) {
+  const { env } = form
   const guardrail = GUARDRAIL_BADGE[env.guardrail_mode] ?? { label: env.guardrail_mode, status: 'neutral' as const }
   return (
     <div
@@ -177,20 +86,13 @@ function EnvironmentStageCard({
           Human approval required
         </p>
       )}
-      {canManage && !promoting && (
+      {allowed && !promoting && (
         <Button type="button" size="sm" variant="outline" className="w-full gap-1.5" onClick={onTogglePromote}>
           <Rocket className="h-3.5 w-3.5" />
           Promote
         </Button>
       )}
-      {canManage && promoting && (
-        <PromoteInlineForm
-          appId={appId}
-          env={env}
-          onPromoted={onPromoted}
-          onCancel={onTogglePromote}
-        />
-      )}
+      {allowed && promoting && <PdlcPromoteForm {...form} onCancel={onTogglePromote} />}
     </div>
   )
 }
@@ -212,23 +114,26 @@ export function PdlcEnvironmentsPanel({
   const [loading, setLoading] = useState(!initialData)
   const [applyingPreset, setApplyingPreset] = useState(false)
   const [activePromoteEnv, setActivePromoteEnv] = useState<string | null>(null)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [statusMsg, setStatusMsg] = useState<ReactNode>(null)
   const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const [loadError, setLoadError] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
+  const hasDataRef = useRef(Boolean(initialData))
 
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
-    const failed = `Could not load the environments for ${appName}.`
+    const sayFailed = (err: unknown) =>
+      setLoadError(hasDataRef.current ? reloadErrorText(err) : errorText(err, `Could not load the environments for ${appName}.`))
     try {
       const res = await getPdlcAppEnvironments(appId)
       if (gen !== reqGenRef.current) return
-      const loaded = Array.isArray(res?.environments)
-      if (loaded) setData(res)
-      setLoadError(loaded ? null : errorText(null, failed))
+      if (!Array.isArray(res?.environments)) return sayFailed(null)
+      hasDataRef.current = true
+      setData(res)
+      setLoadError(null)
     } catch (err) {
-      if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
+      if (gen === reqGenRef.current) sayFailed(err)
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }
@@ -244,6 +149,7 @@ export function PdlcEnvironmentsPanel({
     setStatusMsg(null)
     try {
       const next = await applyPdlcEnvPreset(appId, 'three_stage_k8s')
+      hasDataRef.current = true
       setData(next)
       setLoadError(null)
       setStatusMsg('Applied 3-stage Kubernetes preset (dev → stg → prod).')
@@ -286,9 +192,9 @@ export function PdlcEnvironmentsPanel({
         )}
       </div>
 
-      {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
+      {statusMsg && <p role="status" data-testid="environments-said" className="text-xs text-foreground">{statusMsg}</p>}
       <ErrorNote error={errorMsg} />
-      <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />
+      {!(data && activePromoteEnv) && <LoadFailedNote error={loadError} loading={loading} onRetry={() => void load()} />}
 
       {loading && envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading environments…</p>
@@ -303,21 +209,34 @@ export function PdlcEnvironmentsPanel({
             <EnvironmentStageCard
               key={env.env_name}
               appId={appId}
+              appName={appName}
               env={env}
-              canManage={canManage}
+              allowed={mayPromote(env, canManage)}
               promoting={activePromoteEnv === env.env_name}
-              onTogglePromote={() =>
-                setActivePromoteEnv((prev) => (prev === env.env_name ? null : env.env_name))
-              }
+              checking={loading}
+              loadError={loadError}
+              onTogglePromote={() => {
+                const opens = activePromoteEnv !== env.env_name
+                setActivePromoteEnv(opens ? env.env_name : null)
+                if (opens) void load() // the page may have been open for hours: the newest build and approval
+              }}
               onPromoted={(msg) => {
                 setActivePromoteEnv(null)
                 setStatusMsg(msg)
                 void load()
               }}
+              onAsked={async (msg) => {
+                setStatusMsg(msg)
+                await load()
+              }}
+              onCheckAgain={load}
             />
           ))}
         </div>
       )}
+      {whoCanPromote(envs, canManage).map((reason) => (
+        <p key={reason} data-testid="who-can-promote" className="text-xs text-muted-foreground">{reason}</p>
+      ))}
     </section>
   )
 }

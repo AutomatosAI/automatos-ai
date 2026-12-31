@@ -29,6 +29,7 @@ from core.models.composio import ComposioConnection, ComposioEntity
 from core.models.composio_cache import ComposioActionCache
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_blueprints import (
+    BLUEPRINT_STATUS_ACTIVE,
     BLUEPRINT_STATUS_DRAFT,
     PdlcAutomationBlueprint,
     SECRET_DELIVERY_EXTERNAL_SECRETS,
@@ -505,6 +506,16 @@ def _prod_env_summary(db: Session, workspace_id: UUID, app: PdlcApp) -> Tuple[st
     return (prod_env.namespace if prod_env else f"{slugify(app.name)}-prod"), (int(prod_env.replicas) if prod_env else 2)
 
 
+def _build_on_card(db: Session, workspace_id: UUID, app: PdlcApp, bp: PdlcAutomationBlueprint) -> Dict[str, Any]:
+    """The build to approve, or the one that was approved when the automation is on."""
+    # Imported here: the rules it reads live in ``blueprint_lifecycle``, which imports this module.
+    from services.pdlc.build_to_approve import approval_card_fields, approved_card_fields
+
+    if bp.status == BLUEPRINT_STATUS_ACTIVE:
+        return approved_card_fields(db, workspace_id, bp)
+    return approval_card_fields(db, workspace_id, app, bp)
+
+
 def build_approval_card(
     db: Session,
     workspace_id: UUID,
@@ -512,8 +523,6 @@ def build_approval_card(
     bp: PdlcAutomationBlueprint,
     *,
     conn_check: Optional[ComposioConnectionCheck] = None,
-    scorecard_verified_good: bool = False,
-    image_digest: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a sanitized ``blueprint_approval@1`` card (zero secrets, zero raw allowlists)."""
     meta = bp.secret_metadata if isinstance(bp.secret_metadata, Mapping) else {}
@@ -535,8 +544,8 @@ def build_approval_card(
         "connection_ready": bool(check.has_write_tier), "connect_app_needed": not bool(check.has_write_tier),
         "connection_tier": check.tier, "llm_tokens_at_runtime": 0, "redact_fields": redact_fields,
         "secret_delivery_mode": delivery_mode, "per_env_isolated": True, "plaintext_in_git": False,
-        "stg_verified": staging_verified, "scorecard_verified": bool(scorecard_verified_good),
-        "prod_namespace": prod_ns, "prod_replicas": prod_replicas, "image_digest": image_digest,
+        "stg_verified": staging_verified,
+        "prod_namespace": prod_ns, "prod_replicas": prod_replicas, **_build_on_card(db, workspace_id, app, bp),
         "guardrails": guardrails, "advisories": advisories,
         "source_run_id": str(bp.source_run_id) if bp.source_run_id else None,
         "approval_grant_id": bp.prod_approval_grant_id, "digest_sha256": bp.digest_sha256,
@@ -574,6 +583,15 @@ def serialize_blueprint(bp: PdlcAutomationBlueprint) -> Dict[str, Any]:
         "created_at": bp.created_at.isoformat() if bp.created_at else None,
         "updated_at": bp.updated_at.isoformat() if bp.updated_at else None,
     }
+
+
+_APPROVAL_ID_LINE_RE = re.compile(r"^prod_approval_grant_id: \d+$", re.MULTILINE)
+
+
+def without_approval_id(record: Dict[str, Any]) -> Dict[str, Any]:
+    """The same blueprint for somebody who may not answer approvals. Its YAML names the approval too."""
+    yaml_text = _APPROVAL_ID_LINE_RE.sub("prod_approval_grant_id: withheld", record["blueprint_yaml"] or "")
+    return {**record, "prod_approval_grant_id": None, "blueprint_yaml": yaml_text}
 
 
 def _build_initial_blueprint_row(

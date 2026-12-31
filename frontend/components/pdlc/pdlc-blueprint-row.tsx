@@ -6,6 +6,7 @@
  */
 import { BlueprintApprovalCard } from '@/components/chatbot/blueprint-approval-card'
 import { blueprintStatusVariant } from '@/components/chatbot/blueprint-approval-summary'
+import { isSettled } from '@/components/chatbot/blueprint-approval-words'
 import { StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import type {
@@ -15,6 +16,12 @@ import type {
   StageBlueprintResponse,
 } from '@/lib/api/pdlc-blueprints'
 import { PdlcBlueprintStageForm } from './pdlc-blueprint-stage-form'
+
+/** It opens the card. The button that approves is in the card, and has another name. */
+function approvalButton(status: string, isOpen: boolean): string {
+  if (isSettled(status)) return isOpen ? 'Hide details' : 'Show details'
+  return isOpen ? 'Hide approval' : 'Review approval'
+}
 
 export interface PdlcBlueprintRowProps {
   readonly blueprint: PdlcBlueprintRecord
@@ -65,7 +72,7 @@ export function PdlcBlueprintRow({
               </Button>
             ) : (
               <Button type="button" size="sm" variant="outline" onClick={onToggleApproval}>
-                {isApprovalOpen ? 'Hide Approval' : 'Approve for Production'}
+                {approvalButton(blueprint.status, isApprovalOpen)}
               </Button>
             )}
           </div>
@@ -80,13 +87,7 @@ export function PdlcBlueprintRow({
         />
       )}
 
-      {isApprovalOpen && approvalCard && (
-        <BlueprintApprovalCard
-          card={approvalCard}
-          defaultSourceRunId={blueprint.source_run_id ?? ''}
-          onApproved={onApproved}
-        />
-      )}
+      {isApprovalOpen && <BlueprintApprovalCard blueprintId={blueprint.id} card={approvalCard} onApproved={onApproved} />}
     </div>
   )
 }

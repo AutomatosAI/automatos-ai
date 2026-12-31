@@ -378,7 +378,7 @@ def test_us204_cross_workspace_tenant_isolation():
         )
         rel_b = PdlcRelease(
             workspace_id=ws_b, app_id=app_b.id, commit_sha=COMMIT_OK,
-            image_digest=DIGEST_OK, image_ref=f"ghcr.io/iso/app@{DIGEST_OK}", provenance_verified=True,
+            image_digest=DIGEST_OK, image_ref=f"ghcr.io/iso/app@{DIGEST_OK}", provenance_verified=True, status="released",
         )
         db.add(rel_b)
         app_b_id, rel_b_id = app_b.id, rel_b.id

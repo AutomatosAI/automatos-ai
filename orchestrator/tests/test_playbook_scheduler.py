@@ -84,6 +84,7 @@ import services.playbook_scheduler as sched_mod
 import services.playbook_breaker  # noqa: E402,F401
 import services.playbook_engine  # noqa: E402,F401
 import services.playbook_usage  # noqa: E402,F401
+import services.credits.caps  # noqa: E402,F401
 import services.credits.routing  # noqa: E402,F401
 
 _restore_apscheduler_stubs()
