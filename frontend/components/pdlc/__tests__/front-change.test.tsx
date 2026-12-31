@@ -1,0 +1,238 @@
+/** /pdlc/changes/<run>: the sentence, the one loud button, what happens after it, and everything else underneath. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+
+const member = vi.hoisted(() => ({ role: 'editor' as 'owner' | 'admin' | 'editor' | 'viewer' }))
+const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), request: vi.fn(), listGithubRepos: vi.fn() }))
+
+vi.mock('next/navigation', () => ({ useRouter: () => nav, usePathname: () => window.location.pathname }))
+vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@/components/workspace-provider', () => {
+  const useWorkspace = () => ({ workspace: { id: 'ws-1', role: member.role } })
+  return { useWorkspace, useWorkspaceOptional: useWorkspace }
+})
+vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
+vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  PlacementSlot: () => null,
+  usePlacementBase: () => 'classic',
+}))
+
+import type { PdlcChangeInWords, PdlcVerdict } from '@/lib/api/pdlc-words'
+import { PdlcChangePage } from '../front/change-page'
+import { ENGINEERS_WORDS, headingsInOrder, plainText } from './support/plain-page'
+import { inWords, makeProof, refused } from './support/pdlc-fixtures'
+
+beforeEach(() => {
+  member.role = 'editor'
+  nav.push.mockReset()
+  nav.replace.mockReset()
+  Object.values(api).forEach((call) => call.mockReset())
+  window.history.replaceState(null, '', '/pdlc/changes/run-42')
+})
+afterEach(cleanup)
+
+const SAFE = inWords({
+  verdict: 'safe',
+  headline: 'Safe to release',
+  why: 'All 48 tests passed.',
+  checked: [
+    { key: 'tests', state: 'ok', text: '48 tests passed', items: [] },
+    { key: 'security', state: 'unknown', text: 'Nobody has looked for security problems.', items: [] },
+  ],
+  next: ['You approve it', 'It goes live'],
+  approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving merges it into the app.', confirm_not_author: false },
+  check_again: { may: true, why_not: null },
+})
+const NOT_YET = inWords({
+  send_back: { may: true, to: 'Sam', why_not: null, preview: 'This change is not ready.\n- Signing in with a saved password', sent_at: null },
+  check_again: { may: true, why_not: null },
+})
+
+async function open(words: PdlcChangeInWords | null, pollMs = 60_000) {
+  api.get.mockImplementation(async (path: string) => {
+    if (path.startsWith('/api/v1/pdlc/changes/run-42')) return makeProof({ in_words: words })
+    throw new Error(`Unexpected GET ${path}`)
+  })
+  render(<PdlcChangePage runId="run-42" pollMs={pollMs} />)
+  await waitFor(() => expect(screen.queryByText('Loading this change')).toBeNull())
+  await screen.findByRole('heading', { level: 1 })
+}
+const bar = () => screen.queryByTestId('change-buttons')
+const buttons = () => (bar() ? within(bar() as HTMLElement).getAllByRole('button') : [])
+const names = () => buttons().map((button) => button.textContent)
+/** What a screen reader is told when the result changes: the first status on the page. */
+const said = () => screen.getAllByRole('status')[0].textContent
+const isLoud = (button: HTMLElement) => /(^| )bg-primary( |$)/.test(button.className)
+const answered = (cardId: number) => `/api/workflow-runs/run-42/cards/${cardId}/answer`
+
+describe('what the page says', () => {
+  it.each<PdlcVerdict>(['safe', 'not_yet', 'checking', 'could_not_check', 'finished', 'stopped'])(
+    "prints the server's words for %s and none of its own", async (verdict) => {
+      await open(inWords({ verdict, headline: `Headline of ${verdict}`, why: `Why ${verdict}.`, next: [`Then ${verdict}`] }))
+      expect(screen.getByRole('heading', { level: 1, name: 'Add card payments' })).toBeTruthy()
+      const result = within(screen.getByRole('region', { name: 'Result' }))
+      expect(result.getByRole('heading', { level: 2, name: `Headline of ${verdict}` })).toBeTruthy()
+      expect(result.getByText(`Why ${verdict}.`)).toBeTruthy()
+      expect(said()).toBe(`Headline of ${verdict}`)
+      expect(within(screen.getByRole('region', { name: 'What happens next' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([`Then ${verdict}`])
+      if (verdict !== 'safe') expect(plainText()).not.toMatch(/safe to release/i)
+    })
+
+  it('says what was checked, with the names of what failed, in order, and keeps engineers words among the details', async () => {
+    await open(NOT_YET)
+    const checked = within(screen.getByRole('region', { name: 'What we checked' }))
+    expect(checked.getByText('46 tests passed, 2 failed')).toBeTruthy()
+    expect(checked.getByText('Signing in with a saved password')).toBeTruthy()
+    expect(plainText()).not.toMatch(ENGINEERS_WORDS)
+    expect(plainText()).not.toContain('a'.repeat(12))
+    const details = screen.getByText('Details for engineers').closest('details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    expect(within(details).getByTestId('pdlc-check-section')).toBeTruthy()
+    expect(headingsInOrder()).toBe(true)
+  })
+
+  it('says there is no summary when there is none, and opens the details', async () => {
+    await open(null)
+    expect(screen.getByText(/^There is no summary of this change\./)).toBeTruthy()
+    expect(bar()).toBeNull()
+    expect((screen.getByText('Details for engineers').closest('details') as HTMLDetailsElement).open).toBe(true)
+  })
+
+  it('says so when it could not be loaded, and loads on Try again', async () => {
+    api.get.mockRejectedValueOnce(refused(500, 'Internal Server Error'))
+    render(<PdlcChangePage runId="run-42" />)
+    const again = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getByRole('alert').textContent).toContain('Could not load this change.')
+    api.get.mockResolvedValue(makeProof({ in_words: SAFE }))
+    fireEvent.click(again)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
+  })
+
+  it('asks again while the check runs, and says the result aloud when there is one', async () => {
+    await open(inWords({ verdict: 'checking', headline: 'Being checked', why: '' }), 5)
+    expect(said()).toBe('Being checked')
+    api.get.mockResolvedValue(makeProof({ in_words: SAFE }))
+    await waitFor(() => expect(said()).toBe('Safe to release'))
+    const then = api.get.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(api.get.mock.calls.length).toBe(then)
+  })
+
+  it.each(['#scorecard', '#spec'])('opens the details for a link to %s', async (hash) => {
+    window.history.replaceState(null, '', `/pdlc/changes/run-42${hash}`)
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    await open(SAFE)
+    const part = document.querySelector(hash) as HTMLElement
+    expect(part.closest('details')?.open).toBe(true)
+    expect(scrolled.mock.contexts).toEqual([part])
+  })
+})
+
+describe('approving', () => {
+  it('is the loud button of a safe change, says what it does, and asks for nothing else', async () => {
+    await open(SAFE)
+    expect(names()).toEqual(['Approve', "Don't approve"])
+    expect(buttons().filter(isLoud).map((one) => one.textContent)).toEqual(['Approve'])
+    expect(screen.getByText('Approving merges it into the app.')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Result' })).queryByRole('checkbox')).toBeNull()
+
+    api.post.mockResolvedValue({})
+    api.get.mockResolvedValue(makeProof({ in_words: inWords({ verdict: 'finished', why: 'It is in the app now.', next: ['It is released tonight'] }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const title = await screen.findByRole('heading', { level: 1, name: 'Approved' })
+    expect(api.post).toHaveBeenCalledWith(answered(77), { answer: 'yes', reason: undefined, not_an_author: undefined })
+    expect(screen.getByText('It is in the app now.')).toBeTruthy()
+    expect(screen.getByText('It is released tonight')).toBeTruthy()
+    expect(document.activeElement).toBe(title)
+    expect(screen.getByRole('link', { name: 'Back to Apps' })).toHaveAttribute('href', '/pdlc')
+    fireEvent.click(screen.getByRole('button', { name: 'See this change' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Add card payments' })).toBeTruthy()
+  })
+
+  it('is not said to be saved when it was not', async () => {
+    await open(SAFE)
+    api.post.mockRejectedValue(refused(409, 'Someone else has answered this already.'))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByText(/Someone else has answered this already\./)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Approved' })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Approve' }).disabled).toBe(false)
+  })
+
+  it('that was saved but could not be read again claims nothing about what comes next', async () => {
+    await open(SAFE)
+    api.post.mockResolvedValue({})
+    api.get.mockRejectedValue(refused(500, 'Internal Server Error'))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Approved' })).toBeTruthy()
+    expect(screen.getByText('Your answer is saved.')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'What happens next' })).toBeNull()
+  })
+
+  it('can be declined, with a reason or without', async () => {
+    await open(SAFE)
+    api.post.mockResolvedValue({})
+    fireEvent.click(screen.getByRole('button', { name: "Don't approve" }))
+    const reason = screen.getByLabelText('Why not? You can leave this empty.')
+    expect(document.activeElement).toBe(reason)
+    fireEvent.change(reason, { target: { value: ' Wrong colour ' } })
+    fireEvent.click(screen.getByRole('button', { name: "Yes, don't approve" }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Not approved' })).toBeTruthy()
+    expect(api.post).toHaveBeenCalledWith(answered(77), { answer: 'no', reason: 'Wrong colour' })
+  })
+
+  it("is never offered to someone it isn't for: they see the server's reason", async () => {
+    await open({ ...SAFE, approve: { ...SAFE.approve, may: false, why_not: 'Priya has to approve this.' }, check_again: { may: false, why_not: null } })
+    expect(bar()).toBeNull()
+    expect(screen.getByText('Priya has to approve this.')).toBeTruthy()
+  })
+
+  it('and every other button stay away from someone who may only look', async () => {
+    member.role = 'viewer'
+    await open({ ...SAFE, send_back: NOT_YET.send_back })
+    expect(bar()).toBeNull()
+    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask a workspace admin')
+    expect(screen.getByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
+  })
+})
+
+describe('a change that is not safe', () => {
+  it('is sent back in one press, after which the page says so', async () => {
+    await open(NOT_YET)
+    expect(names()).toEqual(['Send back to Sam', 'Check again'])
+    expect(buttons().filter(isLoud).map((one) => one.textContent)).toEqual(['Send back to Sam'])
+    expect(screen.getByTestId('send-back-preview').textContent).toContain('- Signing in with a saved password')
+
+    api.post.mockResolvedValue(makeProof({ in_words: inWords({ send_back: { may: false, to: 'Sam', why_not: null, preview: '', sent_at: '2020-03-05T10:00:00Z' } }) }))
+    fireEvent.change(screen.getByLabelText(/^Add a note/), { target: { value: ' Try the old password ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send back to Sam' }))
+    expect(await screen.findByText(/^Sent back to Sam on 5 March 2020 at/)).toBeTruthy()
+    expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/changes/run-42/send-back', { note: 'Try the old password' })
+    expect(bar()).toBeNull()
+  })
+
+  it('that GitHub refused is not said to be sent, and the note stays', async () => {
+    await open(NOT_YET)
+    api.post.mockRejectedValue(refused(502, 'GitHub did not accept the comment.'))
+    fireEvent.change(screen.getByLabelText(/^Add a note/), { target: { value: 'Look at this' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send back to Sam' }))
+    expect((await screen.findByText(/It was not sent back\.|GitHub did not accept the comment\./)).closest('[role="alert"]')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/^Add a note/).value).toBe('Look at this')
+    expect(screen.queryByText(/^Sent back to/)).toBeNull()
+  })
+
+  it('may still be approved by who may, but quietly', async () => {
+    await open({ ...NOT_YET, approve: { ...SAFE.approve } })
+    expect(names()).toEqual(['Send back to Sam', 'Approve', 'Check again'])
+    expect(buttons().filter(isLoud)).toHaveLength(1)
+  })
+})
+
+it('keeps the buttons at the foot of a phone screen, however long the page is', async () => {
+  await open(SAFE)
+  expect(bar()?.className).toMatch(/(^| )fixed( |$)/)
+  expect(bar()?.className).toContain('bottom-0')
+  expect(bar()?.className).toContain('sm:static')
+})

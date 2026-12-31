@@ -106,18 +106,16 @@ export interface GithubRepoPage {
 /** The most GitHub gives in one page. */
 export const REPOS_PER_PAGE = 100
 
-const PDLC = '/api/v1/pdlc'
-
 export function getPdlcHome(): Promise<PdlcHome> {
-  return apiClient.get<PdlcHome>(`${PDLC}/home`)
+  return apiClient.get<PdlcHome>('/api/v1/pdlc/home')
 }
 
 export function listPdlcOpenChanges(appId: string): Promise<{ items: PdlcOpenChange[] }> {
-  return apiClient.get<{ items: PdlcOpenChange[] }>(`${PDLC}/apps/${encodeURIComponent(appId)}/open-changes`)
+  return apiClient.get<{ items: PdlcOpenChange[] }>(`/api/v1/pdlc/apps/${encodeURIComponent(appId)}/open-changes`)
 }
 
 export function sendBackPdlcChange(runId: string, note: string | null): Promise<PdlcChangeProof> {
-  return apiClient.post<PdlcChangeProof>(`${PDLC}/changes/${encodeURIComponent(runId)}/send-back`, { note })
+  return apiClient.post<PdlcChangeProof>(`/api/v1/pdlc/changes/${encodeURIComponent(runId)}/send-back`, { note })
 }
 
 export function listGithubRepos(workspaceId: string, page: number): Promise<GithubRepoPage> {

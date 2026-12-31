@@ -40,15 +40,20 @@ const FAILED: Readonly<Record<ChangeAct, string>> = {
   check_again: 'The new check did not start.',
 }
 
-/** One change: read, read again while a check runs, and answered. */
-export function useChange(runId: string, pollMs?: number): ChangeState {
-  const router = useRouter()
+interface ChangeRead {
+  readonly proof: PdlcChangeProof | null
+  readonly setProof: (proof: PdlcChangeProof) => void
+  readonly loading: boolean
+  readonly loadError: ErrorText | null
+  /** Null when it failed, or when a newer read took its place. */
+  readonly read: (checkLatest: boolean) => Promise<PdlcChangeProof | null>
+}
+
+/** Reads one change. A late answer to an older question is dropped. */
+function useChangeRead(runId: string): ChangeRead {
   const [proof, setProof] = useState<PdlcChangeProof | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<ErrorText | null>(null)
-  const [busy, setBusy] = useState<ChangeAct | null>(null)
-  const [actError, setActError] = useState<ErrorText | null>(null)
-  const [decision, setDecision] = useState<ChangeDecision | null>(null)
   const generation = useRef(0)
 
   const read = useCallback(async (checkLatest: boolean): Promise<PdlcChangeProof | null> => {
@@ -70,13 +75,22 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
 
   useEffect(() => {
     setProof(null)
-    setDecision(null)
-    setActError(null)
     void read(true)
     return () => {
       generation.current += 1
     }
   }, [read])
+
+  return { proof, setProof, loading, loadError, read }
+}
+
+/** One change: read, read again while a check runs, and answered. The page is drawn anew for another change. */
+export function useChange(runId: string, pollMs?: number): ChangeState {
+  const router = useRouter()
+  const { proof, setProof, loading, loadError, read } = useChangeRead(runId)
+  const [busy, setBusy] = useState<ChangeAct | null>(null)
+  const [actError, setActError] = useState<ErrorText | null>(null)
+  const [decision, setDecision] = useState<ChangeDecision | null>(null)
 
   const reload = useCallback(() => read(true), [read])
   const lookAgain = useCallback(async () => {
