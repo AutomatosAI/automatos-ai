@@ -24,6 +24,7 @@ import { extractTargetError, PdlcDeployTargetRow } from './pdlc-deploy-target-ro
 type TargetFilter = 'all' | 'cloud_hosting' | 'cluster_agent'
 
 const DEFAULT_FIREBASE_CONNECT_HREF = '/tools?capability=deploy_target&connect=google_firebase_hosting'
+const DEFAULT_AMPLIFY_CONNECT_HREF = '/tools?capability=deploy_target&connect=aws_amplify_hosting'
 
 const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: string }[] = [
   { id: 'all', label: 'All' },
@@ -31,13 +32,17 @@ const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: stri
   { id: 'cluster_agent', label: 'Kubernetes Clusters' },
 ]
 
-function resolveFirebaseConnectHref(providers: readonly PdlcDeployTargetProviderRecord[]): string {
-  const fb = providers.find((p) => p.provider_id === 'google_firebase_hosting')
-  const candidate = fb?.connect_href?.trim()
+function resolveProviderConnectHref(
+  providers: readonly PdlcDeployTargetProviderRecord[],
+  providerId: string,
+  fallback: string,
+): string {
+  const match = providers.find((p) => p.provider_id === providerId)
+  const candidate = match?.connect_href?.trim()
   if (candidate && candidate.startsWith('/') && !candidate.startsWith('//')) {
     return candidate
   }
-  return DEFAULT_FIREBASE_CONNECT_HREF
+  return fallback
 }
 
 function useDeployTargetsList() {
@@ -86,7 +91,14 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
     () => (filter === 'all' ? targets : targets.filter((t) => t.kind === filter)),
     [targets, filter],
   )
-  const firebaseHref = useMemo(() => resolveFirebaseConnectHref(providers), [providers])
+  const firebaseHref = useMemo(
+    () => resolveProviderConnectHref(providers, 'google_firebase_hosting', DEFAULT_FIREBASE_CONNECT_HREF),
+    [providers],
+  )
+  const amplifyHref = useMemo(
+    () => resolveProviderConnectHref(providers, 'aws_amplify_hosting', DEFAULT_AMPLIFY_CONNECT_HREF),
+    [providers],
+  )
   const showClustersPanel = filter === 'all' || filter === 'cluster_agent'
 
   const handleConnectPrivateCluster = () => {
@@ -114,6 +126,12 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
                   <Link href={firebaseHref}>
                     <Cloud className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
                     Connect Firebase Hosting
+                  </Link>
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <Link href={amplifyHref}>
+                    <Cloud className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                    Connect AWS Amplify
                   </Link>
                 </Button>
                 <Button type="button" size="sm" onClick={handleConnectPrivateCluster}>
@@ -156,7 +174,7 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
           <EmptyState
             icon={filter === 'cluster_agent' ? Server : Rocket}
             title={filter === 'cloud_hosting' ? 'No cloud hosting targets connected' : 'No deploy targets connected'}
-            description="Connect Google Firebase Hosting or a private Kubernetes Cluster Agent to deploy verified releases."
+            description="Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases."
           />
         ) : (
           <div className="space-y-3" data-testid="pdlc-deploy-targets-list">

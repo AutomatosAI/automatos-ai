@@ -1,6 +1,23 @@
 """PRD-322 Wave 2 + PRD-327 Wave 1 — Unified deploy-target protocol, registry & providers."""
 from __future__ import annotations
 
+from services.deploy_targets.aws_amplify_errors import (
+    AwsAmplifyHostingError,
+    scrub_aws_secret_text,
+    translate_aws_error,
+    validate_amplify_app_id,
+    validate_amplify_branch_name,
+    validate_aws_access_key_id,
+    validate_aws_region,
+    validate_aws_role_arn,
+    validate_domain_name,
+    validate_external_id,
+)
+from services.deploy_targets.aws_amplify_hosting import (
+    AWS_AMPLIFY_CONNECT_HREF,
+    AWS_AMPLIFY_PROVIDER_ID,
+    AwsAmplifyHostingProvider,
+)
 from services.deploy_targets.firebase_errors import (
     CHANNEL_ID_RE,
     FIREBASE_CONSOLE_URL,
@@ -48,6 +65,10 @@ from services.deploy_targets.registry import (
 )
 
 __all__ = [
+    "AWS_AMPLIFY_CONNECT_HREF",
+    "AWS_AMPLIFY_PROVIDER_ID",
+    "AwsAmplifyHostingError",
+    "AwsAmplifyHostingProvider",
     "CHANNEL_ID_RE",
     "CLUSTER_AGENT_CONNECT_HREF",
     "CLUSTER_AGENT_PROVIDER_ID",
@@ -78,10 +99,19 @@ __all__ = [
     "parse_expire_ttl_seconds",
     "probe_workspace_deploy_target",
     "register_hosting_provider",
+    "scrub_aws_secret_text",
     "scrub_secret_text",
+    "translate_aws_error",
     "translate_gcp_error",
     "unregister_hosting_provider",
+    "validate_amplify_app_id",
+    "validate_amplify_branch_name",
+    "validate_aws_access_key_id",
+    "validate_aws_region",
+    "validate_aws_role_arn",
     "validate_channel_id",
+    "validate_domain_name",
+    "validate_external_id",
     "validate_project_id",
     "validate_site_id",
     "validate_version_name",

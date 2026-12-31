@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Automatos AI AWS Amplify Hosting deploy target stack (PRD-327). Creates a new
+  AWS Amplify Hosting app with preview/live branches (or binds an existing App ID)
+  and provisions a least-privilege cross-account IAM Role enforcing sts:ExternalId
+  with strictly 5 Amplify actions and zero S3 permissions.
+
+Parameters:
+  AutomatosPrincipalArn:
+    Type: String
+    Description: AWS IAM Role or Principal ARN used by Automatos to assume the deploy role.
+    AllowedPattern: '^arn:aws(?:-[a-z]+)?:iam::[0-9]{12}:(?:role|user|root).*$'
+    ConstraintDescription: Must be a valid AWS IAM Principal ARN.
+  ExternalId:
+    Type: String
+    MinLength: 16
+    MaxLength: 128
+    Description: Server-derived per-workspace ExternalId required in sts:AssumeRole trust condition.
+  ExistingAppId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9]{8,24}$'
+    ConstraintDescription: Leave empty to create a new Amplify App, or enter an existing 8-24 char lowercase Amplify App ID.
+    Description: Optional existing AWS Amplify App ID to bind instead of creating a new app.
+  AppName:
+    Type: String
+    Default: automatos-site
+    MinLength: 1
+    MaxLength: 64
+    Description: Name for the newly created AWS Amplify App (ignored when ExistingAppId is provided).
+  PreviewBranchName:
+    Type: String
+    Default: preview
+    MinLength: 1
+    MaxLength: 64
+    Description: Branch name used for isolated preview deployments.
+  LiveBranchName:
+    Type: String
+    Default: main
+    MinLength: 1
+    MaxLength: 64
+    Description: Branch name used for approval-gated live production deployments.
+
+Conditions:
+  CreateNewApp: !Equals [!Ref ExistingAppId, '']
+
+Resources:
+  AmplifyApp:
+    Type: AWS::Amplify::App
+    Condition: CreateNewApp
+    Properties:
+      Name: !Ref AppName
+      Platform: WEB
+      CustomRules:
+        - Source: '</^[^.]+$|\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json)$)([^.]+$)/>'
+          Target: /index.html
+          Status: '200'
+
+  PreviewBranch:
+    Type: AWS::Amplify::Branch
+    Condition: CreateNewApp
+    Properties:
+      AppId: !GetAtt AmplifyApp.AppId
+      BranchName: !Ref PreviewBranchName
+      Stage: DEVELOPMENT
+      EnableAutoBuild: false
+
+  LiveBranch:
+    Type: AWS::Amplify::Branch
+    Condition: CreateNewApp
+    Properties:
+      AppId: !GetAtt AmplifyApp.AppId
+      BranchName: !Ref LiveBranchName
+      Stage: PRODUCTION
+      EnableAutoBuild: false
+
+  AutomatosDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Least-privilege Automatos AWS Amplify Hosting deploy role (zero S3 permissions).
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAutomatosAssumeRoleWithExternalId
+            Effect: Allow
+            Principal:
+              AWS: !Ref AutomatosPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                'sts:ExternalId': !Ref ExternalId
+      Policies:
+        - PolicyName: AutomatosAmplifyDeployPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AmplifyReadPinnedApp
+                Effect: Allow
+                Action:
+                  - amplify:GetApp
+                  - amplify:GetDomainAssociation
+                Resource:
+                  - !If
+                    - CreateNewApp
+                    - !GetAtt AmplifyApp.Arn
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}'
+                  - !If
+                    - CreateNewApp
+                    - !Sub '${AmplifyApp.Arn}/domains/*'
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}/domains/*'
+              - Sid: AmplifyDeployPinnedBranches
+                Effect: Allow
+                Action:
+                  - amplify:GetBranch
+                  - amplify:CreateDeployment
+                  - amplify:StartDeployment
+                  - amplify:GetJob
+                Resource:
+                  - !If
+                    - CreateNewApp
+                    - !Sub '${AmplifyApp.Arn}/branches/${PreviewBranchName}'
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}/branches/${PreviewBranchName}'
+                  - !If
+                    - CreateNewApp
+                    - !Sub '${AmplifyApp.Arn}/branches/${LiveBranchName}'
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}/branches/${LiveBranchName}'
+                  - !If
+                    - CreateNewApp
+                    - !Sub '${AmplifyApp.Arn}/branches/${PreviewBranchName}/jobs/*'
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}/branches/${PreviewBranchName}/jobs/*'
+                  - !If
+                    - CreateNewApp
+                    - !Sub '${AmplifyApp.Arn}/branches/${LiveBranchName}/jobs/*'
+                    - !Sub 'arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${ExistingAppId}/branches/${LiveBranchName}/jobs/*'
+
+Outputs:
+  DeployRoleArn:
+    Description: Cross-Account IAM Role ARN to paste into Automatos AWS Amplify Hosting setup.
+    Value: !GetAtt AutomatosDeployRole.Arn
+  AmplifyAppId:
+    Description: AWS Amplify App ID pinned to this deploy target.
+    Value: !If
+      - CreateNewApp
+      - !GetAtt AmplifyApp.AppId
+      - !Ref ExistingAppId
+  PreviewUrl:
+    Description: Preview deployment URL for the configured preview branch.
+    Value: !If
+      - CreateNewApp
+      - !Sub 'https://${PreviewBranchName}.${AmplifyApp.AppId}.amplifyapp.com'
+      - !Sub 'https://${PreviewBranchName}.${ExistingAppId}.amplifyapp.com'
+  LiveUrl:
+    Description: Live production URL for the configured live branch.
+    Value: !If
+      - CreateNewApp
+      - !Sub 'https://${LiveBranchName}.${AmplifyApp.AppId}.amplifyapp.com'
+      - !Sub 'https://${LiveBranchName}.${ExistingAppId}.amplifyapp.com'
+  AwsRegion:
+    Description: AWS region where this stack and Amplify app reside.
+    Value: !Ref AWS::Region

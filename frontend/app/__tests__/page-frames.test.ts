@@ -28,6 +28,7 @@ const NO_HEADER: Record<string, string> = {
   '/x/[...path]': "a theme's own route (registerRoute): the theme draws the page and its head, or the member is sent to /chat (or the 404)",
   '/missions': 'redirects to the Assignments Missions tab',
   '/playbooks': 'redirects to the Assignments Playbooks tab',
+  '/pdlc/clusters': 'redirects to /pdlc/targets (PRD-327 unified Deploy Targets)',
   '/marketplace/widgets/[id]': 'item detail — the record’s own name is the title',
   '/agents/[agentId]/[[...tab]]': "the agent page (PRD-291): drawn by the agent segment's layout, whose head is the agent's own name; this page draws nothing",
   '/agents/new': 'the agent page (PRD-291): the agent list beside the New agent form, whose head is its own',

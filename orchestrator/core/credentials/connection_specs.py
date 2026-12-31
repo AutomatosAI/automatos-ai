@@ -195,6 +195,44 @@ _GOOGLE_FIREBASE_HOSTING_MANIFEST = SetupManifest(
     supports_vault_ref=True,
 )
 
+_AWS_AMPLIFY_HOSTING_MANIFEST = SetupManifest(
+    credential_type="aws_amplify_hosting",
+    display_name="AWS Amplify Hosting",
+    category="deploy_target",
+    deep_link_url="https://console.aws.amazon.com/amplify/home",
+    deep_link_label="Open AWS Amplify Console",
+    setup_steps=(
+        "Launch the Automatos AWS CloudFormation stack in an SCP-allowed region (for example eu-north-1) to create an Amplify app, preview/main branches, and a least-privilege IAM Role with zero S3 permissions.",
+        "Copy the DeployRoleArn and AmplifyAppId outputs from CloudFormation (or enter your existing Amplify App ID and scoped IAM Access Keys for local installs).",
+        "Enter your AWS region, App ID, and role or IAM keys below — Automatos pins these coordinates to your workspace credential.",
+    ),
+    required_scopes=(
+        "amplify:GetApp",
+        "amplify:GetBranch",
+        "amplify:CreateDeployment",
+        "amplify:StartDeployment",
+        "amplify:GetJob",
+    ),
+    fields=(
+        SetupFieldSpec("region", "AWS Region", "text", True, "eu-north-1"),
+        SetupFieldSpec("app_id", "Amplify App ID", "text", True, "d1234567890abc"),
+        SetupFieldSpec("auth_mode", "Auth Mode (assume_role or iam_keys)", "text", False, "assume_role"),
+        SetupFieldSpec(
+            "role_arn",
+            "Cross-Account IAM Role ARN",
+            "text",
+            False,
+            "arn:aws:iam::123456789012:role/AutomatosAmplifyDeploy",
+        ),
+        SetupFieldSpec("access_key_id", "IAM Access Key ID (local fallback)", "text", False, "AKIA..."),
+        SetupFieldSpec("secret_access_key", "IAM Secret Access Key (local fallback)", "secret", False, "Paste secret key"),
+        SetupFieldSpec("preview_branch", "Preview Branch Name", "text", False, "preview"),
+        SetupFieldSpec("live_branch", "Live Branch Name", "text", False, "main"),
+        SetupFieldSpec("custom_domain", "Custom Domain (optional)", "text", False, "www.example.com"),
+    ),
+    supports_vault_ref=True,
+)
+
 CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
     # Custom connectors (Partner Pack v2 supported types)
     ConnectionTypeSpec("generic_api", "custom_api", "openapi", ("actions",), "connectors"),
@@ -235,7 +273,7 @@ CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
         setup_manifest=_CLOUDFLARE_SANDBOX_MANIFEST,
         setup_aliases=("cloudflare", "cf_sandbox"),
     ),
-    # Deploy targets (PRD-322 Wave 2)
+    # Deploy targets (PRD-322 Wave 2, PRD-327 Wave 2)
     ConnectionTypeSpec(
         "google_firebase_hosting",
         "cloud_and_sandboxes",
@@ -244,6 +282,16 @@ CONNECTION_TYPE_SPECS: Tuple[ConnectionTypeSpec, ...] = (
         "deploy_targets",
         setup_manifest=_GOOGLE_FIREBASE_HOSTING_MANIFEST,
         setup_aliases=("firebase", "firebase_hosting", "google_firebase"),
+        supports_vault_ref=True,
+    ),
+    ConnectionTypeSpec(
+        "aws_amplify_hosting",
+        "cloud_and_sandboxes",
+        "automatos_native",
+        ("deploy_target",),
+        "deploy_targets",
+        setup_manifest=_AWS_AMPLIFY_HOSTING_MANIFEST,
+        setup_aliases=("amplify", "aws_amplify", "amplify_hosting"),
         supports_vault_ref=True,
     ),
     # Issue tracking (guided setup)

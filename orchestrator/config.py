@@ -852,6 +852,9 @@ class Config:
     # When unset, the setup card falls back cleanly to Service Account JSON only.
     GOOGLE_FIREBASE_OAUTH_CLIENT_ID: str = (os.getenv("GOOGLE_FIREBASE_OAUTH_CLIENT_ID") or "").strip()
     GOOGLE_FIREBASE_OAUTH_CLIENT_SECRET: str = (os.getenv("GOOGLE_FIREBASE_OAUTH_CLIENT_SECRET") or "").strip()
+    # PRD-327 Wave 2 (US-202): Optional AWS CloudFormation Quick-Create S3 template URL & principal ARN.
+    AUTOMATOS_AWS_CFN_TEMPLATE_URL: str = (os.getenv("AUTOMATOS_AWS_CFN_TEMPLATE_URL") or "").strip()
+    AUTOMATOS_AWS_PRINCIPAL_ARN: str = (os.getenv("AUTOMATOS_AWS_PRINCIPAL_ARN") or "").strip()
 
     # =============================================================================
     # EXTERNAL SERVICE URLS

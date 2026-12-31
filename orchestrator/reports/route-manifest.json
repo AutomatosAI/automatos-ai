@@ -1,5 +1,5 @@
 {
-  "route_count": 1352,
+  "route_count": 1355,
   "routes": [
     {
       "method": "GET",
@@ -4156,6 +4156,18 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/deploy-targets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/deploy-targets/aws-amplify/setup-meta"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/deploy-targets/{target_id}/custom-domain"
     },
     {
       "method": "POST",
