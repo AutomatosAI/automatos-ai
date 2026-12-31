@@ -118,7 +118,7 @@ export function EveryDay({ home, links = REAL_LINKS, underApps }: EveryDayProps)
           </p>
         )}
       </div>
-      <ChangeRows title="Being checked now" changes={home.checking} links={links} />
+      <ChangeRows title="Happening now" changes={home.checking} links={links} />
       <FrontSection title="Your apps">
         {home.apps.length > 0
           ? <AppRows apps={home.apps} links={links} />

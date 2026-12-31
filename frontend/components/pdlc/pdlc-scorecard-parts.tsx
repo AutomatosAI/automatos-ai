@@ -143,6 +143,7 @@ function AcCoverageCard({ scorecard }: { scorecard: PdlcVerificationScorecard })
 function TestIntegrityCard({ scorecard }: { scorecard: PdlcVerificationScorecard }) {
   const ti = scorecard.test_integrity
   const badge = INTEGRITY_STYLE[ti.verdict] ?? 'neutral'
+  const codes = ti.finding_codes ?? [] // an older record can lack it, and this card must not take the page down
 
   return (
     <div data-testid="pdlc-scorecard-sec08" className="rounded-lg border border-border bg-background/60 p-3 space-y-1.5">
@@ -156,8 +157,8 @@ function TestIntegrityCard({ scorecard }: { scorecard: PdlcVerificationScorecard
       {ti.pr_attempted_harness_override && (
         <p className="text-[11px] text-destructive">Harness override attempted</p>
       )}
-      {ti.finding_codes.length > 0 && (
-        <p className="text-[11px] font-mono text-muted-foreground">{ti.finding_codes.join(', ')}</p>
+      {codes.length > 0 && (
+        <p className="text-[11px] font-mono text-muted-foreground">{codes.join(', ')}</p>
       )}
       {ti.verdict === 'ERROR' && (
         <p className="text-[11px] text-muted-foreground">

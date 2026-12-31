@@ -121,7 +121,7 @@ describe('every day', () => {
       expect.stringContaining('Safe to releaseNone of its 48 tests failed. It needs your approval.Customer Portal: New address form'),
     ])
     expect(waiting.getByRole('link', { name: /^Review and approve ?: Customer Portal: New address form$/ })).toHaveAttribute('href', '/pdlc/changes/run-43')
-    expect(within(screen.getByRole('region', { name: 'Being checked now' })).getByText('Being checked')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Happening now' })).getByText('Being checked')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Customer Portal' })).toHaveAttribute('href', '/pdlc/apps/app-1')
     expect(screen.getByText('Working. Last released on 19 December 2020.')).toBeTruthy()
     expect(screen.getByRole('link', { name: '“Holiday banner” was sent back to Sam. On 14 December 2020.' })).toHaveAttribute('href', '/pdlc/changes/run-9')
@@ -178,7 +178,7 @@ describe('every day', () => {
     const asked = () => api.get.mock.calls.length
     await waitFor(() => expect(asked()).toBeGreaterThan(2))
     api.get.mockImplementation(answers({ [HOME]: { ...SET_UP, checking: [] } }))
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Being checked now' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Happening now' })).toBeNull())
     const then = asked()
     rerender(<PdlcHomePage status={STATUS_ON} pollMs={5} />)
     await new Promise((resolve) => setTimeout(resolve, 40))
