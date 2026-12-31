@@ -40,7 +40,7 @@ const SET_UP = home({
   waiting_total: 2,
   checking: [changeWords({ run_id: 'run-44', href: '/pdlc/changes/run-44', what: 'Faster search', verdict: 'checking', headline: 'Being checked', why: '', action: 'See how it goes' })],
   apps: [appWords()],
-  finished: [{ text: 'Holiday banner was sent back to Sam on Monday.', at: '2026-12-28T10:00:00Z', href: '/pdlc/changes/run-9' }],
+  finished: [{ text: '“Holiday banner” was sent back to Sam.', at: '2020-12-14T10:00:00Z', href: '/pdlc/changes/run-9' }],
 })
 
 async function open(answer: unknown = SET_UP, title = 'Apps', status = STATUS_ON) {
@@ -123,8 +123,8 @@ describe('every day', () => {
     expect(waiting.getByRole('link', { name: /^Review and approve ?: Customer Portal: New address form$/ })).toHaveAttribute('href', '/pdlc/changes/run-43')
     expect(within(screen.getByRole('region', { name: 'Being checked now' })).getByText('Being checked')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Customer Portal' })).toHaveAttribute('href', '/pdlc/apps/app-1')
-    expect(screen.getByText('Working. Last released on 19 December.')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Holiday banner was sent back to Sam on Monday.' })).toHaveAttribute('href', '/pdlc/changes/run-9')
+    expect(screen.getByText('Working. Last released on 19 December 2020.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '“Holiday banner” was sent back to Sam. On 14 December 2020.' })).toHaveAttribute('href', '/pdlc/changes/run-9')
     expect(headingsInOrder()).toBe(true)
     expect(plainText()).not.toMatch(ENGINEERS_WORDS)
   })

@@ -202,7 +202,7 @@ export function inWords(overrides: Partial<PdlcChangeInWords> = {}): PdlcChangeI
     ...changeWords(),
     checked: [{ key: 'tests', state: 'bad', text: '46 tests passed, 2 failed', items: ['Signing in with a saved password'] }],
     next: ['Sam fixes it', 'We check it again'],
-    approve: { may: false, card_id: null, why_not: null, still_needed: 0, does: '', confirm_not_author: false },
+    approve: { may: false, card_id: null, why_not: null, still_needed: 0, does: '', answer: null, confirm_not_author: false },
     send_back: { may: false, to: 'Sam', why_not: null, preview: '', sent_at: null },
     check_again: { may: false, why_not: null },
     ...overrides,
@@ -210,7 +210,7 @@ export function inWords(overrides: Partial<PdlcChangeInWords> = {}): PdlcChangeI
 }
 
 export function appWords(overrides: Partial<PdlcAppWords> = {}): PdlcAppWords {
-  return { id: 'app-1', name: 'Customer Portal', href: '/pdlc/apps/app-1', state: 'working', text: 'Working. Last released on 19 December.', ...overrides }
+  return { id: 'app-1', name: 'Customer Portal', href: '/pdlc/apps/app-1', state: 'working', text: 'Working.', at: '2020-12-19T10:00:00Z', at_text: 'Last released', ...overrides }
 }
 
 export function home(overrides: Partial<PdlcHome> = {}): PdlcHome {

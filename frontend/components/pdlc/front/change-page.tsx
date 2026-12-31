@@ -15,7 +15,7 @@ import { PdlcChangeDetails } from '../pdlc-change-details'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { ChangeActions } from './change-actions'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { CheckedIcon, EngineersPart, FRONT_BUTTON, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
+import { CheckedIcon, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
 import { useChange, type ChangeDecision, type ChangeState } from './use-change'
 
 /** "Customer Portal. Made by Sam, checked today at 09:41." */
@@ -70,12 +70,12 @@ function NextSteps({ steps }: { readonly steps: readonly string[] }) {
 
 /** Right after someone answers: that it is saved, and what the server says happens now. */
 function Decided({ decision, onClose }: { readonly decision: ChangeDecision; readonly onClose: () => void }) {
-  const approved = decision.kind === 'approved'
+  const approved = decision.saidYes
   const Icon = approved ? CheckCircle2 : XCircle
   return (
     <div className="flex flex-col gap-5 pt-6">
       <Icon className={cn('h-14 w-14', approved ? 'text-success' : 'text-muted-foreground')} strokeWidth={1.4} aria-hidden="true" />
-      <FrontHeader title={approved ? 'Approved' : 'Not approved'} lede={decision.words?.why || 'Your answer is saved.'} />
+      <FrontHeader title={decision.title} lede={decision.words?.why || 'Your answer is saved.'} />
       <NextSteps steps={decision.words?.next ?? []} />
       <div className="flex flex-col gap-2.5 sm:flex-row">
         <Button asChild className={FRONT_BUTTON}><Link href={PDLC_HREF.apps}>Back to Apps</Link></Button>
@@ -85,10 +85,32 @@ function Decided({ decision, onClose }: { readonly decision: ChangeDecision; rea
   )
 }
 
+/** What someone is asked to agree to before anything is built. The rest of the page can't stand in for reading it. */
+function Plan({ proof }: { readonly proof: PdlcChangeProof }) {
+  const agreement = proof.agreement
+  if (!agreement?.pending_card || (!agreement.acceptance_criteria && !agreement.plan)) return null
+  return (
+    <FrontSection title="The plan">
+      {agreement.acceptance_criteria && (
+        <div className={cn(FRONT_CARD, 'px-4 py-[18px] sm:px-6')}>
+          <h3 className="!font-sans text-[15px] font-semibold tracking-normal">It is done when</h3>
+          <p className="mt-1 whitespace-pre-wrap break-words">{agreement.acceptance_criteria}</p>
+        </div>
+      )}
+      {agreement.plan && (
+        <ClosedPart title="How we would build it" level={3}>
+          <p className="whitespace-pre-wrap break-words">{agreement.plan}</p>
+        </ClosedPart>
+      )}
+    </FrontSection>
+  )
+}
+
 function PlainPart({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
   return (
     <>
       <Result words={words} proof={proof} state={state} />
+      <Plan proof={proof} />
       {words.checked.length > 0 && (
         <FrontSection title="What we checked">
           <ul className={FRONT_LIST}>{words.checked.map((item) => <CheckedRow key={item.key} item={item} />)}</ul>
@@ -103,7 +125,7 @@ function Change({ proof, state }: { readonly proof: PdlcChangeProof; readonly st
   const canAct = useCanActPdlc()
   const words = proof.in_words ?? null
   const { decision } = state
-  const page = useTitleFocus(`${decision?.kind ?? ''} ${words?.send_back.sent_at ?? ''}`)
+  const page = useTitleFocus(`${decision?.title ?? ''} ${words?.send_back.sent_at ?? ''}`)
   useScrollToHash(decision === null)
   return (
     <div ref={page}>

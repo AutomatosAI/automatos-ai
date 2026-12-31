@@ -10,6 +10,7 @@ import type { PdlcChangeInWords } from '@/lib/api/pdlc-words'
 import type { ErrorText } from '@/lib/error-text'
 import { dayAndTimeWords } from '@/lib/pdlc/day-words'
 import { cn } from '@/lib/utils'
+import { cardWords } from './card-words'
 import { FRONT_BUTTON, FRONT_LINK } from './front-parts'
 
 const NOTE_MAX = 1000
@@ -82,7 +83,7 @@ function NotMine({ names, checked, missing, onChange }: { readonly names: readon
   )
 }
 
-function RefuseForm({ busy, onRefuse, onCancel }: { readonly busy: boolean; readonly onRefuse: (reason: string) => void; readonly onCancel: () => void }) {
+function RefuseForm({ busy, sureNo, onRefuse, onCancel }: { readonly busy: boolean; readonly sureNo: string; readonly onRefuse: (reason: string) => void; readonly onCancel: () => void }) {
   const [reason, setReason] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => field.current?.focus(), [])
@@ -94,7 +95,7 @@ function RefuseForm({ busy, onRefuse, onCancel }: { readonly busy: boolean; read
       <label htmlFor="pdlc-refuse-reason" className="font-medium">Why not? You can leave this empty.</label>
       <Textarea ref={field} id="pdlc-refuse-reason" rows={2} maxLength={NOTE_MAX} value={reason} onChange={(event) => setReason(event.target.value)} />
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" variant="outline" disabled={busy} className={FRONT_BUTTON}>{busy ? 'Saving…' : "Yes, don't approve"}</Button>
+        <Button type="submit" variant="outline" disabled={busy} className={FRONT_BUTTON}>{busy ? 'Saving…' : sureNo}</Button>
         <Button type="button" variant="ghost" disabled={busy} className={FRONT_BUTTON} onClick={onCancel}>Go back</Button>
       </div>
     </form>
@@ -140,7 +141,8 @@ export function ChangeActions({ words, proof, acts }: ChangeActionsProps) {
   const [askedToTick, setAskedToTick] = useState(false)
   const [refusing, setRefusing] = useState(false)
   const { approve, send_back: sendBack } = words
-  const mayApprove = approve.may && approve.card_id !== null
+  const mayApprove = approve.may && approve.card_id !== null && approve.answer !== null
+  const ask = cardWords(proof)
   const mayCheck = words.check_again.may && proof.pr_url !== null
   const approveIsLoud = mayApprove && (words.verdict === 'safe' || !sendBack.may)
   const hasButtons = mayApprove || sendBack.may || mayCheck
@@ -175,11 +177,11 @@ export function ChangeActions({ words, proof, acts }: ChangeActionsProps) {
           )}
           {mayApprove && (
             <Button type="button" variant={approveIsLoud ? 'default' : 'outline'} className={approveIsLoud ? LOUD_BUTTON : BAR_BUTTON} disabled={busy} onClick={onApprove}>
-              {acts.busy === 'approve' ? 'Saving…' : 'Approve'}
+              {acts.busy === 'approve' ? 'Saving…' : ask.yes}
             </Button>
           )}
           {mayApprove && !refusing && (approveIsLoud || !sendBack.may) && (
-            <Button type="button" variant="outline" className={BAR_BUTTON} disabled={busy} onClick={() => setRefusing(true)}>Don&apos;t approve</Button>
+            <Button type="button" variant="outline" className={BAR_BUTTON} disabled={busy} onClick={() => setRefusing(true)}>{ask.no}</Button>
           )}
           {mayCheck && !approveIsLoud && (
             <Button type="button" variant={mayApprove || sendBack.may ? 'outline' : 'default'} className={BAR_BUTTON} disabled={busy} onClick={acts.checkAgain}>
@@ -194,7 +196,7 @@ export function ChangeActions({ words, proof, acts }: ChangeActionsProps) {
           {acts.busy === 'check_again' ? 'Starting…' : 'Check it again first'}
         </button>
       )}
-      {refusing && mayApprove && <RefuseForm busy={acts.busy === 'refuse'} onRefuse={acts.refuse} onCancel={() => setRefusing(false)} />}
+      {refusing && mayApprove && <RefuseForm sureNo={ask.sureNo} busy={acts.busy === 'refuse'} onRefuse={acts.refuse} onCancel={() => setRefusing(false)} />}
       {sendBack.may && !approveIsLoud && <SendBackNote words={words} note={note} onNote={setNote} />}
       <SentBack words={words} />
       {none && <p className="text-muted-foreground">{none}</p>}

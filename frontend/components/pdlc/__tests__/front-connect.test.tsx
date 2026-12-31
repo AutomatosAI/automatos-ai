@@ -120,7 +120,7 @@ describe('someone who may connect and set up an app', () => {
     await openList()
     posts({
       [DETECT]: [DETECTED], [CREATE]: [SAVED],
-      [FIRST_CHECK]: [refused(502, 'GitHub could not be read.'), { status: 'running', run_id: 'run-2', app_id: 'app-9' }],
+      [FIRST_CHECK]: [refused(502, 'GitHub could not be read.'), { status: 'running', run_id: 'run-2', app_id: 'app-9', commit: COMMIT_A }],
     })
     await pickAndLook()
     fireEvent.click(await screen.findByRole('button', { name: 'Connect and run the first check' }))
@@ -129,7 +129,7 @@ describe('someone who may connect and set up an app', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Try the first check again' }))
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/pdlc/apps/app-9?check=run-2'))
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith(`/pdlc/apps/app-9?check=run-2&commit=${COMMIT_A}`))
     expect(sent(CREATE)).toHaveLength(1)
     expect(sent(FIRST_CHECK)).toHaveLength(2)
   })

@@ -18,6 +18,7 @@ import { AppChanges } from './app-changes'
 import { ConfirmTesting } from './confirm-testing'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
 import { AppStateIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
+import { appSentence } from './plain-app'
 import { useFirstCheck, type CheckRun, type FirstCheck } from './use-first-check'
 import { useAskAgain, useLoaded } from './use-loaded'
 
@@ -143,7 +144,7 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
       <FrontHeader
         back
         title={app.name}
-        lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{words.text}</span> : undefined}
+        lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{appSentence(words)}</span> : undefined}
         actions={canAct ? <StartButtons appId={app.id} /> : undefined}
       />
       {homeNote}

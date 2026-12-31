@@ -30,8 +30,12 @@ export interface PdlcAppWords {
   readonly href: string
   readonly state: PdlcAppState
   readonly text: string
+  /** When `at_text` ("Last released", "Last checked") was: the day is the reader's, so `text` doesn't name it. */
+  readonly at?: string | null
+  readonly at_text?: string | null
 }
 
+/** `text` leaves the day out: it is in `at`. */
 export interface PdlcFinishedWords {
   readonly text: string
   readonly at: string | null
@@ -60,6 +64,8 @@ export interface PdlcApproveWords {
   readonly still_needed: number
   /** What happens if they approve. */
   readonly does: string
+  /** The word this card takes for yes. Null: it can't be answered here. */
+  readonly answer: 'yes' | 'done' | null
   readonly confirm_not_author: boolean
 }
 

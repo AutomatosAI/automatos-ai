@@ -50,7 +50,7 @@ const changes = () => within(screen.getByRole('region', { name: 'Its changes' })
 describe('the app', () => {
   it("says how it is doing in the server's words, and keeps the technical part closed", async () => {
     await open()
-    expect(screen.getByText('Working. Last released on 19 December.')).toBeTruthy()
+    expect(screen.getByText('Working. Last released on 19 December 2020.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Check a change' })).toHaveAttribute('href', '/pdlc/check?app=app-1')
     expect(screen.getByRole('link', { name: 'Build something new' })).toHaveAttribute('href', '/pdlc/build?app=app-1')
     expect(headingsInOrder()).toBe(true)

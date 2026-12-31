@@ -1,4 +1,18 @@
 import type { PdlcApprovalPolicy } from '@/lib/api/pdlc'
+import type { PdlcAppWords, PdlcFinishedWords } from '@/lib/api/pdlc-words'
+import { dayWords } from '@/lib/pdlc/day-words'
+
+/** "Working. Its tests passed the last time we checked. Last released on 19 December." */
+export function appSentence(app: PdlcAppWords): string {
+  const day = dayWords(app.at)
+  return app.at_text && day ? `${app.text} ${app.at_text} ${day}.` : app.text
+}
+
+/** "“Faster search” was released in Customer Portal. On Tuesday." */
+export function finishedSentence(item: PdlcFinishedWords): string {
+  const day = dayWords(item.at)
+  return day ? `${item.text} ${day[0].toUpperCase()}${day.slice(1)}.` : item.text
+}
 
 /** "northwind/customer-portal" read as a name: "Customer Portal". A name someone wrote with capitals is left alone. */
 export function readableAppName(name: string): string {

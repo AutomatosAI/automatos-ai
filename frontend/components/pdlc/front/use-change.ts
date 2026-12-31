@@ -7,12 +7,15 @@ import { answerPdlcCard, getPdlcChange, startProvePr, type PdlcChangeProof } fro
 import { sendBackPdlcChange, type PdlcChangeInWords } from '@/lib/api/pdlc-words'
 import { errorText, type ErrorText } from '@/lib/error-text'
 import { pdlcChangeHref } from '@/lib/pdlc/old-links'
+import { cardWords } from './card-words'
 import type { ChangeAct, ChangeActsState } from './change-actions'
 import { useAskAgain } from './use-loaded'
 
 /** What this person just decided, and what the server says about the change since. */
 export interface ChangeDecision {
-  readonly kind: 'approved' | 'refused'
+  readonly saidYes: boolean
+  /** What they did, as the page's title: "Approved", "Plan agreed". */
+  readonly title: string
   /** Null when the change could not be read again: then nothing is said about what comes next. */
   readonly words: PdlcChangeInWords | null
 }
@@ -25,12 +28,6 @@ export interface ChangeState {
   readonly acts: ChangeActsState
   readonly decision: ChangeDecision | null
   readonly closeDecision: () => void
-}
-
-/** Work cards ("agree the plan", "take over from here") are answered `done`; an approval is answered `yes`. */
-function yesFor(proof: PdlcChangeProof, cardId: number): 'yes' | 'done' {
-  const work = [proof.agreement?.pending_card?.card_id, proof.rounds?.escalation_card?.card_id]
-  return work.includes(cardId) ? 'done' : 'yes'
 }
 
 const FAILED: Readonly<Record<ChangeAct, string>> = {
@@ -113,11 +110,12 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
 
   const answer = (kind: 'approve' | 'refuse', body: { reason?: string; not_an_author?: boolean }) =>
     act(kind, async (current) => {
-      const cardId = current.in_words?.approve.card_id
-      if (typeof cardId !== 'number') return
-      await answerPdlcCard(runId, cardId, { answer: kind === 'approve' ? yesFor(current, cardId) : 'no', ...body })
+      const { card_id: cardId = null, answer: yes = null } = current.in_words?.approve ?? {}
+      if (cardId === null || yes === null) return
+      const { saidYes, saidNo } = cardWords(current)
+      await answerPdlcCard(runId, cardId, { answer: kind === 'approve' ? yes : 'no', ...body })
       const fresh = await read(true)
-      setDecision({ kind: kind === 'approve' ? 'approved' : 'refused', words: fresh?.in_words ?? null })
+      setDecision({ saidYes: kind === 'approve', title: kind === 'approve' ? saidYes : saidNo, words: fresh?.in_words ?? null })
     })
 
   const acts: ChangeActsState = {

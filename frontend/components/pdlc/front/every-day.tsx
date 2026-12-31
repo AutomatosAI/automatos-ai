@@ -8,6 +8,7 @@ import type { PdlcAppWords, PdlcChangeWords, PdlcFinishedWords, PdlcHome } from 
 import { PDLC_HREF } from '@/lib/pdlc/old-links'
 import { cn } from '@/lib/utils'
 import { AppStateIcon, FRONT_BUTTON, FRONT_LINK, FRONT_LIST, FrontSection, QuietLink, VerdictIcon, verdictText } from './front-parts'
+import { appSentence, finishedSentence } from './plain-app'
 
 function changeName(change: PdlcChangeWords): string {
   return change.app ? `${change.app.name}: ${change.what}` : change.what
@@ -68,7 +69,7 @@ function AppRows({ apps, links }: { readonly apps: readonly PdlcAppWords[]; read
           {links.link(app.href, app.name, 'min-w-0 flex-[1_1_200px] break-words text-base font-medium')}
           <span className="flex min-w-0 flex-[2_1_240px] items-center gap-2 text-muted-foreground sm:flex-[2_1_300px]">
             <AppStateIcon state={app.state} />
-            <span className="min-w-0">{app.text}</span>
+            <span className="min-w-0">{appSentence(app)}</span>
           </span>
         </li>
       ))}
@@ -83,7 +84,7 @@ function FinishedThisWeek({ finished, links }: { readonly finished: readonly Pdl
       <ul className="flex flex-col gap-2.5">
         {finished.map((item) => (
           <li key={`${item.href} ${item.at ?? ''} ${item.text}`} className="text-muted-foreground">
-            {links.link(item.href, item.text, 'no-underline hover:underline hover:text-foreground')}
+            {links.link(item.href, finishedSentence(item), 'no-underline hover:underline hover:text-foreground')}
           </li>
         ))}
       </ul>

@@ -215,7 +215,7 @@ describe('PdlcChangePage', () => {
         approvals: { completed: [], pending: [waiting], unlinked_authors: ['ghost-committer'] },
         in_words: inWords({
           verdict: 'safe',
-          approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving lets it be merged.', confirm_not_author: true },
+          approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving lets it be merged.', answer: 'yes', confirm_not_author: true },
         }),
       }),
     )
@@ -530,17 +530,17 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
   })
 
   it.each([
-    ['the plan to agree', 501, 'done', { agreement: { state: 'done', clear: true, cannot_do: false, question: '', acceptance_criteria: '', plan: '', approved: false, approval_state: 'waiting', pending_card: workCard(501) } }],
-    ['a job handed to a person', 502, 'done', { rounds: { check_rounds: [], review_rounds: [], escalated: true, reason: 'x', escalation_card: workCard(502) } }],
-    ['an approval', 503, 'yes', {}],
-  ])('answers %s the way its card asks to be answered', async (_what, cardId, answer, parts) => {
+    ['the plan to agree', 'Agree to the plan', 501, 'done', { agreement: { state: 'done', clear: true, cannot_do: false, question: '', acceptance_criteria: '', plan: '', approved: false, approval_state: 'waiting', pending_card: workCard(501) } }],
+    ['a job handed to a person', 'Take over from here', 502, 'done', { rounds: { check_rounds: [], review_rounds: [], escalated: true, reason: 'x', escalation_card: workCard(502) } }],
+    ['an approval', 'Approve', 503, 'yes', {}],
+  ])('answers %s the way its card asks to be answered', async (_what, button, cardId, answer, parts) => {
     api.get.mockResolvedValue(makeProof({
       ...(parts as object),
-      in_words: inWords({ verdict: 'checking', approve: { may: true, card_id: cardId, why_not: null, still_needed: 1, does: 'The work starts.', confirm_not_author: false } }),
+      in_words: inWords({ verdict: 'checking', approve: { may: true, card_id: cardId, why_not: null, still_needed: 1, does: 'The work starts.', answer: answer as 'yes' | 'done', confirm_not_author: false } }),
     }))
     api.post.mockResolvedValue({})
     render(<PdlcChangePage runId="run-42" />)
-    fireEvent.click(within(await screen.findByTestId('change-buttons')).getByRole('button', { name: 'Approve' }))
+    fireEvent.click(within(await screen.findByTestId('change-buttons')).getByRole('button', { name: button }))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(`/api/workflow-runs/run-42/cards/${cardId}/answer`, expect.objectContaining({ answer }))
     })

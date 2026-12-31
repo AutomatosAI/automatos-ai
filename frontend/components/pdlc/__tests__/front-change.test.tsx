@@ -42,7 +42,7 @@ const SAFE = inWords({
     { key: 'security', state: 'unknown', text: 'Nobody has looked for security problems.', items: [] },
   ],
   next: ['You approve it', 'It goes live'],
-  approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving merges it into the app.', confirm_not_author: false },
+  approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving merges it into the app.', answer: 'yes', confirm_not_author: false },
   check_again: { may: true, why_not: null },
 })
 const NOT_YET = inWords({
@@ -195,6 +195,37 @@ describe('approving', () => {
     expect(bar()).toBeNull()
     expect(screen.getByTestId('read-only-line').textContent).toContain('Ask a workspace admin')
     expect(screen.getByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
+  })
+})
+
+describe('a plan to agree', () => {
+  const card = { card_id: 501, step: 'agree-approval', from: 'an editor', yours: true, why_not: null, does: '', opened: '2026-12-25T18:00:00Z' }
+  const agreement = { state: 'done', clear: true, cannot_do: false, question: '', acceptance_criteria: 'A full day is greyed out.', plan: 'Add a calendar.', approved: false, approval_state: 'waiting', pending_card: card }
+  const words = inWords({
+    verdict: 'checking', headline: 'Agree what to build first',
+    approve: { may: true, card_id: 501, why_not: null, still_needed: 1, does: 'We start building it, from this plan.', answer: 'done', confirm_not_author: false },
+  })
+
+  it('can be read before the button, and is never called an approval', async () => {
+    api.get.mockResolvedValue(makeProof({ agreement, in_words: words }))
+    render(<PdlcChangePage runId="run-42" />)
+    const plan = within(await screen.findByRole('region', { name: 'The plan' }))
+    expect(plan.getByText('A full day is greyed out.')).toBeTruthy()
+    expect(plan.getByText('Add a calendar.')).toBeTruthy()
+    expect(headingsInOrder()).toBe(true)
+    expect(names()).toEqual(['Agree to the plan', "Don't agree"])
+
+    api.post.mockResolvedValue({})
+    fireEvent.click(screen.getByRole('button', { name: 'Agree to the plan' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Plan agreed' })).toBeTruthy()
+    expect(screen.queryByText('Approved')).toBeNull()
+  })
+
+  it('has no button when it has to be answered somewhere else', async () => {
+    api.get.mockResolvedValue(makeProof({ agreement, in_words: { ...words, approve: { ...words.approve, answer: null } } }))
+    render(<PdlcChangePage runId="run-42" />)
+    await screen.findByRole('region', { name: 'The plan' })
+    expect(bar()).toBeNull()
   })
 })
 
