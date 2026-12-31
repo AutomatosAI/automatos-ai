@@ -362,7 +362,7 @@ function AppEditorFields({
 
       {!canManage && (
         <p className="text-xs text-muted-foreground">
-          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, observability, signed release settings, and sensitive paths require workspace admin permission.
+          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, observability, signed release settings, and sensitive paths can only be changed by an owner or admin.
         </p>
       )}
     </>

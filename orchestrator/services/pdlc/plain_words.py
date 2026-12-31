@@ -7,7 +7,7 @@ rule is that every sentence is true. A change is called safe only when every fac
 ``plain_checks`` holds the rest of a change's page: what was checked, what comes next, and what each button does."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Mapping, NamedTuple, Optional, Tuple
 
 from core.models.workflow_definitions import FAILED, OPEN_STATES, PAUSED, STOPPED
@@ -299,6 +299,11 @@ def _safe(facts: ChangeFacts) -> bool:
         and facts.review in (REVIEW_NONE, REVIEW_CLEAN, REVIEW_NOTES))
 
 
+def waits_only_for_github(facts: ChangeFacts) -> bool:
+    """All that is missing is GitHub's word that this is still the newest version."""
+    return facts.is_silent and _safe(replace(facts, asked_github=False, is_silent=False))
+
+
 def _judged(facts: ChangeFacts, reader: Reader) -> Said:
     against = reasons(facts)
     if against:
@@ -405,7 +410,7 @@ def _over_there(facts: ChangeFacts) -> Optional[Said]:
         return Said(ENDED, "Closed on GitHub", "It was closed there without being merged, so there is nothing to approve or release.")
     how = f"{_by_words(facts)} It was merged on GitHub." if facts.approved else "It was merged on GitHub, without an approval here."
     wrong = "".join(f" {said}" for _verdict, said in reasons(facts)[:1])
-    return Said(DONE, "Merged", f"{how} We have not released it.{wrong}")
+    return Said(ENDED if wrong else DONE, "Merged", f"{how} We have not released it.{wrong}")
 
 
 def _sent_back(facts: ChangeFacts) -> Optional[Said]:

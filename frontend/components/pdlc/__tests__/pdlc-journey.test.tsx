@@ -85,7 +85,7 @@ describe('someone who may only look', () => {
   it('is told so, and is offered nothing they would be refused', async () => {
     member.role = 'viewer'
     await open()
-    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask a workspace admin for editor access.')
+    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask an owner or admin for editor access.')
     ACTIONS.forEach((name) => expect(screen.queryByRole('button', { name })).toBeNull())
     LINKS.forEach((name) => expect(screen.queryByRole('link', { name })).toBeNull())
     expect(screen.queryByLabelText(/^Baseline/)).toBeNull()

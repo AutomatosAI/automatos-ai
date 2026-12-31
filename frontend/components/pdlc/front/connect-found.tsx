@@ -12,7 +12,7 @@ import { EngineersPart, FRONT_BUTTON, FRONT_LIST, QuietLink } from './front-part
 import { approvalWords, readableAppName } from './plain-app'
 import { downloadsPackages, needsMirror, useConnect, useFound, type Found } from './use-connect'
 
-const WAITS_FOR_ADMIN = 'A workspace admin has to confirm this before the first check can run.'
+const WAITS_FOR_ADMIN = 'An owner or admin has to confirm this before the first check can run.'
 
 /** How an app is tested, in words, and what is missing before it can be. */
 export function howTested(found: Found, canManage: boolean): string {

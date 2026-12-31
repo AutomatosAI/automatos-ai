@@ -435,9 +435,9 @@ function ReviewRunsSection({
 }) {
   const canAct = useCanActPdlc()
   return (
-    <section aria-label="Recent PR reviews" className="space-y-3">
+    <section aria-label="Recent reviews" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold text-foreground">Recent PR reviews</h2>
+        <h2 className="text-lg font-semibold text-foreground">Recent reviews</h2>
         <Button type="button" size="sm" variant="outline" disabled={loading} onClick={onRefresh}>
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -449,7 +449,7 @@ function ReviewRunsSection({
         <>
           {error ? (
             <ErrorNote
-              error={errorText(error, 'Could not refresh PR review runs.')}
+              error={errorText(error, 'Could not refresh the reviews.')}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
             >
               <Button size="sm" variant="outline" onClick={onRefresh}>
@@ -462,7 +462,7 @@ function ReviewRunsSection({
           ) : runs.length === 0 ? (
             <EmptyState
               icon={ShieldCheck}
-              title="No PR reviews yet"
+              title="No reviews yet"
               description={canAct
                 ? 'Paste the link to a change above, and what the review finds is listed here.'
                 : 'Reviews appear here once someone with editor access starts one.'}

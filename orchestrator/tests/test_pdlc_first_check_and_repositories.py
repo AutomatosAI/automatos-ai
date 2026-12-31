@@ -15,14 +15,14 @@ from core.database.database import get_db
 from modules.tools.discovery.handlers_pdlc_concierge import PDLC_CONCIERGE_HANDLERS
 from services import native_github
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
-from tests.helpers_pdlc_words import COMMIT, Place, db_session, tests_said as suite
+from tests.helpers_pdlc_words import COMMIT, Place, bell, db_session, tests_said as suite
 
-FIXTURES = (db_session,)  # Used here by name.
+FIXTURES = (bell, db_session)  # Used here by name.
 SECRET = "Bad credentials for ghs_secret at 10.0.0.1"
 
 
 @pytest.fixture(autouse=True)
-def _local(monkeypatch):
+def _local(bell, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 
 

@@ -12,15 +12,15 @@ from core.models.sandbox_sessions import SandboxSession
 from core.workspaces.audit import AuditLog, AuditService
 from services.pdlc import review_attestation
 from services.pdlc.app_check import _check_task_id
-from tests.helpers_pdlc_words import COMMIT, GitHub, NEWER, Place, Queries, done, db_session, tests_said as suite
+from tests.helpers_pdlc_words import COMMIT, GitHub, NEWER, Place, Queries, bell, done, db_session, tests_said as suite
 
-FIXTURES = (db_session,)  # Used here by name.
+FIXTURES = (bell, db_session)  # Used here by name.
 HOME, CHANGES = "/api/v1/pdlc/home", "/api/v1/pdlc/changes"
 FAILED = ("tests.test_login::test_sign_in_with_saved_password", "tests.test_login::test_sign_in_after_reset")
 
 
 @pytest.fixture(autouse=True)
-def _local(monkeypatch):
+def _local(bell, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 
 
@@ -96,6 +96,7 @@ def test_a_newer_check_of_the_same_pull_request_takes_the_place_of_the_older(pla
     assert [one["run_id"] for one in page["waiting"]] == [str(new.id)]
     assert "checked again later" in _words(place, old)["why"]
     assert _words(place, old)["verdict"] == "not_yet"
+    assert _words(place, old)["newest"]["href"] == f"/pdlc/changes/{new.id}" and _words(place, new)["newest"] is None
 
 
 def test_a_safe_check_that_was_checked_again_is_not_safe_any_more(place):

@@ -39,7 +39,8 @@ const FAILED: Readonly<Record<ChangeAct, string>> = {
 
 interface ChangeRead {
   readonly proof: PdlcChangeProof | null
-  readonly setProof: (proof: PdlcChangeProof) => void
+  /** Shows what an answer brought. A read that was on its way is older, so it is dropped. */
+  readonly show: (next: PdlcChangeProof) => void
   readonly loading: boolean
   readonly loadError: ErrorText | null
   /** Null when it failed, or when a newer read took its place. */
@@ -90,7 +91,14 @@ function useChangeRead(runId: string): ChangeRead {
     }
   }, [read])
 
-  return { proof, setProof, loading, loadError, read }
+  const show = useCallback((next: PdlcChangeProof) => {
+    generation.current += 1
+    setProof(next)
+    setLoading(false)
+    setLoadError(null)
+  }, [])
+
+  return { proof, show, loading, loadError, read }
 }
 
 interface Acting {
@@ -133,7 +141,7 @@ function useKeptFresh({ proof, read }: ChangeRead, busy: boolean, pollMs?: numbe
 export function useChange(runId: string, pollMs?: number): ChangeState {
   const router = useRouter()
   const change = useChangeRead(runId)
-  const { proof, setProof, loading, loadError, read } = change
+  const { proof, show, loading, loadError, read } = change
   const { busy, error, act } = useActing(proof)
   const [decision, setDecision] = useState<ChangeDecision | null>(null)
   const [unsentNote, setUnsentNote] = useState<string | null>(null)
@@ -159,7 +167,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       const note = typed.trim() || null
       const sent = await sendBackPdlcChange(runId, note)
       setUnsentNote(sent.note_added === false ? note : null)
-      setProof(sent)
+      show(sent)
     }),
     checkAgain: () => void act('check_again', async (current) => {
       if (!current.pr_url) return

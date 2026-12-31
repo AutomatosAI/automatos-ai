@@ -31,9 +31,10 @@ from services.pdlc.ticket_to_merge import TICKET_TO_MERGE_WORKFLOW_YAML
 from services.workflow_engine import store
 from services.workflow_engine.checks import github as github_checks
 from tests.helpers_prd294_prompts import db_session
+from tests.helpers_prd320 import bell
 
-# The session is joined by SAVEPOINT, because a route may roll back.
-FIXTURES = (db_session,)
+# The session is joined by SAVEPOINT, because a route may roll back. ``bell``: a workflow is saved, which leaves a notice.
+FIXTURES = (bell, db_session)
 COMMIT, NEWER = "1" * 40, "2" * 40
 ROLES = {"owner": "owner", "admin": "admin", "alice": "editor", "bob": "editor", "viewer": "viewer"}
 ALLOWED = {"verdict": "ALLOW", "passed": True, "escalates_to_sensitive": False}

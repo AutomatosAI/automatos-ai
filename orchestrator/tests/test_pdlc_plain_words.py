@@ -269,3 +269,21 @@ def test_who_may_send_back_and_when():
         assert why_not(replace(bad, **change))
     assert why_not(bad, Reader(is_person=True)) == "Your role in this workspace may only read this."
     assert why_not(bad, Reader()) == "Sign in to send it back."
+
+
+@pytest.mark.parametrize("facts", [
+    replace(GOOD, stage=words.BUILDING, complete=False), replace(GOOD, stage=words.PLAN, complete=False),
+    replace(GOOD, stage=words.OVER, state="finished", complete=False), replace(GOOD, stage=words.OVER, state="stopped", complete=False),
+])
+def test_nothing_is_said_about_a_change_that_a_ticket_does_not_have_yet(facts):
+    facts = replace(facts, kind=TICKET, tests=Suite(), has_pull=False)
+    said = say(facts, MAY)
+    for part in (plain_checks.send_back(facts, MAY, said, ()), plain_checks.check_again(facts, MAY, said)):
+        assert (part["may"], part["why_not"]) == (False, None)
+
+
+def test_when_only_github_is_silent_nobody_has_to_find_out_what_stopped_the_check():
+    silent = replace(GOOD, newer_version=None, asked_github=True, is_silent=True)
+    assert plain_checks.coming(silent, say(silent, MAY))[0] == "Someone tries again when GitHub answers"
+    broken = replace(silent, tests=Suite("could not check"))
+    assert plain_checks.coming(broken, say(broken, MAY))[0] == "Someone puts right what stopped the check"

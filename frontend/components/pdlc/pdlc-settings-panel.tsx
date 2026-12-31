@@ -144,7 +144,7 @@ export function PdlcSettingsPanel({
           })}
         </div>
         {!canManage && (
-          <p className="text-xs text-muted-foreground">Only a workspace admin can change this.</p>
+          <p className="text-xs text-muted-foreground">Only an owner or admin can change this.</p>
         )}
         <ErrorNote error={policyError} className="text-sm" />
       </section>

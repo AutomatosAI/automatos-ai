@@ -181,7 +181,7 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
             title={filter === 'cloud_hosting' ? 'No cloud hosting connected' : 'No hosting connected'}
             description={canManage
               ? 'Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases.'
-              : 'Ask a workspace admin to connect one.'}
+              : 'Ask an owner or admin to connect one.'}
           />
         ) : (
           <div className="space-y-3" data-testid="pdlc-deploy-targets-list">

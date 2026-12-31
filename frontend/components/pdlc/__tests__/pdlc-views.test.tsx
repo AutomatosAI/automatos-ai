@@ -118,7 +118,7 @@ it('shows an editor who has to approve, and leaves changing it to an admin', asy
   const kept = await screen.findByRole<HTMLInputElement>('radio', { name: /^Always someone else/ })
   expect(kept.checked).toBe(true)
   expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Anyone/ }).disabled).toBe(true)
-  expect(screen.getByText('Only a workspace admin can change this.')).toBeTruthy()
+  expect(screen.getByText('Only an owner or admin can change this.')).toBeTruthy()
 })
 
 describe('PdlcChangePage', () => {

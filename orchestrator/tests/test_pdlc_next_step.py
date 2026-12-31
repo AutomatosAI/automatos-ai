@@ -22,10 +22,10 @@ from services.pdlc import app_check, detect, plain_words
 from services.workflow_engine import answers, store
 from services.workflow_engine.checks import github as github_checks
 from services.workflow_engine.checks.base import NoAnswer
-from tests.helpers_pdlc_words import COMMIT, GitHub, Place, Queries, db_session, done, tests_said as suite
+from tests.helpers_pdlc_words import COMMIT, GitHub, Place, Queries, bell, db_session, done, tests_said as suite
 from tests.test_pdlc_home import _session
 
-FIXTURES = (db_session,)  # Used here by name.
+FIXTURES = (bell, db_session)  # Used here by name.
 FAILED = ("tests.test_login::test_sign_in",)
 HOME, CHANGES, APPS = "/api/v1/pdlc/home", "/api/v1/pdlc/changes", "/api/v1/pdlc/apps"
 PULL = "https://github.com/acme/portal/pull/42"
@@ -34,7 +34,7 @@ OURS = re.compile(r"PDLC app|_command|requires|confirm version|slug|\bPR\b|pull 
 
 
 @pytest.fixture(autouse=True)
-def _local(monkeypatch):
+def _local(bell, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 
 
@@ -340,7 +340,7 @@ def test_after_the_last_yes_the_words_are_those_of_an_approved_change(place):
     run = place.check(waits=True, sensitive=True)
     place.card(run, "approve-standard-separate", number=2)
     _answer(place, run, "bob", answers.YES)
-    assert _words(place, run)["next"][0] == "2 people approve it" and _words(place, run)["approve"]["may"] is True  # One more is needed.
+    assert _words(place, run)["next"][0] == "One more person approves it" and _words(place, run)["approve"]["may"] is True  # One more is needed.
     _answer(place, run, "admin", answers.YES)
     words = _words(place, run)
     assert (words["headline"], words["next"], words["approve"]["why_not"]) == ("Approved, and nearly done", ["Someone merges it on GitHub"], "It is approved already.")

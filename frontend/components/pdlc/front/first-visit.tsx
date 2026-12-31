@@ -26,7 +26,7 @@ function ConnectCard({ canAct }: { readonly canAct: boolean }) {
           <Link href={PDLC_HREF.connect}>Connect an app</Link>
         </Button>
       ) : (
-        <p className="text-sm">Ask a workspace admin for editor access to connect one.</p>
+        <p className="text-sm">Ask an owner or admin for editor access to connect one.</p>
       )}
     </section>
   )

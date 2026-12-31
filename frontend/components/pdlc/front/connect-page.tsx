@@ -38,7 +38,7 @@ function AdminNeeded({ canManage }: { readonly canManage: boolean }) {
   if (canManage) return null
   return (
     <p role="note" className="rounded-[10px] border border-info/50 bg-info/10 px-4 py-3">
-      You can connect an app. Before its first check can run, a workspace admin has to confirm how it is tested.
+      You can connect an app. Before its first check can run, an owner or admin has to confirm how it is tested.
     </p>
   )
 }

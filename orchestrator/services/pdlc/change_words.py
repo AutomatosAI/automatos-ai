@@ -204,12 +204,12 @@ def newest_checks(db: Session, workspace_id: UUID, pulls: Collection[PullKey], a
     return {key: run for run in sorted(rows, key=lambda one: one.started_at) if (key := pull_key(run, apps)) is not None and key in pulls}
 
 
-def _is_replaced(run: WorkflowRun, key: Optional[PullKey], newest: Mapping[PullKey, WorkflowRun]) -> bool:
+def _replaced_by(run: WorkflowRun, key: Optional[PullKey], newest: Mapping[PullKey, WorkflowRun]) -> Optional[UUID]:
     kind = _workflow_kind(run)
     latest = newest.get(key) if key is not None else None
     if latest is None or latest.id == run.id or latest.started_at < run.started_at:
-        return False
-    return kind == PROVE or (kind == TICKET and run.state not in OPEN_STATES)
+        return None
+    return latest.id if kind == PROVE or (kind == TICKET and run.state not in OPEN_STATES) else None
 
 
 def _ticket_ids(runs: Sequence[WorkflowRun], releases: Mapping[UUID, Mapping[str, Any]]) -> Dict[UUID, int]:
@@ -279,7 +279,7 @@ def load(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], apps: Seq
     fits = {run.id: apps_named(apps, _app_ref(run)) for run in runs}
     found = {run.id: Rows(
         app=fits[run.id][0] if len(fits[run.id]) == 1 else None, is_app_clear=len(fits[run.id]) < 2, cards=asked.get(run.id, ()), review=reviews.get(run.id),
-        sent_back=sent.get(versions[run.id] or ""), source=sources.get(run.id), newer_check=_is_replaced(run, pulls[run.id], newest), test_copy=run.id in on_copy,
+        sent_back=sent.get(versions[run.id] or ""), source=sources.get(run.id), newest_check=_replaced_by(run, pulls[run.id], newest), test_copy=run.id in on_copy,
         ticket=tickets.get(run.id), **releases.get(run.id, {})) for run in runs}
     makers = _makers(db, workspace_id, runs)
     names = people.names(db, _people_in(runs, found.values()) | set(makers.values()))
@@ -380,6 +380,7 @@ def in_words(one: Told) -> Dict[str, Any]:
         "approve": plain_checks.approve(facts, reader, said),
         "send_back": plain_checks.send_back(facts, reader, said, failed_tests(one.run)),
         "check_again": plain_checks.check_again(facts, reader, said),
+        "newest": {"href": f"/pdlc/changes/{one.rows.newest_check}", "label": "Open the newest check"} if one.rows.newest_check is not None else None,
     }
 
 

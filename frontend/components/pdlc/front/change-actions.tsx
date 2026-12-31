@@ -161,7 +161,8 @@ interface Offered {
 
 /**
  * Approve is loud only when the change is safe. When we could not check it, that is not the fault of whoever made it, so
- * the next step is a new check, not sending it back. Once it is sent back the next step is theirs.
+ * the next step is a new check, not sending it back. Once it is sent back the next step is theirs, and a change that is
+ * safe or done needs no new check, so that button stays quiet.
  */
 function offered({ words, proof, checksOn }: ChangeActionsProps): Offered {
   const { approve: card, send_back: back } = words
@@ -171,7 +172,8 @@ function offered({ words, proof, checksOn }: ChangeActionsProps): Offered {
   const pick = (): MainButton => {
     if (approve && (words.verdict === 'safe' || !isApproval(proof))) return 'approve'
     if (sendBack && !(check && words.verdict === 'could_not_check')) return 'send_back'
-    return check && !back.sent_at ? 'check_again' : null
+    const isSettled = words.verdict === 'safe' || words.verdict === 'finished'
+    return check && !back.sent_at && !isSettled ? 'check_again' : null
   }
   return { approve, sendBack, check, main: pick() }
 }
@@ -270,7 +272,7 @@ export function ChangeActions(props: ChangeActionsProps) {
           {acts.busy === 'check_again' ? 'Starting…' : 'Check it again first'}
         </button>
       )}
-      {refusing && offer.approve && <RefuseForm sureNo={cardWords(proof).sureNo} busy={acts.busy === 'refuse'} onRefuse={acts.refuse} onCancel={cancel} />}
+      {refusing && approve.card_id !== null && <RefuseForm sureNo={cardWords(proof).sureNo} busy={acts.busy === 'refuse'} onRefuse={acts.refuse} onCancel={cancel} />}
       {offer.sendBack && !approveIsMain && <SendBackNote words={words} note={note} onNote={setNote} />}
       <SentBack words={words} unsentNote={acts.unsentNote} />
       {none && <p className="text-muted-foreground">{none}</p>}

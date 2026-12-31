@@ -9,15 +9,15 @@ from config import config
 from core.models.approval_grants import ApprovalGrant
 from core.models.workflow_definitions import WorkflowRun
 from core.workspaces.audit import AuditLog
-from tests.helpers_pdlc_words import COMMIT, GitHub, NEWER, Place, db_session, tests_said as suite
+from tests.helpers_pdlc_words import COMMIT, GitHub, NEWER, Place, bell, db_session, tests_said as suite
 
-FIXTURES = (db_session,)  # Used here by name.
+FIXTURES = (bell, db_session)  # Used here by name.
 FAILED = ("tests.test_login::test_sign_in_with_saved_password[x]", "tests.test_login::test_after_reset")
 OURS, THEIRS = "GITHUB_CREATE_ISSUE_COMMENT", "GITHUB_CREATE_AN_ISSUE_COMMENT"
 
 
 @pytest.fixture(autouse=True)
-def _local(monkeypatch):
+def _local(bell, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 
 

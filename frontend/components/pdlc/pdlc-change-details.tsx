@@ -159,10 +159,13 @@ function TestProofCard({ proof }: { proof: PdlcChangeProof }) {
 function PendingCardAction({
   runId,
   card,
+  barred,
   onAnswered,
 }: {
   runId: string
   card: PdlcPendingCard
+  /** Why nobody can say yes to it now, as the top of the page says. Saying no stays possible. */
+  barred: string | null
   onAnswered: () => void
 }) {
   const [reason, setReason] = useState('')
@@ -203,10 +206,13 @@ function PendingCardAction({
           )}
           <Textarea rows={2} placeholder="Optional review note" value={reason} onChange={(e) => setReason(e.target.value)} />
           <ErrorNote error={error} />
+          {barred && <p className="text-xs text-muted-foreground">{barred}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || (needsConfirm && !notAuthor)} onClick={() => void submit('yes')}>
-              Approve
-            </Button>
+            {!barred && (
+              <Button size="sm" disabled={busy || (needsConfirm && !notAuthor)} onClick={() => void submit('yes')}>
+                Approve
+              </Button>
+            )}
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit('no')}>
               Don&apos;t approve
             </Button>
@@ -235,6 +241,8 @@ function githubCheckStatusCopy(gh: PdlcChangeProof['github_check']): { text: str
 function ApprovalsAndGithubCard({ proof, onRefresh }: { proof: PdlcChangeProof; onRefresh: () => void }) {
   const gh = proof.github_check
   const ghStatus = githubCheckStatusCopy(gh)
+  const top = proof.in_words?.approve
+  const barred = top && top.answer !== null && !top.may ? top.why_not : null
   return (
     <section aria-label="Approvals and GitHub check" className="rounded-xl border border-border bg-card p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -272,7 +280,7 @@ function ApprovalsAndGithubCard({ proof, onRefresh }: { proof: PdlcChangeProof; 
       )}
 
       {proof.approvals.pending.map((card) => (
-        <PendingCardAction key={card.card_id} runId={proof.run_id} card={card} onAnswered={onRefresh} />
+        <PendingCardAction key={card.card_id} runId={proof.run_id} card={card} barred={barred} onAnswered={onRefresh} />
       ))}
 
       <div className="border-t border-border pt-3 flex flex-wrap items-center justify-between gap-2 text-sm">

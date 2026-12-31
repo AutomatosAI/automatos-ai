@@ -298,7 +298,7 @@ describe('an app nobody has said how to test', () => {
   it('tells an editor whom to ask, and offers them no button they would be refused', async () => {
     await open(UNTOLD)
     const part = within(screen.getByRole('region', { name: 'How it is tested' }))
-    expect(part.getByText(/Ask a workspace admin to open this page and confirm it\./)).toBeTruthy()
+    expect(part.getByText(/Ask an owner or admin to open this page and confirm it\./)).toBeTruthy()
     expect(part.queryByRole('button')).toBeNull()
   })
 

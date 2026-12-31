@@ -50,6 +50,7 @@ function Result({ words, proof, state, checksOn }: PlainProps) {
       </div>
       {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} checksOn={checksOn} />}
       {canAct && words.check_again.may && <ChecksOffNote enabled={checksOn} />}
+      {words.newest && <Link href={words.newest.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.newest.label}</Link>}
       {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.ticket.label}</Link>}
     </section>
   )

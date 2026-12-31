@@ -92,6 +92,8 @@ export interface PdlcChangeInWords extends PdlcChangeWords {
   readonly approve: PdlcApproveWords
   readonly send_back: PdlcSendBackWords
   readonly check_again: { readonly may: boolean; readonly why_not: string | null }
+  /** The check that took the place of this one. */
+  readonly newest?: { readonly href: string; readonly label: string } | null
 }
 
 export interface PdlcOpenChange {

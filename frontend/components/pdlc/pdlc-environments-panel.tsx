@@ -201,7 +201,7 @@ export function PdlcEnvironmentsPanel({
       ) : !data ? null : envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No environments configured yet.{' '}
-          {canManage ? 'Apply the 3-stage preset to seed dev, stg, and prod.' : 'Ask a workspace admin to set them up.'}
+          {canManage ? 'Apply the 3-stage preset to seed dev, stg, and prod.' : 'Ask an owner or admin to set them up.'}
         </p>
       ) : (
         <div className="grid gap-3 md:grid-cols-3">

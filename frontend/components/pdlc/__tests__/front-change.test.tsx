@@ -1,6 +1,6 @@
 /** /pdlc/changes/<run>: the sentence, the one loud button, what happens after it, and everything else underneath. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const member = vi.hoisted(() => ({ role: 'editor' as 'owner' | 'admin' | 'editor' | 'viewer' }))
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -213,7 +213,7 @@ describe('approving', () => {
     member.role = 'viewer'
     await open({ ...SAFE, send_back: NOT_YET.send_back })
     expect(bar()).toBeNull()
-    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask a workspace admin')
+    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask an owner or admin')
     expect(screen.getByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
   })
 })
@@ -336,6 +336,31 @@ describe('which button is loud, and why one is missing', () => {
     expect(louds()).toEqual(['Check again'])
   })
 
+  it.each<PdlcVerdict>(['safe', 'finished'])('is not Check again on a change that is %s and waits for someone else', async (verdict) => {
+    await open({ ...SAFE, verdict, approve: { ...SAFE.approve, may: false, why_not: 'You said yes already. It needs one more person.' } })
+    expect(names()).toEqual(['Check again'])
+    expect(louds()).toEqual([])
+  })
+
+  it('links to the check that took the place of this one', async () => {
+    await open({ ...NOT_YET, newest: { href: '/pdlc/changes/run-43', label: 'Open the newest check' } })
+    expect(screen.getByRole('link', { name: 'Open the newest check' }).getAttribute('href')).toBe('/pdlc/changes/run-43')
+  })
+
+  it('is not Approve for engineers either, when the top of the page says why nobody can', async () => {
+    const card = { card_id: 77, step: 'approve', from: 'an editor', yours: true, why_not: null, still_needed: 1, does: '', opened: null, unlinked_authors: [], asker_may: true }
+    const shown = (approve: PdlcChangeInWords['approve']) => {
+      const proof = makeProof({ in_words: { ...SAFE, approve } })
+      api.get.mockResolvedValue({ ...proof, approvals: { ...proof.approvals, pending: [card] } })
+      cleanup()
+      render(<PdlcChangePage runId="run-42" />)
+      return screen.findByRole('region', { name: 'Approvals and GitHub check', hidden: true })
+    }
+    const inPart = async (approve: PdlcChangeInWords['approve']) => within(await shown(approve)).getAllByRole('button', { hidden: true }).map((one) => one.textContent)
+    expect(await inPart(SAFE.approve)).toEqual(['Approve', "Don't approve"])
+    expect(await inPart({ ...SAFE.approve, may: false, why_not: 'It was sent back.' })).toEqual(["Don't approve"])
+  })
+
   it('is none once it is sent back: the next step is not ours', async () => {
     await open(inWords({ send_back: { ...refusedBack, why_not: null, sent_at: '2020-03-05T10:00:00Z' }, check_again: { may: true, why_not: null } }))
     expect(names()).toEqual(['Check again'])
@@ -443,4 +468,29 @@ it('offers no new check while checks are switched off, and says so', async () =>
   render(<PdlcChangePage runId="run-42" status={{ ...STATUS_ON, sandboxes_enabled: false }} />)
   expect(await screen.findByText(/^Checks are switched off on this installation/)).toBeTruthy()
   expect(names()).toEqual(['Send back to Sam'])
+})
+
+describe('what is on its way when someone comes back', () => {
+  it('does not bring back the page from before it was sent back', async () => {
+    await open(NOT_YET)
+    let late: (proof: unknown) => void = () => undefined
+    api.get.mockImplementation(() => new Promise((resolve) => { late = resolve }))
+    comeBackAfter(120_000)
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1))
+    api.post.mockResolvedValue(makeProof({ in_words: inWords({ headline: 'Sent back to Sam', send_back: { may: false, to: 'Sam', why_not: null, preview: '', sent_at: '2020-03-05T10:00:00Z' } }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send back to Sam' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sent back to Sam' })).toBeTruthy()
+    await act(async () => late(makeProof({ in_words: NOT_YET })))
+    expect(screen.getByRole('heading', { level: 2, name: 'Sent back to Sam' })).toBeTruthy()
+  })
+
+  it('keeps the reason someone types when nobody can say yes any more: saying no stays possible', async () => {
+    await open(SAFE)
+    fireEvent.click(screen.getByRole('button', { name: "Don't approve" }))
+    fireEvent.change(screen.getByRole('textbox', { name: /^Why not/ }), { target: { value: 'Wrong colour' } })
+    api.get.mockResolvedValue(makeProof({ in_words: { ...SAFE, verdict: 'could_not_check', approve: { ...SAFE.approve, may: false, why_not: 'We could not ask GitHub.' } } }))
+    comeBackAfter(120_000)
+    expect(await screen.findByText('We could not ask GitHub.')).toBeTruthy()
+    expect((screen.getByRole('textbox', { name: /^Why not/ }) as HTMLTextAreaElement).value).toBe('Wrong colour')
+  })
 })

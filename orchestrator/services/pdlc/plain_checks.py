@@ -162,7 +162,8 @@ _RELEASE_NEXT: Mapping[str, Tuple[str, ...]] = {
 
 
 def _approval_steps(facts: ChangeFacts) -> List[str]:
-    who = f"{facts.needs} people approve it" if (facts.needs or 0) > 1 else "Someone approves it"
+    left = (facts.needs or 1) - len(facts.approved_by)
+    who = f"{left} people approve it" if left > 1 else "One more person approves it" if facts.approved_by else "Someone approves it"
     return [who, "It is merged into the app's main version" if facts.merges_itself else "Someone merges it on GitHub"]
 
 
@@ -179,6 +180,8 @@ def _repair_steps(facts: ChangeFacts, said: Said) -> List[str]:
     if looks and facts.stage == words.APPROVAL:
         return ["Someone reads the changes to the tests", *_approval_steps(facts)]
     if said.verdict == UNKNOWN:
+        if words.waits_only_for_github(facts):
+            return ["Someone tries again when GitHub answers", *_approval_steps(facts)]
         return [fix or "Someone finds out what stopped the check", "Someone checks it here again", *_approval_steps(facts)]
     return [f"{maker} fixes it", "Someone checks the new version here", *_approval_steps(facts)]
 
@@ -266,11 +269,16 @@ def as_it_stands(facts: ChangeFacts, reader: Reader) -> Reader:
     return reader if no is None or reader.card is None else replace(reader, card=replace(reader.card, no=no))
 
 
+def _nothing_built(facts: ChangeFacts) -> bool:
+    """A ticket without a change yet: there is nothing that anybody could approve, send back or check, so no reason why not is due."""
+    return facts.kind == TICKET and facts.tests.outcome is None and not facts.has_pull
+
+
 def _no_card(facts: ChangeFacts, said: Said) -> Optional[str]:
     if facts.kind == RELEASE:
         return "A release is signed on its ticket, not here."
-    if facts.kind == TICKET and facts.tests.outcome is None and not facts.has_pull:
-        return None  # Nothing is built, so there is nothing that anybody could approve.
+    if _nothing_built(facts):
+        return None
     if (facts.merged_there or facts.closed) and (over := _over_there(facts)) is not None:
         return over
     if facts.approved or facts.merged:
@@ -351,7 +359,7 @@ def send_back(facts: ChangeFacts, reader: Reader, said: Said, failed: Sequence[s
     no = _why_not_back(facts, reader, said)
     sent = facts.sent_back
     return {
-        "may": no is None, "to": sent.to if sent is not None else (facts.maker if facts.kind == PROVE else None), "why_not": no,
+        "may": no is None, "to": sent.to if sent is not None else (facts.maker if facts.kind == PROVE else None), "why_not": None if _nothing_built(facts) else no,
         "preview": comment(facts, failed) if no is None else "", "sent_at": sent.at if sent is not None else None,
         "sent_by": sent.by if sent is not None else None,
     }
@@ -370,7 +378,7 @@ def check_again(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any
         (not reader.may_run, _NOT_ALLOWED),
     )
     no = next((why for applies, why in rules if applies), None)
-    return {"may": no is None, "why_not": no}
+    return {"may": no is None, "why_not": None if _nothing_built(facts) else no}
 
 
 # --- the comment on GitHub ------------------------------------------------------------------------------------------------------

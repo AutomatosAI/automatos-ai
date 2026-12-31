@@ -153,7 +153,7 @@ export function SaidLine({ children, className }: { readonly children: ReactNode
   return <div role="status" className={cn('empty:sr-only', className)}>{children}</div>
 }
 
-export const VIEW_ONLY = 'You can look here, but not start or approve anything. Ask a workspace admin for editor access.'
+export const VIEW_ONLY = 'You can look here, but not start or approve anything. Ask an owner or admin for editor access.'
 
 export function ViewOnlyLine() {
   return <ReadOnlyLine label={VIEW_ONLY} />

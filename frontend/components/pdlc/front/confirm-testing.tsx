@@ -81,7 +81,7 @@ export function ConfirmTesting({ app, canManage, onConfirmed, onEdit }: ConfirmT
     <section aria-label="How it is tested" className="flex flex-col gap-3.5 rounded-[10px] border border-warning/50 bg-warning/10 p-5 sm:p-6">
       <p>
         Nobody has confirmed how {app.name} is tested yet, so its changes can&apos;t be checked.
-        {!canManage && ' Ask a workspace admin to open this page and confirm it.'}
+        {!canManage && ' Ask an owner or admin to open this page and confirm it.'}
       </p>
       {canManage && !asked && <Button type="button" className={`${FRONT_BUTTON} self-start`} onClick={() => setAsked(true)}>See how it would be tested</Button>}
       {canManage && asked && <Confirm app={app} onConfirmed={onConfirmed} onEdit={onEdit} />}

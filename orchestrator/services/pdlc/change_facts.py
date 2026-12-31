@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from uuid import UUID
 
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.change_proposals import ChangeProposal
@@ -78,7 +79,8 @@ class Rows:
     rollback: Optional[ChangeProposal] = None
     sent_back: Optional[AuditLog] = None
     source: Optional[WorkflowRun] = None
-    newer_check: bool = False
+    # The check that took the place of this one.
+    newest_check: Optional[UUID] = None
     test_copy: bool = False
     # The ticket that it was built from, or that its release is signed on: its id, and how it stands on the board.
     ticket: Optional[Tuple[int, str]] = None
@@ -382,7 +384,7 @@ def facts_of(run: WorkflowRun, rows: Rows) -> ChangeFacts:
         "tests": tests, "blocks": _blocks(run, read, check, is_open=run.state in OPEN_STATES), "complete": complete,
         "review": review, "review_count": found, "asked": _asked(run, read), "sensitive": risk["is_sensitive"], "risks": tuple(risk["reasons"]),
         "build": _passed(run, "build"), "alerts": _passed(run, "alert-rules-check"),
-        **_on_github(rows, read["commit"]), "newer_check": rows.newer_check,
+        **_on_github(rows, read["commit"]), "newer_check": rows.newest_check is not None,
         "escalated": any(state_of(run, step) not in (None, journal.OFF) for step in ("escalate-checks", "escalate-review", *HELP_STEPS)),
         "needs": _needs(run, risk["is_sensitive"]), "approved": approved, "approved_by": _approvers(rows),
         "merges_itself": kind == TICKET and _merge_policy_allows_sync(rows.app, str(facts_in(run).get("repo") or "")),

@@ -68,7 +68,7 @@ describe('the first visit', () => {
     member.role = 'viewer'
     await open(home(), FIRST)
     expect(screen.queryByRole('link', { name: 'Connect an app' })).toBeNull()
-    expect(screen.getByText('Ask a workspace admin for editor access to connect one.')).toBeTruthy()
+    expect(screen.getByText('Ask an owner or admin for editor access to connect one.')).toBeTruthy()
   })
 
   it('says so when checks are switched off on the installation', async () => {

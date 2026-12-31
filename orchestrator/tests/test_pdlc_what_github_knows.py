@@ -6,16 +6,16 @@ from datetime import timedelta
 import pytest
 
 from config import config
-from tests.helpers_pdlc_words import COMMIT, NEWER, GitHub, Place, db_session, tests_said as suite
+from tests.helpers_pdlc_words import COMMIT, NEWER, GitHub, Place, bell, db_session, tests_said as suite
 
-FIXTURES = (db_session,)  # Used here by name.
+FIXTURES = (bell, db_session)  # Used here by name.
 FAILED = ("tests.test_login::test_sign_in",)
 HOME, CHANGES = "/api/v1/pdlc/home", "/api/v1/pdlc/changes"
 READ, LIST = "GITHUB_GET_A_PULL_REQUEST", "GITHUB_LIST_PULL_REQUESTS"
 
 
 @pytest.fixture(autouse=True)
-def _local(monkeypatch):
+def _local(bell, monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
 
 
@@ -116,7 +116,8 @@ def test_what_was_wrong_stays_said_when_it_was_merged_anyway(place, github):
     words = _words(place, run)
     assert words["headline"] == "Merged" and "It was changed after we checked it." in words["why"]
     github.says[READ] = _pull("closed", merged=True)
-    assert "1 of its 48 tests failed" in _words(place, run)["why"]
+    words = _words(place, run)
+    assert "1 of its 48 tests failed" in words["why"] and words["verdict"] == "stopped"  # Not shown as good news.
 
 
 def test_a_change_that_was_closed_has_nothing_to_approve(place, github):

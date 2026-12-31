@@ -208,10 +208,10 @@ describe('an editor', () => {
 
   it('is told before starting what an admin has to do, and sends nothing kept for admins', async () => {
     await openList()
-    expect(screen.getByRole('note').textContent).toContain('a workspace admin has to confirm how it is tested')
+    expect(screen.getByRole('note').textContent).toContain('an owner or admin has to confirm how it is tested')
     posts({ [DETECT]: [DETECTED], [CREATE]: [SAVED] })
     await pickAndLook()
-    expect(await screen.findByText(/A workspace admin has to confirm this before the first check can run\./)).toBeTruthy()
+    expect(await screen.findByText(/An owner or admin has to confirm this before the first check can run\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Connect this app' }))
     await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/pdlc/apps/app-9'))
     const [body] = sent(CREATE) as Record<string, unknown>[]

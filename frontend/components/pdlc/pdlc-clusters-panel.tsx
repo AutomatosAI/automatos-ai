@@ -139,7 +139,7 @@ export function PdlcClustersPanel({
           title="No private cluster agents connected"
           description={canManage
             ? 'Connect a private k3s, EKS, or GKE cluster with an outbound-only Helm agent — zero inbound firewall holes.'
-            : 'Ask a workspace admin to connect one.'}
+            : 'Ask an owner or admin to connect one.'}
         />
       ) : (
         <div className="space-y-3">
