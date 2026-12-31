@@ -42,6 +42,7 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
     if (append) setLoadingMore(true)
     else setLoading(true)
     setLoadError(null)
+    setActionError(null)
     try {
       const res = await listPdlcCompoundLearnings({
         decision: filter === 'ALL' ? undefined : filter,

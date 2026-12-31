@@ -124,7 +124,7 @@ function SecretHint({ id, profile, hasAddress }: { id: string; profile: string; 
   return (
     <p id={id} className="text-xs text-muted-foreground">
       {where}
-      {!hasAddress && profileOf(profile)?.needsAddress && ' Add it with any https address for now, then swap in the one you get here.'}
+      {!hasAddress && profileOf(profile)?.needsAddress && ' It asks for an address first: give any https address for now, then swap in the one you get here.'}
       {' '}It must be at least {MIN_SUPPLIED_SECRET} characters.
     </p>
   )
