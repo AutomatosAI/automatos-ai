@@ -34,7 +34,7 @@ import type {
   PdlcReviewRunDetail,
   PdlcReviewRunsResponse,
 } from '@/lib/api/pdlc-reviews'
-import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcReviewsPage } from '../front/reviews-page'
 import { PdlcReviewBotPanel } from '../pdlc-review-bot-panel'
 
 const SAMPLE_APPS: PdlcApp[] = [
@@ -344,52 +344,28 @@ describe('PdlcReviewBotPanel', () => {
     expect(await screen.findByText('Copied!')).toBeTruthy()
   })
 
-  it('wires PR Review Bot as a lazy tab inside PdlcAppsView', async () => {
+  it('is the Reviews page, and asks for nothing but the apps and their reviews', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path === '/api/v1/pdlc/apps') return { items: SAMPLE_APPS, total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') {
-        return {
-          app_id: 'app-1',
-          repository: 'acme/checkout',
-          branch: 'main',
-          status: 'protected',
-          protected: true,
-          requires_check: true,
-          requires_our_app: true,
-          expected_check_name: 'automatos/approved (main)',
-          expected_app_id: 1,
-          missing_reasons: [],
-        }
-      }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') {
-        return {
-          policy: 'separate',
-          is_default: true,
-          updated_by: null,
-          updated_at: null,
-          asker_may_approve_standard: false,
-          asker_may_approve_sensitive: false,
-          sensitive_approvals_needed: 2,
-        }
-      }
-      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
       if (path.startsWith('/api/v1/pdlc/reviews/runs?')) return SAMPLE_RUNS_RESPONSE
       throw new Error(`Unexpected GET ${path}`)
     })
+    render(<PdlcReviewsPage />)
 
-    render(<PdlcAppsView />)
-
-    expect(await screen.findByText('Checkout API')).toBeTruthy()
-    // Reviews endpoint must NOT have been fetched while on default tab
-    expect(api.get.mock.calls.some(([p]) => String(p).startsWith('/api/v1/pdlc/reviews'))).toBe(false)
-
-    const reviewsTab = screen.getByRole('tab', { name: 'PR Review Bot' })
-    fireEvent.mouseDown(reviewsTab)
-    fireEvent.click(reviewsTab)
-
+    expect(screen.getByRole('heading', { level: 1, name: 'Reviews' })).toBeTruthy()
     expect(await screen.findByTestId('pdlc-review-metrics-strip')).toBeTruthy()
     expect(api.get).toHaveBeenCalledWith('/api/v1/pdlc/reviews/runs?limit=25')
+  })
+
+  it('says so when the apps could not be loaded, and loads them on Try again', async () => {
+    api.get.mockRejectedValueOnce(Object.assign(new Error('Internal Server Error'), { status: 500 }))
+    render(<PdlcReviewsPage />)
+    const again = await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.queryByTestId('pdlc-review-metrics-strip')).toBeNull()
+    api.get.mockImplementation(async (path: string) =>
+      path === '/api/v1/pdlc/apps' ? { items: SAMPLE_APPS, total: 1 } : SAMPLE_RUNS_RESPONSE)
+    fireEvent.click(again)
+    expect(await screen.findByTestId('pdlc-review-metrics-strip')).toBeTruthy()
   })
 
   it('validates initial default config without loading a repo and supports triggers, performance lens, and nit severity', async () => {

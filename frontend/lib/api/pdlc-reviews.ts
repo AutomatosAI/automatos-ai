@@ -1,5 +1,5 @@
 /**
- * PRD-323 Wave 2 — Typed API client for PDLC PR Review Bot (`/api/v1/pdlc/reviews/*`).
+ * PRD-323 Wave 2 — Typed API client for PDLC Reviews (`/api/v1/pdlc/reviews/*`).
  * All calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'

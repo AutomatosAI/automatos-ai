@@ -203,6 +203,12 @@ function mergeDetectedIntoForm(
   }
 }
 
+/** What this form would send for a repository after "Detect", with nothing typed: the short way to connect sends it. */
+export function detectedAppBody(found: PdlcAppDetectResult, name: string, canManage: boolean): PdlcAppCreate {
+  const blank = { ...initialState(null), name, repository: found.repository, defaultBranch: found.branch }
+  return buildCreatePayload(mergeDetectedIntoForm(blank, found, null), canManage)
+}
+
 function BuildAndMergeFields({
   form,
   canManage,

@@ -1,29 +1,23 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 
-import { ErrorNote, type ErrorNoteText, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
-import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
+import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
   answerPdlcCard,
-  getPdlcChange,
-  startProvePr,
   type PdlcChangeProof,
   type PdlcCheckOutcome,
   type PdlcPendingCard,
   type PdlcRiskTier,
 } from '@/lib/api/pdlc'
-import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
 import { errorText } from '@/lib/error-text'
 import {
   ChangeProofVerdictStrip,
   filterDuplicateChangedTestReasons,
   formatUtcTimestamp,
-  useCanActPdlc,
 } from './pdlc-change-proof-helpers'
 import {
   AlertRulesProofCard,
@@ -329,145 +323,83 @@ function AuditTrailCard({ proof }: { proof: PdlcChangeProof }) {
   )
 }
 
-/** Unified Change Proof view ("One record, not two") leading with risk and test changes. */
-export function PdlcChangeProofView({ runId }: { runId: string }) {
-  const router = useRouter()
-  const [proof, setProof] = useState<PdlcChangeProof | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<unknown>(null)
-  const [restarting, setRestarting] = useState(false)
-  const requestGenRef = useRef(0)
-
-  const load = useCallback(async () => {
-    const gen = ++requestGenRef.current
-    setLoading(true)
-    setError(null)
-    try {
-      const next = await getPdlcChange(runId)
-      if (gen !== requestGenRef.current) return
-      setProof(next)
-    } catch (err) {
-      if (gen !== requestGenRef.current) return
-      setError(err)
-    } finally {
-      if (gen === requestGenRef.current) setLoading(false)
-    }
-  }, [runId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-  useScrollToHash(proof !== null)
-  const canAct = useCanActPdlc()
-
-  const startFreshRun = async () => {
-    if (!proof?.pr_url) return
-    setRestarting(true)
-    setError(null)
-    try {
-      const next = await startProvePr({ pr_url: proof.pr_url, app_id: proof.app?.id })
-      router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)
-    } catch (err) {
-      setError(err)
-    } finally {
-      setRestarting(false)
-    }
-  }
-
-  if (loading && !proof) return <LoadingState variant="page" label="Loading change proof" />
-  if (!proof) return <ErrorState error={error} onRetry={() => void load()} />
-
-  const errorBanner = error ? errorText(error, 'Could not refresh or start a new proof run.') : null
-
+function NewerCommitNote({ proof }: { proof: PdlcChangeProof }) {
   return (
-    <div className="space-y-5 pb-24">
-      <div className="space-y-2">
-        <Link href="/pdlc" className="text-xs underline underline-offset-2 text-muted-foreground hover:text-foreground">
-          Back to PDLC Apps
-        </Link>
-        <PageHeader
-          eyebrow="Change Proof"
-          title={proof.repo || proof.title}
-          titleAccent={proof.pull ? `#${proof.pull}` : ''}
-          subtitle={`Commit ${proof.commit ? proof.commit.slice(0, 12) : '—'} · branch ${proof.branch || '—'} · state ${proof.state}`}
-          actions={<Button size="sm" variant="outline" onClick={() => void load()}>Refresh</Button>}
-        />
-      </div>
+    <div role="status" className="space-y-0.5 rounded-xl border border-warning bg-warning/10 p-4 text-sm">
+      <p className="font-semibold text-foreground">Newer commit detected on this pull request</p>
+      <p className="text-xs text-muted-foreground">
+        This proof covers <span className="font-mono">{proof.commit?.slice(0, 10)}</span>; PR head is now{' '}
+        <span className="font-mono">{proof.latest_pr_commit?.slice(0, 10)}</span>.
+      </p>
+    </div>
+  )
+}
 
-      {!canAct && <ReadOnlyLine label="You can look here, but not start checks, approve or release. Ask a workspace admin for editor access." />}
+function ChangeFacts({ proof }: { proof: PdlcChangeProof }) {
+  return (
+    <p className="break-words font-mono text-xs leading-relaxed text-muted-foreground">
+      {proof.repo || proof.title}{proof.pull ? ` #${proof.pull}` : ''}
+      {' · '}Commit {proof.commit ? proof.commit.slice(0, 12) : '—'} · branch {proof.branch || '—'} · state {proof.state}
+      {proof.pr_url?.startsWith('https://') && (
+        <>
+          {' · '}
+          <a href={proof.pr_url} target="_blank" rel="noreferrer" className="underline underline-offset-2">Pull request</a>
+        </>
+      )}
+    </p>
+  )
+}
+
+export interface PdlcChangeDetailsProps {
+  readonly proof: PdlcChangeProof
+  readonly onRefresh: () => void
+}
+
+/** Everything recorded about one change, for engineers: leading with risk and test changes, never with a green tick. */
+export function PdlcChangeDetails({ proof, onRefresh }: PdlcChangeDetailsProps) {
+  const router = useRouter()
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ChangeFacts proof={proof} />
+        <Button size="sm" variant="outline" onClick={onRefresh}>Refresh</Button>
+      </div>
 
       <ChangeProofVerdictStrip proof={proof} />
-
+      {proof.newer_commit_available && <NewerCommitNote proof={proof} />}
       <PdlcChangeTimeline runId={proof.run_id} />
-
       <PdlcScorecardPanel proof={proof} />
 
-      <ErrorNote
-        error={errorBanner}
-        className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
-      />
-
-      {proof.newer_commit_available && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning bg-warning/10 p-4"
-        >
-          <div className="space-y-0.5 text-sm">
-            <p className="font-semibold text-foreground">Newer commit detected on this pull request</p>
-            <p className="text-xs text-muted-foreground">
-              This proof covers <span className="font-mono">{proof.commit?.slice(0, 10)}</span>; PR head is now{' '}
-              <span className="font-mono">{proof.latest_pr_commit?.slice(0, 10)}</span>.
-            </p>
-          </div>
-          {canAct && (
-            <Button size="sm" disabled={restarting} onClick={() => void startFreshRun()}>
-              {restarting ? 'Starting...' : 'Start fresh proof run'}
-            </Button>
+      {proof.workflow_kind === 'release_build' ? (
+        <>
+          <SignedBuildProvenanceCard proof={proof} />
+          <AlertRulesProofCard proof={proof} />
+        </>
+      ) : (
+        <>
+          <RiskBannerCard proof={proof} />
+          {proof.workflow_kind === 'ticket_to_merge' && (
+            <>
+              <TicketAgreementCard proof={proof} onRefresh={onRefresh} />
+              <RoundsSummaryCard proof={proof} onRefresh={onRefresh} />
+              <ContainerBuildCard proof={proof} />
+            </>
           )}
-        </div>
+          <TestProofCard proof={proof} />
+          <AlertRulesProofCard proof={proof} />
+          <PdlcSpecManifestPanel proof={proof} />
+          <ApprovalsAndGithubCard proof={proof} onRefresh={onRefresh} />
+          {proof.workflow_kind === 'ticket_to_merge' && <MergeStatusCard proof={proof} />}
+          <SignedBuildProvenanceCard proof={proof} />
+        </>
       )}
-
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-5">
-          {proof.workflow_kind === 'release_build' ? (
-            <>
-              <SignedBuildProvenanceCard proof={proof} />
-              <AlertRulesProofCard proof={proof} />
-            </>
-          ) : (
-            <>
-              <RiskBannerCard proof={proof} />
-              {proof.workflow_kind === 'ticket_to_merge' && (
-                <>
-                  <TicketAgreementCard proof={proof} onRefresh={() => void load()} />
-                  <RoundsSummaryCard proof={proof} onRefresh={() => void load()} />
-                  <ContainerBuildCard proof={proof} />
-                </>
-              )}
-              <TestProofCard proof={proof} />
-              <AlertRulesProofCard proof={proof} />
-              <PdlcSpecManifestPanel proof={proof} />
-            </>
-          )}
-          <AuditTrailCard proof={proof} />
-        </div>
-
-        <div className="min-w-0 space-y-4 xl:sticky xl:top-6">
-          {proof.workflow_kind !== 'release_build' && (
-            <>
-              <ApprovalsAndGithubCard proof={proof} onRefresh={() => void load()} />
-              {proof.workflow_kind === 'ticket_to_merge' && <MergeStatusCard proof={proof} />}
-              <SignedBuildProvenanceCard proof={proof} />
-            </>
-          )}
-          <ReleaseAndRollbackCard
-            proof={proof}
-            onRefresh={() => void load()}
-            onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
-          />
-          <LinkedIncidentsCard proof={proof} onRefresh={() => void load()} />
-        </div>
-      </div>
+      <ReleaseAndRollbackCard
+        proof={proof}
+        onRefresh={onRefresh}
+        onReleaseStarted={(next) => router.push(`/pdlc/changes/${encodeURIComponent(next.run_id)}`)}
+      />
+      <LinkedIncidentsCard proof={proof} onRefresh={onRefresh} />
+      <AuditTrailCard proof={proof} />
     </div>
   )
 }

@@ -132,7 +132,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
       className="rounded-xl border border-border bg-card p-4 space-y-3"
     >
       <div className="space-y-1">
-        <h3 className="text-base font-semibold text-foreground">Run ad-hoc PR / MR review</h3>
+        <h2 className="text-base font-semibold text-foreground">Run ad-hoc PR / MR review</h2>
         <p className="text-xs text-muted-foreground">
           Trigger an automated multi-lens review against any accessible GitHub pull request or GitLab merge request.
         </p>
@@ -441,7 +441,7 @@ function ReviewRunsSection({
   return (
     <section aria-label="Recent PR reviews" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold text-foreground">Recent PR reviews</h3>
+        <h2 className="text-lg font-semibold text-foreground">Recent PR reviews</h2>
         <Button type="button" size="sm" variant="outline" disabled={loading} onClick={onRefresh}>
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -462,7 +462,7 @@ function ReviewRunsSection({
             </ErrorNote>
           ) : null}
           {loading && runs.length === 0 ? (
-            <LoadingState variant="list" label="Loading PR review bot" />
+            <LoadingState variant="list" label="Loading the reviews" />
           ) : runs.length === 0 ? (
             <EmptyState
               icon={ShieldCheck}
@@ -527,7 +527,7 @@ function collectChangedRunIds(
   return { nextFps, changedIds }
 }
 
-/** Studio UI panel for PDLC PR Review Bot metrics, ad-hoc runs, findings drawer, and YAML posture config. */
+/** The Reviews page's metrics, ad-hoc runs, findings drawer, and YAML posture config. */
 export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [runs, setRuns] = useState<readonly PdlcReviewRunSummary[]>([])
   const [metrics, setMetrics] = useState<PdlcReviewMetrics>(EMPTY_METRICS)

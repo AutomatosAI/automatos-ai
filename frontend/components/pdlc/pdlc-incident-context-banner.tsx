@@ -128,7 +128,7 @@ function ContextItemRow({ item }: { item: PdlcIncidentContextItem }) {
   )
 }
 
-/** US-303: One-click "What changed?" Change Proof context banner for incident rooms and board tickets. */
+/** US-303: One-click "What changed?" change banner for incident rooms and board tickets. */
 export function PdlcIncidentContextBanner({
   roomId,
   taskId,

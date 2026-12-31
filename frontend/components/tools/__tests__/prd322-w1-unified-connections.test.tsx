@@ -95,7 +95,8 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     expect(within(deployCard).getByText('DDEF Firebase')).toBeInTheDocument()
     expect(within(deployCard).getByText('Manage credentials')).toBeInTheDocument()
     expect(within(deployCard).getByRole('link', { name: /Connect AWS Amplify/i })).toBeInTheDocument()
-    expect(within(deployCard).getByText('Deploy target')).toBeInTheDocument()
+    // The card's own title, and the label on the connection in it
+    expect(within(deployCard).getAllByText('Hosting')).toHaveLength(2)
 
     // Under "All", non-deploy connections appear below Deploy targets without duplicating DDEF Firebase
     const allList = within(section).getByTestId('unified-connections-all-list')
@@ -223,7 +224,7 @@ describe('DeployTargetsSection (PRD-322 Wave 1 US-104)', () => {
     expect(await within(deployCard).findByText('Prod k3s East')).toBeInTheDocument()
     expect(within(deployCard).getAllByText('DDEF Firebase')).toHaveLength(1)
     expect(within(deployCard).getByText('Kubernetes Cluster')).toBeInTheDocument()
-    const pdlcLink = within(deployCard).getByRole('link', { name: 'Manage in PDLC Deploy Targets' })
+    const pdlcLink = within(deployCard).getByRole('link', { name: 'Manage in PDLC Hosting' })
     expect(pdlcLink).toHaveAttribute('href', '/pdlc/targets')
   })
 

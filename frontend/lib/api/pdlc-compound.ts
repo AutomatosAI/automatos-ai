@@ -1,5 +1,5 @@
 /**
- * PRD-325 Wave 3 — Typed API client for Compound Learnings and Academy Drills
+ * PRD-325 Wave 3 — Typed API client for PDLC Lessons and Academy Drills
  * (`/api/v1/pdlc/compound/*`). All calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'

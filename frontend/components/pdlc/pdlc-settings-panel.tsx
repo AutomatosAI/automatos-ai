@@ -23,18 +23,18 @@ const POLICY_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: 'separate',
-    label: 'Separate',
-    description: 'Author or starter can never approve. Sensitive changes need 2 approvals.',
+    label: 'Always someone else',
+    description: 'Whoever made or started a change can never approve it. A sensitive change needs two people.',
   },
   {
     value: 'separate_when_sensitive',
-    label: 'Separate when sensitive',
-    description: 'Author may approve Routine/Standard. Sensitive changes need 2 independent approvals.',
+    label: 'Someone else when it is sensitive',
+    description: 'You may approve your own everyday changes. A sensitive change needs two other people.',
   },
   {
     value: 'flexible',
-    label: 'Flexible',
-    description: '1 approval on every tier. Self-approvals are allowed and marked on the record.',
+    label: 'Anyone',
+    description: 'One person approves, and it may be the person who made the change. The record says so when it is.',
   },
 ]
 
@@ -72,7 +72,7 @@ export function PdlcSettingsPanel({
     try {
       onPolicyChange(await updatePdlcApprovalPolicy(nextValue))
     } catch (err) {
-      setPolicyError(errorText(err, 'Could not update approval policy.'))
+      setPolicyError(errorText(err, 'Could not change who has to approve.'))
     } finally {
       setSavingPolicy(false)
     }
@@ -87,7 +87,7 @@ export function PdlcSettingsPanel({
       const saved = await updatePdlcGithubLink(loginInput.trim())
       onGithubLinkChange(saved)
     } catch (err) {
-      setLinkError(errorText(err, 'Could not link GitHub account.'))
+      setLinkError(errorText(err, 'Your GitHub name was not saved.'))
     } finally {
       setSavingLink(false)
     }
@@ -101,7 +101,7 @@ export function PdlcSettingsPanel({
       setLoginInput('')
       onGithubLinkChange({ linked: false, link: null })
     } catch (err) {
-      setLinkError(errorText(err, 'Could not unlink GitHub account.'))
+      setLinkError(errorText(err, 'Your GitHub name was not removed.'))
     } finally {
       setSavingLink(false)
     }
@@ -109,16 +109,16 @@ export function PdlcSettingsPanel({
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <section aria-label="Approval policy" className="rounded-xl border border-border bg-card p-4 space-y-3">
+      <section aria-label="Who has to approve" className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-semibold text-foreground">Approval policy</h3>
+          <h2 className="text-base font-semibold text-foreground">Who has to approve</h2>
           {policy && (
             <StatusBadge status={policy.is_default ? 'neutral' : 'info'}>
-              {policy.is_default ? 'Edition default' : 'Workspace setting'}
+              {policy.is_default ? 'As it came' : 'Set by this workspace'}
             </StatusBadge>
           )}
         </div>
-        <div className="space-y-2" role="radiogroup" aria-label="Workspace PDLC approval policy">
+        <div className="space-y-2" role="radiogroup" aria-label="Who has to approve a change">
           {POLICY_OPTIONS.map((opt) => {
             const active = policy?.policy === opt.value
             return (
@@ -144,16 +144,16 @@ export function PdlcSettingsPanel({
           })}
         </div>
         {!canManage && (
-          <p className="text-xs text-muted-foreground">Only a workspace admin can change the approval policy.</p>
+          <p className="text-xs text-muted-foreground">Only a workspace admin can change this.</p>
         )}
         <ErrorNote error={policyError} className="text-sm" />
       </section>
 
-      <section aria-label="GitHub account link" className="rounded-xl border border-border bg-card p-4 space-y-3">
+      <section aria-label="Your GitHub name" className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-semibold text-foreground">Your GitHub account</h3>
+          <h2 className="text-base font-semibold text-foreground">Your GitHub name</h2>
           <StatusBadge status={githubLinkUnavailable ? 'neutral' : githubLink?.linked ? 'success' : 'warning'}>
-            {githubLinkUnavailable ? 'Unavailable' : githubLink?.linked ? `@${githubLink.link?.github_login}` : 'Not linked'}
+            {githubLinkUnavailable ? 'Unavailable' : githubLink?.linked ? `@${githubLink.link?.github_login}` : 'Not set'}
           </StatusBadge>
         </div>
         {githubLinkUnavailable ? (
@@ -163,11 +163,11 @@ export function PdlcSettingsPanel({
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
-              Link your GitHub login so Automatos recognizes when you opened a pull request or pushed commits under Separate policy.
+              Tell Automatos your name on GitHub, so it knows which changes are yours.
             </p>
             <form onSubmit={(e) => void handleSaveGithub(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex-1 space-y-1">
-                <Label htmlFor="pdlc-github-login">GitHub username</Label>
+                <Label htmlFor="pdlc-github-login">Your name on GitHub</Label>
                 <Input
                   id="pdlc-github-login"
                   placeholder="octocat"
@@ -177,11 +177,11 @@ export function PdlcSettingsPanel({
                 />
               </div>
               <Button type="submit" disabled={savingLink || !loginInput.trim()}>
-                {githubLink?.linked ? 'Update link' : 'Link GitHub'}
+                Save
               </Button>
               {githubLink?.linked && (
                 <Button type="button" variant="outline" disabled={savingLink} onClick={() => void handleUnlinkGithub()}>
-                  Unlink
+                  Remove
                 </Button>
               )}
             </form>

@@ -1,6 +1,6 @@
-/** PRD-321 Wave 1C (US-109): PDLC Apps view, Change Proof view (leads with risk), and PDLC Gate. */
+/** PRD-321: an app's page, a change's details (they lead with risk), the settings and the module's gate. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const workspaceState = vi.hoisted(() => ({ id: 'ws-1', role: 'admin' as 'owner' | 'admin' | 'editor' | 'viewer' }))
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -26,177 +26,27 @@ vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
   return { ...actual, PlacementSlot: () => null, usePlacementBase: () => 'classic' }
 })
 
-import type {
-  PdlcApp,
-  PdlcApprovalPolicy,
-  PdlcBranchProtection,
-  PdlcChangeProof,
-  PdlcGithubLinkResponse,
-  PdlcModuleStatus,
-} from '@/lib/api/pdlc'
-import { PdlcAppsView } from '../pdlc-apps-view'
-import { PdlcChangeProofView } from '../pdlc-change-proof-view'
+import type { PdlcApp, PdlcModuleStatus } from '@/lib/api/pdlc'
+import { PdlcAppPage } from '../front/app-page'
+import { PdlcChangePage } from '../front/change-page'
+import { PdlcSettingsPage } from '../front/settings-page'
 import { PdlcGate } from '../pdlc-gate'
+import {
+  answers,
+  APP_CHECKABLE,
+  appPageRoutes,
+  COMMIT_A,
+  COMMIT_B,
+  GITHUB_UNLINKED,
+  inWords,
+  makeProof,
+  POLICY_SEPARATE,
+  refused,
+  STATUS_ON,
+} from './support/pdlc-fixtures'
 
-const COMMIT_A = 'a'.repeat(40)
-const COMMIT_B = 'b'.repeat(40)
-
-const APP_CHECKABLE: PdlcApp = {
-  id: 'app-1',
-  workspace_id: 'ws-1',
-  name: 'Checkout API',
-  repository: 'acme/checkout',
-  folder: 'services/api',
-  default_branch: 'main',
-  setup_command: 'pip install -r requirements.txt',
-  check_command: 'pytest --junitxml=junit.xml',
-  junit_report_path: 'junit.xml',
-  sandbox_image: 'python:3.12-slim',
-  timeout_seconds: 600,
-  owner_user_id: 1,
-  level: 'checkable',
-  allow_forks: false,
-  package_mirror_url: null,
-  allow_public_registries: false,
-  sensitive_paths: ['auth/'],
-  main_baseline: {
-    commit: COMMIT_A,
-    outcome: 'passed',
-    passed: true,
-    counted: true,
-    tests_run: 42,
-    failing_tests: [],
-    checked_at: '2026-12-25T12:00:00Z',
-  },
-  detected_config: null,
-  created_at: '2026-12-25T10:00:00Z',
-  updated_at: '2026-12-25T12:00:00Z',
-}
-
-const PROTECTION_MISSING: PdlcBranchProtection = {
-  app_id: 'app-1',
-  repository: 'acme/checkout',
-  branch: 'main',
-  status: 'not protected',
-  protected: false,
-  requires_check: true,
-  requires_our_app: false,
-  expected_check_name: 'automatos/approved (main)',
-  expected_app_id: 777001,
-  missing_reasons: ["Required check 'automatos/approved (main)' is not locked to the Automatos GitHub App (app_id=777001)."],
-}
-
-const POLICY_SEPARATE: PdlcApprovalPolicy = {
-  policy: 'separate',
-  is_default: true,
-  updated_by: null,
-  updated_at: null,
-  asker_may_approve_standard: false,
-  asker_may_approve_sensitive: false,
-  sensitive_approvals_needed: 2,
-}
-
-const GITHUB_UNLINKED: PdlcGithubLinkResponse = { linked: false, link: null }
-
-function makeProof(overrides: Partial<PdlcChangeProof> = {}): PdlcChangeProof {
-  return {
-    run_id: 'run-42',
-    definition_id: 'def-1',
-    version: 1,
-    title: 'Prove a pull request',
-    about: 'acme/checkout#42 (main)',
-    state: 'running',
-    outcome: null,
-    started_at: '2026-12-25T18:00:00Z',
-    ended_at: null,
-    started_by: 'Alice',
-    pr_url: 'https://github.com/acme/checkout/pull/42',
-    repo: 'acme/checkout',
-    pull: 42,
-    commit: COMMIT_A,
-    branch: 'main',
-    is_fork: false,
-    newer_commit_available: true,
-    latest_pr_commit: COMMIT_B,
-    app: {
-      id: 'app-1',
-      name: 'Checkout API',
-      repository: 'acme/checkout',
-      folder: 'services/api',
-      default_branch: 'main',
-      level: 'checkable',
-    },
-    risk: {
-      state: 'done',
-      tier: 'sensitive',
-      is_sensitive: true,
-      reasons: ['Changed or removed test file(s): tests/test_billing.py.'],
-      changed_tests: ['tests/test_billing.py'],
-      error: null,
-    },
-    check: {
-      state: 'done',
-      outcome: 'failed',
-      passed: false,
-      counted: true,
-      commit: COMMIT_A,
-      tests_run: 42,
-      failed_count: 2,
-      failed_tests: ['test_flaky_main', 'test_discount_calc'],
-      main_failed_tests: ['test_flaky_main'],
-      new_failed_tests: ['test_discount_calc'],
-      log: 'FAILED test_discount_calc',
-      why: null,
-      error: null,
-    },
-    policy: {
-      policy: 'separate',
-      asker_may_approve_standard: false,
-      asker_may_approve_sensitive: false,
-      sensitive_approvals_needed: 2,
-    },
-    approvals: {
-      completed: [
-        {
-          card_id: 10,
-          step: 'approve-flexible',
-          by_id: 1,
-          by_name: 'Alice',
-          at: '2026-12-25T18:05:00Z',
-          reason: 'Reviewed',
-          self_approved: true,
-          policy_at_time: 'flexible',
-          confirmed_not_author: false,
-        },
-      ],
-      pending: [],
-      unlinked_authors: ['external-dev'],
-    },
-    github_check: {
-      posted: false,
-      state: 'off',
-      name: 'automatos/approved (main)',
-      check_run_id: null,
-      commit: COMMIT_A,
-      branch: 'main',
-      conclusion: null,
-      html_url: '',
-      why: null,
-      error: null,
-    },
-    audit_trail: [
-      {
-        id: 1,
-        action: 'pdlc_change:prove_started',
-        actor_type: 'user',
-        actor_id: 1,
-        actor_name: 'Alice',
-        created_at: '2026-12-25T18:00:00Z',
-        details: {},
-      },
-    ],
-    ...overrides,
-  }
+function workCard(cardId: number) {
+  return { card_id: cardId, step: 'work', from: 'an editor', yours: true, why_not: null, does: '', opened: '2026-12-25T18:00:00Z' }
 }
 
 beforeEach(() => {
@@ -237,56 +87,35 @@ describe('PdlcGate', () => {
   })
 })
 
-describe('PdlcAppsView', () => {
-  it('renders connected/checkable badge, branch protection warning, policy selector, GitHub link, and Prove PR bar', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
-    api.put.mockResolvedValueOnce({ ...POLICY_SEPARATE, policy: 'flexible', is_default: false })
-    api.post.mockResolvedValueOnce(makeProof({ run_id: 'run-new-99' }))
+describe('PdlcAppPage and the settings', () => {
+  it("shows the app's level and what its branch protection misses", async () => {
+    api.get.mockImplementation(answers(appPageRoutes()))
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
 
-    render(<PdlcAppsView />)
-
-    expect(await screen.findByText('Checkout API')).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Checkout API' })).toBeTruthy()
     expect(screen.getByText('Checkable')).toBeTruthy()
-    expect(screen.getByText('Not protected')).toBeTruthy()
+    expect(await screen.findByText('Not protected')).toBeTruthy()
     expect(screen.getByText(/not locked to the Automatos GitHub App/i)).toBeTruthy()
+  })
 
-    // Approval policy selector updates via PUT
-    fireEvent.click(screen.getByRole('radio', { name: /Flexible/i }))
+  it('saves who has to approve, and offers a place for your GitHub name', async () => {
+    api.get.mockImplementation(answers({ '/api/v1/pdlc/approval-policy': POLICY_SEPARATE, '/api/v1/pdlc/github-link': GITHUB_UNLINKED }))
+    api.put.mockResolvedValueOnce({ ...POLICY_SEPARATE, policy: 'flexible', is_default: false })
+    render(<PdlcSettingsPage />)
+
+    fireEvent.click(await screen.findByRole('radio', { name: /^Anyone/ }))
     await waitFor(() => {
       expect(api.put).toHaveBeenCalledWith('/api/v1/pdlc/approval-policy', { policy: 'flexible' })
     })
-
-    // GitHub account link control renders
-    expect(screen.getByLabelText('GitHub username')).toBeTruthy()
-
-    // Prove PR bar submits PR URL and navigates to change proof page
-    fireEvent.change(screen.getByLabelText('Pull request URL'), {
-      target: { value: 'https://github.com/acme/checkout/pull/42' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Prove PR' }))
-    await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/changes/prove', {
-        pr_url: 'https://github.com/acme/checkout/pull/42',
-        app_id: undefined,
-      })
-      expect(nav.push).toHaveBeenCalledWith('/pdlc/changes/run-new-99')
-    })
+    expect(screen.getByLabelText('Your name on GitHub')).toBeTruthy()
   })
 })
 
-describe('PdlcChangeProofView', () => {
-  it('leads with risk tier, reasons, and changed tests before check outcome, separates main vs new failures, and offers newer commit rerun', async () => {
+describe('PdlcChangePage', () => {
+  it('leads with risk tier, reasons, and changed tests before check outcome, and separates main vs new failures', async () => {
     api.get.mockResolvedValueOnce(makeProof())
-    api.post.mockResolvedValueOnce(makeProof({ run_id: 'run-fresh-77', newer_commit_available: false }))
 
-    render(<PdlcChangeProofView runId="run-42" />)
+    render(<PdlcChangePage runId="run-42" />)
 
     const riskSection = await screen.findByTestId('pdlc-risk-section')
     const checkSection = screen.getByTestId('pdlc-check-section')
@@ -309,8 +138,16 @@ describe('PdlcChangeProofView', () => {
     expect(screen.getByText(/external-dev/)).toBeTruthy()
     expect(screen.getByText('pdlc_change:prove_started')).toBeTruthy()
 
-    // Newer commit banner offers starting a fresh proof run
-    fireEvent.click(screen.getByRole('button', { name: 'Start fresh proof run' }))
+    // A newer version is said here; checking it is the page's own button
+    expect(screen.getByText(/newer/i)).toBeTruthy()
+  })
+
+  it('checks the newest version of the same change, and opens that check', async () => {
+    api.get.mockResolvedValue(makeProof({ in_words: inWords({ check_again: { may: true, why_not: null } }) }))
+    api.post.mockResolvedValueOnce(makeProof({ run_id: 'run-fresh-77', newer_commit_available: false }))
+    render(<PdlcChangePage runId="run-42" />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/changes/prove', {
         pr_url: 'https://github.com/acme/checkout/pull/42',
@@ -342,106 +179,78 @@ describe('PdlcChangeProofView', () => {
       }),
     )
 
-    render(<PdlcChangeProofView runId="run-42" />)
+    render(<PdlcChangePage runId="run-42" />)
 
     const checkSection = await screen.findByTestId('pdlc-check-section')
     expect(checkSection.textContent).toContain('Passed (uncounted)')
     expect(checkSection.textContent).toContain('Uncounted — exit code only')
   })
 
-  it('gates pending approval on unlinked-author confirmation and submits answerPdlcCard', async () => {
+  it("saves no approval until someone says they didn't write a change whose author nobody has claimed", async () => {
+    const waiting = {
+      card_id: 77,
+      step: 'approve-sensitive-separate',
+      from: 'an editor',
+      yours: true,
+      why_not: null,
+      still_needed: 1,
+      asker_may: false,
+      unlinked_authors: ['ghost-committer'],
+      policy_at_time: 'separate' as const,
+      opened: '2026-12-25T18:01:00Z',
+    }
     api.get.mockResolvedValue(
       makeProof({
         newer_commit_available: false,
-        approvals: {
-          completed: [],
-          pending: [
-            {
-              card_id: 77,
-              step: 'approve-sensitive-separate',
-              from: 'an editor',
-              yours: true,
-              why_not: null,
-              still_needed: 1,
-              asker_may: false,
-              unlinked_authors: ['ghost-committer'],
-              policy_at_time: 'separate',
-              opened: '2026-12-25T18:01:00Z',
-            },
-          ],
-          unlinked_authors: ['ghost-committer'],
-        },
+        approvals: { completed: [], pending: [waiting], unlinked_authors: ['ghost-committer'] },
+        in_words: inWords({
+          verdict: 'safe',
+          approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'Approving lets it be merged.', confirm_not_author: true },
+        }),
       }),
     )
-    api.post.mockResolvedValueOnce({})
+    api.post.mockResolvedValue({})
+    render(<PdlcChangePage runId="run-42" />)
 
-    render(<PdlcChangeProofView runId="run-42" />)
+    // The card among the details keeps its own gate
+    const details = await screen.findByText('Details for engineers')
+    const card = within(details.closest('details') as HTMLElement)
+    const inDetails = card.getByRole<HTMLButtonElement>('button', { name: 'Approve' })
+    expect(inDetails.disabled).toBe(true)
+    fireEvent.click(card.getByRole('checkbox', { name: /ghost-committer/i }))
+    expect(inDetails.disabled).toBe(false)
 
-    const approveBtn = (await screen.findByRole('button', { name: 'Approve' })) as HTMLButtonElement
-    expect(approveBtn.disabled).toBe(true)
+    const approve = within(await screen.findByTestId('change-buttons')).getByRole('button', { name: 'Approve' })
+    fireEvent.click(approve)
+    expect(screen.getByText(/^Tick this first/)).toHaveAttribute('role', 'alert')
+    expect(api.post).not.toHaveBeenCalled()
 
-    const confirmBox = screen.getByRole('checkbox', { name: /ghost-committer/i })
-    fireEvent.click(confirmBox)
-    expect(approveBtn.disabled).toBe(false)
-
-    fireEvent.click(approveBtn)
+    const box = screen.getByRole('checkbox', { name: /I didn't write this change.*ghost-committer/i })
+    expect(document.activeElement).toBe(box)
+    fireEvent.click(box)
+    fireEvent.click(approve)
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-42/cards/77/answer', {
-        answer: 'yes',
-        reason: undefined,
-        not_an_author: true,
-      })
+      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-42/cards/77/answer', { answer: 'yes', reason: undefined, not_an_author: true })
     })
   })
 
-  it('displays an error banner when starting a fresh proof run fails on a loaded page', async () => {
-    api.get.mockResolvedValueOnce(makeProof())
-    api.post.mockRejectedValueOnce(new Error('Second person confirmation required'))
-
-    render(<PdlcChangeProofView runId="run-42" />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Start fresh proof run' }))
-    expect(await screen.findByText('Second person confirmation required')).toBeTruthy()
-  })
-})
-
-describe('PdlcProvePrBar error extraction', () => {
-  it('shows human-readable message from HTTP 409 body.detail.message', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
+  it('says why a new check did not start, in the words of the server', async () => {
+    api.get.mockResolvedValue(makeProof({ in_words: inWords({ check_again: { may: true, why_not: null } }) }))
     api.post.mockRejectedValueOnce({
       message: 'Conflict',
       body: { detail: { message: 'Version 1 needs a second person to confirm before runs can start.' } },
     })
+    render(<PdlcChangePage runId="run-42" />)
 
-    render(<PdlcAppsView />)
-
-    fireEvent.change(await screen.findByLabelText('Pull request URL'), {
-      target: { value: 'https://github.com/acme/checkout/pull/42' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Prove PR' }))
-    expect(
-      await screen.findByText('Version 1 needs a second person to confirm before runs can start.'),
-    ).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    expect(await screen.findByText(/Version 1 needs a second person to confirm before runs can start\./)).toBeTruthy()
+    expect(nav.push).not.toHaveBeenCalled()
   })
 })
 
 describe('CodeRabbit review regressions', () => {
   it('resumes baseline run_id until completed and displays unknown failed_count & github check error', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
+    api.get.mockImplementation(answers(appPageRoutes()))
     api.post
       .mockResolvedValueOnce({ status: 'running', run_id: 'base-run-1', app_id: 'app-1', commit: COMMIT_A })
       .mockResolvedValueOnce({
@@ -450,13 +259,14 @@ describe('CodeRabbit review regressions', () => {
         baseline: { commit: COMMIT_A, outcome: 'passed', passed: true, counted: true, tests_run: 42, failing_tests: [], checked_at: '2026-12-25T18:10:00Z' },
       })
 
-    render(<PdlcAppsView baselinePollMs={0} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Run main baseline' }))
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} pollMs={0} />)
+    fireEvent.change(await screen.findByLabelText('Baseline commit SHA for Checkout API'), { target: { value: COMMIT_A } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run main baseline' }))
     await waitFor(() => {
       expect(api.post).toHaveBeenNthCalledWith(1, '/api/v1/pdlc/apps/app-1/baseline', { commit: COMMIT_A })
       expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/pdlc/apps/app-1/baseline', { commit: COMMIT_A, run_id: 'base-run-1' })
     })
-    expect(await screen.findByText('Baseline passed.')).toBeTruthy()
+    expect(await screen.findByText('The check of Checkout API is finished.')).toBeTruthy()
 
     cleanup()
     api.get.mockResolvedValueOnce(
@@ -465,24 +275,17 @@ describe('CodeRabbit review regressions', () => {
         github_check: { ...makeProof().github_check, posted: false, state: 'failed', error: 'GitHub 403 checks:write missing' },
       }),
     )
-    render(<PdlcChangeProofView runId="run-42" />)
+    render(<PdlcChangePage runId="run-42" />)
     expect(await screen.findByText(/GitHub 403 checks:write missing/)).toBeTruthy()
     expect(screen.getByTestId('pdlc-check-section').textContent).toContain('—')
   })
 
-  it('omits privileged fields for workspace editors and applies detected folder/timeout/sensitive_paths for admins', async () => {
+  it('sends only what a workspace editor changed, and nothing kept for admins', async () => {
     workspaceState.role = 'editor'
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
+    api.get.mockImplementation(answers(appPageRoutes()))
     api.patch.mockResolvedValueOnce({ ...APP_CHECKABLE, name: 'Renamed API' })
 
-    render(<PdlcAppsView />)
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('App name'), { target: { value: 'Renamed API' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
@@ -523,59 +326,17 @@ describe('CodeRabbit review regressions', () => {
 })
 
 describe('PRD-321 Wave 2C PDLC UI', () => {
-  it('submits Ticket ID via PdlcTicketBar and navigates to change proof page, showing inline 409 error on failure', async () => {
-    const appWithFlags: PdlcApp = {
-      ...APP_CHECKABLE,
-      container_build_enabled: true,
-      merge_enabled: true,
-      dockerfile_path: 'Dockerfile',
-      container_build_context: '.',
-      container_build_command: null,
-    }
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [appWithFlags], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
-    api.post
-      .mockResolvedValueOnce(makeProof({ run_id: 'run-ticket-55', workflow_kind: 'ticket_to_merge' }))
-      .mockRejectedValueOnce({
-        message: 'Conflict',
-        body: { detail: { message: 'Second person confirmation required for take-ticket-to-merge.' } },
-      })
-
-    render(<PdlcAppsView />)
+  it('says that an app builds an image and merges by itself, among its details', async () => {
+    const app: PdlcApp = { ...APP_CHECKABLE, container_build_enabled: true, merge_enabled: true, dockerfile_path: 'Dockerfile' }
+    api.get.mockImplementation(answers(appPageRoutes({ '/api/v1/pdlc/apps/app-1': app })))
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
 
     expect(await screen.findByText('Container build')).toBeTruthy()
     expect(screen.getByText('Merge enabled')).toBeTruthy()
-
-    fireEvent.change(screen.getByLabelText('Ticket ID'), { target: { value: '#42' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start from ticket' }))
-    await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/changes/from-ticket', {
-        app_id: 'app-1',
-        ticket_id: 42,
-      })
-      expect(nav.push).toHaveBeenCalledWith('/pdlc/changes/run-ticket-55')
-    })
-
-    fireEvent.change(screen.getByLabelText('Ticket ID'), { target: { value: '99' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Start from ticket' }))
-    expect(await screen.findByText('Second person confirmation required for take-ticket-to-merge.')).toBeTruthy()
   })
 
   it('edits D5 rootless container build and D6 merge settings for admins and carries detected dockerfile_path', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/github-link') return GITHUB_UNLINKED
-      throw new Error(`Unexpected GET ${path}`)
-    })
+    api.get.mockImplementation(answers(appPageRoutes()))
     api.post.mockResolvedValueOnce({
       repository: 'acme/checkout',
       branch: 'main',
@@ -593,7 +354,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
       dockerfile_path: 'docker/api.Dockerfile',
     })
 
-    render(<PdlcAppsView />)
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.click(screen.getByRole('button', { name: 'Detect from protected branch' }))
     await waitFor(() => {
@@ -612,23 +373,19 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     })
   })
 
-  it('degrades gracefully when /api/v1/pdlc/github-link returns 403 on unpaired local installs', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path === '/api/v1/pdlc/github-link') throw Object.assign(new Error('Forbidden'), { status: 403 })
-      throw new Error(`Unexpected GET ${path}`)
-    })
+  it('still shows who approves when this browser may not read your GitHub name (403)', async () => {
+    api.get.mockImplementation(answers({
+      '/api/v1/pdlc/approval-policy': POLICY_SEPARATE,
+      '/api/v1/pdlc/github-link': () => { throw refused(403, '') },
+    }))
+    render(<PdlcSettingsPage />)
 
-    render(<PdlcAppsView />)
-    expect(await screen.findByText(APP_CHECKABLE.name)).toBeTruthy()
+    expect(await screen.findByRole('radio', { name: /^Always someone else/ })).toBeTruthy()
     expect(screen.getByText('Unavailable')).toBeTruthy()
     expect(screen.getByTestId('pdlc-github-link-unavailable').textContent).toContain(
       'Pair this browser to link your GitHub account. You may not have permission.',
     )
-    expect(screen.queryByRole('button', { name: 'Link GitHub' })).toBeNull()
+    expect(screen.queryByLabelText('Your name on GitHub')).toBeNull()
   })
 
   it('renders agreement, rounds, container build digest, and merge status on ticket-to-merge proof while leading with risk', async () => {
@@ -679,7 +436,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
       }),
     )
 
-    render(<PdlcChangeProofView runId="run-ticket-55" />)
+    render(<PdlcChangePage runId="run-ticket-55" />)
 
     const riskSection = await screen.findByTestId('pdlc-risk-section')
     const agreementSection = screen.getByTestId('pdlc-agreement-section')
@@ -697,7 +454,7 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
     expect(mergeSection.textContent).toContain(COMMIT_B)
   })
 
-  it('answers agree-approval and escalation people cards and never shows Passed when verifier or fix checks fail', async () => {
+  it('never shows Passed when verifier or fix checks fail', async () => {
     api.get.mockResolvedValue(
       makeProof({
         run_id: 'run-ticket-55',
@@ -744,91 +501,38 @@ describe('PRD-321 Wave 2C PDLC UI', () => {
       }),
     )
     api.post.mockResolvedValue({})
-
-    render(<PdlcChangeProofView runId="run-ticket-55" />)
+    render(<PdlcChangePage runId="run-ticket-55" />)
 
     const roundsSection = await screen.findByTestId('pdlc-rounds-section')
     expect(roundsSection.textContent).toContain('Verifier tests failed')
     expect(roundsSection.textContent).toContain('Fix check failed')
     expect(roundsSection.textContent).not.toContain('Passed')
 
+    // The cards among the details still take an answer of their own
     fireEvent.click(screen.getByRole('button', { name: 'Confirm & start coding' }))
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/501/answer', {
-        answer: 'done',
-        reason: undefined,
-      })
+      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/501/answer', { answer: 'done', reason: undefined })
     })
-
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge escalation' }))
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/502/answer', {
-        answer: 'done',
-        reason: undefined,
-      })
+      expect(api.post).toHaveBeenCalledWith('/api/workflow-runs/run-ticket-55/cards/502/answer', { answer: 'done', reason: undefined })
     })
   })
 
-  it('opens Connect app editor at the top of the Apps tab and scrolls it into view', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path === '/api/v1/pdlc/github-link') return { linked: false, github_login: null }
-      if (path === '/api/v1/pdlc/clusters') return { clusters: [], total: 0 }
-      if (path.startsWith('/api/v1/pdlc/deploy-targets')) return { targets: [], providers: [] }
-      if (path.includes('/environments')) return { environments: [] }
-      if (path.includes('/blueprints')) return { blueprints: [] }
-      throw new Error(`Unexpected GET ${path}`)
+  it.each([
+    ['the plan to agree', 501, 'done', { agreement: { state: 'done', clear: true, cannot_do: false, question: '', acceptance_criteria: '', plan: '', approved: false, approval_state: 'waiting', pending_card: workCard(501) } }],
+    ['a job handed to a person', 502, 'done', { rounds: { check_rounds: [], review_rounds: [], escalated: true, reason: 'x', escalation_card: workCard(502) } }],
+    ['an approval', 503, 'yes', {}],
+  ])('answers %s the way its card asks to be answered', async (_what, cardId, answer, parts) => {
+    api.get.mockResolvedValue(makeProof({
+      ...(parts as object),
+      in_words: inWords({ verdict: 'checking', approve: { may: true, card_id: cardId, why_not: null, still_needed: 1, does: 'The work starts.', confirm_not_author: false } }),
+    }))
+    api.post.mockResolvedValue({})
+    render(<PdlcChangePage runId="run-42" />)
+    fireEvent.click(within(await screen.findByTestId('change-buttons')).getByRole('button', { name: 'Approve' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(`/api/workflow-runs/run-42/cards/${cardId}/answer`, expect.objectContaining({ answer }))
     })
-    const scrollSpy = vi.fn()
-    Element.prototype.scrollIntoView = scrollSpy
-
-    window.history.replaceState({}, '', '/pdlc/clusters')
-    render(<PdlcAppsView initialTab="clusters" />)
-    await screen.findByTestId('pdlc-clusters-panel')
-    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
-    const anchor = await screen.findByTestId('pdlc-app-editor-anchor')
-    const proveHeading = screen.getByText('Prove a pull request')
-    expect(Boolean(anchor.compareDocumentPosition(proveHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
-    expect(scrollSpy).toHaveBeenCalled()
-  })
-
-
-  it('opens the editor in place from /pdlc/targets, and on /pdlc?open=connect (#2256)', async () => {
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [APP_CHECKABLE], total: 1 }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') return POLICY_SEPARATE
-      if (path === '/api/v1/pdlc/apps/app-1/protection') return PROTECTION_MISSING
-      if (path === '/api/v1/pdlc/github-link') return { linked: false, github_login: null }
-      if (path === '/api/v1/pdlc/clusters') return { clusters: [], total: 0 }
-      if (path.startsWith('/api/v1/pdlc/deploy-targets')) return { targets: [], providers: [] }
-      if (path.includes('/environments')) return { environments: [] }
-      if (path.includes('/blueprints')) return { blueprints: [] }
-      throw new Error(`Unexpected GET ${path}`)
-    })
-    nav.replace.mockReset()
-    window.history.replaceState({}, '', '/pdlc/targets')
-    render(<PdlcAppsView initialTab="targets" />)
-    await screen.findByTestId('pdlc-clusters-panel')
-    fireEvent.click(screen.getByRole('button', { name: 'Connect app' }))
-    expect(await screen.findByTestId('pdlc-app-editor-anchor')).toBeTruthy()
-    expect(window.location.pathname).toBe('/pdlc')
-    expect(nav.replace).not.toHaveBeenCalled()
-    cleanup()
-
-    // Mounting /pdlc?open=connect opens the editor, scrolls/focuses once loaded, and strips ?open=connect
-    const scrollSpy = vi.fn()
-    Element.prototype.scrollIntoView = scrollSpy
-    nav.replace.mockReset()
-    window.history.replaceState({}, '', '/pdlc?open=connect')
-    render(<PdlcAppsView />)
-    expect(await screen.findByTestId('pdlc-app-editor-anchor')).toBeInTheDocument()
-    await waitFor(() => expect(scrollSpy).toHaveBeenCalled())
-    expect(document.activeElement?.id).toBe('pdlc-app-name')
-    expect(nav.replace).toHaveBeenCalledWith('/pdlc')
-    window.history.replaceState({}, '', '/')
   })
 })

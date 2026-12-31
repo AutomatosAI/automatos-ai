@@ -1,0 +1,148 @@
+'use client'
+
+import Link from 'next/link'
+import { CheckCircle2, XCircle } from 'lucide-react'
+
+import { LoadFailedNote, LoadingState } from '@/components/shared'
+import { Button } from '@/components/ui/button'
+import type { PdlcChangeProof } from '@/lib/api/pdlc'
+import type { PdlcChangeInWords, PdlcCheckedWords } from '@/lib/api/pdlc-words'
+import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
+import { dayAndTimeWords } from '@/lib/pdlc/day-words'
+import { PDLC_HREF } from '@/lib/pdlc/old-links'
+import { cn } from '@/lib/utils'
+import { PdlcChangeDetails } from '../pdlc-change-details'
+import { useCanActPdlc } from '../pdlc-change-proof-helpers'
+import { ChangeActions } from './change-actions'
+import { FrontHeader } from '@/components/pdlc/front/front-header'
+import { CheckedIcon, EngineersPart, FRONT_BUTTON, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
+import { useChange, type ChangeDecision, type ChangeState } from './use-change'
+
+/** "Customer Portal. Made by Sam, checked today at 09:41." */
+function whoAndWhen(words: PdlcChangeInWords): string {
+  const when = dayAndTimeWords(words.at)
+  const checked = words.verdict === 'safe' || words.verdict === 'not_yet'
+  const parts = [words.made_by ? `made by ${words.made_by}` : null, when && (checked ? `checked ${when}` : when)].filter(Boolean).join(', ')
+  const rest = parts ? `${parts[0].toUpperCase()}${parts.slice(1)}.` : ''
+  return [words.app ? `${words.app.name}.` : '', rest].filter(Boolean).join(' ')
+}
+
+function Result({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+  const canAct = useCanActPdlc()
+  return (
+    <section aria-label="Result" className={cn('flex flex-col gap-[18px] rounded-[10px] border p-5 sm:p-7', verdictBox(words.verdict))}>
+      <div className="flex gap-3 sm:gap-4">
+        <VerdictIcon verdict={words.verdict} className="h-7 w-7 sm:h-[34px] sm:w-[34px]" />
+        <div className="min-w-0">
+          <h2 className="font-serif text-2xl font-medium leading-tight sm:text-[28px]">{words.headline}</h2>
+          {words.why && <p className="mt-1.5 text-base sm:text-[17px]">{words.why}</p>}
+        </div>
+      </div>
+      {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} />}
+    </section>
+  )
+}
+
+function CheckedRow({ item }: { readonly item: PdlcCheckedWords }) {
+  return (
+    <li className="flex gap-3.5 px-4 py-[18px] sm:px-6">
+      <CheckedIcon state={item.state} />
+      <div className="min-w-0 break-words">
+        <p className="font-semibold">{item.text}</p>
+        {item.items.map((line) => <p key={line} className="mt-0.5 text-muted-foreground">{line}</p>)}
+      </div>
+    </li>
+  )
+}
+
+function NextSteps({ steps }: { readonly steps: readonly string[] }) {
+  if (steps.length === 0) return null
+  return (
+    <FrontSection title="What happens next">
+      <ol className="flex list-decimal flex-col gap-1.5 pl-[22px]">
+        {steps.map((step, index) => (
+          <li key={step} className={index === 0 ? 'font-semibold' : 'text-muted-foreground'}>{step}</li>
+        ))}
+      </ol>
+    </FrontSection>
+  )
+}
+
+/** Right after someone answers: that it is saved, and what the server says happens now. */
+function Decided({ decision, onClose }: { readonly decision: ChangeDecision; readonly onClose: () => void }) {
+  const approved = decision.kind === 'approved'
+  const Icon = approved ? CheckCircle2 : XCircle
+  return (
+    <div className="flex flex-col gap-5 pt-6">
+      <Icon className={cn('h-14 w-14', approved ? 'text-success' : 'text-muted-foreground')} strokeWidth={1.4} aria-hidden="true" />
+      <FrontHeader title={approved ? 'Approved' : 'Not approved'} lede={decision.words?.why || 'Your answer is saved.'} />
+      <NextSteps steps={decision.words?.next ?? []} />
+      <div className="flex flex-col gap-2.5 sm:flex-row">
+        <Button asChild className={FRONT_BUTTON}><Link href={PDLC_HREF.apps}>Back to Apps</Link></Button>
+        <Button type="button" variant="outline" className={FRONT_BUTTON} onClick={onClose}>See this change</Button>
+      </div>
+    </div>
+  )
+}
+
+function PlainPart({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+  return (
+    <>
+      <Result words={words} proof={proof} state={state} />
+      {words.checked.length > 0 && (
+        <FrontSection title="What we checked">
+          <ul className={FRONT_LIST}>{words.checked.map((item) => <CheckedRow key={item.key} item={item} />)}</ul>
+        </FrontSection>
+      )}
+      <NextSteps steps={words.next} />
+    </>
+  )
+}
+
+function Change({ proof, state }: { readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+  const canAct = useCanActPdlc()
+  const words = proof.in_words ?? null
+  const { decision } = state
+  const page = useTitleFocus(`${decision?.kind ?? ''} ${words?.send_back.sent_at ?? ''}`)
+  useScrollToHash(decision === null)
+  return (
+    <div ref={page}>
+      {/* A check that ends while the page is open is said aloud; so is an answer once it is saved. */}
+      <p role="status" className="sr-only">{decision ? '' : words?.headline}</p>
+      {decision ? (
+        <FrontColumn><Decided decision={decision} onClose={state.closeDecision} /></FrontColumn>
+      ) : (
+        <FrontColumn className="max-sm:pb-56">
+          <FrontHeader back title={words?.what || proof.about || proof.title} lede={words ? whoAndWhen(words) : undefined} />
+          {!canAct && <ViewOnlyLine />}
+          <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />
+          {words
+            ? <PlainPart words={words} proof={proof} state={state} />
+            : <p>There is no summary of this change. Everything that was recorded is below.</p>}
+          <EngineersPart open={!words}>
+            <PdlcChangeDetails proof={proof} onRefresh={() => void state.reload()} />
+          </EngineersPart>
+        </FrontColumn>
+      )}
+    </div>
+  )
+}
+
+export interface PdlcChangePageProps {
+  readonly runId: string
+  /** How often the page asks again while the check runs. */
+  readonly pollMs?: number
+}
+
+/** `/pdlc/changes/<run>`: one sentence about a change, what you can do about it, and everything else underneath. */
+export function PdlcChangePage({ runId, pollMs }: PdlcChangePageProps) {
+  const state = useChange(runId, pollMs)
+  if (state.proof) return <Change proof={state.proof} state={state} />
+  return (
+    <FrontColumn>
+      <FrontHeader back title="Change" />
+      <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />
+      {state.loading && <LoadingState label="Loading this change" />}
+    </FrontColumn>
+  )
+}

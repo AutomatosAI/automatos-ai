@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * PRD-322 Wave 1 (US-104) — Additive unified capability filter and Deploy Targets panel on `/tools`.
+ * PRD-322 Wave 1 (US-104) — Additive unified capability filter and Hosting panel on `/tools`.
  *
  * Rendered after the four PRD-315 folded developer blocks so existing page ordering and tests
- * stay completely untouched while surfacing cross-silo capability counts and deploy targets
+ * stay completely untouched while surfacing cross-silo capability counts and hosting
  * from `GET /api/v1/connections`.
  */
 import { useMemo, useState } from 'react'
@@ -26,7 +26,7 @@ const FILTER_OPTIONS: readonly { readonly id: CapabilityFilter; readonly label: 
   { id: 'all', label: 'All' },
   { id: 'actions', label: 'Actions' },
   { id: 'data_source', label: 'Data Sources' },
-  { id: 'deploy_target', label: 'Deploy Targets' },
+  { id: 'deploy_target', label: 'Hosting' },
   { id: 'sandbox', label: 'Sandboxes' },
   { id: 'observability', label: 'Observability' },
   { id: 'channel', label: 'Channels' },
@@ -35,7 +35,7 @@ const FILTER_OPTIONS: readonly { readonly id: CapabilityFilter; readonly label: 
 const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
   actions: 'Actions',
   data_source: 'Data source',
-  deploy_target: 'Deploy target',
+  deploy_target: 'Hosting',
   sandbox: 'Sandbox',
   triggers: 'Triggers',
   channel: 'Channel',
@@ -176,7 +176,7 @@ function DeployTargetsCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Rocket className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-foreground">Deploy targets</h3>
+          <h3 className="text-sm font-semibold text-foreground">Hosting</h3>
           <Badge variant="secondary" className="text-xs">{deployTargets.length}</Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -200,7 +200,7 @@ function DeployTargetsCard({
             href="/pdlc/targets"
             className="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground"
           >
-            Manage in PDLC Deploy Targets
+            Manage in PDLC Hosting
           </Link>
           {canManage && (
             <Link

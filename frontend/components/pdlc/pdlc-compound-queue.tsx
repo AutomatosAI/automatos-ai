@@ -24,8 +24,8 @@ function togglePendingId(prev: ReadonlySet<string>, id: string, active: boolean)
   return next
 }
 
-/** Lazy-loaded Studio tab container wiring `/api/v1/pdlc/compound` to `PdlcCompoundQueuePanel`. */
-export function PdlcCompoundQueueTab({ active = true }: { readonly active?: boolean }) {
+/** Wires `/api/v1/pdlc/compound` to `PdlcCompoundQueuePanel`. */
+export function PdlcCompoundQueue() {
   const [items, setItems] = useState<PdlcCompoundLearning[]>([])
   const [total, setTotal] = useState(0)
   const [decisionFilter, setDecisionFilter] = useState<'ALL' | PdlcCompoundDecision>('ALL')
@@ -66,10 +66,9 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
     }
   }, [])
 
-  // Read again each time the tab is opened: it stays drawn while hidden, and what it shows can be old by then.
   useEffect(() => {
-    if (active) void loadPage(decisionFilter, 0, false)
-  }, [active, decisionFilter, loadPage])
+    void loadPage(decisionFilter, 0, false)
+  }, [decisionFilter, loadPage])
 
   const changeFilter = (next: 'ALL' | PdlcCompoundDecision) => {
     if (next === decisionFilter) return
@@ -115,7 +114,7 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
       busyIds={pendingIds}
       patchDiffs={patchDiffs}
       error={actionError}
-      loadError={loadError ? errorText(loadError, 'Could not load the learnings.') : null}
+      loadError={loadError ? errorText(loadError, 'Could not load the lessons.') : null}
       onRetry={() => void loadPage(decisionFilter, failedAppendRef.current ? items.length : 0, failedAppendRef.current)}
       onApproveSupersede={(id, reason) =>
         runMutation(id, () => approvePdlcCompoundSupersede(id, reason), 'Could not approve supersede.')

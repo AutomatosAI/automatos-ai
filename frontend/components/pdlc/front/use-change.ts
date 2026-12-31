@@ -1,0 +1,125 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+
+import { answerPdlcCard, getPdlcChange, startProvePr, type PdlcChangeProof } from '@/lib/api/pdlc'
+import { sendBackPdlcChange, type PdlcChangeInWords } from '@/lib/api/pdlc-words'
+import { errorText, type ErrorText } from '@/lib/error-text'
+import { pdlcChangeHref } from '@/lib/pdlc/old-links'
+import type { ChangeAct, ChangeActsState } from './change-actions'
+import { useAskAgain } from './use-loaded'
+
+/** What this person just decided, and what the server says about the change since. */
+export interface ChangeDecision {
+  readonly kind: 'approved' | 'refused'
+  /** Null when the change could not be read again: then nothing is said about what comes next. */
+  readonly words: PdlcChangeInWords | null
+}
+
+export interface ChangeState {
+  readonly proof: PdlcChangeProof | null
+  readonly loading: boolean
+  readonly loadError: ErrorText | null
+  readonly reload: () => Promise<PdlcChangeProof | null>
+  readonly acts: ChangeActsState
+  readonly decision: ChangeDecision | null
+  readonly closeDecision: () => void
+}
+
+/** Work cards ("agree the plan", "take over from here") are answered `done`; an approval is answered `yes`. */
+function yesFor(proof: PdlcChangeProof, cardId: number): 'yes' | 'done' {
+  const work = [proof.agreement?.pending_card?.card_id, proof.rounds?.escalation_card?.card_id]
+  return work.includes(cardId) ? 'done' : 'yes'
+}
+
+const FAILED: Readonly<Record<ChangeAct, string>> = {
+  approve: 'Your approval was not saved.',
+  refuse: 'Your answer was not saved.',
+  send_back: 'It was not sent back.',
+  check_again: 'The new check did not start.',
+}
+
+/** One change: read, read again while a check runs, and answered. */
+export function useChange(runId: string, pollMs?: number): ChangeState {
+  const router = useRouter()
+  const [proof, setProof] = useState<PdlcChangeProof | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<ErrorText | null>(null)
+  const [busy, setBusy] = useState<ChangeAct | null>(null)
+  const [actError, setActError] = useState<ErrorText | null>(null)
+  const [decision, setDecision] = useState<ChangeDecision | null>(null)
+  const generation = useRef(0)
+
+  const read = useCallback(async (checkLatest: boolean): Promise<PdlcChangeProof | null> => {
+    const mine = ++generation.current
+    setLoading(true)
+    setLoadError(null)
+    try {
+      const next = await getPdlcChange(runId, checkLatest)
+      if (mine !== generation.current) return null
+      setProof(next)
+      return next
+    } catch (err) {
+      if (mine === generation.current) setLoadError(errorText(err, 'Could not load this change.'))
+      return null
+    } finally {
+      if (mine === generation.current) setLoading(false)
+    }
+  }, [runId])
+
+  useEffect(() => {
+    setProof(null)
+    setDecision(null)
+    setActError(null)
+    void read(true)
+    return () => {
+      generation.current += 1
+    }
+  }, [read])
+
+  const reload = useCallback(() => read(true), [read])
+  const lookAgain = useCallback(async () => {
+    await read(false)
+  }, [read])
+  useAskAgain(proof?.in_words?.verdict === 'checking' && busy === null, lookAgain, pollMs)
+
+  const act = async (kind: ChangeAct, work: (current: PdlcChangeProof) => Promise<void>) => {
+    if (!proof || busy) return
+    setBusy(kind)
+    setActError(null)
+    try {
+      await work(proof)
+    } catch (err) {
+      setActError(errorText(err, FAILED[kind]))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const answer = (kind: 'approve' | 'refuse', body: { reason?: string; not_an_author?: boolean }) =>
+    act(kind, async (current) => {
+      const cardId = current.in_words?.approve.card_id
+      if (typeof cardId !== 'number') return
+      await answerPdlcCard(runId, cardId, { answer: kind === 'approve' ? yesFor(current, cardId) : 'no', ...body })
+      const fresh = await read(true)
+      setDecision({ kind: kind === 'approve' ? 'approved' : 'refused', words: fresh?.in_words ?? null })
+    })
+
+  const acts: ChangeActsState = {
+    busy,
+    error: actError,
+    approve: (notAnAuthor) => void answer('approve', notAnAuthor ? { not_an_author: true } : {}),
+    refuse: (reason) => void answer('refuse', reason.trim() ? { reason: reason.trim() } : {}),
+    sendBack: (note) => void act('send_back', async () => {
+      setProof(await sendBackPdlcChange(runId, note.trim() || null))
+    }),
+    checkAgain: () => void act('check_again', async (current) => {
+      if (!current.pr_url) return
+      const next = await startProvePr({ pr_url: current.pr_url, app_id: current.app?.id })
+      router.push(pdlcChangeHref(next.run_id) as never)
+    }),
+  }
+
+  return { proof, loading, loadError, reload, acts, decision, closeDecision: () => setDecision(null) }
+}
