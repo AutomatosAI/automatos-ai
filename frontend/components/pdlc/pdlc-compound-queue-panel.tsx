@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { ErrorNote, type ErrorNoteText } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { errorText } from '@/lib/error-text'
 import {
@@ -31,6 +31,9 @@ export interface PdlcCompoundQueuePanelProps {
   busyIds?: ReadonlySet<string>
   patchDiffs?: Readonly<Record<string, string>>
   error?: ErrorNoteText | null
+  /** Why the list could not load; `onRetry` loads it again. The filters stay, so another one can be tried. */
+  loadError?: ErrorNoteText | null
+  onRetry?: () => void
   loading?: boolean
   onApproveSupersede?: (learningId: string, reason: string) => void | Promise<unknown>
   onProposePr?: (learningId: string) => void | Promise<unknown>
@@ -48,7 +51,7 @@ function togglePendingId(prev: ReadonlySet<string>, id: string, active: boolean)
 /** PRD-325 Wave 3: Human-governed Compound Learning queue with supersede gating and diff/drill previews. */
 export function PdlcCompoundQueuePanel({
   items, initialDecisionFilter = 'ALL', decisionFilter: controlledFilter, onDecisionFilterChange,
-  total, loading = false, loadingMore = false, onLoadMore, busyIds, patchDiffs, error = null,
+  total, loading = false, loadingMore = false, onLoadMore, busyIds, patchDiffs, error = null, loadError = null, onRetry,
   onApproveSupersede, onProposePr, onReject, onLoadDrill,
 }: PdlcCompoundQueuePanelProps) {
   const [localFilter, setLocalFilter] = useState<'ALL' | PdlcCompoundDecision>(initialDecisionFilter)
@@ -92,7 +95,7 @@ export function PdlcCompoundQueuePanel({
     onLoadDrill ? onLoadDrill(id) : getPdlcCompoundDrill(id)
 
   const activeError = error || localError
-  const hasMore = typeof total === 'number' && items.length < total && Boolean(onLoadMore)
+  const hasMore = items.length > 0 && typeof total === 'number' && items.length < total && Boolean(onLoadMore)
   const displayCount = typeof total === 'number' ? total : filtered.length
 
   return (
@@ -101,9 +104,11 @@ export function PdlcCompoundQueuePanel({
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold text-foreground">Compound Learning Queue</h2>
-            <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-              {displayCount}
-            </span>
+            {!(filtered.length === 0 && (loading || loadError)) && (
+              <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {displayCount}
+              </span>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">Review Stage B1/B2 decisions, resolve rule conflicts, and propose rule PRs.</p>
         </div>
@@ -125,9 +130,11 @@ export function PdlcCompoundQueuePanel({
 
       <ErrorNote error={activeError} className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5" />
 
+      {onRetry && <LoadFailedNote error={loadError} loading={loading || loadingMore} onRetry={onRetry} />}
+
       {loading ? (
         <p role="status" className="text-sm text-muted-foreground">Loading…</p>
-      ) : filtered.length === 0 ? (
+      ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
         <p data-testid="pdlc-compound-queue-empty" className="text-sm text-muted-foreground">No compound learnings match the current view.</p>
       ) : (
         <div className="space-y-3">

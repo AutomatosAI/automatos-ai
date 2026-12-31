@@ -145,6 +145,32 @@ describe('changing tab', () => {
     expect(box().value).toBe(link)
   })
 
+  it('keeps the filters when a filtered list cannot load, so another can be tried', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/api/v1/pdlc/compound')) return answer(path)
+      if (path.includes('decision=REJECT')) throw Object.assign(new Error('Internal Server Error'), { status: 500 })
+      return { items: [], total: 0 }
+    })
+    render(<PdlcAppsView />)
+    await screen.findByText('Checkout')
+    open(/Compound/)
+    await screen.findByTestId('pdlc-compound-queue-empty')
+    fireEvent.click(screen.getByRole('button', { name: 'REJECT' }))
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(screen.queryByTestId('pdlc-compound-queue-empty')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(await screen.findByTestId('pdlc-compound-queue-empty')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('opens Apps for a tab that does not exist, whatever its name', async () => {
+    window.history.replaceState(null, '', '/pdlc?tab=constructor')
+    render(<PdlcAppsView />)
+    expect(await screen.findByText('Checkout')).toBeTruthy()
+    expect(screen.getByRole('tab', { selected: true }).textContent).toMatch(/^Apps/)
+    window.history.replaceState(null, '', '/pdlc')
+  })
+
   it('keeps a reason half typed on a learning, and reads the list again', async () => {
     const learning = {
       id: 'l-1', title: 'Retry uploads', statement: 'Retry once.', kind: 'invariant', status: 'pending', decision: 'ACCEPT',

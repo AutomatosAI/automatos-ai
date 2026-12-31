@@ -13,14 +13,16 @@ const TAB_HREF: Readonly<Record<ShownTab, string>> = {
   compound: '/pdlc/compound',
 }
 
+const SHOWN_TABS = Object.keys(TAB_HREF) as ShownTab[]
+
 function shownTab(tab: string | null | undefined): ShownTab | null {
   if (tab === 'clusters') return 'targets'
-  return tab && tab in TAB_HREF ? (tab as ShownTab) : null
+  return SHOWN_TABS.find((one) => one === tab) ?? null
 }
 
 function tabOfPath(pathname: string | null | undefined): ShownTab | null {
   if (pathname === '/pdlc/clusters') return 'targets'
-  return (Object.keys(TAB_HREF) as ShownTab[]).find((tab) => TAB_HREF[tab] === pathname) ?? null
+  return SHOWN_TABS.find((tab) => TAB_HREF[tab] === pathname) ?? null
 }
 
 /**

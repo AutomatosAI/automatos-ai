@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { type ErrorNoteText, ErrorState, LoadingState } from '@/components/shared'
+import type { ErrorNoteText } from '@/components/shared'
 import { errorText } from '@/lib/error-text'
 import {
   approvePdlcCompoundSupersede,
@@ -36,6 +36,8 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [patchDiffs, setPatchDiffs] = useState<Record<string, string>>({})
   const loadGenRef = useRef(0)
+  /** Whether the load that failed was "Load more", so that Try again asks for the same rows. */
+  const failedAppendRef = useRef(false)
 
   const loadPage = useCallback(async (filter: 'ALL' | PdlcCompoundDecision, offset: number, append: boolean) => {
     const gen = ++loadGenRef.current
@@ -53,7 +55,9 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
       setItems((prev) => (append ? [...prev, ...res.items] : [...res.items]))
       setTotal(res.total)
     } catch (err) {
-      if (gen === loadGenRef.current) setLoadError(err)
+      if (gen !== loadGenRef.current) return
+      failedAppendRef.current = append
+      setLoadError(err)
     } finally {
       if (gen === loadGenRef.current) {
         setLoading(false)
@@ -98,12 +102,6 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
     }
   }
 
-  if (loading && items.length === 0 && decisionFilter === 'ALL') {
-    return <LoadingState label="Loading compound learnings" />
-  }
-  if (loadError && items.length === 0) {
-    return <ErrorState error={loadError} onRetry={() => void loadPage(decisionFilter, 0, false)} />
-  }
 
   return (
     <PdlcCompoundQueuePanel
@@ -116,7 +114,9 @@ export function PdlcCompoundQueueTab({ active = true }: { readonly active?: bool
       onLoadMore={() => void loadPage(decisionFilter, items.length, true)}
       busyIds={pendingIds}
       patchDiffs={patchDiffs}
-      error={actionError ?? (loadError ? errorText(loadError, 'Could not load the learnings.') : null)}
+      error={actionError}
+      loadError={loadError ? errorText(loadError, 'Could not load the learnings.') : null}
+      onRetry={() => void loadPage(decisionFilter, failedAppendRef.current ? items.length : 0, failedAppendRef.current)}
       onApproveSupersede={(id, reason) =>
         runMutation(id, () => approvePdlcCompoundSupersede(id, reason), 'Could not approve supersede.')
       }

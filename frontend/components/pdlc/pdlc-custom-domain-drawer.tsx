@@ -89,13 +89,12 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
         )}
       </div>
 
-      {loading ? (
+      <LoadFailedNote error={error} loading={loading} onRetry={() => setTries((n) => n + 1)} />
+      {error ? null : loading ? (
         <p className="inline-flex items-center gap-1.5 text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           Loading DNS records…
         </p>
-      ) : error ? (
-        <LoadFailedNote error={error} loading={loading} onRetry={() => setTries((n) => n + 1)} />
       ) : records.length === 0 ? (
         <p className="text-muted-foreground">No DNS records returned for this domain yet.</p>
       ) : (

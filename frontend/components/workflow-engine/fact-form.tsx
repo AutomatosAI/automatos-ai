@@ -49,7 +49,11 @@ export function read(typed: string, kind: Kind, label: string): unknown {
     if (!ANSWERS.includes(said)) throw new WrongValue(`${label} is yes or no.`)
     return said === 'yes'
   }
-  if (kind === 'time') return new Date(typed).toISOString()
+  if (kind === 'time') {
+    const time = new Date(typed)
+    if (Number.isNaN(time.getTime())) throw new WrongValue(`${label} has to be a date and time.`)
+    return time.toISOString()
+  }
   const choices = choicesOf(kind)
   if (choices) {
     const chosen = choices.find((one) => String(one) === typed)

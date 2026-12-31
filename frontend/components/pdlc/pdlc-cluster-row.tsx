@@ -5,7 +5,7 @@
  * Shows live heartbeat/status badge, key ID, namespace/secret allowlists, jobs view,
  * key rotation, and inline-confirmed revocation (no window.confirm).
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { KeyRound, ListChecks, ShieldOff } from 'lucide-react'
 
 import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
@@ -134,16 +134,20 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
   const [jobsError, setJobsError] = useState<ErrorNoteText | null>(null)
   const [rowError, setRowError] = useState<ErrorNoteText | null>(null)
 
+  const jobsAskRef = useRef(0)
+
   const loadJobs = async () => {
+    const ask = ++jobsAskRef.current
     setJobsLoading(true)
     try {
       const res = await listPdlcClusterJobs(cluster.id)
+      if (ask !== jobsAskRef.current) return
       setJobs(Array.isArray(res.jobs) ? res.jobs : [])
       setJobsError(null)
     } catch (err) {
-      setJobsError(errorText(err, 'Could not load cluster jobs.'))
+      if (ask === jobsAskRef.current) setJobsError(errorText(err, 'Could not load cluster jobs.'))
     } finally {
-      setJobsLoading(false)
+      if (ask === jobsAskRef.current) setJobsLoading(false)
     }
   }
 

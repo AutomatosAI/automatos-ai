@@ -213,11 +213,11 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
   it('says to use a stand-in address only while the workflow has none', () => {
     show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
     fireEvent.change(screen.getByLabelText('Signature profile'), { target: { value: 'stripe_v1' } })
-    expect(screen.getByLabelText('Vendor secret (required)')).toHaveAccessibleDescription(/any https address for now/)
+    expect(screen.getByLabelText('Vendor secret (required)')).toHaveAccessibleDescription(/temporary https address on a site you control/)
     cleanup()
     const on = { ...WEBHOOK_ON, signature_profile: 'stripe_v1' }
     show(<StartsByItself workflow={workflow(on)} itself={on} />)
-    expect(screen.getByLabelText('Vendor secret')).not.toHaveAccessibleDescription(/any https address/)
+    expect(screen.getByLabelText('Vendor secret')).not.toHaveAccessibleDescription(/temporary https address/)
   })
 
   it('holds a rotation until the sending system\'s own secret is given', () => {
