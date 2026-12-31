@@ -15,7 +15,7 @@ import { ExampleHome } from './example-home'
 import { FirstVisit } from './first-visit'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
 import { ChecksOffNote, FRONT_BUTTON, FrontColumn, useTitleFocus, ViewOnlyLine } from './front-parts'
-import { useAskAgain, useLoaded } from './use-loaded'
+import { useAskAgain, useAskOnReturn, useLoaded } from './use-loaded'
 
 /** Follows an address of the old page (`?tab=`, `?open=connect`, `#blueprints-<app>`) to the page it is now. */
 function useMovedAddress(): boolean {
@@ -72,6 +72,7 @@ export function PdlcHomePage({ status, pollMs }: PdlcHomePageProps) {
   const column = useTitleFocus(example)
   const running = home !== null && (home.checking.length > 0 || home.apps.some((app) => app.state === 'checking'))
   useAskAgain(running, reload, pollMs)
+  useAskOnReturn(() => void reload())
 
   if (moving) return <LoadingState variant="page" label="Opening the page this moved to" />
   const failed = <LoadFailedNote error={error} loading={loading} onRetry={() => void reload()} />

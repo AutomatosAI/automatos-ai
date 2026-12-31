@@ -17,16 +17,17 @@ import { filledProof } from '../pdlc-old-records'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { ChangeActions } from './change-actions'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { CheckedIcon, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
+import { CheckedIcon, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LINK, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
 import { useChange, type ChangeDecision, type ChangeState } from './use-change'
 
-/** "Customer Portal. Made by Sam, checked today at 09:41." */
+/** "Customer Portal. Made by Sam, checked today at 09:41." When it was made isn't known, so no time stands next to that. */
 function whoAndWhen(words: PdlcChangeInWords): string {
   const when = dayAndTimeWords(words.at)
-  const checked = words.verdict === 'safe' || words.verdict === 'not_yet'
-  const parts = [words.made_by ? `made by ${words.made_by}` : null, when && (checked ? `checked ${when}` : when)].filter(Boolean).join(', ')
-  const rest = parts ? `${parts[0].toUpperCase()}${parts.slice(1)}.` : ''
-  return [words.app ? `${words.app.name}.` : '', rest].filter(Boolean).join(' ')
+  const made = words.made_by ? `Made by ${words.made_by}` : null
+  const isChecked = words.verdict === 'safe' || words.verdict === 'not_yet'
+  const checked = when && (made ? `${made}, checked ${when}` : `Checked ${when}`)
+  const about = isChecked && checked ? [checked] : [made, when && `Last update ${when}`]
+  return [words.app?.name, ...about].filter(Boolean).map((part) => `${part}.`).join(' ')
 }
 
 function Result({ words, proof, state }: { readonly words: PdlcChangeInWords; readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
@@ -41,6 +42,7 @@ function Result({ words, proof, state }: { readonly words: PdlcChangeInWords; re
         </div>
       </div>
       {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} />}
+      {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.ticket.label}</Link>}
     </section>
   )
 }
@@ -132,8 +134,6 @@ function Change({ proof: recorded, state }: { readonly proof: PdlcChangeProof; r
   useScrollToHash(decision === null)
   return (
     <div ref={page}>
-      {/* A check that ends while the page is open is said aloud; so is an answer once it is saved. */}
-      <p role="status" className="sr-only">{decision ? '' : words?.headline}</p>
       {decision ? (
         <FrontColumn><Decided decision={decision} onClose={state.closeDecision} /></FrontColumn>
       ) : (
@@ -162,12 +162,18 @@ export interface PdlcChangePageProps {
 /** `/pdlc/changes/<run>`: one sentence about a change, what you can do about it, and everything else underneath. */
 export function PdlcChangePage({ runId, pollMs }: PdlcChangePageProps) {
   const state = useChange(runId, pollMs)
-  if (state.proof) return <Change proof={state.proof} state={state} />
+  const { proof, decision } = state
   return (
-    <FrontColumn>
-      <FrontHeader back title="Change" />
-      <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />
-      {state.loading && <LoadingState label="Loading this change" />}
-    </FrontColumn>
+    <>
+      {/* The result is said aloud when it is there, and again when a check that runs while the page is open ends. */}
+      <p role="status" className="sr-only">{decision ? '' : proof?.in_words?.headline}</p>
+      {proof ? <Change proof={proof} state={state} /> : (
+        <FrontColumn>
+          <FrontHeader back title="Change" />
+          <LoadFailedNote error={state.loadError} loading={state.loading} onRetry={() => void state.reload()} />
+          {state.loading && <LoadingState label="Loading this change" />}
+        </FrontColumn>
+      )}
+    </>
   )
 }

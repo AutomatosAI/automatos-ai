@@ -22,6 +22,7 @@ vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => ({
 import type { PdlcVerdict } from '@/lib/api/pdlc-words'
 import { leaveWordsForAuto, useWordsForAuto } from '@/lib/chat/words-for-auto'
 import { PdlcHomePage } from '../front/home-page'
+import { comeBackAfter } from './support/away'
 import { ENGINEERS_WORDS, headingsInOrder, plainText } from './support/plain-page'
 import { answers, appWords, changeWords, home, STATUS_ON } from './support/pdlc-fixtures'
 
@@ -124,7 +125,7 @@ describe('every day', () => {
     expect(within(screen.getByRole('region', { name: 'Happening now' })).getByText('Being checked')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Customer Portal' })).toHaveAttribute('href', '/pdlc/apps/app-1')
     expect(screen.getByText('Working. Last released on 19 December 2020.')).toBeTruthy()
-    expect(screen.getByRole('link', { name: '“Holiday banner” was sent back to Sam. On 14 December 2020.' })).toHaveAttribute('href', '/pdlc/changes/run-9')
+    expect(screen.getByRole('link', { name: '“Holiday banner” was sent back to Sam on 14 December 2020.' })).toHaveAttribute('href', '/pdlc/changes/run-9')
     expect(headingsInOrder()).toBe(true)
     expect(plainText()).not.toMatch(ENGINEERS_WORDS)
   })
@@ -184,6 +185,17 @@ describe('every day', () => {
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(asked()).toBe(then)
   })
+})
+
+it.each([[59_000, false], [60_000, true]])('when someone comes back after %i ms, asks again: %s, and keeps what was typed', async (away, again) => {
+  await open(home(), FIRST)
+  const box = screen.getByLabelText<HTMLInputElement>('Or say it in your own words')
+  fireEvent.change(box, { target: { value: 'When a shipment' } })
+  const before = api.get.mock.calls.length
+  await comeBackAfter(away)
+  expect(api.get.mock.calls.length > before).toBe(again)
+  expect(box.isConnected).toBe(true)
+  expect(box.value).toBe('When a shipment')
 })
 
 describe('a load that failed', () => {

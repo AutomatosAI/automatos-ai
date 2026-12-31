@@ -8,10 +8,13 @@ export function appSentence(app: PdlcAppWords): string {
   return app.at_text && day ? `${app.text} ${app.at_text} ${day}.` : app.text
 }
 
-/** "“Faster search” was released in Customer Portal. On Tuesday." */
+/** The end of such a sentence: who approved it, if it says so, and the full stop. The day belongs before that. */
+const FINISHED_END = /(?:, approved by [^”]*)?\.?$/
+
+/** "“Faster search” was released in Customer Portal on Tuesday, approved by Priya." */
 export function finishedSentence(item: PdlcFinishedWords): string {
   const day = dayWords(item.at)
-  return day ? `${item.text} ${day[0].toUpperCase()}${day.slice(1)}.` : item.text
+  return day ? item.text.replace(FINISHED_END, (end) => ` ${day}${end || '.'}`) : item.text
 }
 
 /** "northwind/customer-portal" read as a name: "Customer Portal". A name someone wrote with capitals is left alone. */
@@ -19,6 +22,11 @@ export function readableAppName(name: string): string {
   const last = name.split('/').pop() || name
   if (/[A-Z\s]/.test(last)) return last
   return last.split(/[-_.]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(' ') || last
+}
+
+/** "One more is needed.": how many people still have to approve. */
+export function moreNeeded(count: number): string {
+  return `${COUNT_WORDS[count] ?? String(count)} more ${count === 1 ? 'is' : 'are'} needed.`
 }
 
 const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'] as const

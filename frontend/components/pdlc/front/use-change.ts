@@ -7,9 +7,9 @@ import { answerPdlcCard, getPdlcChange, startProvePr, type PdlcChangeProof } fro
 import { sendBackPdlcChange, type PdlcChangeInWords } from '@/lib/api/pdlc-words'
 import { errorText, type ErrorText } from '@/lib/error-text'
 import { pdlcChangeHref } from '@/lib/pdlc/old-links'
-import { cardWords } from './card-words'
+import { cardWords, yesTitle } from './card-words'
 import type { ChangeAct, ChangeActsState } from './change-actions'
-import { useAskAgain } from './use-loaded'
+import { useAskAgain, useAskOnReturn } from './use-loaded'
 
 /** What this person just decided, and what the server says about the change since. */
 export interface ChangeDecision {
@@ -93,50 +93,73 @@ function useChangeRead(runId: string): ChangeRead {
   return { proof, setProof, loading, loadError, read }
 }
 
-/** One change: read, read again while a check runs, and answered. The page is drawn anew for another change. */
-export function useChange(runId: string, pollMs?: number): ChangeState {
-  const router = useRouter()
-  const { proof, setProof, loading, loadError, read } = useChangeRead(runId)
+interface Acting {
+  readonly busy: ChangeAct | null
+  readonly error: ErrorText | null
+  readonly act: (kind: ChangeAct, work: (current: PdlcChangeProof) => Promise<void>) => Promise<void>
+}
+
+/** One thing at a time is done to a change, and what failed is kept to be said. */
+function useActing(proof: PdlcChangeProof | null): Acting {
   const [busy, setBusy] = useState<ChangeAct | null>(null)
-  const [actError, setActError] = useState<ErrorText | null>(null)
-  const [decision, setDecision] = useState<ChangeDecision | null>(null)
-
-  const reload = useCallback(() => read(), [read])
-  const lookAgain = useCallback(async () => {
-    await read(true)
-  }, [read])
-  useAskAgain(proof?.in_words?.verdict === 'checking' && busy === null, lookAgain, pollMs)
-
-  const act = async (kind: ChangeAct, work: (current: PdlcChangeProof) => Promise<void>) => {
+  const [error, setError] = useState<ErrorText | null>(null)
+  const act: Acting['act'] = async (kind, work) => {
     if (!proof || busy) return
     setBusy(kind)
-    setActError(null)
+    setError(null)
     try {
       await work(proof)
     } catch (err) {
-      setActError(errorText(err, FAILED[kind]))
+      setError(errorText(err, FAILED[kind]))
     } finally {
       setBusy(null)
     }
   }
+  return { busy, error, act }
+}
+
+/** Asks again while a check runs, and when someone comes back to the page. Never in the middle of an answer. */
+function useKeptFresh({ proof, read }: ChangeRead, busy: boolean, pollMs?: number): void {
+  const lookAgain = useCallback(async () => {
+    await read(true)
+  }, [read])
+  useAskAgain(proof?.in_words?.verdict === 'checking' && !busy, lookAgain, pollMs)
+  useAskOnReturn(() => {
+    if (proof && !busy) void read()
+  })
+}
+
+/** One change: read, kept fresh, and answered. The page is drawn anew for another change. */
+export function useChange(runId: string, pollMs?: number): ChangeState {
+  const router = useRouter()
+  const change = useChangeRead(runId)
+  const { proof, setProof, loading, loadError, read } = change
+  const { busy, error, act } = useActing(proof)
+  const [decision, setDecision] = useState<ChangeDecision | null>(null)
+  const [unsentNote, setUnsentNote] = useState<string | null>(null)
+  useKeptFresh(change, busy !== null, pollMs)
 
   const answer = (kind: 'approve' | 'refuse', body: { reason?: string; not_an_author?: boolean }) =>
     act(kind, async (current) => {
       const { card_id: cardId = null, answer: yes = null } = current.in_words?.approve ?? {}
       if (cardId === null || yes === null) return
-      const { saidYes, saidNo } = cardWords(current)
-      await answerPdlcCard(runId, cardId, { answer: kind === 'approve' ? yes : 'no', ...body })
+      const saidYes = kind === 'approve'
+      await answerPdlcCard(runId, cardId, { answer: saidYes ? yes : 'no', ...body })
       const fresh = await read()
-      setDecision({ saidYes: kind === 'approve', title: kind === 'approve' ? saidYes : saidNo, words: fresh?.in_words ?? null })
+      setDecision({ saidYes, title: saidYes ? yesTitle(current, fresh) : cardWords(current).saidNo, words: fresh?.in_words ?? null })
     })
 
   const acts: ChangeActsState = {
     busy,
-    error: actError,
+    error,
+    unsentNote,
     approve: (notAnAuthor) => void answer('approve', notAnAuthor ? { not_an_author: true } : {}),
     refuse: (reason) => void answer('refuse', reason.trim() ? { reason: reason.trim() } : {}),
-    sendBack: (note) => void act('send_back', async () => {
-      setProof(await sendBackPdlcChange(runId, note.trim() || null))
+    sendBack: (typed) => void act('send_back', async () => {
+      const note = typed.trim() || null
+      const sent = await sendBackPdlcChange(runId, note)
+      setUnsentNote(sent.note_added === false ? note : null)
+      setProof(sent)
     }),
     checkAgain: () => void act('check_again', async (current) => {
       if (!current.pr_url) return
@@ -145,5 +168,5 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
     }),
   }
 
-  return { proof, loading, loadError, reload, acts, decision, closeDecision: () => setDecision(null) }
+  return { proof, loading, loadError, reload: read, acts, decision, closeDecision: () => setDecision(null) }
 }

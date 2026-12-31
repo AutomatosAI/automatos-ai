@@ -5,7 +5,7 @@
 import { apiClient } from '@/lib/api-client'
 import type { PdlcChangeProofSpec, PdlcContextManifest } from './pdlc-specs'
 import type { PdlcVerificationScorecard } from './pdlc-scorecard'
-import type { PdlcChangeInWords } from './pdlc-words'
+import type { PdlcChangeInWords, PdlcChangeWords } from './pdlc-words'
 
 export type {
   PdlcAcCoverage,
@@ -307,6 +307,7 @@ export interface PdlcChangeSummary {
   readonly risk_tier: PdlcRiskTier | null
   readonly check_outcome: PdlcCheckOutcome | null
   readonly github_check_posted: boolean
+  readonly in_words?: PdlcChangeWords | null
 }
 
 export interface PdlcRiskInfo {

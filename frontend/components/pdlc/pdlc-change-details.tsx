@@ -208,7 +208,7 @@ function PendingCardAction({
               Approve
             </Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void submit('no')}>
-              Refuse
+              Don&apos;t approve
             </Button>
           </div>
         </div>

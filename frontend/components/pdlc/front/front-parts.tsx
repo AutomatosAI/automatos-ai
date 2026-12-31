@@ -145,6 +145,14 @@ export function EngineersPart(props: Omit<ClosedPartProps, 'title'>) {
   return <ClosedPart {...props} title={ENGINEERS}><PartBoundary>{props.children}</PartBoundary></ClosedPart>
 }
 
+/**
+ * What a screen reader is told when it changes. The line is there, empty, before there is anything to say: only what is
+ * added to a line it knows already is read aloud. Empty, it takes no room on the page.
+ */
+export function SaidLine({ children, className }: { readonly children: ReactNode; readonly className?: string }) {
+  return <div role="status" className={cn('empty:sr-only', className)}>{children}</div>
+}
+
 export const VIEW_ONLY = 'You can look here, but not start or approve anything. Ask a workspace admin for editor access.'
 
 export function ViewOnlyLine() {

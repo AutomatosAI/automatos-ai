@@ -22,6 +22,8 @@ export interface PdlcChangeWords {
   readonly why: string
   /** What the button that opens it says. */
   readonly action: string
+  /** The ticket it was built from, or that its release is signed on. An older server doesn't send it. */
+  readonly ticket?: { readonly href: string; readonly label: string } | null
 }
 
 export interface PdlcAppWords {
@@ -33,6 +35,11 @@ export interface PdlcAppWords {
   /** When `at_text` ("Last released", "Last checked") was: the day is the reader's, so `text` doesn't name it. */
   readonly at?: string | null
   readonly at_text?: string | null
+  /** The tests that failed, by names people can read. This and the next two: an older server doesn't send them. */
+  readonly failing?: readonly string[]
+  /** What to do now, when the last check failed or couldn't be done. */
+  readonly fix?: string | null
+  readonly check_again?: { readonly may: boolean; readonly why_not: string | null }
 }
 
 /** `text` leaves the day out: it is in `at`. */
@@ -75,6 +82,7 @@ export interface PdlcSendBackWords {
   readonly why_not: string | null
   readonly preview: string
   readonly sent_at: string | null
+  readonly sent_by?: string | null
 }
 
 /** `in_words` on one change: the sentence, what was checked, what happens next and what this person may do. */
@@ -120,8 +128,11 @@ export function listPdlcOpenChanges(appId: string): Promise<{ items: PdlcOpenCha
   return apiClient.get<{ items: PdlcOpenChange[] }>(`/api/v1/pdlc/apps/${encodeURIComponent(appId)}/open-changes`)
 }
 
-export function sendBackPdlcChange(runId: string, note: string | null): Promise<PdlcChangeProof> {
-  return apiClient.post<PdlcChangeProof>(`/api/v1/pdlc/changes/${encodeURIComponent(runId)}/send-back`, { note })
+/** `note_added` is false when someone else had sent it back already: the comment there is theirs, without this note. */
+export type PdlcSentBack = PdlcChangeProof & { readonly note_added?: boolean }
+
+export function sendBackPdlcChange(runId: string, note: string | null): Promise<PdlcSentBack> {
+  return apiClient.post<PdlcSentBack>(`/api/v1/pdlc/changes/${encodeURIComponent(runId)}/send-back`, { note })
 }
 
 export function listGithubRepos(workspaceId: string, page: number): Promise<GithubRepoPage> {

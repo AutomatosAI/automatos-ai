@@ -50,6 +50,27 @@ export function useLoaded<T>(load: (() => Promise<T>) | null, failed: string): L
   return { data, error, loading, reload }
 }
 
+const AWAY_MS = 60_000
+
+/** Asks again when someone comes back to a page that was out of sight for a minute or more: much may have happened. */
+export function useAskOnReturn(ask: () => void): void {
+  const latest = useRef(ask)
+  latest.current = ask
+  useEffect(() => {
+    let left: number | null = document.visibilityState === 'hidden' ? Date.now() : null
+    const look = () => {
+      if (document.visibilityState === 'hidden') {
+        left = Date.now()
+        return
+      }
+      if (left !== null && Date.now() - left >= AWAY_MS) latest.current()
+      left = null
+    }
+    document.addEventListener('visibilitychange', look)
+    return () => document.removeEventListener('visibilitychange', look)
+  }, [])
+}
+
 const WAIT_MS = 10_000
 
 /** Asks again every few seconds while `active`: something is running, and the page should say when it is done. */
