@@ -429,12 +429,13 @@ class SmartIntentClassifier:
             for p in (
                 "living spec", "context packet", "context manifest", "req-01", "ac-01",
                 "scorecard", "verification scorecard", "test integrity", "auto eligible", "auto_eligible",
-                "compound learning", "compound learnings", "academy drill", "supersede approval",
+                "compound learning", "compound learnings", "pdlc lesson", "pdlc lessons", "academy drill", "supersede approval",
                 "pdlc app", "pdlc apps", "pdlc change", "change timeline", "compile spec",
                 "promote to prod", "gitops", "sync composio",
                 "automation blueprint", "compose blueprint", "companion workflow", "ddef_hmac",
                 "cluster agent", "cluster agents", "pdlc clusters", "connected clusters",
-                "deploy target", "deploy targets", "hosting target", "hosting targets",
+                "deploy target", "deploy targets", "hosting target", "hosting targets", "pdlc hosting",
+                "safe to release", "changes waiting for me", "waiting for me in pdlc", "pdlc home", "pdlc front page",
             )
         ):
             return (
@@ -448,6 +449,7 @@ class SmartIntentClassifier:
                 "platform_pdlc_compile_spec",
                 "platform_pdlc_start_change",
                 "platform_pdlc_list_changes",
+                "platform_pdlc_home",
                 "platform_sync_composio_connections",
                 "platform_pdlc_compose_blueprint",
                 "platform_pdlc_get_blueprint",

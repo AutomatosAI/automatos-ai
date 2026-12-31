@@ -106,7 +106,7 @@ function testsVerdict(proof: PdlcChangeProof): { label: string; status: StatusVa
     const passed = Math.max(0, check.tests_run - failed)
     return { label: `${passed}/${check.tests_run} passed`, status: 'success' }
   }
-  if (outcome) return VERDICT_CHECK[outcome]
+  if (outcome) return VERDICT_CHECK[outcome] ?? { label: outcome, status: 'neutral' }
   return { label: check.state || 'Pending', status: 'neutral' }
 }
 

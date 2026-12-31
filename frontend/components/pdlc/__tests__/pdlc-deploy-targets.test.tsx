@@ -39,7 +39,7 @@ import type {
   PdlcDeployTargetProviderRecord,
   PdlcDeployTargetRecord,
 } from '@/lib/api/pdlc-deploy-targets'
-import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcHostingPage } from '../front/hosting-page'
 import { PdlcDeployTargetsPanel } from '../pdlc-deploy-targets-panel'
 
 const FIREBASE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -303,34 +303,18 @@ describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
   })
 })
 
-describe('PDLC tab unification and legacy /pdlc/clusters redirect', () => {
-  it('labels the tab Deploy Targets, normalizes legacy initialTab="clusters", and updates route to /pdlc/targets', async () => {
+describe('the Hosting page and the legacy /pdlc/clusters redirect', () => {
+  it('is a page of its own, called what the menu calls it, that does not say the menu again', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [], total: 0 }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') {
-        return {
-          policy: 'separate',
-          is_default: true,
-          updated_by: null,
-          updated_at: null,
-          asker_may_approve_standard: false,
-          asker_may_approve_sensitive: false,
-          sensitive_approvals_needed: 2,
-        }
-      }
-      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
       if (path === '/api/v1/pdlc/deploy-targets') return { targets: [TARGET_FIREBASE], providers: PROVIDERS }
       if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
       throw new Error(`Unexpected GET ${path}`)
     })
-
-    render(<PdlcAppsView initialTab="clusters" />)
+    render(<PdlcHostingPage />)
 
     expect(await screen.findByTestId('pdlc-deploy-targets-panel')).toBeInTheDocument()
-    const targetsTab = screen.getByRole('tab', { name: 'Deploy Targets' })
-    expect(targetsTab).toHaveAttribute('data-state', 'active')
-    expect(screen.queryByRole('tab', { name: 'Clusters' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Hosting' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /Apps|Reviews|Lessons|Deploy Targets/ })).not.toBeInTheDocument()
   })
 
   it('redirects legacy /pdlc/clusters route cleanly to /pdlc/targets', () => {

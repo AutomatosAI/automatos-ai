@@ -38,7 +38,7 @@ def _validate_target_id(raw: str) -> str:
 
 @click.group(
     "targets",
-    help="List and probe unified PDLC deploy targets (Cloud Hosting and Kubernetes Cluster Agents).",
+    help="List and probe PDLC deploy targets, the Hosting page (Cloud Hosting and Kubernetes Cluster Agents).",
 )
 def targets_group() -> None:
     pass

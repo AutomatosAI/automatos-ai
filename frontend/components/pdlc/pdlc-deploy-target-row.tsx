@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-327 Wave 1 (US-104) — Single Unified Deploy Target row inside PDLC Studio.
+ * PRD-327 Wave 1 (US-104) — one row of the Hosting page.
  * Shows provider badge, kind, status badge, region/endpoint, and live "Test connection" probe.
  */
 import { useState } from 'react'

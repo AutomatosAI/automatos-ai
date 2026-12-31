@@ -165,10 +165,11 @@ CMD_CHILDREN: Tuple[MenuChild, ...] = (
 )
 
 PDLC_CHILDREN: Tuple[MenuChild, ...] = (
-    sub_entry(PDLC_ID, "apps", "Apps & Proofs", PDLC_HREF),
-    sub_entry(PDLC_ID, "targets", "Deploy Targets", f"{PDLC_HREF}/targets"),
-    sub_entry(PDLC_ID, "reviews", "PR Review Bot", f"{PDLC_HREF}/reviews"),
-    sub_entry(PDLC_ID, "compound", "Compound Learnings", f"{PDLC_HREF}/compound"),
+    MenuChild(f"{PDLC_ID}{SUB_ENTRY_SEPARATOR}apps", "Apps", PDLC_HREF, (
+        PDLC_HREF, *(f"{PDLC_HREF}/{page}" for page in ("connect", "check", "build", "apps", "changes", "settings")))),
+    sub_entry(PDLC_ID, "targets", "Hosting", f"{PDLC_HREF}/targets"),
+    sub_entry(PDLC_ID, "reviews", "Reviews", f"{PDLC_HREF}/reviews"),
+    sub_entry(PDLC_ID, "compound", "Lessons", f"{PDLC_HREF}/compound"),
 )
 
 OPERATIONS = MenuSection("operations", "OPERATIONS", (
@@ -184,7 +185,7 @@ OPERATIONS = MenuSection("operations", "OPERATIONS", (
               "clipboard-list", "nav_assignments", ("/assignments", "/missions/", "/playbooks")),
     MenuEntry("deliv", "Deliverables", "Deliverables", "Files, code & agent output", "/deliverables",
               "package", "nav_workspace", ("/deliverables",)),
-    MenuEntry(PDLC_ID, PDLC_LABEL, PDLC_LABEL, "Apps, change proofs, deploy targets & learnings", PDLC_HREF,
+    MenuEntry(PDLC_ID, PDLC_LABEL, PDLC_LABEL, "Check your apps' changes before they go out", PDLC_HREF,
               "git-pull-request", "nav_pdlc", (PDLC_HREF,), needs=frozenset({NEED_PDLC}), children=PDLC_CHILDREN),
 ))
 

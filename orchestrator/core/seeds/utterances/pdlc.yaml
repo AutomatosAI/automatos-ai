@@ -208,6 +208,23 @@ actions:
     source: phrase_map
   - text: feature rollout status
     source: phrase_map
+  platform_pdlc_home:
+  - text: which changes are waiting for me
+    source: example
+  - text: is anything safe to release
+    source: example
+  - text: how are our apps doing in PDLC
+    source: example
+  - text: waiting for me in pdlc
+    source: phrase_map
+  - text: changes waiting for me
+    source: phrase_map
+  - text: safe to release
+    source: phrase_map
+  - text: pdlc home
+    source: phrase_map
+  - text: pdlc front page
+    source: phrase_map
   platform_sync_composio_connections:
   - text: sync my Composio dashboard connections
     source: example
@@ -280,4 +297,6 @@ actions:
   - text: connected deploy targets
     source: phrase_map
   - text: hosting targets
+    source: phrase_map
+  - text: pdlc hosting
     source: phrase_map

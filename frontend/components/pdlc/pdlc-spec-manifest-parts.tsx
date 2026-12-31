@@ -13,7 +13,7 @@ const TIER_LABELS: Record<string, string> = {
   touched_files: 'Touched files',
   neighbors_1hop: '1-hop neighbors',
   path_matched_standards: 'Repo standards',
-  compound_learnings: 'Compound learnings',
+  compound_learnings: 'Lessons',
 }
 
 function riskVariant(tier: string): StatusVariant {

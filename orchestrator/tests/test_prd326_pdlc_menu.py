@@ -49,13 +49,16 @@ def test_pdlc_menu_entry_and_sub_entries_stub_db(monkeypatch):
     assert pdlc["href"] == PDLC_HREF
     assert pdlc["icon"] == "git-pull-request"
     assert pdlc["match"] == ["/pdlc"]
-    assert pdlc["description"] == "Apps, change proofs, deploy targets & learnings"
+    assert pdlc["description"] == "Check your apps' changes before they go out"
     assert [(c["id"], c["label"], c["href"]) for c in pdlc["children"]] == [
-        ("pdlc/apps", "Apps & Proofs", "/pdlc"),
-        ("pdlc/targets", "Deploy Targets", "/pdlc/targets"),
-        ("pdlc/reviews", "PR Review Bot", "/pdlc/reviews"),
-        ("pdlc/compound", "Compound Learnings", "/pdlc/compound"),
+        ("pdlc/apps", "Apps", "/pdlc"),
+        ("pdlc/targets", "Hosting", "/pdlc/targets"),
+        ("pdlc/reviews", "Reviews", "/pdlc/reviews"),
+        ("pdlc/compound", "Lessons", "/pdlc/compound"),
     ]
+    assert pdlc["children"][0]["match"] == [
+        "/pdlc", "/pdlc/connect", "/pdlc/check", "/pdlc/build", "/pdlc/apps", "/pdlc/changes", "/pdlc/settings"]
+    assert [c["match"] for c in pdlc["children"][1:]] == [["/pdlc/targets"], ["/pdlc/reviews"], ["/pdlc/compound"]]
 
 
 def test_pdlc_menu_entry_real_db_follows_is_pdlc_enabled(monkeypatch):

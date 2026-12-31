@@ -7,6 +7,7 @@
  */
 import { useState, useRef, useEffect, type ChangeEvent, type RefObject } from 'react'
 import { Textarea } from '@/components/ui/textarea'
+import { useWordsForAuto } from '@/lib/chat/words-for-auto'
 import { useKeptChatDraft } from '@/lib/enterprise/kept-chat-draft'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import type { VisibilityType, AppUsage } from '@/types'
@@ -97,6 +98,8 @@ export function MultimodalInput({
   const [input, setInput] = useState('')
   // PRD-277 US-502: enterprise keeps the unsent text across a sign-in (does nothing elsewhere).
   useKeptChatDraft(input, setInput)
+  // What someone typed on the PDLC page for Auto: here to read again and send.
+  useWordsForAuto(input, setInput)
 
   // Safe input with default
   const safeInput = input || ''

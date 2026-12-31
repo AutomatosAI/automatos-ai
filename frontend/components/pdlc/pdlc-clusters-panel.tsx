@@ -14,6 +14,7 @@ import { listPdlcClusters, type PdlcClusterAgentRecord } from '@/lib/api/pdlc-cl
 import { errorText } from '@/lib/error-text'
 import { PdlcClusterBootstrapForm } from './pdlc-cluster-bootstrap-form'
 import { PdlcClusterRow } from './pdlc-cluster-row'
+import { SaidLine } from './front/front-parts'
 
 export interface PdlcClustersPanelProps {
   readonly canManage?: boolean
@@ -118,7 +119,7 @@ export function PdlcClustersPanel({
         </div>
       </div>
 
-      {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
+      <SaidLine className="text-xs text-muted-foreground">{statusMsg}</SaidLine>
       <LoadFailedNote error={errorMsg} loading={loading} onRetry={() => void load()} />
 
       {showConnectForm && canManage && (
@@ -138,7 +139,7 @@ export function PdlcClustersPanel({
           title="No private cluster agents connected"
           description={canManage
             ? 'Connect a private k3s, EKS, or GKE cluster with an outbound-only Helm agent — zero inbound firewall holes.'
-            : 'Ask a workspace admin to connect one.'}
+            : 'Ask an owner or admin to connect one.'}
         />
       ) : (
         <div className="space-y-3">

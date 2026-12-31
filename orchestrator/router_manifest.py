@@ -99,6 +99,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.pdlc_apps"),  # PRD-321 — PDLC apps connect, detect, and config routes
     RouterSpec("api.pdlc_approvals"),  # PRD-321 W1B — PDLC approval policy & GitHub account linking routes
     RouterSpec("api.pdlc_changes"),  # PRD-321 W1C — Prove a PR workflow, change proof views, and PDLC status
+    RouterSpec("api.pdlc_home"),  # PDLC's front page in words, an app's open changes, and sending a change back
     RouterSpec("api.pdlc_specs"),  # PRD-325 W1 — Living Specs and Context Packet previews
     RouterSpec("api.pdlc_compound"),  # PRD-325 W3 — Governed Compound Learning queue and drills
     RouterSpec("api.pdlc_reviews"),  # PRD-323 W2 — Sovereign PR Review Bot runs, metrics, start, and config routes

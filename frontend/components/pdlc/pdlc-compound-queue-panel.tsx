@@ -48,7 +48,7 @@ function togglePendingId(prev: ReadonlySet<string>, id: string, active: boolean)
   return next
 }
 
-/** PRD-325 Wave 3: Human-governed Compound Learning queue with supersede gating and diff/drill previews. */
+/** PRD-325 Wave 3: the Lessons page's queue: a person decides each one, with supersede gating and diff/drill previews. */
 export function PdlcCompoundQueuePanel({
   items, initialDecisionFilter = 'ALL', decisionFilter: controlledFilter, onDecisionFilterChange,
   total, loading = false, loadingMore = false, onLoadMore, busyIds, patchDiffs, error = null, loadError = null, onRetry,
@@ -99,11 +99,11 @@ export function PdlcCompoundQueuePanel({
   const displayCount = typeof total === 'number' ? total : filtered.length
 
   return (
-    <section aria-label="Compound Learning Queue" data-testid="pdlc-compound-queue-panel" className="rounded-xl border border-border bg-card p-5 space-y-4">
+    <section aria-label="What was learned" data-testid="pdlc-compound-queue-panel" className="rounded-xl border border-border bg-card p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-foreground">Compound Learning Queue</h2>
+            <h2 className="text-base font-semibold text-foreground">What was learned</h2>
             {!(filtered.length === 0 && (loading || loadError)) && (
               <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
                 {displayCount}
@@ -135,7 +135,7 @@ export function PdlcCompoundQueuePanel({
       {loading ? (
         <p role="status" className="text-sm text-muted-foreground">Loading…</p>
       ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
-        <p data-testid="pdlc-compound-queue-empty" className="text-sm text-muted-foreground">No compound learnings match the current view.</p>
+        <p data-testid="pdlc-compound-queue-empty" className="text-sm text-muted-foreground">No lessons to show here.</p>
       ) : (
         <div className="space-y-3">
           {filtered.map((item) => (

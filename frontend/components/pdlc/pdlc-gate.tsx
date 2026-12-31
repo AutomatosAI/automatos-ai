@@ -46,7 +46,7 @@ export function PdlcGate({ children }: PdlcGateProps) {
   }, [workspaceId, load])
 
   if (loading && !status) {
-    return <LoadingState variant="page" label="Checking PDLC module status" />
+    return <LoadingState variant="page" label="Loading" />
   }
   if (!status) {
     return <ErrorState error={error} onRetry={() => void load()} />
@@ -59,7 +59,7 @@ export function PdlcGate({ children }: PdlcGateProps) {
       >
         <h2 className="text-lg font-semibold">PDLC is not enabled for this workspace</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          {status.reason || 'Enable the PDLC module or coding sandboxes to connect apps and prove pull requests.'}
+          {status.reason || 'An owner or admin can switch it on. Then you can check changes before they go live, and release them safely.'}
         </p>
       </section>
     )

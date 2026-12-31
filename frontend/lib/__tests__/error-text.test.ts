@@ -32,11 +32,16 @@ describe('errorText', () => {
 
   it.each([
     'Invalid GitHub pull request URL. Expected https://github.com/<owner>/<repo>/pull/<number>.',
-    "App 'X' has no check_command configured. Configure checks on the PDLC Apps page first.",
     'order_id has to be a number.',
   ])('keeps a refusal that says what to do, code names and all: %s', (said) => {
     expect(errorText(refused(422, said), FAILED)).toEqual({ message: said })
     expect(errorText(refused(500, said), FAILED).message.startsWith(FAILED)).toBe(true)
+  })
+
+  it('keeps a refusal in everyday words whatever its status', () => {
+    const said = "App 'X' has no command that runs its tests. Add one on the app's own page under Apps first."
+    expect(errorText(refused(422, said), FAILED)).toEqual({ message: said })
+    expect(errorText(refused(500, said), FAILED).message).toBe(said)
   })
 
   it('takes everyday words for what they are, not for database code', () => {

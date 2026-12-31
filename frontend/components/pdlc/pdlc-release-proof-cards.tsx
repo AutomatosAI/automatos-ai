@@ -19,6 +19,7 @@ import {
 } from '@/lib/api/pdlc'
 import { errorText } from '@/lib/error-text'
 import { formatImageRefWithoutDigest, formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
+import { SaidLine } from './front/front-parts'
 
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/i
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -383,7 +384,7 @@ function StartReleaseForm({
           {submitting ? 'Starting...' : 'Start signed release'}
         </Button>
       </div>
-      {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
+      <SaidLine className="text-xs text-muted-foreground">{notice}</SaidLine>
       <ErrorNote error={error} />
     </form>
   )

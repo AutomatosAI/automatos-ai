@@ -21,11 +21,13 @@ from core.models.pdlc_apps import PdlcApp
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from core.workspaces.audit import AuditService
 from services.git_proxy.grants import GitGrantError, validate_exact_branch
+from services.pdlc import refusals
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
+from services.pdlc.plain_text import plain
 from services.pdlc.prove_pr import (
     ProvePrError,
     WorkflowConfirmationRequiredError,
-    is_pdlc_enabled,
+    why_switched_off,
 )
 from services.ticket_numbers import ticket_number
 from services.workflow_engine import confirm, people, start, store
@@ -73,10 +75,7 @@ def ensure_ticket_to_merge_workflow(
                 note="Built-in PDLC Take a ticket to a merge workflow",
             )
         except store.NameTaken:
-            raise TicketToMergeError(
-                "The 'Take a ticket to a merge' workflow is archived in this workspace. "
-                "Restore it on the Workflows page first."
-            ) from None
+            raise TicketToMergeError(refusals.archived("Take a ticket to a merge")) from None
         except IntegrityError:
             db.rollback()
             if not _retrying:
@@ -128,21 +127,19 @@ def make_ticket_branch_name(ticket_id: int, *, run_short: Optional[str] = None) 
 
 def _validate_start_inputs(workspace_id: UUID, app: PdlcApp, ticket: BoardTask) -> Tuple[str, int]:
     if app.workspace_id != workspace_id:
-        raise TicketToMergeError("PDLC app does not belong to this workspace.")
+        raise TicketToMergeError(refusals.NO_APP)
     if ticket.workspace_id != workspace_id:
-        raise TicketToMergeError("Ticket does not belong to this workspace.")
+        raise TicketToMergeError(refusals.NO_TICKET)
     if not (app.check_command or "").strip():
         raise TicketToMergeError(
-            f"App '{app.name}' has no check_command configured. Configure checks on the PDLC Apps page first."
+            f"Nobody has told us how to test {plain(app.name)}. An owner or admin has to say it first, in the app's settings."
         )
     try:
         base = validate_branch_name(str(app.default_branch or "main").strip(), field="base")
     except AppYamlError as exc:
-        raise TicketToMergeError(f"App '{app.name}' has an invalid default_branch: {exc}") from None
+        raise TicketToMergeError(refusals.setting(exc)) from None
     if ticket.workspace_seq is None:
-        raise TicketToMergeError(
-            f"Ticket {ticket.id} has no workspace ticket number and cannot be addressed by workflow checks."
-        )
+        raise TicketToMergeError("This ticket has no number yet, so we can't work on it. Make a new ticket with the same text.")
     return base, int(ticket.workspace_seq)
 
 
@@ -200,15 +197,14 @@ def start_ticket_to_merge_run(
 ) -> WorkflowRun:
     """Start a ``take-ticket-to-merge`` workflow run and record ``pdlc_change:ticket_started`` audit row."""
     base, ticket_seq = _validate_start_inputs(workspace_id, app, ticket)
-    if not is_pdlc_enabled(db, workspace_id):
-        raise TicketToMergeError("PDLC is not enabled for this workspace.")
+    if (off := why_switched_off(db, workspace_id)) is not None:
+        raise TicketToMergeError(off)
     branch = make_ticket_branch_name(ticket.id)
 
     defn, waits_confirmation = ensure_ticket_to_merge_workflow(db, workspace_id, saved_by=actor_id)
     if waits_confirmation:
         raise WorkflowConfirmationRequiredError(
-            "The 'Take a ticket to a merge' workflow requires a second person to confirm version "
-            f"{defn.latest_version} before runs can start.",
+            refusals.second_person(db, defn, actor_id),
             definition_id=defn.id,
             version=defn.latest_version,
         )

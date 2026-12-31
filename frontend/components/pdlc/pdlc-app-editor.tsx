@@ -26,6 +26,7 @@ import {
   wave3CreateFields,
   type Wave3EditorState,
 } from './pdlc-app-wave3-fields'
+import { SaidLine } from './front/front-parts'
 
 export interface PdlcAppEditorProps {
   existing?: PdlcApp | null
@@ -203,6 +204,12 @@ function mergeDetectedIntoForm(
   }
 }
 
+/** What this form would send for a repository after "Detect", with nothing typed: the short way to connect sends it. */
+export function detectedAppBody(found: PdlcAppDetectResult, name: string, branch: string, canManage: boolean): PdlcAppCreate {
+  const blank = { ...initialState(null), name, repository: found.repository, defaultBranch: branch }
+  return buildCreatePayload(mergeDetectedIntoForm(blank, found, null), canManage)
+}
+
 function BuildAndMergeFields({
   form,
   canManage,
@@ -355,7 +362,7 @@ function AppEditorFields({
 
       {!canManage && (
         <p className="text-xs text-muted-foreground">
-          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, observability, signed release settings, and sensitive paths require workspace admin permission.
+          Commands, sandbox image, timeout, mirror, forks, container build, merge policy, observability, signed release settings, and sensitive paths can only be changed by an owner or admin.
         </p>
       )}
     </>
@@ -466,7 +473,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
         onPatchWave3={patchWave3}
       />
 
-      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+      <SaidLine className="text-sm text-muted-foreground">{notice}</SaidLine>
       <ErrorNote error={error} className="text-sm" />
 
       <div className="flex flex-wrap gap-2">

@@ -33,6 +33,7 @@ from core.workspaces.models import WorkspaceMember
 from services.pdlc import approvals as pdlc_approvals_mod
 from services.pdlc import prove_pr as prove_pr_mod
 from services.pdlc.approvals import set_approval_policy, upsert_user_github_link
+from services.pdlc.change_facts import LivePull
 from services.pdlc.prove_pr import (
     PROVE_PR_WORKFLOW_NAME,
     PROVE_PR_WORKFLOW_YAML,
@@ -300,7 +301,7 @@ def test_e2e_prove_pr_sensitive_separate_posts_real_approver_names(db_session, m
     # Real approvers' display names (NOT a placeholder!) must appear in the GitHub check summary
     assert "Bob" in posted[0]["approvers"] and "Carol" in posted[0]["approvers"]
 
-    monkeypatch.setattr(pdlc_changes_api, "fetch_current_pr_head", _async_return(COMMIT_2))
+    monkeypatch.setattr(pdlc_changes_api, "pull_or_nothing", _async_return(LivePull(COMMIT_2)))
     detail = admin_c.get(f"/api/v1/pdlc/changes/{run_id}").json()
     assert detail["risk"]["tier"] == "sensitive"
     assert detail["risk"]["changed_tests"] == ["tests/test_auth.py"]

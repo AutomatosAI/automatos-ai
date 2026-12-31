@@ -147,6 +147,27 @@ def _register_list_changes(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_home(registry: ActionRegistry) -> None:
+    registry.register(ActionDefinition(
+        name="platform_pdlc_home",
+        description=(
+            "PDLC's front page for the person who asks, in plain words: the changes that wait for them (whether each is safe to "
+            "release, and why), what is happening now, how each app stands, and what was finished this week. Use its sentences "
+            "as they are: never call a change safe when its verdict is not 'safe'. Read-only."
+        ),
+        category="pdlc",
+        parameters={"type": "object", "properties": {}, "required": []},
+        permission_level="read",
+        requires_confirmation=False,
+        tags=_READ_TAGS,
+        examples=[
+            "which changes are waiting for me",
+            "is anything safe to release",
+            "how are our apps doing in PDLC",
+        ],
+    ))
+
+
 def _register_sync_composio_connections(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_sync_composio_connections",
@@ -258,7 +279,7 @@ def _register_list_deploy_targets(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_pdlc_list_deploy_targets",
         description=(
-            "List all connected PDLC deploy targets in this workspace — unifying cloud hosting "
+            "List all connected PDLC deploy targets in this workspace (the Hosting page) — unifying cloud hosting "
             "targets (e.g. Google Firebase Hosting) and outbound Kubernetes Cluster Agents — "
             "along with available provider catalog metadata. Supports optional 'provider' and "
             "'kind' ('cloud_hosting' or 'cluster_agent') filters. Read-only; never returns secrets."
@@ -297,6 +318,7 @@ def register_pdlc_concierge_actions(registry: ActionRegistry) -> None:
     _register_compile_spec(registry)
     _register_start_change(registry)
     _register_list_changes(registry)
+    _register_home(registry)
     _register_sync_composio_connections(registry)
     _register_compose_blueprint(registry)
     _register_get_blueprint(registry)

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.native_gitlab import GitLabConfigError, validate_gitlab_project_path
+from services.pdlc import refusals
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.pr_review_bot import ReviewFinding, parse_review_findings
 from services.pdlc.prove_pr import ProvePrError, WorkflowConfirmationRequiredError
@@ -123,8 +124,7 @@ def ensure_review_workflow(
             store.let_run(db, workspace_id, found.id, saved.version, saved_by)
             return found
         raise WorkflowConfirmationRequiredError(
-            f"The '{wf_name}' workflow requires a second person to confirm version "
-            f"{saved.version} before runs can start.",
+            refusals.second_person(db, found, saved_by),
             definition_id=found.id,
             version=saved.version,
         )

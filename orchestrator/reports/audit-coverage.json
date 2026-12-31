@@ -1295,6 +1295,9 @@
     "POST /api/v1/pdlc/changes/{run_id}/release": [
       "pdlc_release:started"
     ],
+    "POST /api/v1/pdlc/changes/{run_id}/send-back": [
+      "pdlc_change:sent_back"
+    ],
     "POST /api/v1/pdlc/clusters/bootstrap-token": [
       "pdlc.cluster.bootstrap_created"
     ],

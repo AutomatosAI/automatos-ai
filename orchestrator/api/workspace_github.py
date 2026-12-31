@@ -12,7 +12,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -48,8 +48,10 @@ _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/\-]+$")
 
 _GITHUB_NOT_CONNECTED_MSG = (
     "GitHub is not connected for this workspace. "
-    "Connect GitHub on Tools & Integrations before cloning a repo."
+    "Connect it on Tools & Integrations, and then try again."
 )
+_CANNOT_LIST = "GitHub did not give us the list of repositories. Try again in a moment. If it keeps happening, connect GitHub again."
+_NOT_ON_THIS_SERVER = "GitHub can't be connected this way on this server. Ask whoever runs it."
 
 
 def _get_entity_id(db: Session, workspace_id) -> str:
@@ -61,6 +63,11 @@ def _get_entity_id(db: Session, workspace_id) -> str:
     if not entity or not entity.get("composio_entity_id"):
         raise HTTPException(status_code=424, detail=_GITHUB_NOT_CONNECTED_MSG)
     return entity["composio_entity_id"]
+
+
+def _account_of(repos: List[Dict[str, Any]]) -> Optional[str]:
+    """The GitHub name a GitHub App is installed for: it only sees that account's repositories."""
+    return next((str(one["full_name"]).split("/", 1)[0] for one in repos if "/" in str(one.get("full_name") or "")), None)
 
 
 def _is_github_not_connected(error_msg: str) -> bool:
@@ -133,9 +140,10 @@ async def list_github_repos(
             repos = await native_github.list_installation_repos(
                 db, cred, fields, workspace_id=ctx.workspace_id, page=page, per_page=per_page,
             )
-            return {"repos": repos, "page": page, "per_page": per_page, "source": "github_app"}
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=502, detail=f"GitHub App API error: {exc}") from exc
+            return {"repos": repos, "page": page, "per_page": per_page, "source": "github_app", "account": _account_of(repos)}
+        except Exception as exc:  # noqa: BLE001 - any failure of the call is one answer to the person
+            logger.warning("GitHub App repositories of workspace %s could not be listed: %s", ctx.workspace_id, exc)
+            raise HTTPException(status_code=502, detail=_CANNOT_LIST) from exc
 
     if not composio_allowed():
         raise HTTPException(status_code=424, detail=_GITHUB_NOT_CONNECTED_MSG)
@@ -143,7 +151,7 @@ async def list_github_repos(
     try:
         from core.composio.client import get_composio_client
     except ImportError as err:
-        raise HTTPException(status_code=501, detail="Composio SDK not installed") from err
+        raise HTTPException(status_code=501, detail=_NOT_ON_THIS_SERVER) from err
 
     client = get_composio_client()
     entity_id = _get_entity_id(db, ctx.workspace_id)
@@ -159,7 +167,8 @@ async def list_github_repos(
         error_msg = result.get("error", "Failed to list GitHub repos")
         if _is_github_not_connected(str(error_msg)):
             raise HTTPException(status_code=424, detail=_GITHUB_NOT_CONNECTED_MSG)
-        raise HTTPException(status_code=502, detail=f"GitHub API error: {error_msg}")
+        logger.warning("GitHub repositories of workspace %s could not be listed: %s", ctx.workspace_id, error_msg)
+        raise HTTPException(status_code=502, detail=_CANNOT_LIST)
 
     # Extract repo list from Composio response
     # Structure: result.data.data.repositories (list)
@@ -194,7 +203,8 @@ async def list_github_repos(
             "updated_at": repo.get("updated_at"),
         })
 
-    return {"repos": repos, "page": page, "per_page": per_page}
+    # Whose sign-in it is does not come with the list, which also has the repositories of others that the person can see.
+    return {"repos": repos, "page": page, "per_page": per_page, "account": None}
 
 
 # ---------------------------------------------------------------------------

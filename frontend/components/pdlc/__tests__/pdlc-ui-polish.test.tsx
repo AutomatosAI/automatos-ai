@@ -38,14 +38,15 @@ import type { PdlcApp, PdlcChangeProof, PdlcIncidentContextItem, PdlcReleaseReco
 import { roomAbilities } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
 import { RoomHeader } from '@/components/rooms/room-header'
-import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcAppPage } from '../front/app-page'
+import { PdlcChangePage } from '../front/change-page'
 import {
   filterDuplicateChangedTestReasons,
   formatImageRefWithoutDigest,
   formatUtcTimestamp,
 } from '../pdlc-change-proof-helpers'
-import { PdlcChangeProofView } from '../pdlc-change-proof-view'
 import { PdlcIncidentContextBanner } from '../pdlc-incident-context-banner'
+import { answers, appPageRoutes, STATUS_ON } from './support/pdlc-fixtures'
 
 const COMMIT_A = 'a'.repeat(40)
 const DIGEST_A = `sha256:${'1'.repeat(64)}`
@@ -234,11 +235,11 @@ describe('PDLC proof helper formatting', () => {
   })
 })
 
-describe('PdlcChangeProofView polish regressions', () => {
+describe('PdlcChangePage polish regressions', () => {
   it('renders verdict strip with anchor links, deduplicates changed-test risk bullets, formats timestamps, and avoids repeating release digest', async () => {
     api.get.mockResolvedValueOnce(makeProof())
 
-    render(<PdlcChangeProofView runId="run-polish-1" />)
+    render(<PdlcChangePage runId="run-polish-1" />)
 
     const strip = await screen.findByTestId('pdlc-verdict-strip')
     expect(strip.textContent).toContain('Sensitive')
@@ -291,7 +292,7 @@ describe('PdlcChangeProofView polish regressions', () => {
       }),
     )
 
-    render(<PdlcChangeProofView runId="run-polish-1" />)
+    render(<PdlcChangePage runId="run-polish-1" />)
     const riskSection = await screen.findByTestId('pdlc-risk-section')
     expect(riskSection.textContent).not.toContain('Risk evaluation has not completed yet.')
     expect(riskSection.textContent).toContain('tests/test_server.py')
@@ -327,7 +328,7 @@ describe('PdlcChangeProofView polish regressions', () => {
       }),
     )
 
-    render(<PdlcChangeProofView runId="run-polish-1" />)
+    render(<PdlcChangePage runId="run-polish-1" />)
     const strip = await screen.findByTestId('pdlc-verdict-strip')
     expect(strip.textContent).toContain('Alert rules')
     expect(strip.textContent).toContain('Failed')
@@ -373,7 +374,7 @@ describe('PdlcChangeProofView polish regressions', () => {
       }),
     )
 
-    render(<PdlcChangeProofView runId="run-polish-1" />)
+    render(<PdlcChangePage runId="run-polish-1" />)
     const strip2 = await screen.findByTestId('pdlc-verdict-strip')
     expect(strip2.textContent).toContain('Tests')
     expect(strip2.textContent).toContain('Failed')
@@ -488,8 +489,8 @@ describe('PdlcIncidentContextBanner primary CTA and collapse toggle', () => {
   })
 })
 
-describe('PdlcAppsView responsive controls and RoomHeader pluralization', () => {
-  it('renders readable app select, responsive baseline SHA input placeholder, and Releasable badge', async () => {
+describe('PdlcAppPage responsive controls and RoomHeader pluralization', () => {
+  it('renders a responsive baseline SHA input placeholder, and Releasable badge', async () => {
     const app: PdlcApp = {
       id: 'app-rel',
       workspace_id: 'ws-1',
@@ -514,46 +515,14 @@ describe('PdlcAppsView responsive controls and RoomHeader pluralization', () => 
       created_at: ISO_MICRO,
       updated_at: ISO_MICRO,
     }
-    api.get.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/pdlc/apps') return { items: [app], total: 1 }
-      if (path === '/api/v1/pdlc/apps/app-rel/protection') {
-        return {
-          app_id: 'app-rel',
-          repository: app.repository,
-          branch: 'main',
-          status: 'protected',
-          protected: true,
-          requires_check: true,
-          requires_our_app: true,
-          expected_check_name: 'automatos/approved (main)',
-          expected_app_id: 1,
-          missing_reasons: [],
-        }
-      }
-      if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-      if (path === '/api/v1/pdlc/approval-policy') {
-        return {
-          policy: 'separate',
-          is_default: true,
-          updated_by: null,
-          updated_at: null,
-          asker_may_approve_standard: false,
-          asker_may_approve_sensitive: false,
-          sensitive_approvals_needed: 2,
-        }
-      }
-      if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
-      throw new Error(`Unexpected GET ${path}`)
-    })
-
-    render(<PdlcAppsView />)
+    api.get.mockImplementation(answers(appPageRoutes({ '/api/v1/pdlc/apps/app-rel': app, '/api/v1/pdlc/apps/app-rel/': { items: [], environments: [], missing_reasons: [], protected: true } })))
+    render(<PdlcAppPage appId="app-rel" status={STATUS_ON} />)
 
     expect(await screen.findByText('Releasable')).toBeTruthy()
     expect(screen.getByText('Container build')).toBeTruthy()
-    const select = screen.getByLabelText('App')
-    expect(select.className).toContain('min-w-0')
     const shaInput = screen.getByLabelText('Baseline commit SHA for pdlc-sandbox-demo')
-    expect(shaInput).toHaveAttribute('placeholder', '40-char commit SHA on main')
+    expect(shaInput).toHaveAttribute('placeholder', '40-char commit SHA on main, or empty for the latest')
+    expect(shaInput.className).toContain('min-w-0')
   })
 
   it('pluralizes people and agents cleanly in RoomHeader', async () => {

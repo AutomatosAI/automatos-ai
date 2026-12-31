@@ -1,5 +1,5 @@
 {
-  "route_count": 1355,
+  "route_count": 1358,
   "routes": [
     {
       "method": "GET",
@@ -4019,6 +4019,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/pdlc/apps/{app_id}/open-changes"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/pdlc/apps/{app_id}/promotions"
     },
     {
@@ -4080,6 +4084,10 @@
     {
       "method": "GET",
       "path": "/api/v1/pdlc/changes/{run_id}/scorecard"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pdlc/changes/{run_id}/send-back"
     },
     {
       "method": "GET",
@@ -4188,6 +4196,10 @@
     {
       "method": "POST",
       "path": "/api/v1/pdlc/gitops/reconcile-webhook"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pdlc/home"
     },
     {
       "method": "GET",

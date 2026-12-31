@@ -20,29 +20,15 @@ vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => ({
   usePlacementBase: () => 'classic',
 }))
 
-import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcAppPage } from '../front/app-page'
+import { PdlcCompoundQueue } from '../pdlc-compound-queue'
 import { PdlcBlueprintPanel } from '../pdlc-blueprint-panel'
 import { PdlcClustersPanel } from '../pdlc-clusters-panel'
 import { PdlcDeployTargetsPanel } from '../pdlc-deploy-targets-panel'
 import { PdlcEnvironmentsPanel } from '../pdlc-environments-panel'
-
-const APP = {
-  id: 'app-1',
-  name: 'Checkout',
-  repository: 'acme/checkout',
-  folder: '',
-  default_branch: 'main',
-  level: 'checkable',
-  sensitive_paths: [],
-  main_baseline: null,
-}
+import { answers, APP_CHECKABLE, appPageRoutes, STATUS_ON } from './support/pdlc-fixtures'
 
 function answer(path: string): unknown {
-  if (path === '/api/v1/pdlc/apps') return { items: [APP], total: 1 }
-  if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-  if (path === '/api/v1/pdlc/approval-policy') return { policy: 'separate', is_default: true, sensitive_approvals_needed: 2 }
-  if (path.endsWith('/protection')) return { status: 'protected', protected: true, missing_reasons: [] }
-  if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
   if (path.includes('/environments')) return { environments: [] }
   if (path.includes('/blueprints')) return { blueprints: [] }
   if (path.startsWith('/api/v1/pdlc/deploy-targets')) return { targets: [], providers: [] }
@@ -88,18 +74,21 @@ describe('a list that could not load', () => {
 })
 
 describe('someone who may only look', () => {
-  const ACTIONS = ['Connect app', 'Edit']
+  const ACTIONS = ['Run main baseline', 'Edit']
+  const LINKS = ['Check a change', 'Build something new']
+  const open = async () => {
+    api.get.mockImplementation(answers(appPageRoutes()))
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
+    await screen.findByRole('heading', { level: 1, name: APP_CHECKABLE.name })
+  }
 
   it('is told so, and is offered nothing they would be refused', async () => {
     member.role = 'viewer'
-    window.history.replaceState(null, '', '/pdlc?open=connect')
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
-    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask a workspace admin for editor access.')
+    await open()
+    expect(screen.getByTestId('read-only-line').textContent).toContain('Ask an owner or admin for editor access.')
     ACTIONS.forEach((name) => expect(screen.queryByRole('button', { name })).toBeNull())
-    expect(screen.queryByText('Prove a pull request')).toBeNull()
+    LINKS.forEach((name) => expect(screen.queryByRole('link', { name })).toBeNull())
     expect(screen.queryByLabelText(/^Baseline/)).toBeNull()
-    expect(screen.queryByTestId('pdlc-app-editor-anchor')).toBeNull()
     expect(screen.queryByText(/Apply the 3-stage preset/)).toBeNull()
   })
 
@@ -116,44 +105,20 @@ describe('someone who may only look', () => {
 
   it('an editor still gets every one of them', async () => {
     member.role = 'editor'
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
+    await open()
     ACTIONS.forEach((name) => expect(screen.getByRole('button', { name })).toBeTruthy())
-    expect(screen.getByText('Prove a pull request')).toBeTruthy()
+    LINKS.forEach((name) => expect(screen.getByRole('link', { name })).toBeTruthy())
     expect(screen.queryByTestId('read-only-line')).toBeNull()
   })
 })
 
-describe('changing tab', () => {
-  const tab = (name: RegExp) => screen.getByRole('tab', { name })
-  const open = (name: RegExp) => {
-    fireEvent.mouseDown(tab(name))
-    fireEvent.click(tab(name))
-  }
-
-  it('keeps what was typed, and the address follows without a page change', async () => {
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
-    const link = 'https://github.com/acme/checkout/pull/42'
-    const box = () => screen.getByPlaceholderText<HTMLInputElement>(/github\.com.*pull/i)
-    fireEvent.change(box(), { target: { value: link } })
-
-    open(/Deploy Targets/)
-    await waitFor(() => expect(window.location.pathname).toBe('/pdlc/targets'))
-    open(/^Apps/)
-    await waitFor(() => expect(window.location.pathname).toBe('/pdlc'))
-    expect(box().value).toBe(link)
-  })
-
-  it('keeps the filters when a filtered list cannot load, so another can be tried', async () => {
+describe('the lessons', () => {
+  it('keep the filters when a filtered list cannot load, so another can be tried', async () => {
     api.get.mockImplementation(async (path: string) => {
-      if (!path.startsWith('/api/v1/pdlc/compound')) return answer(path)
       if (path.includes('decision=REJECT')) throw Object.assign(new Error('Internal Server Error'), { status: 500 })
       return { items: [], total: 0 }
     })
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
-    open(/Compound/)
+    render(<PdlcCompoundQueue />)
     await screen.findByTestId('pdlc-compound-queue-empty')
     fireEvent.click(screen.getByRole('button', { name: 'REJECT' }))
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
@@ -163,39 +128,17 @@ describe('changing tab', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
-  it('opens Apps for a tab that does not exist, whatever its name', async () => {
-    window.history.replaceState(null, '', '/pdlc?tab=constructor')
-    render(<PdlcAppsView />)
-    expect(await screen.findByText('Checkout')).toBeTruthy()
-    expect(screen.getByRole('tab', { selected: true }).textContent).toMatch(/^Apps/)
-    window.history.replaceState(null, '', '/pdlc')
-  })
-
-  it('keeps a reason half typed on a learning, and reads the list again', async () => {
+  it('keep a reason that was typed when the answer could not be saved', async () => {
     const learning = {
       id: 'l-1', title: 'Retry uploads', statement: 'Retry once.', kind: 'invariant', status: 'pending', decision: 'ACCEPT',
       target_artifact: 'AGENTS.md', conflicting_rule_ids: [], stale_paths: [], stage_b1_decision: 'ACCEPT', stage_b2_nli: null,
     }
-    api.get.mockImplementation(async (path: string) =>
-      path.startsWith('/api/v1/pdlc/compound') ? { items: [learning], total: 1 } : answer(path))
-    const reads = () => api.get.mock.calls.filter(([path]) => String(path).startsWith('/api/v1/pdlc/compound')).length
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
-    open(/Compound/)
+    api.get.mockResolvedValue({ items: [learning], total: 1 })
+    render(<PdlcCompoundQueue />)
     fireEvent.change(await screen.findByLabelText('Reason for Retry uploads'), { target: { value: 'We already do' } })
-    const before = reads()
-    open(/^Apps/)
-    open(/Compound/)
-    await waitFor(() => expect(reads()).toBe(before + 1))
+    api.post.mockRejectedValueOnce(Object.assign(new Error('Internal Server Error'), { status: 500 }))
+    fireEvent.click(screen.getByRole('button', { name: /^Reject/ }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not reject')
     expect(screen.getByLabelText<HTMLInputElement>('Reason for Retry uploads').value).toBe('We already do')
-  })
-
-  it('loads a tab only once it is opened', async () => {
-    render(<PdlcAppsView />)
-    await screen.findByText('Checkout')
-    const asked = () => api.get.mock.calls.some(([path]) => String(path).startsWith('/api/v1/pdlc/deploy-targets'))
-    expect(asked()).toBe(false)
-    open(/Deploy Targets/)
-    await waitFor(() => expect(asked()).toBe(true))
   })
 })

@@ -174,7 +174,7 @@ def _build_propose_pr_payload(
     return body
 
 
-@click.group("compound", help="Manage PRD-325 Wave 3 compound learnings and academy drills (human auth).")
+@click.group("compound", help="Manage compound learnings (the Lessons page) and academy drills (human auth).")
 def compound_group() -> None:
     pass
 

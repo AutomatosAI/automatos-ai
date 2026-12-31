@@ -22,7 +22,7 @@ Chat idea with Auto
   -> 6. Staging (Allowlist — [STG] prefix, human staging confirmation)
   -> 7. Single Unified Approval Card (blueprint_approval@1, separation of duties)
   -> 8. Production (Live HA — 2 replicas, isolated HMAC secret, auto-rollback)
-  -> 9. Post-Deploy Compound Learnings (clickable links on change_timeline@1)
+  -> 9. Lessons after the release (clickable links on change_timeline@1)
 ```
 
 ### Step 1 — Describe the idea in chat with Auto
@@ -115,8 +115,8 @@ Whenever `prod` runs more than one replica, Automatos emits an explicit guardrai
 - [ ] **Idempotent webhook handling:** Retrying the same event with the same delivery ID returns an idempotent `200` without sending duplicate notifications.
 - [ ] **Runbook & alert hooks present:** `docs/runbook.md` and `ops/alerts.yml` are linked for `verify-traceable` readiness.
 
-### Step 9 — Post-Deploy Compound Learnings on `change_timeline@1`
-After production rollout, governed **Compound Learnings** (invariants, pitfalls, test cases, and spec deltas extracted from PR reviews and operational verification) attach directly to the **Compound Learnings** stage of `change_timeline@1`:
+### Step 9 — Lessons after the release on `change_timeline@1`
+After production rollout, **Lessons** (governed compound learnings: invariants, pitfalls, test cases, and spec deltas extracted from PR reviews and operational verification) attach directly to the **Lessons** stage of `change_timeline@1`:
 - **In chat (`ChangeTimelineCard`):** Shows a compact learning count badge and direct link to inspect learnings.
 - **In PDLC Studio (`PdlcChangeTimeline`):** Displays clickable learning badges with kind and governance status (`merged`, `applied_to_memory`, `patch_proposed`, `pending`) so teams can review and feed verified lessons into future Context Packets.
 

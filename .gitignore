@@ -66,6 +66,8 @@ Thumbs.db
 # Other generated files
 dist/
 build/
+# The page at /pdlc/build is source, not output.
+!frontend/app/pdlc/build/
 orchestrator/.env
 
 # No SQLite databases

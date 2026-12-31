@@ -323,6 +323,9 @@ _PLATFORM_KEYWORDS = {
     "platform_pdlc_list_changes": [  # PRD-326 US-101
         "list pdlc changes", "pdlc changes", "change timeline", "feature rollout status",
     ],
+    "platform_pdlc_home": [
+        "waiting for me in pdlc", "changes waiting for me", "safe to release", "pdlc home", "pdlc front page",
+    ],
     "platform_sync_composio_connections": [  # PRD-326 US-101
         "sync composio", "sync composio connections", "reconcile composio",
     ],
@@ -336,7 +339,7 @@ _PLATFORM_KEYWORDS = {
         "list cluster agents", "pdlc clusters", "connected clusters", "outbound cluster agent",
     ],
     "platform_pdlc_list_deploy_targets": [  # PRD-327 US-103
-        "list deploy targets", "pdlc deploy targets", "connected deploy targets", "hosting targets",
+        "list deploy targets", "pdlc deploy targets", "connected deploy targets", "hosting targets", "pdlc hosting",
     ],
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",

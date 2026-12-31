@@ -1,10 +1,11 @@
 /**
  * PRD-321 Wave 1C — Typed API client for PDLC apps, approval policy, GitHub link,
- * and Change Proof runs (`/api/v1/pdlc/*`). All calls flow through `apiClient`.
+ * and change runs (`/api/v1/pdlc/*`). All calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'
 import type { PdlcChangeProofSpec, PdlcContextManifest } from './pdlc-specs'
 import type { PdlcVerificationScorecard } from './pdlc-scorecard'
+import type { PdlcChangeInWords, PdlcChangeWords } from './pdlc-words'
 
 export type {
   PdlcAcCoverage,
@@ -148,7 +149,6 @@ export type PdlcAppUpdate = Partial<Omit<PdlcAppCreate, 'repository' | 'folder'>
 
 export interface PdlcAppDetectResult {
   readonly repository: string
-  readonly branch: string
   readonly folder: string
   readonly name?: string | null
   readonly setup_command: string | null
@@ -192,11 +192,10 @@ export interface PdlcAppDetectResult {
     readonly window_seconds?: number | null
   } | null
   readonly sensitive_paths?: readonly string[]
+  readonly needs_packages?: boolean
   readonly source?: string
   readonly notes?: readonly string[]
 }
-
-export type PdlcDetectedApp = PdlcAppDetectResult
 
 export interface PdlcVerifyTraceableResponse {
   readonly status: 'running' | 'completed'
@@ -235,15 +234,6 @@ export interface PdlcBranchProtection {
   readonly expected_check_name: string
   readonly expected_app_id: number | null
   readonly missing_reasons: readonly string[]
-}
-
-export interface PdlcBaselineStatus {
-  readonly app_id: string
-  readonly run_id: string
-  readonly status: 'running' | 'idle'
-  readonly commit: string | null
-  readonly level: PdlcAppLevel
-  readonly baseline: PdlcMainBaseline | null
 }
 
 export interface PdlcBaselineResponse {
@@ -298,8 +288,6 @@ export interface PdlcModuleStatus {
   readonly release_workflow?: PdlcWorkflowSummary
 }
 
-export type PdlcChangesStatus = PdlcModuleStatus
-
 export interface PdlcChangeSummary {
   readonly run_id: string
   readonly workflow_kind?: PdlcWorkflowKind
@@ -318,6 +306,7 @@ export interface PdlcChangeSummary {
   readonly risk_tier: PdlcRiskTier | null
   readonly check_outcome: PdlcCheckOutcome | null
   readonly github_check_posted: boolean
+  readonly in_words?: PdlcChangeWords | null
 }
 
 export interface PdlcRiskInfo {
@@ -655,6 +644,7 @@ export interface PdlcChangeProof {
   readonly spec?: PdlcChangeProofSpec | null
   readonly context_manifests?: readonly PdlcContextManifest[]
   readonly scorecard?: PdlcVerificationScorecard | null
+  readonly in_words?: PdlcChangeInWords | null
 }
 
 export interface ProvePrRequest {
@@ -703,17 +693,12 @@ export function deletePdlcApp(appId: string): Promise<{ deleted: boolean; id: st
   return apiClient.delete<{ deleted: boolean; id: string }>(`${APPS}/${encodeURIComponent(appId)}`)
 }
 
+/** Without a `commit`: the latest one on the app's branch. The answer names the one that was taken. */
 export function runPdlcBaseline(
   appId: string,
-  body: { commit: string; run_id?: string },
+  body: { commit?: string; run_id?: string },
 ): Promise<PdlcBaselineResponse> {
   return apiClient.post<PdlcBaselineResponse>(`${APPS}/${encodeURIComponent(appId)}/baseline`, body)
-}
-
-export function getPdlcBaselineStatus(appId: string, runId: string): Promise<PdlcBaselineStatus> {
-  return apiClient.get<PdlcBaselineStatus>(
-    `${APPS}/${encodeURIComponent(appId)}/baseline/${encodeURIComponent(runId)}`,
-  )
 }
 
 export function getPdlcProtection(appId: string): Promise<PdlcBranchProtection> {

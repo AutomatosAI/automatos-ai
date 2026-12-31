@@ -1,4 +1,4 @@
-/** PRD-321 Wave 3C: PdlcIncidentContextBanner, PdlcAppsView Wave 3 editor/verification, and adversarial regressions. */
+/** PRD-321 Wave 3C: PdlcIncidentContextBanner, PdlcAppPage Wave 3 editor/verification, and adversarial regressions. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -29,8 +29,9 @@ vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
 })
 
 import type { PdlcApp, PdlcIncidentContextItem } from '@/lib/api/pdlc'
-import { PdlcAppsView } from '../pdlc-apps-view'
+import { PdlcAppPage } from '../front/app-page'
 import { PdlcIncidentContextBanner } from '../pdlc-incident-context-banner'
+import { answers, appPageRoutes, STATUS_ON } from './support/pdlc-fixtures'
 
 const COMMIT_A = 'a'.repeat(40)
 const DIGEST_A = `sha256:${'1'.repeat(64)}`
@@ -63,40 +64,11 @@ function makeApp(overrides: Partial<PdlcApp> = {}): PdlcApp {
   }
 }
 
-function mockAppsViewGets(app: PdlcApp) {
-  api.get.mockImplementation(async (path: string) => {
-    if (path === '/api/v1/pdlc/apps') return { items: [app], total: 1 }
-    if (path === `/api/v1/pdlc/apps/${app.id}/protection`) {
-      return {
-        app_id: app.id,
-        repository: app.repository,
-        branch: app.default_branch,
-        status: 'protected',
-        protected: true,
-        requires_check: true,
-        requires_our_app: true,
-        expected_check_name: 'automatos/approved (main)',
-        expected_app_id: 1,
-        missing_reasons: [],
-      }
-    }
-    if (path.startsWith('/api/v1/pdlc/changes')) return { items: [], total: 0 }
-    if (path === '/api/v1/pdlc/approval-policy') {
-      return {
-        policy: 'separate',
-        is_default: true,
-        updated_by: null,
-        updated_at: null,
-        asker_may_approve_standard: false,
-        asker_may_approve_sensitive: false,
-        sensitive_approvals_needed: 2,
-      }
-    }
-    if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
-    if (path.includes('/environments')) return { environments: [] }
-    if (path.includes('/blueprints')) return { blueprints: [] }
-    throw new Error(`Unexpected GET ${path}`)
-  })
+function mockAppPageGets(app: PdlcApp) {
+  api.get.mockImplementation(answers(appPageRoutes({
+    [`/api/v1/pdlc/apps/${app.id}`]: app,
+    [`/api/v1/pdlc/apps/${app.id}/`]: { items: [], environments: [], missing_reasons: [], protected: true },
+  })))
 }
 
 beforeEach(() => {
@@ -215,7 +187,7 @@ describe('PdlcIncidentContextBanner (US-303)', () => {
   })
 })
 
-describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions', () => {
+describe('PdlcAppPage Wave 3 level verification, editor fields, and regressions', () => {
   it('supports Verify traceable, Verify releasable, and Wave 3 editor fields for admins', async () => {
     const appReady = makeApp({
       runbook_path: 'docs/runbook.md',
@@ -225,7 +197,7 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
       release_executor_name: 'prod-k8s',
       release_template_name: 'rollout-image',
     })
-    mockAppsViewGets(appReady)
+    mockAppPageGets(appReady)
 
     api.post
       .mockResolvedValueOnce({ status: 'running', run_id: 'tr-1', app_id: 'app-w3', commit: COMMIT_A })
@@ -249,7 +221,7 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
         app: { ...appReady, level: 'releasable' },
       })
 
-    render(<PdlcAppsView baselinePollMs={0} />)
+    render(<PdlcAppPage appId={appReady.id} status={STATUS_ON} pollMs={0} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Verify traceable' }))
     await waitFor(() => {
       expect(api.post).toHaveBeenNthCalledWith(1, '/api/v1/pdlc/apps/app-w3/verify-traceable', {})
@@ -269,7 +241,7 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
 
   it('populates Wave 3 observability and release fields from /detect and saves diffs on edit', async () => {
     const appBase = makeApp({ id: 'app-edit-w3' })
-    mockAppsViewGets(appBase)
+    mockAppPageGets(appBase)
     api.post.mockResolvedValueOnce({
       repository: 'acme/checkout',
       branch: 'main',
@@ -298,7 +270,7 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
     })
     api.patch.mockResolvedValueOnce({ ...appBase, runbook_path: 'docs/runbook.md' })
 
-    render(<PdlcAppsView />)
+    render(<PdlcAppPage appId={appBase.id} status={STATUS_ON} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.click(screen.getByRole('button', { name: 'Detect from protected branch' }))
 
@@ -337,10 +309,10 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
       runbook_path: 'docs/runbook.md',
       alert_rules_path: 'monitoring/alerts',
     })
-    mockAppsViewGets(appReady)
+    mockAppPageGets(appReady)
     api.post.mockResolvedValue({ status: 'running', run_id: 'tr-unmount', app_id: 'app-unmount', commit: COMMIT_A })
 
-    const { unmount } = render(<PdlcAppsView baselinePollMs={50} />)
+    const { unmount } = render(<PdlcAppPage appId={appReady.id} status={STATUS_ON} pollMs={50} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Verify traceable' }))
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
     unmount()
@@ -350,9 +322,9 @@ describe('PdlcAppsView Wave 3 level verification, editor fields, and regressions
 
   it('Finding #4: warns inline and blocks form submission when a private key PEM is pasted', async () => {
     const appBase = makeApp({ id: 'app-priv-guard' })
-    mockAppsViewGets(appBase)
+    mockAppPageGets(appBase)
 
-    render(<PdlcAppsView />)
+    render(<PdlcAppPage appId={appBase.id} status={STATUS_ON} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Cosign public key PEM (optional)'), {
       target: { value: '-----BEGIN EC PRIVATE KEY-----\nFAKE\n-----END EC PRIVATE KEY-----' },

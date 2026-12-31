@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-327 Wave 1 (US-104) — Unified PDLC Deploy Targets Panel.
+ * PRD-327 Wave 1 (US-104) — the Hosting page's list.
  * Surfaces Cloud Hosting targets (Firebase Hosting, AWS Amplify) and Private Kubernetes
  * Cluster Agents side by side with kind filters, live connection probing, and full
  * embedded Day-2 cluster management via `<PdlcClustersPanel />`.
@@ -65,7 +65,7 @@ function useDeployTargetsList() {
       }
     } catch (err) {
       if (gen === reqGenRef.current) {
-        setErrorMsg(errorText(err, 'Could not load deploy targets.'))
+        setErrorMsg(errorText(err, 'Could not load your hosting.'))
       }
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
@@ -81,12 +81,14 @@ function useDeployTargetsList() {
 
 export interface PdlcDeployTargetsPanelProps {
   readonly canManage?: boolean
+  /** Opens the form that connects a private cluster (`/pdlc/targets?connect=cluster`). */
+  readonly openCluster?: boolean
 }
 
-export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPanelProps) {
+export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }: PdlcDeployTargetsPanelProps) {
   const { targets, providers, loading, errorMsg, load } = useDeployTargetsList()
   const [filter, setFilter] = useState<TargetFilter>('all')
-  const [connectClusterTick, setConnectClusterTick] = useState(0)
+  const [connectClusterTick, setConnectClusterTick] = useState(openCluster ? 1 : 0)
   /** Nothing could be loaded, so no count and no "none" is true. */
   const unknown = errorMsg !== null && targets.length === 0
 
@@ -111,11 +113,11 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
 
   return (
     <div data-testid="pdlc-deploy-targets-panel" className="space-y-6">
-      <section aria-label="Deploy targets" className="space-y-4">
+      <section aria-label="Connected hosting" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Rocket className="h-4 w-4 text-primary" aria-hidden="true" />
-            <h2 className="text-lg font-semibold text-foreground">Deploy Targets</h2>
+            <h2 className="text-lg font-semibold text-foreground">Connected hosting</h2>
             {!unknown && <span className="text-xs text-muted-foreground">({targets.length})</span>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -146,7 +148,7 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter deploy targets">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter hosting">
           {FILTER_OPTIONS.map((option) => {
             const count = option.id === 'all'
               ? targets.length
@@ -172,14 +174,14 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
         <LoadFailedNote error={errorMsg} loading={loading} onRetry={() => void load()} />
 
         {loading && targets.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Loading deploy targets…</p>
+          <p className="text-xs text-muted-foreground">Loading hosting…</p>
         ) : unknown ? null : filteredTargets.length === 0 ? (
           <EmptyState
             icon={filter === 'cluster_agent' ? Server : Rocket}
-            title={filter === 'cloud_hosting' ? 'No cloud hosting targets connected' : 'No deploy targets connected'}
+            title={filter === 'cloud_hosting' ? 'No cloud hosting connected' : 'No hosting connected'}
             description={canManage
               ? 'Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases.'
-              : 'Ask a workspace admin to connect one.'}
+              : 'Ask an owner or admin to connect one.'}
           />
         ) : (
           <div className="space-y-3" data-testid="pdlc-deploy-targets-list">

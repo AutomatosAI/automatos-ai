@@ -24,7 +24,7 @@ import {
 } from '@/lib/api/pdlc-compound'
 import { PdlcCompoundQueuePanel } from '../pdlc-compound-queue-panel'
 import { canProposePr } from '../pdlc-compound-queue-parts'
-import { PdlcCompoundQueueTab } from '../pdlc-compound-queue-tab'
+import { PdlcCompoundQueue } from '../pdlc-compound-queue'
 
 const PATCH_SHA = 'b'.repeat(64)
 
@@ -81,7 +81,7 @@ afterEach(cleanup)
 describe('PdlcCompoundQueuePanel', () => {
   it('renders empty queue state when no learnings exist', () => {
     render(<PdlcCompoundQueuePanel items={[]} />)
-    expect(screen.getByTestId('pdlc-compound-queue-empty').textContent).toContain('No compound learnings')
+    expect(screen.getByTestId('pdlc-compound-queue-empty').textContent).toContain('No lessons to show here')
   })
 
   it('enables Propose PR for ACCEPT, renders real NLI relation, and shows safe PR link only', async () => {
@@ -247,14 +247,14 @@ describe('PdlcCompoundQueuePanel', () => {
   })
 })
 
-describe('PdlcCompoundQueueTab server filtering and pagination', () => {
+describe('PdlcCompoundQueue server filtering and pagination', () => {
   it('passes decision filter to list API and appends pages via Load more', async () => {
     api.get
       .mockResolvedValueOnce({ items: [makeLearning({ id: 'p1' })], total: 2 })
       .mockResolvedValueOnce({ items: [makeLearning({ id: 'p2' })], total: 2 })
       .mockResolvedValueOnce({ items: [makeLearning({ id: 'p3', decision: 'REJECT' })], total: 1 })
 
-    render(<PdlcCompoundQueueTab />)
+    render(<PdlcCompoundQueue />)
     await screen.findByTestId('compound-card-p1')
     expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?limit=50&offset=0')
 

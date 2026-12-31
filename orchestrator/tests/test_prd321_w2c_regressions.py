@@ -316,11 +316,11 @@ def test_minor3_start_ticket_to_merge_run_enforces_workspace_match(db_session, m
     ws1, users1, app1, ticket1 = _seed_workspace(db_session, multi_person=False)
     ws2, _, app2, ticket2 = _seed_workspace(db_session, multi_person=False)
 
-    with pytest.raises(TicketToMergeError, match="app"):
+    with pytest.raises(TicketToMergeError, match="no such app"):
         start_ticket_to_merge_run(
             db_session, ws1.id, actor_id=users1["owner"].id, created_by="owner", app=app2, ticket=ticket1,
         )
-    with pytest.raises(TicketToMergeError, match="Ticket"):
+    with pytest.raises(TicketToMergeError, match="no such ticket"):
         start_ticket_to_merge_run(
             db_session, ws1.id, actor_id=users1["owner"].id, created_by="owner", app=app1, ticket=ticket2,
         )

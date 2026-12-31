@@ -23,6 +23,7 @@ import type { PdlcApp } from '@/lib/api/pdlc'
 import { errorText } from '@/lib/error-text'
 import { formatUtcTimestamp, useCanActPdlc } from './pdlc-change-proof-helpers'
 import { PdlcReviewConfigEditor } from './pdlc-review-config-editor'
+import { SaidLine } from './front/front-parts'
 
 function safeHttpsUrl(url: string | null | undefined): string | null {
   if (!url) return null
@@ -104,7 +105,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
     event.preventDefault()
     const trimmed = prUrl.trim()
     if (!trimmed) {
-      setStartError('Enter a GitHub pull request URL first.')
+      setStartError('Paste the link to the change first.')
       return
     }
     setStarting(true)
@@ -117,7 +118,7 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
       setPrUrl('')
       onStarted()
     } catch (err) {
-      if (mountedRef.current) setStartError(errorText(err, 'Could not start PR review.'))
+      if (mountedRef.current) setStartError(errorText(err, 'The review did not start.'))
     } finally {
       if (mountedRef.current) setStarting(false)
     }
@@ -128,18 +129,18 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      aria-label="Run ad-hoc PR review"
+      aria-label="Review a change now"
       className="rounded-xl border border-border bg-card p-4 space-y-3"
     >
       <div className="space-y-1">
-        <h3 className="text-base font-semibold text-foreground">Run ad-hoc PR / MR review</h3>
+        <h2 className="text-base font-semibold text-foreground">Review a change now</h2>
         <p className="text-xs text-muted-foreground">
-          Trigger an automated multi-lens review against any accessible GitHub pull request or GitLab merge request.
+          We read the change from several angles, and list what we find. It can be any change your workspace can see.
         </p>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1 space-y-1">
-          <Label htmlFor="pdlc-review-pr-url">GitHub PR or GitLab MR URL</Label>
+          <Label htmlFor="pdlc-review-pr-url">The link to it, on GitHub or GitLab</Label>
           <Input
             id="pdlc-review-pr-url"
             type="url"
@@ -150,34 +151,29 @@ function StartReviewBar({ onStarted }: { onStarted: () => void }) {
           />
         </div>
         <Button type="submit" disabled={starting}>
-          {starting ? 'Starting...' : 'Run PR Review'}
+          {starting ? 'Starting…' : 'Review it'}
         </Button>
       </div>
-      {startResult && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success/10 p-2.5 text-xs text-foreground"
-        >
-          <span>
-            Started review run <strong className="font-mono">{startResult.run_id}</strong> for{' '}
-            <span className="font-mono">
-              {startResult.repo}#{startResult.pull}
-            </span>{' '}
-            ({startResult.state}).
-          </span>
-          {safeStartedPrUrl && (
-            <a
-              href={safeStartedPrUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 underline hover:text-primary"
-            >
-              Open PR
-              <ExternalLink className="h-3 w-3" aria-hidden="true" />
-            </a>
-          )}
-        </div>
-      )}
+      <SaidLine>
+        {startResult && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success/10 p-2.5 text-xs text-foreground">
+            <span>
+              The review of {startResult.repo}#{startResult.pull} has started.
+            </span>
+            {safeStartedPrUrl && (
+              <a
+                href={safeStartedPrUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline hover:text-primary"
+              >
+                Open the change
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        )}
+      </SaidLine>
       <ErrorNote error={startError} className="text-sm" />
     </form>
   )
@@ -439,9 +435,9 @@ function ReviewRunsSection({
 }) {
   const canAct = useCanActPdlc()
   return (
-    <section aria-label="Recent PR reviews" className="space-y-3">
+    <section aria-label="Recent reviews" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold text-foreground">Recent PR reviews</h3>
+        <h2 className="text-lg font-semibold text-foreground">Recent reviews</h2>
         <Button type="button" size="sm" variant="outline" disabled={loading} onClick={onRefresh}>
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -453,7 +449,7 @@ function ReviewRunsSection({
         <>
           {error ? (
             <ErrorNote
-              error={errorText(error, 'Could not refresh PR review runs.')}
+              error={errorText(error, 'Could not refresh the reviews.')}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
             >
               <Button size="sm" variant="outline" onClick={onRefresh}>
@@ -462,13 +458,13 @@ function ReviewRunsSection({
             </ErrorNote>
           ) : null}
           {loading && runs.length === 0 ? (
-            <LoadingState variant="list" label="Loading PR review bot" />
+            <LoadingState variant="list" label="Loading the reviews" />
           ) : runs.length === 0 ? (
             <EmptyState
               icon={ShieldCheck}
-              title="No PR reviews yet"
+              title="No reviews yet"
               description={canAct
-                ? 'Paste a GitHub pull request URL above to run an automated review and inspect structured findings.'
+                ? 'Paste the link to a change above, and what the review finds is listed here.'
                 : 'Reviews appear here once someone with editor access starts one.'}
             />
           ) : (
@@ -527,7 +523,7 @@ function collectChangedRunIds(
   return { nextFps, changedIds }
 }
 
-/** Studio UI panel for PDLC PR Review Bot metrics, ad-hoc runs, findings drawer, and YAML posture config. */
+/** The Reviews page's metrics, ad-hoc runs, findings drawer, and YAML posture config. */
 export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
   const [runs, setRuns] = useState<readonly PdlcReviewRunSummary[]>([])
   const [metrics, setMetrics] = useState<PdlcReviewMetrics>(EMPTY_METRICS)

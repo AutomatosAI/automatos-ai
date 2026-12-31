@@ -49,6 +49,10 @@ OUTCOME_PASSED_UNCOUNTED = "passed (uncounted)"
 OUTCOME_FAILED = "failed"
 OUTCOME_NO_TESTS = "no tests found"
 OUTCOME_COULD_NOT_CHECK = "could not check"
+# What the log of a check that could not be made begins with, when we know why.
+TOOK_TOO_LONG, CANCELLED, SETUP_FAILED = "App check timed out", "App check was cancelled", "Setup command failed"
+NO_COMMAND, NO_FORKS = "App has no check_command", "Pull requests from forks are disabled"
+_KNOWN_CAUSES = (TOOK_TOO_LONG, CANCELLED, SETUP_FAILED, NO_COMMAND)
 ALL_CHECK_OUTCOMES = (
     OUTCOME_PASSED,
     OUTCOME_PASSED_UNCOUNTED,
@@ -295,7 +299,7 @@ def classify_check_result(
     """Classify sandbox exec + optional JUnit XML into one of the 5 locked outcomes (PRD-321 §4.2)."""
     log = redact_and_bound_log(status.stdout, status.stderr, prefix=extra_note)
     if status.status in ("timed_out", "cancelled"):
-        prefix = "App check timed out." if status.status == "timed_out" else "App check was cancelled."
+        prefix = f"{TOOK_TOO_LONG if status.status == 'timed_out' else CANCELLED}."
         return _could_not_check(commit, f"{prefix}\n{log}".strip())
 
     exit_code = status.exit_code
@@ -314,6 +318,7 @@ def record_main_baseline(
 ) -> Dict[str, Any]:
     """Record main-branch baseline and promote ``connected`` -> ``checkable`` ONLY on counted pass."""
     failed_list = [line for line in str(check_answer.get("failed_tests") or "").splitlines() if line]
+    log = str(check_answer.get("log") or "").lstrip()
     baseline = {
         "commit": str(check_answer.get("commit") or ""),
         "outcome": str(check_answer.get("outcome") or OUTCOME_COULD_NOT_CHECK),
@@ -321,6 +326,7 @@ def record_main_baseline(
         "counted": bool(check_answer.get("counted")),
         "tests_run": int(check_answer.get("tests_run") or 0),
         "failing_tests": failed_list,
+        "why": next((cause for cause in _KNOWN_CAUSES if log.startswith(cause)), None),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     app.main_baseline = baseline
@@ -330,10 +336,14 @@ def record_main_baseline(
     return baseline
 
 
+def app_tag_of(app_id: UUID) -> str:
+    """How the name of every check of this app begins."""
+    return f"chk-{str(app_id).replace('-', '')[:8]}"
+
+
 def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:
-    app_tag = str(app_id).replace("-", "")[:8]
     run_tag = str(run_id).replace("-", "")[:12]
-    return f"chk-{app_tag}-{commit[:12]}-{run_tag}"
+    return f"{app_tag_of(app_id)}-{commit[:12]}-{run_tag}"
 
 
 def _find_active_check_session(
@@ -516,7 +526,7 @@ async def _sync_setup_and_run(
                 await _destroy_best_effort(manager, db, workspace_id, str(session.id))
                 msg = redact_and_bound_log(
                     setup_res.stdout, setup_res.stderr,
-                    prefix=f"Setup command failed (exit {setup_res.exit_code}).",
+                    prefix=f"{SETUP_FAILED} (exit {setup_res.exit_code}).",
                 )
                 return _could_not_check(commit, msg)
         started = await manager.start_exec(
@@ -557,9 +567,9 @@ async def execute_app_check(
     if app is None:
         return _could_not_check(clean_commit, f"PDLC app '{app_ref}' not found in this workspace.")
     if is_fork and not app.allow_forks:
-        return _could_not_check(clean_commit, "Pull requests from forks are disabled for this app.")
+        return _could_not_check(clean_commit, f"{NO_FORKS} for this app.")
     if not (app.check_command or "").strip():
-        return _could_not_check(clean_commit, "App has no check_command configured.")
+        return _could_not_check(clean_commit, f"{NO_COMMAND} configured.")
 
     mgr = manager or _build_manager()
     task_id = _check_task_id(app.id, run_id, clean_commit)

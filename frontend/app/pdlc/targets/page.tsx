@@ -1,17 +1,10 @@
 'use client'
 
-import { MainLayout } from '@/components/layout/main-layout'
-import { PdlcAppsView } from '@/components/pdlc/pdlc-apps-view'
-import { PdlcGate } from '@/components/pdlc/pdlc-gate'
+import { PdlcHostingPage } from '@/components/pdlc/front/hosting-page'
+import { PdlcPage } from '@/components/pdlc/front/pdlc-page'
 
 export const dynamic = 'force-dynamic'
 
-export default function PdlcTargetsPage() {
-  return (
-    <MainLayout>
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        <PdlcGate>{(status) => <PdlcAppsView moduleStatus={status} initialTab="targets" />}</PdlcGate>
-      </div>
-    </MainLayout>
-  )
+export default function HostingPage() {
+  return <PdlcPage wide><PdlcHostingPage /></PdlcPage>
 }

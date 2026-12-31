@@ -1,5 +1,5 @@
 /**
- * PRD-327 Wave 1 (US-104) — Typed API client for Unified PDLC Deploy Targets
+ * PRD-327 Wave 1 (US-104) — Typed API client for PDLC Hosting (deploy targets)
  * (`/api/v1/pdlc/deploy-targets*`). All HTTP calls flow through `apiClient`.
  */
 import { apiClient } from '@/lib/api-client'

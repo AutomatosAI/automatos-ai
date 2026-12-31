@@ -144,7 +144,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     "platform_get_living_spec", "platform_preview_context_packet",  # PRD-325 W1: read-only spec & packet helpers
     "platform_get_verification_scorecard",  # PRD-325 W2: read-only VerificationScorecard lookup
     "platform_list_compound_learnings", "platform_get_compound_learning",  # PRD-325 W3: read-only Compound Learning lookups
-    "platform_pdlc_list_apps", "platform_pdlc_get_app", "platform_pdlc_list_changes",  # PRD-326 W1: read-only PDLC Concierge lookups
+    "platform_pdlc_list_apps", "platform_pdlc_get_app", "platform_pdlc_list_changes", "platform_pdlc_home",  # PRD-326 W1: read-only PDLC Concierge lookups
     "platform_pdlc_get_blueprint",  # PRD-326 W2A: read-only Automation Blueprint lookup
     "platform_pdlc_list_clusters",  # PRD-326 W2B: read-only outbound Cluster Agent list
     "platform_pdlc_list_deploy_targets",  # PRD-327 W1: read-only unified deploy targets list
