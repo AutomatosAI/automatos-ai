@@ -2,7 +2,9 @@
 
 import { useState } from 'react'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { errorText } from '@/lib/error-text'
 import {
   approvePdlcCompoundSupersede,
   getPdlcCompoundDrill,
@@ -28,7 +30,8 @@ export interface PdlcCompoundQueuePanelProps {
   onLoadMore?: () => void
   busyIds?: ReadonlySet<string>
   patchDiffs?: Readonly<Record<string, string>>
-  error?: string | null
+  error?: ErrorNoteText | null
+  loading?: boolean
   onApproveSupersede?: (learningId: string, reason: string) => void | Promise<unknown>
   onProposePr?: (learningId: string) => void | Promise<unknown>
   onReject?: (learningId: string, reason: string) => void | Promise<unknown>
@@ -45,11 +48,11 @@ function togglePendingId(prev: ReadonlySet<string>, id: string, active: boolean)
 /** PRD-325 Wave 3: Human-governed Compound Learning queue with supersede gating and diff/drill previews. */
 export function PdlcCompoundQueuePanel({
   items, initialDecisionFilter = 'ALL', decisionFilter: controlledFilter, onDecisionFilterChange,
-  total, loadingMore = false, onLoadMore, busyIds, patchDiffs, error = null,
+  total, loading = false, loadingMore = false, onLoadMore, busyIds, patchDiffs, error = null,
   onApproveSupersede, onProposePr, onReject, onLoadDrill,
 }: PdlcCompoundQueuePanelProps) {
   const [localFilter, setLocalFilter] = useState<'ALL' | PdlcCompoundDecision>(initialDecisionFilter)
-  const [localError, setLocalError] = useState<string | null>(null)
+  const [localError, setLocalError] = useState<ErrorNoteText | null>(null)
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [localDiffs, setLocalDiffs] = useState<Record<string, string>>({})
 
@@ -72,8 +75,8 @@ export function PdlcCompoundQueuePanel({
         const diff = res.patch_diff
         setLocalDiffs((prev) => ({ ...prev, [id]: diff }))
       }
-    } catch {
-      setLocalError(fallbackError)
+    } catch (err) {
+      setLocalError(errorText(err, fallbackError))
     } finally {
       setPendingIds((prev) => togglePendingId(prev, id, false))
     }
@@ -120,9 +123,11 @@ export function PdlcCompoundQueuePanel({
         </div>
       </div>
 
-      {activeError && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">{activeError}</p>}
+      <ErrorNote error={activeError} className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5" />
 
-      {filtered.length === 0 ? (
+      {loading ? (
+        <p role="status" className="text-sm text-muted-foreground">Loading…</p>
+      ) : filtered.length === 0 ? (
         <p data-testid="pdlc-compound-queue-empty" className="text-sm text-muted-foreground">No compound learnings match the current view.</p>
       ) : (
         <div className="space-y-3">

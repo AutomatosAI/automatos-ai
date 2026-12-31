@@ -10,6 +10,7 @@ import { useEditValues, type GivenEdits } from '@/hooks/use-workflows-api'
 import { isEnterprise } from '@/lib/edition-name'
 import type { Draft, Editable } from '@/types/workflows'
 import { localTime } from './fact-form'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 const SELECT = 'h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -169,7 +170,7 @@ export function EditValues({ title, edits, from, onMade, onClose }: EditValuesPr
               )}
             </div>
           ))}
-          {make.isError && <p role="alert" className="text-sm text-destructive">{failureOf(make.error)}</p>}
+          <ErrorNote error={failureOf(make.error)} className="text-sm" />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={changed.length === 0 || changed.some((one) => isBlank(one.kind, one.typed)) || make.isLoading}>

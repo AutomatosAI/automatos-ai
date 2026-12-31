@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { ErrorNote, type ErrorNoteText, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
+import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -22,6 +23,7 @@ import {
   ChangeProofVerdictStrip,
   filterDuplicateChangedTestReasons,
   formatUtcTimestamp,
+  useCanActPdlc,
 } from './pdlc-change-proof-helpers'
 import {
   AlertRulesProofCard,
@@ -356,6 +358,7 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
     void load()
   }, [load])
   useScrollToHash(proof !== null)
+  const canAct = useCanActPdlc()
 
   const startFreshRun = async () => {
     if (!proof?.pr_url) return
@@ -391,6 +394,8 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
         />
       </div>
 
+      {!canAct && <ReadOnlyLine label="You can look here, but not start checks, approve or release. Ask a workspace admin for editor access." />}
+
       <ChangeProofVerdictStrip proof={proof} />
 
       <PdlcChangeTimeline runId={proof.run_id} />
@@ -414,9 +419,11 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
               <span className="font-mono">{proof.latest_pr_commit?.slice(0, 10)}</span>.
             </p>
           </div>
-          <Button size="sm" disabled={restarting} onClick={() => void startFreshRun()}>
-            {restarting ? 'Starting...' : 'Start fresh proof run'}
-          </Button>
+          {canAct && (
+            <Button size="sm" disabled={restarting} onClick={() => void startFreshRun()}>
+              {restarting ? 'Starting...' : 'Start fresh proof run'}
+            </Button>
+          )}
         </div>
       )}
 

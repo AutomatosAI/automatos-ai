@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useControlRun } from '@/hooks/use-workflows-api'
 import type { WorkflowRun } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 /** Pause, resume, or stop. A stop says first what it does not undo. */
@@ -22,7 +23,7 @@ export function RunControls({ run }: { run: WorkflowRun }) {
         <Button variant="outline" disabled={control.isLoading} onClick={() => control.mutate(paused ? 'resume' : 'pause')}>{paused ? 'Resume' : 'Pause'}</Button>
         <Button variant="outline" disabled={control.isLoading} onClick={() => setStopping(true)}>Stop</Button>
       </div>
-      {control.isError && <p role="alert" className="text-sm text-destructive">{failureOf(control.error)}</p>}
+      <ErrorNote error={failureOf(control.error)} className="text-sm" />
       <Dialog open={stopping} onOpenChange={setStopping}>
         <DialogContent>
           <DialogHeader>

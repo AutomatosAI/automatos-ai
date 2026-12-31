@@ -6,7 +6,7 @@ import { StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { PdlcAcademyDrill, PdlcCompoundDecision, PdlcCompoundLearning } from '@/lib/api/pdlc-compound'
-import { useCanActPdlc } from './pdlc-change-proof-helpers'
+import { useCanActPdlc, useCanManagePdlc } from './pdlc-change-proof-helpers'
 import {
   CompoundDiffPreview,
   ConflictStaleBanner,
@@ -73,6 +73,7 @@ export function CompoundQueueCard({
   onLoadDrill,
 }: CompoundQueueCardProps) {
   const canAct = useCanActPdlc()
+  const canManage = useCanManagePdlc()
   const [reason, setReason] = useState('')
   const [validationError, setValidationError] = useState<string | null>(null)
   const showSupersede = canSupersedeAction(item)
@@ -140,7 +141,7 @@ export function CompoundQueueCard({
         <Input
           aria-label={`Reason for ${item.title}`}
           data-testid={`compound-reason-${item.id}`}
-          placeholder={showSupersede ? 'Human reason (required for supersede or reject)' : 'Human reason (required to reject)'}
+          placeholder={showSupersede && canManage ? 'Human reason (required for supersede or reject)' : 'Human reason (required to reject)'}
           value={reason}
           onChange={(e) => {
             setReason(e.target.value)
@@ -150,7 +151,7 @@ export function CompoundQueueCard({
           className="h-8 flex-1 text-xs"
         />
         <div className="flex flex-wrap items-center gap-1.5">
-          {showSupersede && (
+          {showSupersede && canManage && (
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => handleReasonAction('supersede')}>
               {supersedeLabel}
             </Button>

@@ -24,7 +24,7 @@ export function FileEditor({ source, onChange }: FileEditorProps) {
           className="h-72 resize-y whitespace-pre font-mono text-xs leading-relaxed lg:h-[55vh]"
         />
         <p role="status" className="text-sm text-foreground">
-          {drawn.isError ? failureOf(drawn.error) : problem ? `This cannot be saved yet: ${problem.message}` : null}
+          {drawn.isError ? failureOf(drawn.error)?.message : problem ? `This cannot be saved yet: ${problem.message}` : null}
         </p>
       </div>
       <section aria-label="What it does" className="max-h-[60vh] overflow-y-auto rounded-xl border border-border bg-background p-4">

@@ -14,12 +14,10 @@ import {
   type BlueprintApprovalCardPayload,
   type PdlcBlueprintRecord,
 } from '@/lib/api/pdlc-blueprints'
-import { ErrorNote, type ErrorNoteText } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { errorText } from '@/lib/error-text'
 import { PdlcBlueprintRow } from './pdlc-blueprint-row'
-import { LoadFailedNote } from './pdlc-load-failed-note'
 
-const LOAD_FAILED = 'Could not load the automation blueprints.'
 
 export interface PdlcBlueprintPanelProps {
   readonly appId?: string
@@ -47,14 +45,15 @@ export function PdlcBlueprintPanel({
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
+    const failed = `Could not load the automation blueprints${appName ? ` for ${appName}` : ''}.`
     try {
       const res = await listPdlcBlueprints(appId)
       if (gen !== reqGenRef.current) return
       const loaded = Array.isArray(res?.blueprints)
       if (loaded) setItems(res.blueprints)
-      setLoadError(loaded ? null : errorText(null, LOAD_FAILED))
+      setLoadError(loaded ? null : errorText(null, failed))
     } catch (err) {
-      if (gen === reqGenRef.current) setLoadError(errorText(err, LOAD_FAILED))
+      if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
     }

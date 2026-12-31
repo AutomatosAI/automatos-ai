@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Layers, Rocket, ShieldCheck } from 'lucide-react'
 
-import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -21,7 +21,6 @@ import {
   type PdlcGuardrailMode,
 } from '@/lib/api/pdlc-environments'
 import { errorText } from '@/lib/error-text'
-import { LoadFailedNote } from './pdlc-load-failed-note'
 
 const GUARDRAIL_BADGE: Record<PdlcGuardrailMode, { label: string; status: StatusVariant }> = {
   sandbox: { label: 'sandbox', status: 'info' },
@@ -295,7 +294,8 @@ export function PdlcEnvironmentsPanel({
         <p className="text-xs text-muted-foreground">Loading environments…</p>
       ) : !data ? null : envs.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No environments configured yet. Apply the 3-stage preset to seed dev, stg, and prod.
+          No environments configured yet.{' '}
+          {canManage ? 'Apply the 3-stage preset to seed dev, stg, and prod.' : 'Ask a workspace admin to set them up.'}
         </p>
       ) : (
         <div className="grid gap-3 md:grid-cols-3">

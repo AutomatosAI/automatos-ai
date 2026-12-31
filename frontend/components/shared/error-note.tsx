@@ -31,8 +31,8 @@ export function ErrorNote({ error, className, children }: ErrorNoteProps) {
   if (!error) return null
   const { message, details } = typeof error === 'string' ? { message: error, details: undefined } : error
   return (
-    <div role="alert" className={cn('text-xs text-destructive', className)}>
-      <p>{message}</p>
+    <div className={cn('text-xs text-destructive', className)}>
+      <p role="alert">{message}</p>
       <ErrorDetails details={details} />
       {children}
     </div>

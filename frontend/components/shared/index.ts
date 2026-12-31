@@ -6,6 +6,7 @@ export { FilterTabs, TabsContent, type FilterTabsProps, type FilterTab } from '.
 export { MarkdownView, documentMarkdownComponents, type MarkdownViewProps } from './markdown-view'
 export { EmptyState, type EmptyStateProps } from './empty-state'
 export { ErrorNote, type ErrorNoteProps, type ErrorNoteText } from './error-note'
+export { LoadFailedNote } from './load-failed-note'
 export { ErrorState, type ErrorStateProps } from './error-state'
 export { LoadingState, type LoadingStateProps, type LoadingVariant } from './loading-state'
 export { DeleteConfirmation, type DeleteConfirmationProps } from './delete-confirmation'

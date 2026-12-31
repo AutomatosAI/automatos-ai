@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { useKeepWorkflowsIn, useLoadFromRepository, useLookInRepository, useWorkflowRepository } from '@/hooks/use-workflows-api'
 import { workflowHref } from '@/lib/workflow-links'
 import type { Loaded, LoadedFile, Repository } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 const SHORT = 12
@@ -76,7 +77,7 @@ function KeepInDialog({ onClose }: { onClose: () => void }) {
           {field('branch', 'Branch', 'main')}
           {field('folder', 'Folder. Leave it empty for all of the repository', 'workflows')}
         </div>
-        {keep.isError && <p role="alert" className="text-sm text-destructive">{failureOf(keep.error)}</p>}
+        <ErrorNote error={failureOf(keep.error)} className="text-sm" />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={!where.repo.trim() || !where.branch.trim() || keep.isLoading} onClick={() => keep.mutate(where, { onSuccess: onClose })}>{keep.isLoading ? 'Saving…' : 'Keep them there'}</Button>
@@ -107,7 +108,7 @@ function InARepository({ where, may }: { where: Repository; may: boolean }) {
       )}
       {look.data && !load.data?.saved && <WhatItDoes looked={load.data ?? look.data} loading={load.isLoading} onLoad={() => load.mutate(look.data.commit)} />}
       {load.data?.saved && <WhatItDid loaded={load.data} />}
-      {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
+      <ErrorNote error={failureOf(failed)} className="text-sm" />
     </>
   )
 }

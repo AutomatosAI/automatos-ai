@@ -31,6 +31,12 @@ export function useCanActPdlc(): boolean {
   return ACT_ROLES.has(wsCtx.workspace.role)
 }
 
+/** Whether they may do what the server keeps for people who manage the workspace. */
+export function useCanManagePdlc(): boolean {
+  const role = useWorkspaceOptional()?.workspace?.role
+  return role === undefined || role === 'owner' || role === 'admin'
+}
+
 /** Format an ISO-8601 timestamp deterministically in UTC (e.g. "Dec 26, 2026, 02:12 UTC"). */
 export function formatUtcTimestamp(iso: string | null | undefined): string {
   if (typeof iso !== 'string') return ''

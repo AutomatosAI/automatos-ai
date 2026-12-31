@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, Globe, Loader2 } from 'lucide-react'
 
-import { ErrorNote, type ErrorNoteText } from '@/components/shared'
+import { type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -38,6 +38,7 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
   const [data, setData] = useState<DeployTargetCustomDomainResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<ErrorNoteText | null>(null)
+  const [tries, setTries] = useState(0)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   useEffect(() => {
@@ -57,7 +58,7 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
     return () => {
       active = false
     }
-  }, [targetId, customDomain])
+  }, [targetId, customDomain, tries])
 
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyRecordValue(value)
@@ -94,7 +95,7 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
           Loading DNS records…
         </p>
       ) : error ? (
-        <ErrorNote error={error} />
+        <LoadFailedNote error={error} loading={loading} onRetry={() => setTries((n) => n + 1)} />
       ) : records.length === 0 ? (
         <p className="text-muted-foreground">No DNS records returned for this domain yet.</p>
       ) : (

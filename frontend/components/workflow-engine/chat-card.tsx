@@ -112,7 +112,7 @@ function StartCard({ workflow, facts }: { workflow: Workflow; facts: Record<stri
 
 /** What a read says until its answer is here. */
 function NotHere({ error }: { error: unknown }) {
-  return <section className={CARD}><p role={error ? 'alert' : 'status'} className="text-sm text-muted-foreground">{error ? failureOf(error) : 'Loading the workflow…'}</p></section>
+  return <section className={CARD}><p role={error ? 'alert' : 'status'} className="text-sm text-muted-foreground">{error ? failureOf(error)?.message : 'Loading the workflow…'}</p></section>
 }
 
 function OfDraft({ id }: { id: string }) {

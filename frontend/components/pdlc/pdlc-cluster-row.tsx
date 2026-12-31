@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { KeyRound, ListChecks, ShieldOff } from 'lucide-react'
 
-import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import {
   listPdlcClusterJobs,
@@ -38,10 +38,14 @@ function ClusterJobsDrawer({
   clusterId,
   jobs,
   loading,
+  error,
+  onRetry,
 }: {
   readonly clusterId: string
   readonly jobs: readonly PdlcClusterJobRecord[]
   readonly loading: boolean
+  readonly error: ErrorNoteText | null
+  readonly onRetry: () => void
 }) {
   return (
     <div
@@ -49,7 +53,9 @@ function ClusterJobsDrawer({
       className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
     >
       <p className="font-medium text-foreground">Recent cluster jobs</p>
-      {loading ? (
+      {error ? (
+        <LoadFailedNote error={error} loading={loading} onRetry={onRetry} />
+      ) : loading ? (
         <p className="text-muted-foreground">Loading jobs…</p>
       ) : jobs.length === 0 ? (
         <p className="text-muted-foreground">No jobs dispatched to this cluster yet.</p>
@@ -125,24 +131,26 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
   const [rotating, setRotating] = useState(false)
   const [confirmingRevoke, setConfirmingRevoke] = useState(false)
   const [revoking, setRevoking] = useState(false)
+  const [jobsError, setJobsError] = useState<ErrorNoteText | null>(null)
   const [rowError, setRowError] = useState<ErrorNoteText | null>(null)
 
-  const toggleJobs = async () => {
-    setRowError(null)
-    if (jobsOpen) {
-      setJobsOpen(false)
-      return
-    }
-    setJobsOpen(true)
+  const loadJobs = async () => {
     setJobsLoading(true)
     try {
       const res = await listPdlcClusterJobs(cluster.id)
       setJobs(Array.isArray(res.jobs) ? res.jobs : [])
+      setJobsError(null)
     } catch (err) {
-      setRowError(errorText(err, 'Could not load cluster jobs.'))
+      setJobsError(errorText(err, 'Could not load cluster jobs.'))
     } finally {
       setJobsLoading(false)
     }
+  }
+
+  const toggleJobs = () => {
+    setRowError(null)
+    setJobsOpen(!jobsOpen)
+    if (!jobsOpen) void loadJobs()
   }
 
   const handleRotateKeys = async () => {
@@ -258,7 +266,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
       )}
 
       <ErrorNote error={rowError} />
-      {jobsOpen && <ClusterJobsDrawer clusterId={cluster.id} jobs={jobs} loading={jobsLoading} />}
+      {jobsOpen && <ClusterJobsDrawer clusterId={cluster.id} jobs={jobs} loading={jobsLoading} error={jobsError} onRetry={() => void loadJobs()} />}
     </article>
   )
 }

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import type { Kind, WantedFact } from '@/types/workflows'
+import { WrongValue } from './say'
 
 /** What is typed, by the name of the value. */
 export type Typed = Record<string, string>
@@ -40,19 +41,19 @@ export function read(typed: string, kind: Kind, label: string): unknown {
   if (kind === 'text') return typed
   if (kind === 'number') {
     const number = Number(typed)
-    if (typed.trim() === '' || !Number.isFinite(number)) throw new Error(`${label} has to be a number.`)
+    if (typed.trim() === '' || !Number.isFinite(number)) throw new WrongValue(`${label} has to be a number.`)
     return number
   }
   if (kind === 'yes/no') {
     const said = typed.trim().toLowerCase()
-    if (!ANSWERS.includes(said)) throw new Error(`${label} is yes or no.`)
+    if (!ANSWERS.includes(said)) throw new WrongValue(`${label} is yes or no.`)
     return said === 'yes'
   }
   if (kind === 'time') return new Date(typed).toISOString()
   const choices = choicesOf(kind)
   if (choices) {
     const chosen = choices.find((one) => String(one) === typed)
-    if (chosen === undefined) throw new Error(`${label} is one of: ${choices.join(', ')}.`)
+    if (chosen === undefined) throw new WrongValue(`${label} is one of: ${choices.join(', ')}.`)
     return chosen
   }
   const item = itemOf(kind)
@@ -60,7 +61,7 @@ export function read(typed: string, kind: Kind, label: string): unknown {
   try {
     return JSON.parse(typed)
   } catch {
-    throw new Error(`${label} is not valid JSON.`)
+    throw new WrongValue(`${label} is not valid JSON.`)
   }
 }
 

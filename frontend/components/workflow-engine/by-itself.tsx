@@ -20,6 +20,7 @@ import {
 } from '@/hooks/use-workflows-api'
 import { apiClient } from '@/lib/api-client'
 import type { ByItself, WebhookTestResponse, Workflow } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf, sayTime } from './say'
 import { WebhookDeliveries } from './webhook-deliveries'
 
@@ -28,8 +29,10 @@ const SELECT_CLS = 'h-9 w-full rounded-md border border-input bg-background px-2
 interface SignatureProfile {
   readonly value: string
   readonly label: string
-  /** Where to find the secret, for a system that makes its own. The others get one made here when none is given. */
+  /** Where to find the secret, where one must be given. The others get one made here when none is. */
   readonly whereSecretIs?: string
+  /** What the empty box says. */
+  readonly placeholder?: string
 }
 
 const SIGNATURE_PROFILES: readonly SignatureProfile[] = [
@@ -37,24 +40,26 @@ const SIGNATURE_PROFILES: readonly SignatureProfile[] = [
   {
     value: 'shopify_hmac',
     label: 'Shopify HMAC',
-    whereSecretIs: 'In Shopify, open Settings, Notifications, Webhooks. The key is below the list of webhooks.',
+    whereSecretIs: 'In Shopify, open Settings, Notifications, Webhooks and add a webhook. Use any https address for now, and swap in the address you get here. The key is below the list.',
   },
   {
     value: 'github_hmac',
     label: 'GitHub HMAC',
-    whereSecretIs: 'Choose a long password here, then enter the same one as the secret when you add the webhook in GitHub.',
+    whereSecretIs: 'Choose a long password. Enter the same one as the secret when you add the webhook in GitHub.',
+    placeholder: 'Choose a password',
   },
   {
     value: 'stripe_v1',
     label: 'Stripe v1',
-    whereSecretIs: "In Stripe, open Developers, Webhooks. The signing secret is on your endpoint's page.",
+    whereSecretIs: "In Stripe, open Developers, Webhooks and add an endpoint. Use any https address for now, and swap in the address you get here. The signing secret is on the endpoint's page.",
   },
   { value: 'bearer_secret', label: 'Bearer Secret' },
 ]
 /** The server's own floor for a supplied secret (`HMAC_MIN_SECRET`, services/workflow_engine/webhook_profiles.py). */
 const MIN_SUPPLIED_SECRET = 16
 
-const whereSecretIs = (profile: string) => SIGNATURE_PROFILES.find((one) => one.value === profile)?.whereSecretIs
+const profileOf = (value: string) => SIGNATURE_PROFILES.find((one) => one.value === value)
+const whereSecretIs = (profile: string) => profileOf(profile)?.whereSecretIs
 
 /** True when `secret` is one the server would take: long enough, or left out where one is made for you. */
 const secretWillDo = (profile: string, secret: string) =>
@@ -108,11 +113,11 @@ function ProfilePicker({
   )
 }
 
-/** Where to find the secret, for a system that makes its own. Nothing for the others. */
+/** Where to find the secret, where one must be given. Nothing for the others. */
 function SecretHint({ id, profile }: { id: string; profile: string }) {
   const where = whereSecretIs(profile)
   if (!where) return null
-  return <p id={id} className="text-xs text-muted-foreground">{where} It has at least {MIN_SUPPLIED_SECRET} characters.</p>
+  return <p id={id} className="text-xs text-muted-foreground">{where} It must be at least {MIN_SUPPLIED_SECRET} characters.</p>
 }
 
 /** A webhook's secret. It says whether one is needed, and where to find it, before the button is pressed. */
@@ -131,19 +136,27 @@ function SecretField({
 }) {
   const where = whereSecretIs(profile)
   const hintId = `${id}-hint`
+  const [shown, setShown] = useState(false)
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block text-xs font-medium text-foreground">{name} ({where ? 'required' : 'optional'})</label>
-      <Input
-        id={id}
-        type="password"
-        autoComplete="new-password"
-        required={where !== undefined}
-        aria-describedby={where ? hintId : undefined}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={where ? 'Paste the signing secret' : 'Leave blank to auto-generate'}
-      />
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          type={shown ? 'text' : 'password'}
+          autoComplete="off"
+          required={where !== undefined}
+          aria-describedby={where ? hintId : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={where ? profileOf(profile)?.placeholder ?? 'Paste the signing secret' : 'Leave blank to auto-generate'}
+        />
+        {value !== '' && (
+          <Button type="button" size="sm" variant="outline" aria-label={`${shown ? 'Hide' : 'Show'} ${name.toLowerCase()}`} onClick={() => setShown(!shown)}>
+            {shown ? 'Hide' : 'Show'}
+          </Button>
+        )}
+      </div>
       <SecretHint id={hintId} profile={profile} />
     </div>
   )
@@ -216,7 +229,7 @@ function RotateSecretPanel({ workflowId, profile, onRotated }: { workflowId: str
               {rotate.isLoading ? 'Rotating…' : 'Confirm rotate secret'}
             </Button>
           </div>
-          {rotate.isError && <p role="alert" className="text-xs text-destructive">{failureOf(rotate.error)}</p>}
+          <ErrorNote error={failureOf(rotate.error)} />
           {generatedSecret && (
             <div className="rounded-md border border-border bg-background p-2.5">
               <Copied label="New secret (copy now: it is not shown again)" text={generatedSecret} />
@@ -340,7 +353,7 @@ function TestWebhookPanel({ workflowId }: { workflowId: string }) {
         </div>
       </div>
       {inputError && <p role="alert" className="text-xs text-destructive">{inputError}</p>}
-      {test.isError && <p role="alert" className="text-xs text-destructive">{failureOf(test.error)}</p>}
+      <ErrorNote error={failureOf(test.error)} />
       <Button type="button" size="sm" variant="outline" disabled={test.isLoading} onClick={handleSend}>
         <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
         {test.isLoading ? 'Sending…' : 'Send test payload'}
@@ -456,7 +469,7 @@ function SignedCall({
             </Button>
             {secretSaved && <span role="status" className="text-xs text-foreground">Secret saved.</span>}
           </div>
-          {setSecret.isError && <p role="alert" className="text-xs text-destructive">{failureOf(setSecret.error)}</p>}
+          <ErrorNote error={failureOf(setSecret.error)} />
           <RotateSecretPanel workflowId={workflowId} profile={itself.signature_profile || 'standard_webhooks'} onRotated={onSecretChanged} />
         </div>
       )}
@@ -600,7 +613,7 @@ export function StartsByItself({ workflow, itself }: { workflow: Workflow; itsel
       )}
       {isWebhook && canManageWebhooks && <TestWebhookPanel workflowId={workflow.id} />}
       {isWebhook && canManageWebhooks && <WebhookDeliveries workflowId={workflow.id} retentionDays={itself.replay_retention_days} />}
-      {failed != null && <p role="alert" className="text-sm text-destructive">{failureOf(failed)}</p>}
+      <ErrorNote error={failureOf(failed)} className="text-sm" />
     </section>
   )
 }

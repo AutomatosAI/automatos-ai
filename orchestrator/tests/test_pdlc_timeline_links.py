@@ -45,7 +45,9 @@ def _part_exists(fragment: str) -> bool:
 
 STAGES = {
     "spec": lambda: timeline._spec_stage(RUN_ID, {"spec_deliverable_id": "spec-1"}),
-    "review": lambda: timeline._pr_and_review_stages(RUN_ID, SimpleNamespace(state="running", facts={}), {}, {})[1],
+    "review": lambda: timeline._pr_and_review_stages(
+        RUN_ID, SimpleNamespace(state="running", facts={}, record={}), {}, {},
+    )[1],
     "blueprint with a workflow": lambda: timeline._blueprint_stage(_blueprint({"prod": WORKFLOW_ID}), None),
     "blueprint without one": lambda: timeline._blueprint_stage(_blueprint({}), None),
     "learnings": lambda: timeline._learnings_stage([], 3),

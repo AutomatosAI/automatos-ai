@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ErrorState, LoadingState } from '@/components/shared'
+import { type ErrorNoteText, ErrorState, LoadingState } from '@/components/shared'
+import { errorText } from '@/lib/error-text'
 import {
   approvePdlcCompoundSupersede,
   getPdlcCompoundDrill,
@@ -31,7 +32,7 @@ export function PdlcCompoundQueueTab() {
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<ErrorNoteText | null>(null)
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [patchDiffs, setPatchDiffs] = useState<Record<string, string>>({})
   const loadGenRef = useRef(0)
@@ -51,7 +52,13 @@ export function PdlcCompoundQueueTab() {
       setItems((prev) => (append ? [...prev, ...res.items] : [...res.items]))
       setTotal(res.total)
     } catch (err) {
-      if (gen === loadGenRef.current) setLoadError(err)
+      if (gen !== loadGenRef.current) return
+      if (append) {
+        setActionError(errorText(err, 'Could not load more learnings.'))
+        return
+      }
+      setItems([])
+      setLoadError(err)
     } finally {
       if (gen === loadGenRef.current) {
         setLoading(false)
@@ -82,8 +89,8 @@ export function PdlcCompoundQueueTab() {
         const diff = updated.patch_diff
         setPatchDiffs((prev) => ({ ...prev, [id]: diff }))
       }
-    } catch {
-      setActionError(fallbackMessage)
+    } catch (err) {
+      setActionError(errorText(err, fallbackMessage))
     } finally {
       setPendingIds((prev) => togglePendingId(prev, id, false))
     }
@@ -102,6 +109,7 @@ export function PdlcCompoundQueueTab() {
       decisionFilter={decisionFilter}
       onDecisionFilterChange={setDecisionFilter}
       total={total}
+      loading={loading}
       loadingMore={loadingMore}
       onLoadMore={() => void loadPage(decisionFilter, items.length, true)}
       busyIds={pendingIds}

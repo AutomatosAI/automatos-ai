@@ -8,6 +8,7 @@ import { RUNS, SKIPPED, type Look } from '@/components/workflow-map/looks'
 import { WorkflowMap } from '@/components/workflow-map/workflow-map'
 import { useCasePath } from '@/hooks/use-workflows-api'
 import type { CasePath, Picture, PictureCard } from '@/types/workflows'
+import { ErrorNote } from '@/components/shared'
 import { failureOf } from './say'
 
 const SELECT = 'h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -85,7 +86,7 @@ export function PictureWithCases({ source, picture, look, under, beside }: Pictu
       </div>
       {asking && (
         <section aria-label="What if" className="space-y-3 rounded-xl border border-border bg-card p-4">
-          {way.isError && <p role="alert" className="text-sm text-destructive">{failureOf(way.error)}</p>}
+          <ErrorNote error={failureOf(way.error)} className="text-sm" />
           {way.data && <Questions way={way.data} onPick={(path, value) => setGiven({ ...given, [path]: value })} />}
           {ran && (
             <p role="status" className="text-sm text-muted-foreground">

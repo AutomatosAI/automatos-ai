@@ -183,7 +183,7 @@ describe('PRD-324 W2 webhook configuration and secret management', () => {
   it.each([
     ['shopify_hmac', /Settings, Notifications, Webhooks/],
     ['github_hmac', /when you add the webhook in GitHub/],
-    ['stripe_v1', /signing secret is on your endpoint/],
+    ['stripe_v1', /signing secret is on the endpoint/],
   ])('says %s needs its own secret, where it is, and holds Turn on until it is given', (profile, where) => {
     show(<StartsByItself workflow={workflow(WEBHOOK_OFF)} itself={WEBHOOK_OFF} />)
     const turnOn = screen.getByRole('button', { name: 'Turn on' })
@@ -295,7 +295,7 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
     expect(screen.getByText(/Redacted payloads retained for 7 days\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Replay delivery dlv-2' })).toBeNull()
     expect(screen.getByText('Signature was wrong')).toBeInTheDocument()
-    expect(screen.getByText('No longer kept')).toBeInTheDocument()
+    expect(screen.getByText('Not kept')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Replay delivery dlv-4' })).not.toBeDisabled()
 
     // Expand payload preview
@@ -314,6 +314,13 @@ describe('PRD-324 W2 dry-run test payload and delivery receipts', () => {
       const replayCalls = calls.filter((c) => c.path.includes('/dlv-1/replay'))
       expect(replayCalls[1]?.body).toEqual({ override_fields: { priority: 'high' } })
     })
+  })
+
+  it('says a list of calls that could not load failed, not that there were none', async () => {
+    handlers['/webhook/deliveries'] = () => { throw Object.assign(new Error('Internal Server Error'), { status: 500 }) }
+    show(<StartsByItself workflow={workflow(WEBHOOK_ON)} itself={WEBHOOK_ON} />)
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByText('No webhook deliveries recorded yet.')).toBeNull()
   })
 
   it('filters deliveries by exact backend outcome values', async () => {

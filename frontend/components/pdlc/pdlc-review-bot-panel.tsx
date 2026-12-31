@@ -437,6 +437,7 @@ function ReviewRunsSection({
   onToggleRun: (runId: string) => void
   onRetryDetail: (runId: string) => void
 }) {
+  const canAct = useCanActPdlc()
   return (
     <section aria-label="Recent PR reviews" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -466,7 +467,9 @@ function ReviewRunsSection({
             <EmptyState
               icon={ShieldCheck}
               title="No PR reviews yet"
-              description="Paste a GitHub pull request URL above to run an automated review and inspect structured findings."
+              description={canAct
+                ? 'Paste a GitHub pull request URL above to run an automated review and inspect structured findings.'
+                : 'Reviews appear here once someone with editor access starts one.'}
             />
           ) : (
             <div className="divide-y divide-border overflow-hidden rounded-xl border border-border">
@@ -625,7 +628,7 @@ export function PdlcReviewBotPanel({ apps = [] }: PdlcReviewBotPanelProps) {
 
   return (
     <div className="space-y-6">
-      <MetricsStrip metrics={metrics} />
+      {!(error && runs.length === 0) && <MetricsStrip metrics={metrics} />}
       {canAct && <StartReviewBar onStarted={() => void loadRuns()} />}
       <ReviewRunsSection
         runs={runs}

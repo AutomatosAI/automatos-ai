@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Cloud, Plus, RefreshCw, Rocket, Server } from 'lucide-react'
 
-import { EmptyState, type ErrorNoteText } from '@/components/shared'
+import { EmptyState, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,7 +21,6 @@ import {
 import { errorText } from '@/lib/error-text'
 import { PdlcClustersPanel } from './pdlc-clusters-panel'
 import { PdlcDeployTargetRow } from './pdlc-deploy-target-row'
-import { LoadFailedNote } from './pdlc-load-failed-note'
 
 type TargetFilter = 'all' | 'cloud_hosting' | 'cluster_agent'
 
@@ -57,12 +56,12 @@ function useDeployTargetsList() {
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
-    setErrorMsg(null)
     try {
       const res = await listPdlcDeployTargets()
       if (gen === reqGenRef.current) {
         setTargets(Array.isArray(res?.targets) ? res.targets : [])
         setProviders(Array.isArray(res?.providers) ? res.providers : [])
+        setErrorMsg(null)
       }
     } catch (err) {
       if (gen === reqGenRef.current) {
@@ -88,6 +87,8 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
   const { targets, providers, loading, errorMsg, load } = useDeployTargetsList()
   const [filter, setFilter] = useState<TargetFilter>('all')
   const [connectClusterTick, setConnectClusterTick] = useState(0)
+  /** Nothing could be loaded, so no count and no "none" is true. */
+  const unknown = errorMsg !== null && targets.length === 0
 
   const filteredTargets = useMemo(
     () => (filter === 'all' ? targets : targets.filter((t) => t.kind === filter)),
@@ -115,7 +116,7 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
           <div className="flex items-center gap-2">
             <Rocket className="h-4 w-4 text-primary" aria-hidden="true" />
             <h2 className="text-lg font-semibold text-foreground">Deploy Targets</h2>
-            <span className="text-xs text-muted-foreground">({targets.length})</span>
+            {!unknown && <span className="text-xs text-muted-foreground">({targets.length})</span>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
@@ -162,7 +163,7 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
                 className="gap-1.5"
               >
                 <span>{option.label}</span>
-                <Badge variant="secondary" className="text-[11px]">{count}</Badge>
+                {!unknown && <Badge variant="secondary" className="text-[11px]">{count}</Badge>}
               </Button>
             )
           })}
@@ -172,16 +173,18 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
 
         {loading && targets.length === 0 ? (
           <p className="text-xs text-muted-foreground">Loading deploy targets…</p>
-        ) : errorMsg && targets.length === 0 ? null : filteredTargets.length === 0 ? (
+        ) : unknown ? null : filteredTargets.length === 0 ? (
           <EmptyState
             icon={filter === 'cluster_agent' ? Server : Rocket}
             title={filter === 'cloud_hosting' ? 'No cloud hosting targets connected' : 'No deploy targets connected'}
-            description="Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases."
+            description={canManage
+              ? 'Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases.'
+              : 'Ask a workspace admin to connect one.'}
           />
         ) : (
           <div className="space-y-3" data-testid="pdlc-deploy-targets-list">
             {filteredTargets.map((target) => (
-              <PdlcDeployTargetRow key={target.id} target={target} providers={providers} />
+              <PdlcDeployTargetRow key={target.id} target={target} providers={providers} canManage={canManage} />
             ))}
           </div>
         )}

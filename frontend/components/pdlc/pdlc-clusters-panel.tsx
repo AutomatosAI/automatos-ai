@@ -8,13 +8,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, RefreshCw, Server } from 'lucide-react'
 
-import { EmptyState, type ErrorNoteText } from '@/components/shared'
+import { EmptyState, type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { listPdlcClusters, type PdlcClusterAgentRecord } from '@/lib/api/pdlc-clusters'
 import { errorText } from '@/lib/error-text'
 import { PdlcClusterBootstrapForm } from './pdlc-cluster-bootstrap-form'
 import { PdlcClusterRow } from './pdlc-cluster-row'
-import { LoadFailedNote } from './pdlc-load-failed-note'
 
 export interface PdlcClustersPanelProps {
   readonly canManage?: boolean
@@ -61,11 +60,11 @@ export function PdlcClustersPanel({
   const load = useCallback(async () => {
     const gen = ++reqGenRef.current
     setLoading(true)
-    setErrorMsg(null)
     try {
       const res = await listPdlcClusters()
       if (gen === reqGenRef.current) {
         setClusters(Array.isArray(res?.clusters) ? res.clusters : [])
+        setErrorMsg(null)
       }
     } catch (err) {
       if (gen === reqGenRef.current) {
@@ -79,6 +78,9 @@ export function PdlcClustersPanel({
   useEffect(() => {
     if (initialClusters === undefined) void load()
   }, [initialClusters, load])
+
+  /** Nothing could be loaded, so no count and no "none" is true. */
+  const unknown = errorMsg !== null && clusters.length === 0
 
   const handleCreated = (created: PdlcClusterAgentRecord) => {
     setClusters((prev) => [created, ...prev.filter((c) => c.id !== created.id)])
@@ -100,7 +102,7 @@ export function PdlcClustersPanel({
         <div className="flex items-center gap-2">
           <Server className="h-4 w-4 text-primary" aria-hidden="true" />
           <h2 className="text-lg font-semibold text-foreground">Private Cluster Agents</h2>
-          <span className="text-xs text-muted-foreground">({clusters.length})</span>
+          {!unknown && <span className="text-xs text-muted-foreground">({clusters.length})</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
@@ -130,11 +132,13 @@ export function PdlcClustersPanel({
 
       {loading && clusters.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading private cluster agents…</p>
-      ) : errorMsg && clusters.length === 0 ? null : clusters.length === 0 ? (
+      ) : unknown ? null : clusters.length === 0 ? (
         <EmptyState
           icon={Server}
           title="No private cluster agents connected"
-          description="Connect a private k3s, EKS, or GKE cluster with an outbound-only Helm agent — zero inbound firewall holes."
+          description={canManage
+            ? 'Connect a private k3s, EKS, or GKE cluster with an outbound-only Helm agent — zero inbound firewall holes.'
+            : 'Ask a workspace admin to connect one.'}
         />
       ) : (
         <div className="space-y-3">

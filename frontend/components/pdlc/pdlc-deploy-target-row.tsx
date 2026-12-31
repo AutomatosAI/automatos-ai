@@ -50,9 +50,10 @@ function isSafeHttpUrl(raw: string): boolean {
 export interface PdlcDeployTargetRowProps {
   readonly target: PdlcDeployTargetRecord
   readonly providers: readonly PdlcDeployTargetProviderRecord[]
+  readonly canManage?: boolean
 }
 
-export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowProps) {
+export function PdlcDeployTargetRow({ target, providers, canManage = true }: PdlcDeployTargetRowProps) {
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbePdlcDeployTargetResponse | null>(null)
   const [probeError, setProbeError] = useState<ErrorNoteText | null>(null)
@@ -144,7 +145,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
               DNS / CNAMEs
             </Button>
           )}
-          <Button
+          {canManage && <Button
             type="button"
             size="sm"
             variant="outline"
@@ -153,7 +154,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
           >
             <Activity className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
             {probing ? 'Testing…' : 'Test connection'}
-          </Button>
+          </Button>}
         </div>
       </div>
 

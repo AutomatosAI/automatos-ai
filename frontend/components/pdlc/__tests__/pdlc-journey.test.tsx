@@ -71,6 +71,7 @@ describe('a list that could not load', () => {
     render(panel())
     const [again] = await screen.findAllByRole('button', { name: 'Try again' })
     expect(screen.queryByText(empty)).toBeNull()
+    expect(screen.queryByText('(0)')).toBeNull()
     expect(screen.queryByRole('button', { name: /Apply 3-Stage Preset/ })).toBeNull()
 
     api.get.mockImplementation(async (path: string) => answer(path))
@@ -99,6 +100,18 @@ describe('someone who may only look', () => {
     expect(screen.queryByText('Prove a pull request')).toBeNull()
     expect(screen.queryByLabelText(/^Baseline/)).toBeNull()
     expect(screen.queryByTestId('pdlc-app-editor-anchor')).toBeNull()
+    expect(screen.queryByText(/Apply the 3-stage preset/)).toBeNull()
+  })
+
+  it('is not offered a connection test the server keeps for admins', async () => {
+    const target = { id: 't-1', name: 'Shop site', kind: 'cloud_hosting', provider: 'google_firebase_hosting', status: 'connected' }
+    api.get.mockImplementation(async (path: string) =>
+      path.startsWith('/api/v1/pdlc/deploy-targets') ? { targets: [target], providers: [] } : answer(path))
+    const { rerender } = render(<PdlcDeployTargetsPanel canManage={false} />)
+    await screen.findByText('Shop site')
+    expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull()
+    rerender(<PdlcDeployTargetsPanel canManage />)
+    expect(screen.getByRole('button', { name: 'Test connection' })).toBeTruthy()
   })
 
   it('an editor still gets every one of them', async () => {

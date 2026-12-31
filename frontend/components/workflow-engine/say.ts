@@ -1,3 +1,4 @@
+import { errorText, type ErrorText } from '@/lib/error-text'
 import type { StatusVariant } from '@/components/shared'
 import type { Because, RunState, WorkflowRun } from '@/types/workflows'
 
@@ -27,7 +28,14 @@ export function sayLength(seconds: number): string {
   return `${count} ${name}${count === 1 ? '' : 's'}`
 }
 
-export const failureOf = (error: unknown): string => (error instanceof Error && error.message) || 'That did not work. Try again.'
+/** A value typed in a form that can't be used. Its message is ours, and starts with the value's own name. */
+export class WrongValue extends Error {}
+
+/** What `ErrorNote` says about a call's error; nothing when it has none. */
+export function failureOf(error: unknown): ErrorText | null {
+  if (error == null) return null
+  return error instanceof WrongValue ? { message: error.message } : errorText(error, 'That did not work.')
+}
 
 function whatStarted(because: Because): string {
   if (because.by === 'schedule') return `its schedule, for ${sayTime(because.planned)}${because.late ? ' and late' : ''}`
