@@ -11,6 +11,7 @@ from uuid import UUID
 
 from core.database.database import SessionLocal
 from services import ticket_pr_merge as github
+from services.native_github import NativeGitHubExecutor
 from services.ticket_pull_request import GITHUB_HOST, PullRequestAddress, parse_pull_request_url
 from services.workflow_engine.checks.base import Answer, Call, Check, CheckFailed, NoAnswer
 from services.workflow_engine.format.spec import CheckSpec
@@ -22,6 +23,7 @@ NOT_AN_ADDRESS = "{repo} is not a repository. Write it as owner/name"
 OTHER_BRANCH = "the pull request goes into {now} now, not into {approved}, which is the branch this run is about"
 NEWER_COMMIT = "the pull request is at {now} now, not at {approved}, which is the commit this run is about"
 NOT_MERGED = "The pull request was not merged: {reason}"
+APP_COMMENT, COMPOSIO_COMMENT = "GITHUB_CREATE_ISSUE_COMMENT", "GITHUB_CREATE_AN_ISSUE_COMMENT"
 # GitHub works these out by itself in a moment, so they are asked again instead of ending the step.
 PASSING = (github.NOT_WORKED_OUT, github.UNREADABLE)
 
@@ -129,6 +131,18 @@ async def reading(workspace_id: UUID) -> AsyncIterator[Ask]:
                 raise NoAnswer(github.UNREADABLE if error == github.UNREADABLE else github.NO_ANSWER.format(error=error))
             return answer
         yield ask
+
+
+async def comment(workspace_id: UUID, owner: str, repo: str, number: int, body: str) -> Mapping[str, Any]:
+    """Write a comment on a pull request, and give GitHub's answer. The GitHub App and Composio have their own names for the call."""
+    where = {"owner": owner, "repo": repo, "issue_number": number, "body": body}
+    async with _executor(workspace_id) as executor:
+        native = isinstance(executor, NativeGitHubExecutor)
+        action, params = (APP_COMMENT, {**where, "pull_number": number}) if native else (COMPOSIO_COMMENT, where)
+        answer, error = await github.ask_github(executor, workspace_id, action, params)
+    if answer is None:
+        raise NoAnswer(github.UNREADABLE if error == github.UNREADABLE else github.NO_ANSWER.format(error=error))
+    return answer
 
 
 @asynccontextmanager

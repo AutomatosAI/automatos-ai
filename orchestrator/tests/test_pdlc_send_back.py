@@ -127,9 +127,9 @@ def test_without_a_connection_it_says_to_connect(place, monkeypatch):
 
 
 def test_the_github_app_gets_its_own_name_for_the_call(place, github, monkeypatch):
-    from services.pdlc import pull_requests
+    from services.workflow_engine.checks import github as github_checks
 
-    monkeypatch.setattr(pull_requests, "NativeGitHubExecutor", GitHub)
+    monkeypatch.setattr(github_checks, "NativeGitHubExecutor", GitHub)
     github.says[OURS] = github.says.pop(THEIRS)
     assert _send(place, _failed(place)).status_code == 200
     [(action, params)] = [one for one in github.asked if "COMMENT" in one[0]]

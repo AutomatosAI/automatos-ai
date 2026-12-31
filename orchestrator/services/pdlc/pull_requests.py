@@ -8,21 +8,18 @@ from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
-from services import ticket_pr_merge as github
-from services.native_github import NativeGitHubExecutor
 from services.pdlc.change_facts import LivePull
 from services.pdlc.github_words import MAY_NOT_WRITE, NO_ANSWER, NOT_CONNECTED, NOT_TAKEN, GithubSaysNo, words_for
 from services.pdlc.plain_text import MAX_NAME, plain
+from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.checks import github as github_checks
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
-from services.workflow_engine.checks.github_pr import LIST_PRS_ACTION
+from services.workflow_engine.checks.github_pr import GET_PULL_REQUEST_ACTION, LIST_PRS_ACTION
 
 logger = logging.getLogger(__name__)
 
 MOST_OPEN = 30
 READ_AT_ONCE = 100
-# The GitHub App and Composio have their own names for the same call.
-APP_COMMENT, COMPOSIO_COMMENT = "GITHUB_CREATE_ISSUE_COMMENT", "GITHUB_CREATE_AN_ISSUE_COMMENT"
 
 
 async def _ask(workspace_id: UUID, action: str, params: Mapping[str, Any], *, otherwise: str = NO_ANSWER) -> Mapping[str, Any]:
@@ -37,14 +34,22 @@ async def _ask(workspace_id: UUID, action: str, params: Mapping[str, Any], *, ot
         raise GithubSaysNo(words_for(str(problem), otherwise)) from None
 
 
+def _newest_commit(pull: Mapping[str, Any]) -> Optional[str]:
+    head = pull.get("head")
+    try:
+        return validate_commit_sha(str(head.get("sha") or "")) if isinstance(head, Mapping) else None
+    except SandboxError:
+        return None
+
+
 async def read_pull(workspace_id: UUID, repository: str, number: int) -> LivePull:
     owner, name = repository.split("/", 1)
-    found = await _ask(workspace_id, github.GET_PULL_REQUEST, {"owner": owner, "repo": name, "pull_number": number})
-    commit, is_merged = github.head_sha(found), found.get("merged") is True
+    found = await _ask(workspace_id, GET_PULL_REQUEST_ACTION, {"owner": owner, "repo": name, "pull_number": number})
+    commit, is_merged = _newest_commit(found), found.get("merged") is True
     if not commit:
         logger.warning("[pdlc] %s#%s came without its newest commit", repository, number)
         raise GithubSaysNo(NO_ANSWER)
-    return LivePull(commit, is_open=found.get("state") == github.OPEN and not is_merged, is_merged=is_merged)
+    return LivePull(commit, is_open=found.get("state") == "open" and not is_merged, is_merged=is_merged)
 
 
 async def pull_or_nothing(workspace_id: UUID, repository: str, number: int) -> Optional[LivePull]:
@@ -58,18 +63,17 @@ async def pull_or_nothing(workspace_id: UUID, repository: str, number: int) -> O
 async def write_comment(workspace_id: UUID, repository: str, number: int, body: str) -> str:
     """Write it, and give its address on GitHub."""
     owner, name = repository.split("/", 1)
-    where: Dict[str, Any] = {"owner": owner, "repo": name, "issue_number": number, "body": body}
     try:
-        async with github_checks._executor(workspace_id) as executor:
-            native = isinstance(executor, NativeGitHubExecutor)
-            action, params = (APP_COMMENT, {**where, "pull_number": number}) if native else (COMPOSIO_COMMENT, where)
-            answer, error = await github.ask_github(executor, workspace_id, action, params)
+        answer = await github_checks.comment(workspace_id, owner, name, number, body)
     except CheckFailed as problem:
         logger.info("[pdlc] GitHub is not connected in workspace %s: %s", workspace_id, problem)
         raise GithubSaysNo(NOT_CONNECTED, is_connected=False) from None
-    if answer is None or not answer.get("id"):
-        logger.warning("[pdlc] a comment on %s#%s was not taken: %s", repository, number, error or "no id in the answer")
-        raise GithubSaysNo(words_for(error, NOT_TAKEN, MAY_NOT_WRITE))
+    except NoAnswer as problem:
+        logger.warning("[pdlc] a comment on %s#%s was not taken: %s", repository, number, problem)
+        raise GithubSaysNo(words_for(str(problem), NOT_TAKEN, MAY_NOT_WRITE)) from None
+    if not answer.get("id"):
+        logger.warning("[pdlc] a comment on %s#%s came back without its number", repository, number)
+        raise GithubSaysNo(NOT_TAKEN)
     return str(answer.get("html_url") or "")
 
 
@@ -94,7 +98,7 @@ async def open_pulls(workspace_id: UUID, repository: str) -> List[Dict[str, Any]
     found = [{
         "pull": int(one["number"]), "title": plain(one.get("title")) or f"Change #{one['number']}",
         "login": plain((one.get("user") or {}).get("login") if isinstance(one.get("user"), Mapping) else None, MAX_NAME),
-        "updated_at": _when(one.get("updated_at") or one.get("created_at")), "commit": github.head_sha(one),
+        "updated_at": _when(one.get("updated_at") or one.get("created_at")), "commit": _newest_commit(one),
     } for one in _listed(answer)]
     return sorted(found, key=lambda one: one["updated_at"], reverse=True)[:MOST_OPEN]
 
