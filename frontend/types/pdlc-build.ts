@@ -15,6 +15,8 @@ export interface FoundBuild extends BuildCodes {
   readonly change_title: string | null
   /** Why this is not the newest build, as whole sentences. */
   readonly newer_build_note: string | null
+  /** Only where a build is tried before it is released: that it is not released yet, and why. */
+  readonly not_released_note?: string | null
 }
 
 export interface NoBuild {

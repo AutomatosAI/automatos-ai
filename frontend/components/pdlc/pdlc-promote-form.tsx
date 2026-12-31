@@ -21,6 +21,7 @@ import type { FoundBuild } from '@/types/pdlc-build'
 import { BuildByHand, BuildDetails, BuildInWords, CheckAgain, NoBuildYet, WRAPPING_BUTTON, type TypedBuild } from './build-to-approve'
 import { PromotionStarted } from './promotion-started'
 
+const SOMEBODY_ELSE = 'It has to be somebody who did not ask for it or work on the change.'
 const WHERE_APPROVED = 'Someone who may approve can say yes in the Command Center, under Governance, Approvals.'
 
 function requestOf(build: FoundBuild): PdlcPromoteRequest {
@@ -65,9 +66,12 @@ function whyAsk(envName: string, state: PdlcPromotionApprovalState, twoPeople: b
   }
 }
 
+const whoAnswers = ({ needs_another_person }: PdlcPromotionOffer['approval']) =>
+  needs_another_person ? `${WHERE_APPROVED} ${SOMEBODY_ELSE}` : WHERE_APPROVED
+
 function nextStep(envName: string, { approval, viewer }: PdlcPromotionOffer): NextStep {
   const promote = `Promote to ${envName}`
-  if (approval.needed && approval.state === 'pending') return { says: WHERE_APPROVED, button: 'Waiting for approval', sends: null }
+  if (approval.needed && approval.state === 'pending') return { says: whoAnswers(approval), button: 'Waiting for approval', sends: null }
   const readyToPromote = !approval.needed || approval.state === 'granted' || approval.state === 'not_shown'
   if (!readyToPromote) {
     const says = whyAsk(envName, approval.state, Boolean(approval.needs_another_person))
@@ -143,7 +147,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
     try {
       const answer = await promotePdlcEnvironment(appId, env.env_name, request)
       if (request.request_approval) {
-        await onAsked(`Approval asked for. ${WHERE_APPROVED}`)
+        await onAsked(`Approval asked for. ${offer ? whoAnswers(offer.approval) : WHERE_APPROVED}`)
         return
       }
       const pullRequest = 'gitops_pr_url' in answer ? answer.gitops_pr_url : null

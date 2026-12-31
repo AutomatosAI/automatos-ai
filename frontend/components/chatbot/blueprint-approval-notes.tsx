@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 
+import type { NamedCode } from '@/components/pdlc/build-to-approve'
 import { PromotionStarted } from '@/components/pdlc/promotion-started'
 import type { ApproveProdBlueprintResponse, BlueprintApprovalCardPayload } from '@/lib/api/pdlc-blueprints'
 import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
@@ -25,6 +26,15 @@ export function ConnectFirst({ card }: { readonly card: BlueprintApprovalCardPay
   )
 }
 
+/** What an approval made, for engineers: it goes with the build's own codes. */
+export function codesOfApproval(result: ApproveProdBlueprintResponse): readonly NamedCode[] {
+  return [
+    { name: 'Approval number', value: String(result.approval_grant_id) },
+    { name: 'Workflow', value: result.prod_workflow_id },
+    { name: 'Secret fingerprint', value: result.secret_fingerprint_sha256 },
+  ]
+}
+
 /** `rollout` is the one the person said yes to: an automation that is on has none any more. */
 export function Approved({ result, rollout }: { readonly result: ApproveProdBlueprintResponse; readonly rollout: AppRollout | null }) {
   return (
@@ -39,10 +49,6 @@ export function Approved({ result, rollout }: { readonly result: ApproveProdBlue
             <p><PromotionStarted envName="prod" rollout={rollout} pullRequest={result.promotion?.gitops_pr_url} /></p>
           </>
         )}
-        <p className="break-words text-muted-foreground">
-          Approval #{result.approval_grant_id} · Workflow <span className="break-all font-mono">{result.prod_workflow_id}</span> · Secret
-          fingerprint <span className="font-mono">{result.secret_fingerprint_sha256.slice(0, 12)}…</span>
-        </p>
       </div>
     </div>
   )

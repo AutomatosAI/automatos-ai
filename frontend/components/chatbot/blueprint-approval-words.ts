@@ -25,6 +25,30 @@ export function connectedAppOf(connectorAction: string): string | null {
   return COMPOSIO_ACTION.exec(connectorAction)?.[1] ?? null
 }
 
+/** The card only knows that it was turned on in staging, not whether anybody tried it there, so that is all this says. */
+export function sayStaging({ stg_verified }: BlueprintApprovalCardPayload): string {
+  return stg_verified
+    ? 'It was turned on in staging. That does not say whether anybody tried it there.'
+    : 'It was not turned on in staging yet.'
+}
+
+export function sayChecks(passed: boolean): string {
+  return passed ? 'The checks and the review of the change passed.' : 'The checks and the review of the change have not all passed.'
+}
+
+export function sayConnection({ connector_action, connection_ready }: BlueprintApprovalCardPayload): string {
+  const app = connectedAppOf(connector_action)
+  const name = app ? capital(app) : 'The app this automation uses'
+  return connection_ready ? `${name} is connected, with permission to act.` : `${name} is not connected with permission to act.`
+}
+
+/** `redact_fields` hides them where a delivery's message is shown (`preview_payload` in `webhook_profiles.py`), not from the automation. */
+export function sayHidden(fields: readonly string[]): string {
+  if (fields.length === 0) return 'No personal details were named to be hidden in the delivery receipts.'
+  const names = fields.map((field) => field.replace(/[._]+/g, ' ').trim()).join(', ')
+  return `Hidden in the delivery receipts: ${names}. The automation itself still uses them.`
+}
+
 /** On, replaced or failed: there is nothing left to say yes to. */
 export function isSettled(status: string): boolean {
   return ['active', 'superseded', 'failed'].includes(status.toLowerCase())

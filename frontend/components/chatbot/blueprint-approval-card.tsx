@@ -17,6 +17,7 @@ import {
   WRAPPING_BUTTON,
   type TypedBuild,
 } from '@/components/pdlc/build-to-approve'
+import { PromotionStarted } from '@/components/pdlc/promotion-started'
 import { ErrorNote, type ErrorNoteText, LoadFailedNote, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,7 +28,7 @@ import {
 } from '@/lib/api/pdlc-blueprints'
 import { errorText } from '@/lib/error-text'
 import type { AppRollout } from '@/types/pdlc-build'
-import { Approved, ConnectFirst } from './blueprint-approval-notes'
+import { Approved, ConnectFirst, codesOfApproval } from './blueprint-approval-notes'
 import { BlueprintWorkflowSummary, blueprintStatusVariant } from './blueprint-approval-summary'
 import { SOMEONE_ELSE, isSettled, sayApprove, sayWhatItTurnsOn } from './blueprint-approval-words'
 import { useFreshApprovalCard } from './use-fresh-approval-card'
@@ -121,6 +122,7 @@ function CardHead({ card }: { readonly card: BlueprintApprovalCardPayload }) {
 function useApprove(
   blueprintId: string,
   replace: (card: BlueprintApprovalCardPayload) => void,
+  checkAgain: () => Promise<void>,
   onApproved?: (result: ApproveProdBlueprintResponse) => void,
 ) {
   const [busy, setBusy] = useState(false)
@@ -141,6 +143,7 @@ function useApprove(
       onApproved?.(result)
     } catch (err) {
       setError(errorText(err, 'Could not approve this automation for production.'))
+      void checkAgain() // what was refused is out of date: the newest state, next to why it was refused
     } finally {
       setBusy(false)
     }
@@ -152,7 +155,7 @@ const FRAME = 'rounded-xl border border-border bg-card p-4 space-y-3'
 
 export function BlueprintApprovalCard({ blueprintId, card: given, onApproved }: BlueprintApprovalCardProps) {
   const { card, isFresh, checking, loadError, checkAgain, replace } = useFreshApprovalCard(blueprintId, given)
-  const { busy, error, approved, approve, forgetError } = useApprove(blueprintId, replace, onApproved)
+  const { busy, error, approved, approve, forgetError } = useApprove(blueprintId, replace, checkAgain, onApproved)
   const look = () => {
     forgetError()
     void checkAgain()
@@ -168,6 +171,7 @@ export function BlueprintApprovalCard({ blueprintId, card: given, onApproved }: 
 
   const settled = isSettled(card.status)
   const isOn = card.status.toLowerCase() === 'active'
+  const linkIsShown = Boolean(approved && !approved.result.renewed && approved.result.promotion?.gitops_pr_url)
   const codes = card.approved_build ?? (card.build?.available ? card.build : null)
   return (
     <article aria-label={`Automation approval: ${card.app_name} (${card.trigger_event})`} data-testid="blueprint-approval-card" className={FRAME}>
@@ -178,7 +182,12 @@ export function BlueprintApprovalCard({ blueprintId, card: given, onApproved }: 
       {approved && <Approved {...approved} />}
       <div className="space-y-3 border-t border-border pt-3">
         {!isOn && <BuildOrReason card={card} isFresh={isFresh} checking={checking} />}
-        {codes && <BuildDetails build={codes} />}
+        {isOn && card.pull_request && !linkIsShown && (
+          <p data-testid="blueprint-pull-request" className="text-xs text-foreground">
+            <PromotionStarted envName="prod" rollout={null} pullRequest={card.pull_request} />
+          </p>
+        )}
+        {codes && <BuildDetails build={codes} more={approved ? codesOfApproval(approved.result) : []} />}
         {!settled && <SayYes card={card} isFresh={isFresh} checking={checking} busy={busy} onApprove={(build) => void approve(card, build)} />}
         <ErrorNote error={error} />
         {loadFailed}

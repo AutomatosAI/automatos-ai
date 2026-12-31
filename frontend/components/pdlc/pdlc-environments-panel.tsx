@@ -32,13 +32,26 @@ function shortDigest(digest: string | null | undefined): string {
   return digest.length > 22 ? `${digest.slice(0, 19)}…` : digest
 }
 
+const ASK_TO_PROMOTE = 'Ask an owner or admin of this workspace to promote.'
+
+/** The server says who may ask or promote. Without its word, whoever manages the apps may. */
+function mayPromote({ promotion_offer }: PdlcAppEnvironment, canManage: boolean): boolean {
+  return promotion_offer ? promotion_offer.viewer.may_ask || promotion_offer.viewer.may_promote : canManage
+}
+
+/** Who can promote, for somebody who cannot: each reason once, not once for each environment. */
+function whoCanPromote(envs: readonly PdlcAppEnvironment[], canManage: boolean): readonly string[] {
+  const barred = envs.filter((env) => !mayPromote(env, canManage))
+  return [...new Set(barred.map((env) => env.promotion_offer?.viewer.reason ?? ASK_TO_PROMOTE))]
+}
+
 function EnvironmentStageCard({
-  canManage,
+  allowed,
   promoting,
   onTogglePromote,
   ...form
 }: Omit<PdlcPromoteFormProps, 'onCancel'> & {
-  readonly canManage: boolean
+  readonly allowed: boolean
   readonly promoting: boolean
   readonly onTogglePromote: () => void
 }) {
@@ -73,13 +86,13 @@ function EnvironmentStageCard({
           Human approval required
         </p>
       )}
-      {canManage && !promoting && (
+      {allowed && !promoting && (
         <Button type="button" size="sm" variant="outline" className="w-full gap-1.5" onClick={onTogglePromote}>
           <Rocket className="h-3.5 w-3.5" />
           Promote
         </Button>
       )}
-      {canManage && promoting && <PdlcPromoteForm {...form} onCancel={onTogglePromote} />}
+      {allowed && promoting && <PdlcPromoteForm {...form} onCancel={onTogglePromote} />}
     </div>
   )
 }
@@ -198,7 +211,7 @@ export function PdlcEnvironmentsPanel({
               appId={appId}
               appName={appName}
               env={env}
-              canManage={canManage}
+              allowed={mayPromote(env, canManage)}
               promoting={activePromoteEnv === env.env_name}
               checking={loading}
               loadError={loadError}
@@ -219,6 +232,9 @@ export function PdlcEnvironmentsPanel({
           ))}
         </div>
       )}
+      {whoCanPromote(envs, canManage).map((reason) => (
+        <p key={reason} data-testid="who-can-promote" className="text-xs text-muted-foreground">{reason}</p>
+      ))}
     </section>
   )
 }

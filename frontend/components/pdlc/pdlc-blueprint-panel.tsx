@@ -11,8 +11,10 @@ import { Workflow } from 'lucide-react'
 import {
   listPdlcBlueprints,
   type BlueprintApprovalCardPayload,
+  type ListBlueprintsResponse,
   type PdlcBlueprintRecord,
 } from '@/lib/api/pdlc-blueprints'
+import { isSettled } from '@/components/chatbot/blueprint-approval-words'
 import { type ErrorNoteText, LoadFailedNote } from '@/components/shared'
 import { errorText } from '@/lib/error-text'
 import { PdlcBlueprintRow } from './pdlc-blueprint-row'
@@ -25,6 +27,8 @@ export interface PdlcBlueprintPanelProps {
   readonly initialBlueprints?: readonly PdlcBlueprintRecord[]
 }
 
+const ASK_TO_APPROVE = 'Only an owner or admin of this workspace can approve this automation.'
+
 export function PdlcBlueprintPanel({
   appId,
   appName,
@@ -32,6 +36,7 @@ export function PdlcBlueprintPanel({
   initialBlueprints,
 }: PdlcBlueprintPanelProps) {
   const [items, setItems] = useState<readonly PdlcBlueprintRecord[]>(initialBlueprints ?? [])
+  const [viewer, setViewer] = useState<ListBlueprintsResponse['viewer']>(undefined)
   const [loading, setLoading] = useState(initialBlueprints === undefined)
   const [stagingId, setStagingId] = useState<string | null>(null)
   const [approvalCards, setApprovalCards] = useState<Record<string, BlueprintApprovalCardPayload>>({})
@@ -48,7 +53,10 @@ export function PdlcBlueprintPanel({
       const res = await listPdlcBlueprints(appId)
       if (gen !== reqGenRef.current) return
       const loaded = Array.isArray(res?.blueprints)
-      if (loaded) setItems(res.blueprints)
+      if (loaded) {
+        setItems(res.blueprints)
+        setViewer(res.viewer)
+      }
       setLoadError(loaded ? null : errorText(null, failed))
     } catch (err) {
       if (gen === reqGenRef.current) setLoadError(errorText(err, failed))
@@ -60,6 +68,9 @@ export function PdlcBlueprintPanel({
   useEffect(() => {
     if (initialBlueprints === undefined) void load()
   }, [initialBlueprints, load])
+
+  // The server says who may approve. Without its word, whoever manages the apps may.
+  const mayApprove = viewer?.may_approve ?? canManage
 
   return (
     <section
@@ -87,7 +98,7 @@ export function PdlcBlueprintPanel({
             <PdlcBlueprintRow
               key={bp.id}
               blueprint={bp}
-              canManage={canManage}
+              canManage={mayApprove}
               isStaging={stagingId === bp.id}
               isApprovalOpen={expandedApprovalId === bp.id}
               approvalCard={approvalCards[bp.id] ?? bp.approval_card ?? null}
@@ -108,6 +119,9 @@ export function PdlcBlueprintPanel({
             />
           ))}
         </div>
+      )}
+      {!mayApprove && items.some((bp) => !isSettled(bp.status)) && (
+        <p data-testid="who-can-approve" className="text-xs text-muted-foreground">{viewer?.reason ?? ASK_TO_APPROVE}</p>
       )}
     </section>
   )

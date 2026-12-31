@@ -33,6 +33,8 @@ export interface BlueprintApprovalCardPayload {
   readonly build?: BuildToApprove | null
   /** The build that was approved, once the automation is on. */
   readonly approved_build?: BuildCodes | null
+  /** The pull request that its approval opened, once the automation is on. */
+  readonly pull_request?: string | null
   readonly app_rollout?: AppRollout | null
   readonly app_rollout_says?: string | null
   readonly needs_another_person?: boolean
@@ -87,6 +89,8 @@ export interface ComposeBlueprintResponse {
 
 export interface ListBlueprintsResponse {
   readonly blueprints: readonly PdlcBlueprintRecord[]
+  /** Whether the person who asked may approve automations here at all, and in words why not. */
+  readonly viewer?: { readonly may_approve: boolean; readonly reason: string | null }
 }
 
 export interface GetBlueprintResponse {

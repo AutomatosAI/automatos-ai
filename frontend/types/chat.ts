@@ -262,6 +262,7 @@ export interface TurnBlueprintApproval {
   readonly build?: BuildToApprove | null
   readonly approved_build?: BuildCodes | null
   readonly app_rollout?: AppRollout | null
+  readonly pull_request?: string | null
   readonly app_rollout_says?: string | null
   readonly needs_another_person?: boolean
 }

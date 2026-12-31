@@ -29,6 +29,7 @@ function posInt(value: unknown): number | undefined {
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/
+const PULL_REQUEST = /^https:\/\/[^\s<>"']{1,400}$/
 const COMMIT = /^[0-9a-f]{7,64}$/
 const ROLLOUTS: readonly AppRollout[] = ['deploys_now', 'pull_request', 'needs_repository', 'not_by_automatos']
 
@@ -117,6 +118,7 @@ export function blueprintApprovalOfPart(value: unknown): TurnBlueprintApproval |
     ...(typeof part.connect_app_needed === 'boolean' ? { connect_app_needed: part.connect_app_needed } : {}),
     build: buildOf(part.build),
     approved_build: codesOf(recordOf(part.approved_build)),
+    pull_request: PULL_REQUEST.exec(optText(part.pull_request, 420) ?? '')?.[0] ?? null,
     app_rollout_says: optText(part.app_rollout_says, 400),
     app_rollout: ROLLOUTS.find((rollout) => rollout === part.app_rollout) ?? null,
     needs_another_person: part.needs_another_person === true,

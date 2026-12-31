@@ -24,21 +24,27 @@ export function BuildInWords({ appName, build }: { readonly appName: string; rea
       <PackageCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
       <div className="min-w-0 space-y-0.5">
         <p className="break-words">
-          Signed build of <span className="font-semibold">{appName}</span>
+          {build.not_released_note ? 'Build of' : 'Signed build of'} <span className="font-semibold">{appName}</span>
           {build.change_title ? <>, from the change “{build.change_title}”</> : null}
         </p>
         <p className="text-muted-foreground">
-          {build.built_at ? `Release made ${sayTime(build.built_at)} · ` : null}
+          {build.built_at ? `${build.not_released_note ? 'Release asked for' : 'Release made'} ${sayTime(build.built_at)} · ` : null}
           Commit <span className="font-mono">{build.commit_sha.slice(0, SHORT_COMMIT)}</span>
         </p>
+        {build.not_released_note && <p className="text-warning">{build.not_released_note}</p>}
         {build.newer_build_note && <p className="text-warning">{build.newer_build_note}</p>}
       </div>
     </div>
   )
 }
 
-/** The whole digest and commit, to compare or copy. Closed until somebody opens it. */
-export function BuildDetails({ build }: { readonly build: BuildCodes }) {
+export interface NamedCode {
+  readonly name: string
+  readonly value: string
+}
+
+/** The whole digest and commit, and what else there is to compare or copy. Closed until somebody opens it. */
+export function BuildDetails({ build, more = [] }: { readonly build: BuildCodes; readonly more?: readonly NamedCode[] }) {
   return (
     <details className="text-xs" data-testid="build-details">
       <summary className="cursor-pointer text-muted-foreground">Build details</summary>
@@ -51,6 +57,12 @@ export function BuildDetails({ build }: { readonly build: BuildCodes }) {
           <p className="font-medium text-foreground">Commit</p>
           <CopyLine value={build.commit_sha} label="Copy the commit" testId="build-commit" />
         </div>
+        {more.map(({ name, value }) => (
+          <div key={name} className="space-y-1">
+            <p className="font-medium text-foreground">{name}</p>
+            <CopyLine value={value} label={`Copy: ${name}`} testId={`build-${name.toLowerCase().replace(/ /g, '-')}`} />
+          </div>
+        ))}
       </div>
     </details>
   )

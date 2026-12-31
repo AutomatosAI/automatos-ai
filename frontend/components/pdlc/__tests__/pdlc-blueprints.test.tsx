@@ -48,6 +48,7 @@ const BUILD: FoundBuild = {
   change_title: 'Email the customer when a parcel arrives',
   newer_build_note: null,
 }
+const PULL_REQUEST = 'https://github.com/acme/gitops/pull/9'
 const NOTHING_SIGNED = 'There is no signed build of this change yet. Start a signed release first.'
 
 const SAMPLE_CARD: BlueprintApprovalCardPayload = {
@@ -73,7 +74,7 @@ const SAMPLE_CARD: BlueprintApprovalCardPayload = {
   connect_app_needed: false,
   build: BUILD,
   app_rollout: 'not_by_automatos',
-  app_rollout_says: 'Automatos does not put acme-factory-sim into prod itself: it only records the yes.',
+  app_rollout_says: 'Automatos does not put acme-factory-sim into prod itself: it only records the promotion.',
   needs_another_person: false,
   viewer: { may_approve: true, reason: null },
 }
@@ -181,21 +182,25 @@ describe('blueprint_approval@1 wire parser & ThreadCards integration', () => {
 })
 
 describe('BlueprintApprovalCard', () => {
-  it('displays scorecard, attested digest, companion workflow badges, staging proof, and submits approve-prod', async () => {
+  it('says what helps to decide in words, keeps the codes in closed details, and submits approve-prod', async () => {
     const onApproved = vi.fn()
     api.post.mockResolvedValueOnce(approvalAnswer({ promotion: { status: 'pr_opened', gitops_pr_url: 'https://github.com/acme/gitops/pull/9' } }))
     await drawCard(SAMPLE_CARD, { onApproved })
 
     const card = screen.getByTestId('blueprint-approval-card')
-    expect(card.textContent).toContain('PR & Scorecard verified')
-    expect(card.textContent).toContain('ddef_hmac')
-    expect(card.textContent).toContain('composio.gmail.gmail_send_email')
-    expect(card.textContent).toContain('write_approved ready')
-    expect(card.textContent).toContain('0 LLM tokens')
-    expect(card.textContent).toContain('recipient_email')
-    expect(card.textContent).toContain('shipping_address')
-    expect(card.textContent).toContain('Staging verified')
-    expect(card.textContent).toContain('acme-prod · 2 replicas')
+    expect(within(card).getByTestId('blueprint-facts').textContent).toBe([
+      'It was turned on in staging. That does not say whether anybody tried it there.',
+      'The checks and the review of the change passed.',
+      'Gmail is connected, with permission to act.',
+      'Hidden in the delivery receipts: recipient email, shipping address. The automation itself still uses them.',
+    ].join(''))
+    const technical = within(card).getByTestId('blueprint-technical-details') as HTMLDetailsElement
+    expect(technical.open).toBe(false)
+    const CODES = ['ddef_hmac', 'composio.gmail.gmail_send_email', 'write_approved ready', '0 LLM tokens', 'recipient_email, shipping_address', 'acme-prod · 2 replicas']
+    for (const code of CODES) {
+      expect(technical.textContent).toContain(code)
+      expect(card.textContent?.split(code)).toHaveLength(2) // there, and nowhere in view
+    }
     expect(screen.getByTestId('build-image-digest').textContent).toBe(DIGEST)
     expect(screen.getByTestId('build-commit').textContent).toBe(COMMIT_SHA)
 
@@ -216,7 +221,11 @@ describe('BlueprintApprovalCard', () => {
     )
     const said = await screen.findByTestId('blueprint-approved-status')
     expect(said.textContent).toContain('The automation is on in production.')
-    expect(said.textContent).toContain('wf-prod-1')
+    expect(said.textContent).not.toMatch(/wf-prod-1|fff|914/)
+    const details = within(screen.getByTestId('build-details'))
+    expect(details.getByTestId('build-workflow').textContent).toBe('wf-prod-1')
+    expect(details.getByTestId('build-secret-fingerprint').textContent).toBe('f'.repeat(64))
+    expect(details.getByTestId('build-approval-number').textContent).toBe('914')
     expect(within(said).getByRole('link', { name: 'Open the pull request' })).toHaveAttribute('href', 'https://github.com/acme/gitops/pull/9')
     expect(onApproved).toHaveBeenCalledTimes(1)
     // On now: nothing is left to say yes to, and what was approved stays there to compare.
@@ -256,6 +265,7 @@ describe('BlueprintApprovalCard', () => {
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('Self-approval is blocked'),
     )
+    await waitFor(() => expect(approveButton()).toBeEnabled())
 
     fireEvent.click(screen.getByTestId('blueprint-approve-prod-btn'))
     await waitFor(() =>
@@ -328,7 +338,7 @@ describe('the build on the approval card', () => {
   })
 
   it('says that somebody else has to approve, and why it is not the newest build', async () => {
-    const note = 'A newer build failed or was rolled back. The one below is older. Approve it only if you want that version.'
+    const note = 'A newer build failed or was rolled back. This one is older. Approve it only if you want that version.'
     await drawCard({ ...SAMPLE_CARD, needs_another_person: true, build: { ...BUILD, newer_build_note: note } })
     const words = screen.getByTestId('blueprint-approval-card').textContent
     expect(words).toContain('wants a second person')
@@ -397,13 +407,17 @@ describe('a fresh copy before anybody says yes', () => {
     expect(approveButton()).toBeDisabled()
   })
 
-  it('shows the server’s refusal when the build changed after the look, with the button for a new look', async () => {
+  it('shows the server’s refusal when the build changed after the look, and looks again by itself', async () => {
     await drawCard(SAMPLE_CARD)
+    const reason = 'This build failed. Start a new signed release first.'
+    api.get.mockResolvedValue({ blueprint: DRAFT_BLUEPRINT, approval_card: { ...SAMPLE_CARD, build: { available: false, reason } } })
     api.post.mockRejectedValueOnce({ status: 422, body: { detail: 'This build failed or was rolled back. Start a new signed release first.' } })
     fireEvent.click(approveButton())
     expect((await screen.findByRole('alert')).textContent).toContain('This build failed or was rolled back.')
     expect(screen.queryByTestId('blueprint-approved-status')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
+    expect((await screen.findByTestId('no-build-yet')).textContent).toBe(reason)
+    expect(approveButton()).toBeDisabled()
+    expect(screen.getByRole('alert').textContent).toContain('This build failed or was rolled back.') // still there after the look
   })
 })
 
@@ -424,6 +438,24 @@ describe('who may say yes, and what is over', () => {
     expect(words).not.toContain('This turns on')
     expect(screen.queryByTestId('blueprint-approve-prod-btn')).toBeNull()
     expect(screen.queryByTestId('build-by-hand')).toBeNull()
+  })
+
+  it('says plainly, without anything to open, what is not ready', async () => {
+    await drawCard({ ...SAMPLE_CARD, stg_verified: false, scorecard_verified: false, connection_ready: false, redact_fields: [] })
+    expect(screen.getByTestId('blueprint-facts').textContent).toBe([
+      'It was not turned on in staging yet.',
+      'The checks and the review of the change have not all passed.',
+      'Gmail is not connected with permission to act.',
+      'No personal details were named to be hidden in the delivery receipts.',
+    ].join(''))
+  })
+
+  it('keeps the link to the pull request of one that is on', () => {
+    const pull_request = 'https://github.com/acme/gitops/pull/9'
+    expect(blueprintApprovalOfPart({ type: 'blueprint_approval@1', ...APPROVED_CARD, pull_request })?.pull_request).toBe(pull_request)
+    expect(blueprintApprovalOfPart({ type: 'blueprint_approval@1', ...APPROVED_CARD, pull_request: 'javascript:alert(1)' })?.pull_request).toBeNull()
+    render(<BlueprintApprovalCard blueprintId={BLUEPRINT_ID} card={{ ...APPROVED_CARD, pull_request }} />)
+    expect(screen.getByRole('link', { name: 'Open the pull request' })).toHaveAttribute('href', pull_request)
   })
 
   it('says that a renewal deployed nothing', async () => {
@@ -452,7 +484,9 @@ describe('PdlcBlueprintPanel', () => {
         stg_workflow_id: 'wf-stg-1',
         approval_card: SAMPLE_CARD,
       })
-      .mockResolvedValueOnce(approvalAnswer())
+      .mockResolvedValueOnce(approvalAnswer({
+        promotion: { gitops_pr_url: PULL_REQUEST }, approval_card: { ...APPROVED_CARD, pull_request: PULL_REQUEST },
+      }))
 
     render(<PdlcBlueprintPanel appId={APP_ID} appName="Factory Sim" canManage />)
 
@@ -509,7 +543,8 @@ describe('PdlcBlueprintPanel', () => {
         },
       ),
     )
-    expect((await screen.findByTestId('blueprint-approved-status')).textContent).toContain('wf-prod-1')
+    expect((await screen.findByTestId('blueprint-approved-status')).textContent).toContain('The automation is on in production.')
+    expect(screen.getAllByRole('link', { name: 'Open the pull request' })).toHaveLength(1)
 
     // Opened again, it is the approved one: no button to approve it a second time, and nothing to look up first.
     const looks = api.get.mock.calls.length
@@ -517,7 +552,29 @@ describe('PdlcBlueprintPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(screen.queryByTestId('blueprint-approve-prod-btn')).toBeNull()
     expect(screen.getByTestId('build-image-digest').textContent).toBe(DIGEST)
+    expect(screen.getByRole('link', { name: 'Open the pull request' })).toHaveAttribute('href', PULL_REQUEST)
     expect(api.get).toHaveBeenCalledTimes(looks)
+  })
+
+  it('tells people who may not approve who can, once, in place of the buttons, and goes by the server’s word', async () => {
+    const reason = 'Only an owner or admin of this workspace can approve this automation.'
+    const second = { ...DRAFT_BLUEPRINT, id: '55555555-5555-4555-8555-555555555555', status: 'staged' }
+    api.get.mockResolvedValue({ blueprints: [DRAFT_BLUEPRINT, second], viewer: { may_approve: false, reason } })
+    render(<PdlcBlueprintPanel appId={APP_ID} appName="Factory Sim" canManage />)
+    expect((await screen.findByTestId('who-can-approve')).textContent).toBe(reason)
+    expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull()
+    cleanup()
+
+    api.get.mockResolvedValue({ blueprints: [{ ...second, status: 'active' }], viewer: { may_approve: false, reason } })
+    render(<PdlcBlueprintPanel appId={APP_ID} appName="Factory Sim" canManage={false} />)
+    await screen.findByText('shipment.received')
+    expect(screen.queryByTestId('who-can-approve')).toBeNull() // nothing is left to approve
+    cleanup()
+
+    api.get.mockResolvedValue({ blueprints: [second], viewer: { may_approve: true, reason: null } })
+    render(<PdlcBlueprintPanel appId={APP_ID} appName="Factory Sim" canManage={false} />)
+    expect(await screen.findByRole('button', { name: 'Review approval' })).toBeEnabled()
+    expect(screen.queryByTestId('who-can-approve')).toBeNull()
   })
 
   it('loads approval card via GET when opening a staged blueprint with connect_app_needed', async () => {

@@ -35,16 +35,16 @@ function environment(env_name: string, promotion_offer: PdlcPromotionOffer | und
   }
 }
 
-const RECORDS_ONLY = { rollout: 'not_by_automatos', rollout_says: 'Automatos only records the yes.', viewer: { may_ask: true, may_promote: true, reason: null } } as const
+const RECORDS_ONLY = { rollout: 'not_by_automatos', rollout_says: 'Automatos only records the promotion.', viewer: { may_ask: true, may_promote: true, reason: null } } as const
 const needs = (approval: Partial<PdlcPromotionApproval>, more: Partial<PdlcPromotionOffer> = {}): PdlcPromotionOffer => ({
   ...RECORDS_ONLY, build: BUILD, approval: { needed: true, state: 'none', needs_another_person: false, ...approval }, ...more,
 })
 const FREE: PdlcPromotionOffer = { ...RECORDS_ONLY, build: BUILD, approval: { needed: false, state: 'none' } }
 const served = (env: PdlcAppEnvironment) => ({ app_id: APP_ID, env_preset: 'custom', deploy_bridge_mode: 'gitops_pr', environments: [env] })
 
-async function openPromote(env: PdlcAppEnvironment) {
+async function openPromote(env: PdlcAppEnvironment, canManage = true) {
   api.get.mockResolvedValue(served(env))
-  render(<PdlcEnvironmentsPanel appId={APP_ID} appName="Shop" canManage />)
+  render(<PdlcEnvironmentsPanel appId={APP_ID} appName="Shop" canManage={canManage} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Promote' }))
   return screen.getByTestId(`promote-form-${env.env_name}`)
 }
@@ -74,13 +74,15 @@ describe('PdlcPromoteForm', () => {
     expect(within(form).queryByRole('button', { name: 'Promote to prod' })).toBeNull()
 
     api.post.mockResolvedValueOnce({ status: 'awaiting_approval', approval_grant_id: 7, promotion: null })
-    api.get.mockResolvedValue(served(environment('prod', needs({ state: 'pending', approval_grant_id: 7 }))))
+    api.get.mockResolvedValue(served(environment('prod', needs({ state: 'pending', approval_grant_id: 7, needs_another_person: true }))))
     fireEvent.click(within(form).getByRole('button', { name: 'Ask for approval' }))
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(`/api/v1/pdlc/apps/${APP_ID}/environments/prod/promote`, { ...SENT, request_approval: true }),
     )
     expect(await screen.findByRole('button', { name: 'Waiting for approval' })).toBeDisabled()
-    expect(screen.getByTestId('environments-said').textContent).toContain('Approval asked for.')
+    const SOMEBODY_ELSE = 'It has to be somebody who did not ask for it or work on the change.'
+    expect(screen.getByTestId('environments-said').textContent).toMatch(new RegExp(`^Approval asked for\\..*${SOMEBODY_ELSE}$`))
+    expect(form.textContent).toContain(SOMEBODY_ELSE)
 
     api.get.mockResolvedValue(served(environment('prod', needs({ state: 'granted', approval_grant_id: 7 }))))
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
@@ -152,16 +154,37 @@ describe('PdlcPromoteForm', () => {
     expect(within(form).queryByRole('button', { name: 'Promote to prod' })).toBeNull()
   })
 
-  it('tells someone who may do neither why', async () => {
+  it('tells someone who may do neither who can, once, in place of the buttons', async () => {
     const reason = 'You may look here, but not promote. Ask an owner, admin or editor of this workspace.'
-    const form = await openPromote(environment('prod', needs({}, { viewer: { may_ask: false, may_promote: false, reason } })))
-    expect(form.textContent).toContain(reason)
-    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeDisabled()
+    const viewer = { may_ask: false, may_promote: false, reason }
+    api.get.mockResolvedValue({ ...served(environment('prod', needs({}, { viewer }))), environments: [
+      environment('dev', { ...FREE, viewer }), environment('prod', needs({}, { viewer })),
+    ] })
+    render(<PdlcEnvironmentsPanel appId={APP_ID} appName="Shop" canManage />)
+    expect((await screen.findByTestId('who-can-promote')).textContent).toBe(reason)
+    expect(screen.queryByRole('button', { name: 'Promote' })).toBeNull()
+  })
+
+  it('gives an editor, who does not manage apps, the button when the server lets them ask', async () => {
+    const viewer = { may_ask: true, may_promote: false, reason: 'Only an owner or admin of this workspace can promote to prod.' }
+    const form = await openPromote(environment('prod', needs({}, { viewer })), false)
+    expect(within(form).getByRole('button', { name: 'Ask for approval' })).toBeEnabled()
+    expect(screen.queryByTestId('who-can-promote')).toBeNull()
+  })
+
+  it('says that a build is not released yet where it is tried first', async () => {
+    const not_released_note = 'Not released yet: it is still being released.'
+    const form = await openPromote(environment('dev', { ...FREE, build: { ...BUILD, not_released_note } }))
+    expect(form.textContent).toContain(not_released_note)
+    expect(form.textContent).toContain('Build of Shop')
+    expect(form.textContent).toContain('Release asked for ')
+    expect(form.textContent).not.toMatch(/Signed build|Release made/)
+    expect(within(form).getByRole('button', { name: 'Promote to dev' })).toBeEnabled()
   })
 
   it('says what promoting does to the app, and gives the whole digest and commit', async () => {
     const form = await openPromote(environment('dev', FREE))
-    expect(form.textContent).toContain('Automatos only records the yes.')
+    expect(form.textContent).toContain('Automatos only records the promotion.')
     expect(within(form).getByTestId('build-image-digest').textContent).toBe(DIGEST)
     expect(within(form).getByTestId('build-commit').textContent).toBe(BUILD.commit_sha)
     expect(within(form).getByTestId('build-in-words').closest('[role="status"]')).not.toBeNull()
