@@ -130,7 +130,8 @@ class Place:
 
 
 class GitHub:
-    """The workspace's GitHub connection. ``says``: an answer for each action, or an error's text."""
+    """The workspace's GitHub connection. ``says``: an answer for each action, or an error's text. ``meanwhile``: what happens, once,
+    while GitHub is asked for an action."""
 
     def __init__(self, monkeypatch: Any, **says: Any) -> None:
         self.asked: List[tuple] = []
@@ -138,7 +139,7 @@ class GitHub:
             "GITHUB_GET_A_PULL_REQUEST": {"state": "open", "merged": False, "head": {"sha": COMMIT}, "base": {"ref": "main"}},
             "GITHUB_LIST_COMMITS_ON_A_PULL_REQUEST": {"commits": []},
             "GITHUB_CREATE_AN_ISSUE_COMMENT": {"id": 9, "html_url": "https://github.com/acme/portal/pull/42#issuecomment-9"}, **says}
-        self.on_comment = None
+        self.meanwhile: Dict[str, Any] = {}
 
         @asynccontextmanager
         async def connection(_workspace_id):
@@ -148,8 +149,7 @@ class GitHub:
 
     async def execute(self, *, action: str, params: Mapping[str, Any], **_rest: Any) -> Dict[str, Any]:
         self.asked.append((action, dict(params)))
-        if self.on_comment is not None and "COMMENT" in action:
-            self.on_comment()
+        self.meanwhile.pop(action, lambda: None)()
         said = self.says.get(action, "not wired")
         return {"success": False, "error": said} if isinstance(said, str) else {"success": True, "data": said}
 

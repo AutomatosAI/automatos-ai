@@ -76,10 +76,19 @@ def test_twice_is_once(place, github):
 def test_a_second_call_while_the_first_one_writes_waits(place, github):
     run = _failed(place)
     seen = []
-    github.on_comment = lambda: seen.append(_send(place, run, "admin"))
+    github.meanwhile[THEIRS] = lambda: seen.append(_send(place, run, "admin"))
     assert _send(place, run).status_code == 200
     assert [(one.status_code, one.json()["detail"]) for one in seen] == [(409, "It is being sent back right now. Look again in a moment.")]
     assert len(github.comments) == 1
+
+
+def test_it_was_sent_by_someone_else_while_github_was_asked(place, github):
+    run = _failed(place)
+    seen = []
+    github.meanwhile["GITHUB_GET_A_PULL_REQUEST"] = lambda: seen.append(_send(place, run, "admin").status_code)
+    answer = _send(place, run)
+    assert (answer.status_code, seen, len(github.comments), len(_sent_rows(place))) == (200, [200], 1, 1)
+    assert answer.json()["in_words"]["send_back"]["sent_at"]
 
 
 def test_a_new_version_can_be_sent_back_again(place, github):
