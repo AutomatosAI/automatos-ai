@@ -25,7 +25,7 @@ from core import editions
 from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
-from core.models.approval_grants import SUBJECT_PDLC_PROMOTION, ApprovalGrant
+from core.models.approval_grants import SUBJECT_CHANGE_PROPOSAL, SUBJECT_PDLC_PROMOTION, ApprovalGrant
 from core.models.change_proposals import ChangeProposal
 from core.models.core import BoardTask
 from core.models.pdlc_approvals import PdlcApprovalSetting
@@ -78,6 +78,7 @@ def _one_person_may_do_it_all(world, _signing_key, monkeypatch):
     now = editions.current()
     monkeypatch.setattr(editions, "current", lambda: replace(now, independent_approval_lock=editions.LOCK_OFF))
     _policy(world, "flexible")
+    monkeypatch.setattr("services.pdlc.build_to_approve.github_app_credential", lambda _db, _workspace_id: object())
 
 
 def _policy(world, policy: str) -> None:
@@ -152,8 +153,8 @@ def _release(world, app: PdlcApp, run_id: Optional[uuid.UUID], *, minutes_ago: i
         return row.id
 
 
-def _proposed(world, state: str, *, collected: bool = False) -> uuid.UUID:
-    """The change a release, or its rollback, was asked for with, as it stands now."""
+def _proposed(world, state: str, *, collected: bool = False, card: str = "pending", runs_out: int = 60) -> uuid.UUID:
+    """The change a release, or its rollback, was asked for with, as it stands now. Its approval card runs out in ``runs_out`` minutes."""
     with world.sessions() as db:
         task = BoardTask(workspace_id=world.id, title="Release ticket", status="inbox")
         db.add(task)
@@ -163,6 +164,12 @@ def _proposed(world, state: str, *, collected: bool = False) -> uuid.UUID:
             history=[], signatures=[], collected_at=datetime.now(timezone.utc) if collected else None,
         )
         db.add(row)
+        db.flush()
+        ends = datetime.now(timezone.utc) + timedelta(minutes=runs_out)
+        grant = create_grant(db, world.id, subject_type=SUBJECT_CHANGE_PROPOSAL, subject_id=str(row.id))
+        grant.status, grant.expires_at = card, ends
+        db.flush()
+        row.approval_grant_id, row.approval_ends_at = grant.id, int(ends.timestamp()) if state == "signed" else None
         db.commit()
         return row.id
 

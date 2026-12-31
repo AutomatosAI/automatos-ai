@@ -335,6 +335,7 @@ describe('PdlcEnvironmentsPanel', () => {
 
     const prodCard = screen.getByTestId('env-card-prod')
     fireEvent.click(within(prodCard).getByRole('button', { name: 'Promote' }))
+    await within(prodCard).findByRole('button', { name: 'Check again' }) // opening it looks again: done
 
     const digest = `sha256:${'b'.repeat(64)}`
     const sha = 'c'.repeat(40)

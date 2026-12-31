@@ -5,6 +5,7 @@ when it is rolled back. So a verified row alone says nothing about today. Read-o
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from core.models.pdlc_releases import (
     PdlcRelease,
 )
 from services.changes import states
+from services.changes.records import state_now, utc_now
 from services.pdlc.gitops_bridge import BuildNotUsableError
 from services.pdlc.release_state import read_release_live_state
 
@@ -50,24 +52,34 @@ NOT_RELEASED_YET: Dict[str, str] = {
 }
 
 
-def _nothing_was_applied(change: ChangeProposal) -> bool:
+def _nothing_was_applied(change: ChangeProposal, state: str) -> bool:
     """The change ended without touching anything: refused by the Executor, or turned down or out of time before it was collected."""
-    if change.state == states.REFUSED:
+    if state == states.REFUSED:
         return True
-    return change.state in (states.DECLINED, states.EXPIRED) and change.collected_at is None
+    return state in (states.DECLINED, states.EXPIRED) and change.collected_at is None
+
+
+def _standing_and_when(db: Session, release: PdlcRelease) -> Tuple[str, datetime]:
+    """Where the release stands, and since when at the earliest: a rollback counts from when it was asked for, not from when the
+    release it takes back was made. A change that ran out or was turned down says so here before anything has written it down."""
+    now = utc_now()
+    proposal, rollback, status, _released_at, rolled_back_at = read_release_live_state(db, release, now=now)
+    made = release.created_at
+    if rollback is not None and not _nothing_was_applied(rollback, state_now(db, rollback, now)):
+        return WITHDRAWN, max(made, rollback.created_at)  # from the moment it is asked for: it must not race a new deploy
+    state = state_now(db, proposal, now) if proposal is not None else None
+    if proposal is not None and state is not None and _nothing_was_applied(proposal, state):
+        return NOT_MADE, made
+    if state == states.ROLLING_BACK:
+        return WITHDRAWN, max(made, proposal.updated_at or made)
+    if state == states.HELD:
+        return HELD, made
+    standing = _BY_STATUS.get(status, UNSIGNED)
+    return standing, max(made, rolled_back_at or made) if standing == WITHDRAWN else made
 
 
 def standing_of(db: Session, release: PdlcRelease) -> str:
-    proposal, rollback, status, _released_at, _rolled_back_at = read_release_live_state(db, release)
-    if rollback is not None and not _nothing_was_applied(rollback):
-        return WITHDRAWN  # from the moment it is asked for: a rollback that is under way must not race a new deploy
-    if proposal is not None and proposal.state == states.ROLLING_BACK:
-        return WITHDRAWN
-    if proposal is not None and _nothing_was_applied(proposal):
-        return NOT_MADE
-    if proposal is not None and proposal.state == states.HELD:
-        return HELD
-    return _BY_STATUS.get(status, UNSIGNED)
+    return _standing_and_when(db, release)[0]
 
 
 def _refuse(standing: str) -> BuildNotUsableError:
@@ -91,14 +103,16 @@ def release_to_use(
         .order_by(PdlcRelease.created_at.desc(), PdlcRelease.id.desc())
         .all()
     )
-    stands: List[Tuple[PdlcRelease, str]] = [(row, standing_of(db, row)) for row in rows]
+    stands: List[Tuple[PdlcRelease, str, datetime]] = [(row, *_standing_and_when(db, row)) for row in rows]
     asked = [
-        (row, standing) for row, standing in stands
+        (row, standing) for row, standing, _when in stands
         if row.commit_sha.lower() == commit_sha.lower() and (release_id is None or row.id == release_id)
     ]
     if not asked:
         return None
-    if next((standing for _row, standing in stands if standing in (RELEASED, WITHDRAWN)), None) == WITHDRAWN:
+    released = [when for _row, standing, when in stands if standing == RELEASED]
+    withdrawn = [when for _row, standing, when in stands if standing == WITHDRAWN]
+    if withdrawn and (not released or max(withdrawn) >= max(released)):
         raise _refuse(WITHDRAWN)
     found = next((each for each in asked if each[1] == RELEASED), None)
     if found is None and not released_only:

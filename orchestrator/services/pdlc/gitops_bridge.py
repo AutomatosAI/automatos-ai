@@ -68,6 +68,10 @@ _RECONCILE_STATUSES = frozenset({
 })
 _MAX_WEBHOOK_SKEW_SECONDS = 300
 _MAX_SEEN_DELIVERIES = 50
+NO_GITHUB_APP = (
+    "No GitHub App is connected to this workspace, so Automatos cannot open the pull request. "
+    "An admin has to connect one under Tools & Integrations first. Then try again."
+)
 
 
 class GitOpsBridgeError(ValueError):
@@ -408,10 +412,7 @@ def _open_real_github_pr(db: Session, workspace_id: UUID, payload: Dict[str, Any
     """Create a real branch, commit rendered Kustomize overlay, and open a GitHub PR via GitHub App."""
     found = find_workspace_github_app(db, workspace_id)
     if found is None:
-        raise GitOpsBridgeError(
-            "No GitHub App is connected to this workspace, so Automatos cannot open the pull request. "
-            "An admin has to connect one under Tools & Integrations first. Then try again."
-        )
+        raise GitOpsBridgeError(NO_GITHUB_APP)
     cred, cfg = found
     return asyncio.run(_open_real_github_pr_async(db, workspace_id, cred, cfg, payload))
 

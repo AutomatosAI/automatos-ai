@@ -29,6 +29,7 @@ from core.models.pdlc_environments import (
 )
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowRun
+from services.native_github import github_app_credential
 from services.pdlc.blueprint_composer import BlueprintError
 from services.pdlc.blueprint_lifecycle import (
     _assert_separation_of_duties,
@@ -39,6 +40,7 @@ from services.pdlc.blueprint_lifecycle import (
 from services.pdlc.change_build import commit_is_of_change
 from services.pdlc.cluster_agent_service import ClusterAgentError, find_online_cluster_agent
 from services.pdlc.gitops_bridge import (
+    NO_GITHUB_APP,
     BuildNotUsableError,
     GitOpsBridgeError,
     validate_gitops_branch,
@@ -255,6 +257,8 @@ def nowhere_to_deploy(db: Session, workspace_id: UUID, env: PdlcAppEnvironment) 
         elif env.deploy_bridge_mode == BRIDGE_MODE_GITOPS_PR:
             validate_gitops_repo_slug(str(settings.get("gitops_repository") or ""))
             validate_gitops_branch(str(settings.get("gitops_branch") or "main"))
+            if github_app_credential(db, workspace_id) is None:
+                return NotOffered("github_not_connected", NO_GITHUB_APP)
     except ClusterAgentError:
         return NotOffered(
             "cluster_not_connected",
@@ -367,7 +371,8 @@ def approved_card_fields(db: Session, workspace_id: UUID, bp: PdlcAutomationBlue
     run = _change_on_card(db, workspace_id, bp, None)
     return {
         "build": None, "approved_build": {"image_digest": digest, "commit_sha": commit} if digest and commit else None,
-        "pull_request": last.gitops_pr_url if last is not None else None, "image_digest": digest, "app_rollout": None, "app_rollout_says": None, "needs_another_person": False,
+        "pull_request": last.gitops_pr_url if last is not None and last.image_digest == digest else None,
+        "image_digest": digest, "app_rollout": None, "app_rollout_says": None, "needs_another_person": False,
         "scorecard_verified": run is not None and bool(build_verification_scorecard(db, workspace_id, run).get("is_verified_good")),
     }
 

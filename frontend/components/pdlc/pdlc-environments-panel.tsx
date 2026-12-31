@@ -215,9 +215,11 @@ export function PdlcEnvironmentsPanel({
               promoting={activePromoteEnv === env.env_name}
               checking={loading}
               loadError={loadError}
-              onTogglePromote={() =>
-                setActivePromoteEnv((prev) => (prev === env.env_name ? null : env.env_name))
-              }
+              onTogglePromote={() => {
+                const opens = activePromoteEnv !== env.env_name
+                setActivePromoteEnv(opens ? env.env_name : null)
+                if (opens) void load() // the page may have been open for hours: the newest build and approval
+              }}
               onPromoted={(msg) => {
                 setActivePromoteEnv(null)
                 setStatusMsg(msg)

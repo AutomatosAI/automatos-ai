@@ -25,6 +25,7 @@ from core import editions
 from core.auth.a_person import require_a_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.workspace_admin import may_answer_workspace_approvals
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant, GrantStatus, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
@@ -669,9 +670,10 @@ def list_pdlc_promotions(
         .limit(limit)
         .all()
     )
+    hidden = {} if may_answer_workspace_approvals(db, ctx) else {"approval_grant_id": None}
     return {
         "app_id": str(app.id),
-        "promotions": [serialize_promotion(r, env_name=envs_by_id.get(r.environment_id)) for r in rows],
+        "promotions": [{**serialize_promotion(r, env_name=envs_by_id.get(r.environment_id)), **hidden} for r in rows],
         "total": len(rows),
     }
 

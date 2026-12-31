@@ -113,6 +113,13 @@ def _ending(change: ChangeProposal, grant: Optional[ApprovalGrant], now: datetim
     return states.DRAFTED if ran_out else None
 
 
+def state_now(db: Session, change: ChangeProposal, now: datetime) -> str:
+    """The state ``settle`` would leave the change in, for a caller that may only read."""
+    if change.state not in (states.DRAFTED, states.SIGNED):
+        return change.state
+    return _ending(change, grant_of(db, change), now) or change.state
+
+
 def settle(db: Session, change: ChangeProposal, now: datetime, *, locked: bool = False) -> ChangeProposal:
     """End the change if its card was declined or its time ran out. Otherwise it is left as it is. ``locked`` says
     that the caller holds the row and has just read it."""

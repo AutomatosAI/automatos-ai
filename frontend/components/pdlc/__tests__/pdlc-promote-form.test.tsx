@@ -46,7 +46,9 @@ async function openPromote(env: PdlcAppEnvironment, canManage = true) {
   api.get.mockResolvedValue(served(env))
   render(<PdlcEnvironmentsPanel appId={APP_ID} appName="Shop" canManage={canManage} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Promote' }))
-  return screen.getByTestId(`promote-form-${env.env_name}`)
+  const form = screen.getByTestId(`promote-form-${env.env_name}`)
+  await within(form).findByRole('button', { name: 'Check again' }) // opening it looks again: done
+  return form
 }
 
 beforeEach(() => {
@@ -215,5 +217,27 @@ describe('PdlcPromoteForm', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(typed).toHaveValue('abc')
+  })
+
+  it('looks for the newest build when it is opened, on a page that was open before the release was done', async () => {
+    const reason = 'There is no signed build yet.'
+    api.get.mockResolvedValueOnce(served(environment('dev', { ...FREE, build: { available: false, reason } })))
+    render(<PdlcEnvironmentsPanel appId={APP_ID} appName="Shop" canManage />)
+    const open = await screen.findByRole('button', { name: 'Promote' })
+    api.get.mockResolvedValue(served(environment('dev', FREE)))
+    fireEvent.click(open)
+    expect(await screen.findByRole('button', { name: 'Promote to dev' })).toBeEnabled()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('after a refusal looks again by itself, and says the reason once', async () => {
+    const form = await openPromote(environment('dev', FREE))
+    const reason = 'This build failed or was rolled back. Start a new signed release first.'
+    api.post.mockRejectedValueOnce({ status: 422, body: { detail: reason } })
+    api.get.mockResolvedValue(served(environment('dev', { ...FREE, build: { available: false, reason } })))
+    fireEvent.click(within(form).getByRole('button', { name: 'Promote to dev' }))
+    expect((await within(form).findByTestId('no-build-yet')).textContent).toBe(reason)
+    expect(within(form).queryByRole('button', { name: 'Promote to dev' })).toBeNull()
+    expect(screen.getAllByText(reason)).toHaveLength(1)
   })
 })

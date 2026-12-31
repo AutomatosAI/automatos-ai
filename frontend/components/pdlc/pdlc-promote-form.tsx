@@ -154,6 +154,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
       onPromoted(<PromotionStarted envName={env.env_name} rollout={offer?.rollout} pullRequest={pullRequest} />)
     } catch (err) {
       setError(errorText(err, `Could not promote to ${env.env_name}.`))
+      void onCheckAgain() // what was refused is out of date: the newest state, next to why it was refused
     } finally {
       setBusy(false)
     }
@@ -163,6 +164,10 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
     void onCheckAgain()
   }
 
+  const refusal = typeof error === 'string' ? error : error?.message
+  // The newest look can give the same reason in place of the build: it is said once.
+  const saidAbove = offer?.build.available === false && offer.build.reason === refusal
+
   return (
     <div data-testid={`promote-form-${env.env_name}`} className="mt-2 space-y-2 border-t border-border pt-2">
       {offer?.build.available ? (
@@ -170,7 +175,7 @@ export function PdlcPromoteForm(props: PdlcPromoteFormProps) {
       ) : (
         <div role="status"><NoBuildYet reason={offer?.build.available === false ? offer.build.reason : null} /></div>
       )}
-      <ErrorNote error={error} />
+      {!saidAbove && <ErrorNote error={error} />}
       <LoadFailedNote error={loadError} loading={checking} onRetry={look} />
       <BuildByHand
         of={env.env_name} submitLabel="Send these details" runRequired={needsApproval} withGrant={needsApproval}
