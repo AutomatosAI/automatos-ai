@@ -23,7 +23,7 @@ from core.models.pdlc_releases import (
 from services.changes import states
 from services.changes.records import state_now, utc_now
 from services.pdlc.gitops_bridge import BuildNotUsableError
-from services.pdlc.release_state import read_release_live_state
+from services.pdlc.release_state import map_proposal_state_to_release_status, read_release_live_state
 
 RELEASED = "released"
 UNSIGNED = "release_unsigned"
@@ -70,6 +70,8 @@ def _standing_and_when(db: Session, release: PdlcRelease) -> Tuple[str, datetime
     state = state_now(db, proposal, now) if proposal is not None else None
     if proposal is not None and state is not None and _nothing_was_applied(proposal, state):
         return NOT_MADE, made
+    if proposal is not None and state is not None and state != proposal.state:
+        status = map_proposal_state_to_release_status(state)  # collected, and then never heard of: it may have been applied
     if state == states.ROLLING_BACK:
         return WITHDRAWN, max(made, proposal.updated_at or made)
     if state == states.HELD:

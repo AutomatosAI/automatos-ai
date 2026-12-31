@@ -50,6 +50,15 @@ def test_a_release_nobody_made_in_time_goes_nowhere_though_nothing_wrote_that_do
         assert db.get(ChangeProposal, asked).state == state  # looking wrote nothing
 
 
+@pytest.mark.parametrize("how", [{"runs_out": -5, "card": "granted"}, {"card": "revoked"}])
+def test_a_release_that_was_collected_and_never_heard_of_again_goes_nowhere(world, app, staged, how):
+    """It may have been applied or not. An earlier release of the same image does not let it through either."""
+    _release(world, app, staged.run_id, minutes_ago=60)
+    _release(world, app, staged.run_id, minutes_ago=5, change_proposal_id=_proposed(world, "signed", collected=True, **how))
+    for env_name in ("dev", "prod"):
+        assert _offer(world, app, env_name)["build"]["reason_code"] == "build_withdrawn"
+
+
 @pytest.mark.parametrize("how, usable", [({"runs_out": -5}, True), ({}, False)])
 def test_a_rollback_that_was_asked_for_blocks_only_while_it_can_still_happen(world, app, staged, how, usable):
     _release(world, app, staged.run_id, change_proposal_id=_proposed(world, "verified"), rollback_proposal_id=_proposed(world, "drafted", **how))
