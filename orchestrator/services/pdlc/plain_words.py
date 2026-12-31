@@ -47,6 +47,8 @@ RELEASE_OF = "Release of "
 HEAD_SAFE, HEAD_NOT_YET, HEAD_UNKNOWN = "Safe to release", "Don't release this yet", "We can't tell if this is safe"
 NEWER = "It was changed after we checked it. The new version has not been checked."
 NEWER_CHECK = "It was checked again later. Look at the newest check."
+NO_GITHUB = "We could not ask GitHub whether this is still the newest version."
+APP_NOT_CLEAR = "We don't know which app this check was for, because several apps share its code."
 NOBODY_LOOKED = "Nobody has looked for security problems."
 NAMES_IN_WHY = 2
 
@@ -100,9 +102,10 @@ class ChangeFacts:
     risks: Tuple[str, ...] = ()
     build: Optional[bool] = None
     alerts: Optional[bool] = None
-    # Whether there is a newer version than the one checked. None: GitHub was asked and did not answer. ``asked_github`` False: not asked.
+    # Whether there is a newer version than the one checked. None: not known. ``is_silent``: GitHub was asked and did not answer.
     newer_version: Optional[bool] = None
     asked_github: bool = False
+    is_silent: bool = False
     newer_check: bool = False
     escalated: bool = False
     needs: Optional[int] = None
@@ -110,6 +113,9 @@ class ChangeFacts:
     approved_by: Tuple[str, ...] = ()
     merges_itself: bool = False
     merged: bool = False
+    # By somebody on GitHub, not by this run.
+    merged_there: bool = False
+    closed: bool = False
     ended: Optional[str] = None
     ended_by: Optional[str] = None
     ended_why: Optional[str] = None
@@ -118,6 +124,7 @@ class ChangeFacts:
     test_copy: bool = False
     has_pull: bool = False
     has_app: bool = True
+    is_app_clear: bool = True
     sent_back: Optional[SentBack] = None
     # The same version was sent back after an earlier check.
     sent_before: bool = False
@@ -125,6 +132,16 @@ class ChangeFacts:
     @property
     def is_open(self) -> bool:
         return self.state in OPEN_STATES
+
+    @property
+    def is_over_there(self) -> bool:
+        """Its pull request is not open any more."""
+        return self.merged or self.merged_there or self.closed
+
+    @property
+    def is_newest(self) -> bool:
+        """GitHub says that the version we checked is the newest one."""
+        return self.asked_github and self.newer_version is False
 
 
 @dataclass(frozen=True)
@@ -263,6 +280,7 @@ def reasons(facts: ChangeFacts) -> Tuple[Tuple[str, str], ...]:
         found.append((verdict, words(facts)))
     found += [(NOT_YET, said) for wrong, said in (
         (facts.escalated, STILL_WRONG), (facts.build is False, NOT_BUILT), (facts.alerts is False, BAD_ALERTS)) if wrong]
+    found += [(UNKNOWN, said) for missing, said in ((not facts.is_app_clear, APP_NOT_CLEAR), (facts.is_silent, NO_GITHUB)) if missing]
     told = tuple(dict.fromkeys(found))
     return tuple(sorted(told, key=lambda one: one[0] != NOT_YET))
 
@@ -271,7 +289,7 @@ def _safe(facts: ChangeFacts) -> bool:
     """The only way to "safe". Each fact has to be there and good, so a new one that is missing does not pass."""
     return (
         facts.complete and facts.tests.outcome == OUTCOME_PASSED and facts.tests.ran > 0 and not facts.tests.failed
-        and not facts.blocks and not facts.newer_check and not facts.newer_version and not facts.escalated
+        and facts.is_app_clear and (facts.is_newest or not facts.asked_github) and not facts.blocks and not facts.newer_check and not facts.newer_version and not facts.escalated
         and facts.build is not False and facts.alerts is not False
         and facts.review in (REVIEW_NONE, REVIEW_CLEAN, REVIEW_NOTES))
 
@@ -283,8 +301,11 @@ def _judged(facts: ChangeFacts, reader: Reader) -> Said:
         return Said(verdict, HEAD_NOT_YET if verdict == NOT_YET else HEAD_UNKNOWN, " ".join(said for _verdict, said in against[:2]))
     if not _safe(facts):
         return Said(UNKNOWN, HEAD_UNKNOWN, "Not everything was checked.")
+    tests = tests_words(facts.tests)
+    if not facts.is_newest:
+        tests = f"When we checked it, {tests[0].lower()}{tests[1:]}"  # Nobody asked GitHub since, so it may have been changed.
     looked = "" if facts.review != REVIEW_NONE else f" {NOBODY_LOOKED}"
-    return Said(SAFE, HEAD_SAFE, f"{tests_words(facts.tests)}{looked}{_needs_words(facts, reader)}")
+    return Said(SAFE, HEAD_SAFE, f"{tests}{looked}{_needs_words(facts, reader)}")
 
 
 def _needs_words(facts: ChangeFacts, reader: Reader) -> str:
@@ -367,7 +388,19 @@ def _approved(facts: ChangeFacts) -> Optional[Said]:
         return None
     if facts.newer_check or facts.newer_version:
         return Said(NOT_YET, HEAD_NOT_YET, f"{_by_words(facts)} {NEWER_CHECK if facts.newer_check else NEWER}")
-    return Said(DONE, "Approved", f"{_by_words(facts)} GitHub knows that. Someone still has to merge it there.")
+    left = "Someone still has to merge it there." if facts.is_newest else "Merging it happens there, not here."
+    return Said(DONE, "Approved", f"{_by_words(facts)} GitHub knows that. {left}")
+
+
+def _over_there(facts: ChangeFacts) -> Optional[Said]:
+    """Somebody merged or closed it on GitHub. What was wrong with it stays said."""
+    if facts.merged or not (facts.merged_there or facts.closed):
+        return None
+    if facts.closed:
+        return Said(ENDED, "Closed on GitHub", "It was closed there without being merged, so there is nothing to approve or release.")
+    how = f"{_by_words(facts)} It was merged on GitHub." if facts.approved else "It was merged on GitHub, without an approval here."
+    wrong = "".join(f" {said}" for _verdict, said in reasons(facts)[:1])
+    return Said(DONE, "Merged", f"{how} We have not released it.{wrong}")
 
 
 def _sent_back(facts: ChangeFacts) -> Optional[Said]:
@@ -420,7 +453,7 @@ _OUT = (release_states.APPLYING, release_states.APPLIED, release_states.HELD, re
 
 def say(facts: ChangeFacts, reader: Reader = Reader()) -> Said:
     """The one sentence about a change, and why."""
-    return (_release(facts) or _sent_back(facts) or _approved(facts) or _ended_early(facts) or _still_going(facts)
+    return (_release(facts) or _over_there(facts) or _sent_back(facts) or _approved(facts) or _ended_early(facts) or _still_going(facts)
             or _judged(facts, reader))
 
 

@@ -14,7 +14,7 @@ from services.pdlc.plain_words import APPROVAL, PROVE, RELEASE, TICKET, Asked, C
 
 GOOD = ChangeFacts(
     kind=PROVE, state="running", what="New address form", maker="Priya", stage=APPROVAL, tests=Suite(OUTCOME_PASSED, ran=48), complete=True,
-    review=words.REVIEW_CLEAN, sensitive=False, needs=1, has_pull=True)
+    review=words.REVIEW_CLEAN, sensitive=False, needs=1, has_pull=True, asked_github=True, newer_version=False)
 MAY = Reader(is_person=True, may_run=True, card=Card(7))
 # Every reason that ``scorecard._assess_attestation_and_blocks`` can give, and one that nobody has written words for.
 BLOCKS = (
@@ -56,7 +56,7 @@ def test_each_known_block_reason_has_its_own_words():
 
 @pytest.mark.parametrize("change", [
     {"complete": False}, {"tests": Suite()}, {"tests": Suite(OUTCOME_PASSED)}, {"tests": Suite(OUTCOME_PASSED, ran=48, failed=1)},
-    {"tests": Suite("a new outcome", ran=48)}, {"newer_version": True}, {"newer_check": True}, {"escalated": True}, {"build": False},
+    {"tests": Suite("a new outcome", ran=48)}, {"newer_version": True}, {"newer_version": None}, {"newer_version": None, "is_silent": True}, {"is_app_clear": False}, {"newer_check": True}, {"escalated": True}, {"build": False},
     {"alerts": False}, {"review": words.REVIEW_STALE}, {"review": words.REVIEW_INVALID}, {"review": words.REVIEW_MISSING},
     {"review": words.REVIEW_BLOCKING}, {"review": "a new kind of review"}, {"tests": Suite(OUTCOME_PASSED_UNCOUNTED)},
 ])
@@ -163,8 +163,10 @@ def test_what_a_yes_does_follows_the_kind_of_run_and_the_rules():
 
 
 def test_a_newer_version_can_not_be_approved_from_here():
-    said = say(facts := replace(GOOD, newer_version=True), MAY)
-    assert plain_checks.approve(facts, MAY, said)["may"] is False
+    facts = replace(GOOD, newer_version=True)
+    reader = plain_checks.as_it_stands(facts, MAY)
+    assert plain_checks.approve(facts, reader, say(facts, reader))["may"] is False
+    assert plain_checks.as_it_stands(GOOD, MAY) == MAY
     assert plain_checks.approve(GOOD, MAY, say(GOOD, MAY))["may"] is True
 
 
@@ -179,7 +181,8 @@ def test_the_newest_version_is_unknown_when_github_does_not_answer():
     def version(**known):
         return next((one["state"] for one in plain_checks.checked(replace(GOOD, **known)) if one["key"] == "version"), None)
 
-    assert [version(), version(asked_github=True), version(asked_github=True, newer_version=False), version(newer_version=True)] == [None, "unknown", "ok", "bad"]
+    silent = {"newer_version": None, "is_silent": True}
+    assert [version(asked_github=False), version(**silent), version(), version(newer_version=True)] == [None, "unknown", "ok", "bad"]
 
 
 def test_no_internal_word_is_in_any_sentence():
@@ -216,14 +219,13 @@ def test_text_from_outside_stays_words_in_a_comment():
     assert note[1].startswith(r"> \#") and r"\[x\]\(y\)" in note[2] and r"\<b\>" in note[2]
 
 
-@pytest.mark.parametrize(("change", "first", "says"), [
-    ({"tests": Suite("could not check"), "blocks": ("check_could not check",)}, "Automatos could not check everything", "Something went wrong while its tests ran."),
-    ({"ended": words.BROKE, "state": "failed", "complete": False}, "Automatos could not check everything", "Our check broke off before it was done."),
-    ({"blocks": ("review_blocking",), "review": words.REVIEW_BLOCKING, "review_count": 2}, "Automatos checked this change", "2 problems that must be fixed first"),
+@pytest.mark.parametrize(("change", "says", "leaves_out"), [
+    ({"blocks": ("review_blocking",), "review": words.REVIEW_BLOCKING, "review_count": 2}, "2 problems that must be fixed first", "could not"),
+    ({"blocks": ("review_blocking", "test_integrity_error"), "review": words.REVIEW_BLOCKING}, "problems that must be fixed first", "could not find out"),
 ])
-def test_the_comment_says_whether_something_is_wrong_or_not_known(change, first, says):
-    body = plain_checks.comment(replace(GOOD, stage=words.OVER, **{"state": "finished", **change}), [])
-    assert body.startswith(first) and says in body and "None" not in body
+def test_the_comment_says_what_is_wrong_and_nothing_that_we_do_not_know(change, says, leaves_out):
+    body = plain_checks.comment(replace(GOOD, stage=words.OVER, state="finished", **change), [])
+    assert says in body and leaves_out not in body
 
 
 def test_a_code_span_can_not_be_ended_and_a_title_is_one_line():

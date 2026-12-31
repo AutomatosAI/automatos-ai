@@ -152,7 +152,7 @@ def _register_home(registry: ActionRegistry) -> None:
         name="platform_pdlc_home",
         description=(
             "PDLC's front page for the person who asks, in plain words: the changes that wait for them (whether each is safe to "
-            "release, and why), what is being checked now, how each app stands, and what was finished this week. Use its sentences "
+            "release, and why), what is happening now, how each app stands, and what was finished this week. Use its sentences "
             "as they are: never call a change safe when its verdict is not 'safe'. Read-only."
         ),
         category="pdlc",

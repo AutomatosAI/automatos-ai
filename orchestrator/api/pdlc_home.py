@@ -17,6 +17,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.pdlc_apps import PdlcApp
 from services.pdlc import send_back
+from services.pdlc.change_facts import LivePull
 from services.pdlc.home import home
 from services.pdlc.open_changes import with_checks
 from services.pdlc.pull_requests import GithubSaysNo, open_pulls, read_pull, write_comment
@@ -39,7 +40,7 @@ def _github_no(problem: GithubSaysNo) -> HTTPException:
 
 @router.get("/home", dependencies=[VIEWER])
 def get_pdlc_home(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """What waits for this person, what is being checked, how each app stands, and what was finished this week. It changes nothing."""
+    """What waits for this person, what is happening now, how each app stands, and what was finished this week. It changes nothing."""
     return home(db, ctx.workspace_id, viewer_of(db, ctx))
 
 
@@ -51,9 +52,9 @@ def _repository_of(request: Request, workspace_id: UUID, app_id: UUID) -> str:
         return app.repository
 
 
-def _with_checks(request: Request, ctx: RequestContext, repository: str, pulls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _with_checks(request: Request, ctx: RequestContext, app_id: UUID, repository: str, pulls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     with _open_route_db(request) as db:
-        return with_checks(db, ctx.workspace_id, repository, pulls, viewer_of(db, ctx))
+        return with_checks(db, ctx.workspace_id, app_id, repository, pulls, viewer_of(db, ctx))
 
 
 @router.get("/apps/{app_id}/open-changes", dependencies=[VIEWER])
@@ -66,7 +67,7 @@ async def get_pdlc_open_changes(
         pulls = await open_pulls(ctx.workspace_id, repository)
     except GithubSaysNo as problem:
         raise _github_no(problem) from None
-    return {"items": await asyncio.to_thread(_with_checks, request, ctx, repository, pulls)}
+    return {"items": await asyncio.to_thread(_with_checks, request, ctx, app_id, repository, pulls)}
 
 
 def _in_own_session(request: Request, ctx: RequestContext, do: Callable[[Session], Found]) -> Found:
@@ -83,17 +84,15 @@ def _in_own_session(request: Request, ctx: RequestContext, do: Callable[[Session
         return found
 
 
-async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_back.Target, note: Optional[str]) -> Optional[str]:
-    """Write the comment and note it. The newest commit, as GitHub gave it."""
+async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_back.Target, note: Optional[str]) -> LivePull:
+    """Write the comment and note it. The pull request, as GitHub gave it."""
     def in_session(do: Callable[[Session], Found]) -> Any:
         return asyncio.to_thread(_in_own_session, request, ctx, do)
 
     pull = await read_pull(ctx.workspace_id, to.repository, to.number)
-    if not pull.is_open:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=send_back.CLOSED)
-    letter = await in_session(lambda db: send_back.begin(db, ctx.workspace_id, run_id, viewer_of(db, ctx), note, pull.commit))
+    letter = await in_session(lambda db: send_back.begin(db, ctx.workspace_id, run_id, viewer_of(db, ctx), note, pull))
     if letter.body is None:
-        return pull.commit
+        return pull
     try:
         url = await write_comment(ctx.workspace_id, to.repository, to.number, letter.body)
     except BaseException:
@@ -101,7 +100,7 @@ async def _send(request: Request, ctx: RequestContext, run_id: UUID, to: send_ba
         raise
     await in_session(lambda db: send_back.finish(db, ctx.workspace_id, run_id, viewer_of(db, ctx), letter, url=url, has_note=bool(note and note.strip())))
     await in_session(lambda db: send_back.say_no(db, ctx.workspace_id, run_id, viewer_of(db, ctx), letter.to))
-    return pull.commit
+    return pull
 
 
 @router.post("/changes/{run_id}/send-back", dependencies=[EXECUTOR])

@@ -1,4 +1,4 @@
-"""PDLC's front page: what waits for this person, what is being checked, how each app stands, and what was finished this week.
+"""PDLC's front page: what waits for this person, what is happening now, how each app stands, and what was finished this week.
 
 It only reads. The number of queries does not grow with the runs or the apps, and at most ``MOST_RUNS`` open and as many ended
 runs are read."""

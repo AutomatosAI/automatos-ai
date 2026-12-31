@@ -3,6 +3,7 @@
 Pure functions, like ``plain_words``, and under the same rule: what is not known is said to be not known."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.changes import states as release_states
@@ -114,10 +115,10 @@ def _version(facts: ChangeFacts) -> Optional[Item]:
         return _item("version", BAD, words.NEWER_CHECK)
     if facts.newer_version:
         return _item("version", BAD, words.NEWER)
-    if not facts.asked_github or facts.merged:
+    if not facts.asked_github or facts.is_over_there:
         return None
     if facts.newer_version is None:
-        return _item("version", NOT_KNOWN, "We could not ask GitHub whether there is a newer version.")
+        return _item("version", NOT_KNOWN, words.NO_GITHUB if facts.is_silent else "We don't know which version we checked.")
     return _item("version", OK, "This is the newest version.")
 
 
@@ -194,7 +195,9 @@ def coming(facts: ChangeFacts, said: Said) -> List[str]:
     """The steps from here. Only ones that this kind of run, or a person, really takes: a new version is not checked by itself."""
     if facts.kind == RELEASE:
         return list(_RELEASE_NEXT.get(facts.release or words.VERIFYING, ())) if said.verdict == words.CHECKING else []
-    if facts.sent_back is not None and not facts.merged:
+    if facts.is_over_there:
+        return []
+    if facts.sent_back is not None:
         return [f"{facts.sent_back.to or 'Whoever made it'} fixes it", "Someone checks the new version here", *_approval_steps(facts)]
     if said.verdict == words.CHECKING:
         return _going_steps(facts)
@@ -202,7 +205,9 @@ def coming(facts: ChangeFacts, said: Said) -> List[str]:
         return _approval_steps(facts)
     if said.verdict in (NOT_YET, UNKNOWN):
         return _repair_steps(facts, said)
-    return ["Someone merges it on GitHub"] if said.verdict == DONE and not facts.merged and facts.release is None else []
+    if said.verdict != DONE or facts.release is not None:
+        return []
+    return ["Someone merges it on GitHub" if facts.is_newest else "Someone merges it on GitHub, if nobody has yet"]
 
 
 # --- approve -------------------------------------------------------------------------------------------------------------------
@@ -229,13 +234,43 @@ def does(facts: ChangeFacts, needed: int) -> str:
     return f"{count}{what[0].lower() + what[1:] if count and not what.startswith('GitHub') else what} {NOT_RELEASED}"
 
 
+def _over_there(facts: ChangeFacts) -> Optional[str]:
+    if facts.merged or facts.merged_there:
+        return "It is merged already."
+    return "It was closed on GitHub without being merged." if facts.closed else None
+
+
+_SENT_BACK = "It was sent back. Check it again when there is a new version."
+_CHECK_THAT_ONE = " Check that one first."
+_TRY_AGAIN = " Try again in a moment."
+
+
+def _barred(facts: ChangeFacts) -> Optional[str]:
+    """Why nobody can approve it here now, whoever they are."""
+    if facts.stage != words.APPROVAL:
+        return None
+    if (over := _over_there(facts)) is not None:
+        return over
+    return next((why for applies, why in (
+        (facts.sent_back is not None, _SENT_BACK), (facts.newer_check, words.NEWER_CHECK), (bool(facts.newer_version), words.NEWER + _CHECK_THAT_ONE),
+        (facts.is_silent, words.NO_GITHUB + _TRY_AGAIN)) if applies), None)
+
+
+def as_it_stands(facts: ChangeFacts, reader: Reader) -> Reader:
+    """The same reader, whose question can't be answered when nobody's can."""
+    no = _barred(facts)
+    return reader if no is None or reader.card is None else replace(reader, card=replace(reader.card, no=no))
+
+
 def _no_card(facts: ChangeFacts, said: Said) -> str:
     if facts.kind == RELEASE:
         return "A release is signed on its ticket, not here."
+    if (facts.merged_there or facts.closed) and (over := _over_there(facts)) is not None:
+        return over
     if facts.approved or facts.merged:
         return "It is approved already."
     if facts.sent_back is not None:
-        return "It was sent back. Check it again when there is a new version."
+        return _SENT_BACK
     if said.verdict == words.CHECKING:
         return "We are not done checking it."
     if facts.is_open or facts.ended is None:
@@ -249,8 +284,6 @@ def approve(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any]:
     no = card.no if card is not None else _no_card(facts, said)
     if card is not None and no is None and card.answer is None:
         no = "An owner or admin answers this on the run's own page."
-    if card is not None and no is None and (facts.newer_version or facts.newer_check) and facts.stage == words.APPROVAL:
-        no = words.NEWER_CHECK if facts.newer_check else f"{words.NEWER} Check that one first."
     return {
         "may": card is not None and no is None, "card_id": card.id if card is not None else None, "why_not": no, "still_needed": needed,
         "does": does(facts, needed), "answer": card.answer if card is not None else None, "confirm_not_author": bool(card is not None and card.confirm_not_author),
@@ -263,18 +296,45 @@ _NOT_ALLOWED = "Your role in this workspace may only read this."
 NOT_A_CHECK = "There is no one to send it to: Automatos made this change itself."
 
 
+_NOT_ITS_FAULT = "Nothing shows that the change itself is wrong."
+_IN_SETTINGS = f"{_NOT_ITS_FAULT} An editor or admin has to say in the app's settings"
+# Why a check that could not be made is nobody's fault who made the change, by what its log begins with (``app_check``).
+_OURS: Tuple[Tuple[str, str], ...] = (
+    ("App check timed out", f"{_NOT_ITS_FAULT} Its tests took too long. Check it again, or an editor or admin gives them more time in the app's settings."),
+    ("Setup command failed", f"{_IN_SETTINGS} how the app is set up."),
+    ("App has no check_command", f"{_IN_SETTINGS} how to run its tests."),
+    ("Pull requests from forks are disabled", f"{_IN_SETTINGS} whether changes from someone else's copy are checked."),
+)
+
+
+def _whose(facts: ChangeFacts) -> str:
+    """Who can put right what kept us from knowing. It is never whoever made the change."""
+    if not facts.is_app_clear:
+        return words.APP_NOT_CLEAR
+    outcome = facts.tests.outcome
+    if outcome == OUTCOME_PASSED_UNCOUNTED:
+        return f"{_IN_SETTINGS} where its tests write their results."
+    if outcome == OUTCOME_NO_TESTS:
+        return f"{_IN_SETTINGS} how to run its tests."
+    if outcome == OUTCOME_COULD_NOT_CHECK:
+        return next((said for start, said in _OURS if facts.tests.log.startswith(start)), f"{_NOT_ITS_FAULT} Check it again.")
+    return words.NO_GITHUB + _TRY_AGAIN if facts.is_silent else f"{_NOT_ITS_FAULT} Check it again."
+
+
 def _why_not_back(facts: ChangeFacts, reader: Reader, said: Said) -> Optional[str]:
     rules: Tuple[Tuple[Callable[[], bool], str], ...] = (
         (lambda: facts.sent_back is not None, "It was sent back already."),
+        (lambda: facts.is_over_there, _over_there(facts) or ""),
         (lambda: facts.sent_before, "This version was sent back already, after an earlier check."),
         (lambda: facts.kind == RELEASE, "Only a change can be sent back, not a release."),
         (lambda: facts.kind == TICKET, NOT_A_CHECK),
         (lambda: not facts.has_pull, "We don't know which change on GitHub this is about."),
         (lambda: facts.newer_check, words.NEWER_CHECK),
-        (lambda: bool(facts.newer_version), f"{words.NEWER} Check that one first."),
+        (lambda: bool(facts.newer_version), words.NEWER + _CHECK_THAT_ONE),
         (lambda: said.verdict == words.CHECKING, "We are not done checking it."),
         (lambda: said.verdict == SAFE, "Nothing is wrong with it, so there is nothing to send back."),
-        (lambda: said.verdict not in (NOT_YET, UNKNOWN), "This check is over."),
+        (lambda: said.verdict == UNKNOWN, _whose(facts)),
+        (lambda: said.verdict != NOT_YET, "This check is over."),
         (lambda: not reader.is_person, "Sign in to send it back."),
         (lambda: not reader.may_run, _NOT_ALLOWED),
     )
@@ -293,9 +353,10 @@ def send_back(facts: ChangeFacts, reader: Reader, said: Said, failed: Sequence[s
 def check_again(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any]:
     rules: Tuple[Tuple[bool, str], ...] = (
         (facts.kind == RELEASE, "Check the change that this release was made from."),
+        (not facts.is_app_clear, f"{words.APP_NOT_CLEAR} Start a new check from the app's own page."),
         (not facts.has_app, "This app is not connected any more."),
         (not facts.has_pull, "There is nothing on GitHub to check yet."),
-        (facts.merged, "It is merged already."),
+        (facts.is_over_there, _over_there(facts) or ""),
         (facts.newer_check, words.NEWER_CHECK),
         (facts.is_open and (facts.kind == TICKET or said.verdict == words.CHECKING), "We are not done with it."),
         (not reader.is_person, "Sign in to check it again."),
@@ -307,16 +368,10 @@ def check_again(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any
 
 # --- the comment on GitHub ------------------------------------------------------------------------------------------------------
 
-_FOUND_WRONG = "Automatos checked this change, and it is not ready to release."
-_NOT_KNOWN_TO_BE_SAFE = "Automatos could not check everything about this change, so we can't say that it is ready to release."
-
-
 def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = None) -> str:
-    """What is written on the pull request. A test's name stands in a code span, and the note in a quote (``plain_text``)."""
-    reasons = words.reasons(facts)
-    against = [text for _verdict, text in reasons] or [words.say(facts).why]
-    is_bad = any(verdict == NOT_YET for verdict, _text in reasons)
-    lines = [_FOUND_WRONG if is_bad else _NOT_KNOWN_TO_BE_SAFE, ""]
+    """What is written on the pull request: only what is wrong with the change, not what we could not find out. A test's name stands in a code span, and the note in a quote (``plain_text``)."""
+    against = [text for verdict, text in words.reasons(facts) if verdict == NOT_YET]
+    lines = ["Automatos checked this change, and it is not ready to release.", ""]
     if failed and facts.tests.outcome == OUTCOME_FAILED:
         short = words.tests_words(words.Suite(OUTCOME_FAILED, facts.tests.ran, facts.tests.failed, (), facts.tests.on_main))
         once = list(dict.fromkeys(failed))
@@ -331,4 +386,4 @@ def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = Non
     return "\n".join(lines)
 
 
-__all__ = ["approve", "check_again", "checked", "coming", "comment", "does", "send_back"]
+__all__ = ["approve", "as_it_stands", "check_again", "checked", "coming", "comment", "does", "send_back"]

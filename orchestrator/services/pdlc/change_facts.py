@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from core.models.approval_grants import ApprovalGrant, GrantStatus
 from core.models.change_proposals import ChangeProposal
@@ -55,11 +55,21 @@ _TICKET_STAGES: Tuple[Tuple[str, str], ...] = (
 )
 
 
+class LivePull(NamedTuple):
+    """A pull request as GitHub knows it now."""
+
+    commit: str
+    is_open: bool = True
+    is_merged: bool = False
+
+
 @dataclass(frozen=True)
 class Rows:
     """What the database says about one run, beside the run."""
 
     app: Optional[PdlcApp] = None
+    # False: the run names a repository that several apps share, and not which of them it is about.
+    is_app_clear: bool = True
     cards: Sequence[ApprovalGrant] = ()
     review: Optional[AuditLog] = None
     release: Optional[PdlcRelease] = None
@@ -69,8 +79,9 @@ class Rows:
     source: Optional[WorkflowRun] = None
     newer_check: bool = False
     test_copy: bool = False
+    # ``pull`` None although GitHub was asked: it did not answer.
     asked_github: bool = False
-    latest_commit: Optional[str] = None
+    pull: Optional[LivePull] = None
     names: Mapping[int, str] = field(default_factory=dict)
     # A GitHub name, in small letters, and the member who has it.
     makers: Mapping[str, str] = field(default_factory=dict)
@@ -321,9 +332,15 @@ def _release_state(rows: Rows) -> str:
 # --- all of it --------------------------------------------------------------------------------------------------------------------------------------
 
 def _newer(rows: Rows, commit: Optional[str]) -> Optional[bool]:
-    if not rows.asked_github or not rows.latest_commit or not commit:
+    if rows.pull is None or not commit:
         return None
-    return rows.latest_commit.lower() != commit.lower()
+    return rows.pull.commit.lower() != commit.lower()
+
+
+def _on_github(rows: Rows, commit: Optional[str]) -> Dict[str, Any]:
+    pull = rows.pull
+    return {"asked_github": rows.asked_github, "is_silent": rows.asked_github and pull is None, "newer_version": _newer(rows, commit),
+            "merged_there": pull is not None and pull.is_merged, "closed": pull is not None and not pull.is_open and not pull.is_merged}
 
 
 def facts_of(run: WorkflowRun, rows: Rows) -> ChangeFacts:
@@ -341,13 +358,13 @@ def facts_of(run: WorkflowRun, rows: Rows) -> ChangeFacts:
         "tests": tests, "blocks": _blocks(run, read, check, is_open=run.state in OPEN_STATES), "complete": complete,
         "review": review, "review_count": found, "asked": _asked(run, read), "sensitive": risk["is_sensitive"], "risks": tuple(risk["reasons"]),
         "build": _passed(run, "build"), "alerts": _passed(run, "alert-rules-check"),
-        "newer_version": _newer(rows, read["commit"]), "asked_github": rows.asked_github, "newer_check": rows.newer_check,
+        **_on_github(rows, read["commit"]), "newer_check": rows.newer_check,
         "escalated": any(state_of(run, step) not in (None, journal.OFF) for step in ("escalate-checks", "escalate-review", *HELP_STEPS)),
         "needs": _needs(run, risk["is_sensitive"]), "approved": approved, "approved_by": _approvers(rows),
         "merges_itself": kind == TICKET and _merge_policy_allows_sync(rows.app, str(facts_in(run).get("repo") or "")),
         "merged": bool((_extract_merge(run, kind) or {}).get("merged")), "ended_early": _ended_early(run, complete=complete),
         "release": release_of(run, kind, rows), "test_copy": rows.test_copy, "has_pull": bool(facts_in(run).get("repo") and pull_of(run)),
-        "has_app": rows.app is not None, "sent_back": (sent := _sent_back(run, rows, maker)),
+        "has_app": rows.app is not None, "is_app_clear": rows.is_app_clear, "sent_back": (sent := _sent_back(run, rows, maker)),
         "sent_before": rows.sent_back is not None and sent is None, **ending,
     })
 
@@ -360,5 +377,5 @@ def at_of(run: WorkflowRun) -> str:
     return max(ended) if ended else run.started_at.isoformat()
 
 
-__all__ = ["HELP_STEPS", "PLAN_STEP", "QUESTION_STEPS", "Rows", "SENT_BACK_ACTION", "US", "at_of", "because_of", "facts_in", "facts_of",
+__all__ = ["HELP_STEPS", "LivePull", "PLAN_STEP", "QUESTION_STEPS", "Rows", "SENT_BACK_ACTION", "US", "at_of", "because_of", "facts_in", "facts_of",
            "github_maker", "pull_of", "stage_of", "state_of", "title_of"]

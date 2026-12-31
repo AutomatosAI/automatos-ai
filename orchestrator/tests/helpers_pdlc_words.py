@@ -67,8 +67,8 @@ class Place:
         upsert_user_github_link(db, self.workspace.id, self.people["alice"].id, "alice-gh")
         db.commit()
 
-    def add_app(self, name: str, repository: str, **fields: Any) -> PdlcApp:
-        app = PdlcApp(workspace_id=self.workspace.id, name=name, repository=repository, folder=".", default_branch="main", check_command="pytest -q", **fields)
+    def add_app(self, name: str, repository: str, *, folder: str = ".", **fields: Any) -> PdlcApp:
+        app = PdlcApp(workspace_id=self.workspace.id, name=name, repository=repository, folder=folder, default_branch="main", check_command="pytest -q", **fields)
         self.db.add(app)
         self.db.flush()
         return app

@@ -423,16 +423,6 @@ def _build_pr_metadata(
     )
 
 
-async def fetch_current_pr_head(workspace_id: UUID, repo: str, pull_number: int) -> Optional[str]:
-    """Non-fatal lookup of the PR's current head SHA to detect newer commits (PRD-321 US-109)."""
-    try:
-        meta = await fetch_pr_metadata(workspace_id, repo, pull_number)
-        return meta.commit
-    except Exception as exc:  # noqa: BLE001 — offline/disconnected read must never break page load
-        logger.debug("Skipping live PR head check for %s#%s: %s", repo, pull_number, exc)
-        return None
-
-
 def _record_prove_started_audit(
     db: Session,
     workspace_id: UUID,

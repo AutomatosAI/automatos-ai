@@ -75,7 +75,7 @@ def test_what_waits_the_most_urgent_first(place):
         "why": "2 of its 48 tests failed: sign in with saved password and sign in after reset.", "action": "See what to do"}
     last = page["waiting"][2]
     assert (last["verdict"], last["headline"], last["action"]) == ("safe", "Safe to release", "Review and approve")
-    assert last["why"] == "None of its 48 tests failed. Nobody has looked for security problems. It needs your approval."
+    assert last["why"] == "When we checked it, none of its 48 tests failed. Nobody has looked for security problems. It needs your approval."
 
 
 def test_a_change_waits_only_for_those_who_can_do_something(place):
@@ -289,7 +289,7 @@ def test_a_newer_version_on_github_ends_safe(place, monkeypatch):
     assert "has not been checked" in words["why"]
     github.says["GITHUB_GET_A_PULL_REQUEST"] = "HTTP 500"
     version = {one["key"]: one for one in _words(place, run, latest=True)["checked"]}["version"]
-    assert version["text"] == "We could not ask GitHub whether there is a newer version."
+    assert version["text"] == "We could not ask GitHub whether this is still the newest version."
 
 
 def test_who_may_not_approve_is_told_why(place):

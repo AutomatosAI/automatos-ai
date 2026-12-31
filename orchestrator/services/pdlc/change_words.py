@@ -23,7 +23,7 @@ from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, Wo
 from core.services.approval_grants import is_authorising
 from core.workspaces.audit import AuditLog
 from services.pdlc import change_facts, plain_checks, plain_words
-from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, Rows, facts_in, facts_of, github_maker, pull_of
+from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
 from services.pdlc.change_proof import _extract_check, _step_answer, _step_entry, _workflow_kind, build_change_proof
 from services.pdlc.plain_text import plain
 from services.pdlc.plain_words import APPROVAL, PROVE, RELEASE, TICKET, Card, ChangeFacts, Reader, Said
@@ -34,7 +34,8 @@ from services.workflow_engine import cards, journal, people, standing
 from services.workflow_engine.approval_independence import pdlc_risk_sensitivity, stricter_org_lock, stricter_sensitivity
 from services.workflow_engine.people import Members, person_in
 
-PullKey = Tuple[str, str]
+# The app, its repository, and the number of the pull request. Several apps can share a repository.
+PullKey = Tuple[str, str, str]
 _SIGN_IN = "Sign in to answer this."
 _OTHER = "It needs someone else in your workspace to say yes."
 _ANSWERS = {cards.APPROVAL: "yes", cards.WORK: "done"}
@@ -59,12 +60,21 @@ class Told(NamedTuple):
 
 # --- one query for each kind of row -------------------------------------------------------------------------------------------
 
-def app_of(apps: Sequence[PdlcApp], ref: Any) -> Optional[PdlcApp]:
-    """The same app as ``find_pdlc_app``, out of the workspace's apps that are loaded already."""
-    said = str(ref or "").strip()
-    by_id = next((app for app in apps if str(app.id) == said.lower()), None)
-    by_repo = min((app for app in apps if app.repository == said), key=lambda app: app.folder, default=None)
-    return by_id or by_repo or next((app for app in apps if app.name == said), None)
+def _app_ref(run: WorkflowRun) -> str:
+    return str(facts_in(run).get("app") or facts_in(run).get("repo") or "").strip()
+
+
+def apps_named(apps: Sequence[PdlcApp], ref: str) -> List[PdlcApp]:
+    """The apps that a run's own word for its app fits: an id, a repository or a name. More than one: it is not clear which."""
+    fits = ((lambda app: str(app.id) == ref.lower()), (lambda app: app.repository.lower() == ref.lower()), (lambda app: app.name == ref))
+    return next((found for fit in fits if (found := [app for app in apps if fit(app)])), [])
+
+
+def app_key(run: WorkflowRun, apps: Sequence[PdlcApp]) -> Optional[str]:
+    """Whose run it is: an app's id, or the run's own word for an app that is gone. None when it is not clear, so it is nobody's."""
+    ref = _app_ref(run)
+    found = apps_named(apps, ref)
+    return (str(found[0].id) if found else ref.lower() or None) if len(found) < 2 else None
 
 
 def apps_in(db: Session, workspace_id: UUID) -> List[PdlcApp]:
@@ -157,14 +167,10 @@ def _releases(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun]) -> D
     return found
 
 
-def change_key(repo: Any, pull: Any, commit: Any) -> str:
-    """One version of one pull request, as the row of a sending back names it."""
-    return f"{repo}#{pull}@{commit}".lower()
-
-
-def key_of(run: WorkflowRun) -> Optional[str]:
-    repo, pull, _base, commit, _branch = _resolve_repo_pull_shas(run)
-    return change_key(repo, pull, commit) if repo and pull is not None and commit else None
+def key_of(run: WorkflowRun, apps: Sequence[PdlcApp]) -> Optional[str]:
+    """One version of one pull request, for one app, as the row of a sending back names it."""
+    app, (repo, pull, _base, commit, _branch) = app_key(run, apps), _resolve_repo_pull_shas(run)
+    return f"{app}:{repo}#{pull}@{commit}".lower() if app and repo and pull is not None and commit else None
 
 
 def sent_back_rows(db: Session, workspace_id: UUID, keys: Collection[str]) -> Dict[str, AuditLog]:
@@ -176,25 +182,26 @@ def sent_back_rows(db: Session, workspace_id: UUID, keys: Collection[str]) -> Di
     return {str(row.details["change"]): row for row in rows}
 
 
-def pull_key(run: WorkflowRun) -> Optional[PullKey]:
-    repo, pull = str(facts_in(run).get("repo") or "").lower(), pull_of(run)
-    return (repo, str(pull)) if repo and pull is not None else None
+def pull_key(run: WorkflowRun, apps: Sequence[PdlcApp]) -> Optional[PullKey]:
+    app, repo, pull = app_key(run, apps), str(facts_in(run).get("repo") or "").lower(), pull_of(run)
+    return (app, repo, str(pull)) if app and repo and pull is not None else None
 
 
-def newest_checks(db: Session, workspace_id: UUID, pulls: Collection[PullKey]) -> Dict[PullKey, WorkflowRun]:
-    """The newest check of each pull request. A newer one replaces the older ones, whatever it found."""
+def newest_checks(db: Session, workspace_id: UUID, pulls: Collection[PullKey], apps: Sequence[PdlcApp]) -> Dict[PullKey, WorkflowRun]:
+    """The newest check of each pull request for each app. A newer one replaces the older ones, whatever it found."""
     if not pulls:
         return {}
     repo, number = func.lower(WorkflowRun.facts["repo"].astext), WorkflowRun.facts["pull"].astext
+    named = WorkflowRun.facts["app"].astext  # An app can be named in more than one way, so the newest of each is compared below.
     rows = db.query(WorkflowRun).join(WorkflowDefinition, WorkflowDefinition.id == WorkflowRun.definition_id).filter(
         WorkflowRun.workspace_id == workspace_id, WorkflowDefinition.workspace_id == workspace_id, WorkflowDefinition.name == PROVE_PR_WORKFLOW_NAME,
-        repo.in_({one for one, _number in pulls}), number.in_({one for _repo, one in pulls}),
-    ).distinct(repo, number).order_by(repo, number, WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).all()
-    return {key: run for run in rows if (key := pull_key(run)) is not None and key in pulls}
+        repo.in_({one for _app, one, _number in pulls}), number.in_({one for _app, _repo, one in pulls}),
+    ).distinct(repo, number, named).order_by(repo, number, named, WorkflowRun.started_at.desc(), WorkflowRun.id.desc()).all()
+    return {key: run for run in sorted(rows, key=lambda one: one.started_at) if (key := pull_key(run, apps)) is not None and key in pulls}
 
 
-def _is_replaced(run: WorkflowRun, newest: Mapping[PullKey, WorkflowRun]) -> bool:
-    kind, key = _workflow_kind(run), pull_key(run)
+def _is_replaced(run: WorkflowRun, key: Optional[PullKey], newest: Mapping[PullKey, WorkflowRun]) -> bool:
+    kind = _workflow_kind(run)
     latest = newest.get(key) if key is not None else None
     if latest is None or latest.id == run.id or latest.started_at < run.started_at:
         return False
@@ -243,11 +250,13 @@ def load(db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], apps: Seq
         return {}
     sources, asked, reviews = (find(db, workspace_id, runs) for find in (_sources, _cards, _reviews))
     releases, on_copy = _releases(db, workspace_id, runs), _on_a_test_copy(db, workspace_id, runs)
-    sent = sent_back_rows(db, workspace_id, {key for run in runs if (key := key_of(run))})
-    newest = newest_checks(db, workspace_id, {key for run in runs if (key := pull_key(run))})
+    versions, pulls = {run.id: key_of(run, apps) for run in runs}, {run.id: pull_key(run, apps) for run in runs}
+    sent = sent_back_rows(db, workspace_id, {key for key in versions.values() if key})
+    newest = newest_checks(db, workspace_id, {key for key in pulls.values() if key}, apps)
+    fits = {run.id: apps_named(apps, _app_ref(run)) for run in runs}
     found = {run.id: Rows(
-        app=app_of(apps, facts_in(run).get("app") or facts_in(run).get("repo")), cards=asked.get(run.id, ()), review=reviews.get(run.id),
-        sent_back=sent.get(key_of(run) or ""), source=sources.get(run.id), newer_check=_is_replaced(run, newest), test_copy=run.id in on_copy,
+        app=fits[run.id][0] if len(fits[run.id]) == 1 else None, is_app_clear=len(fits[run.id]) < 2, cards=asked.get(run.id, ()), review=reviews.get(run.id),
+        sent_back=sent.get(versions[run.id] or ""), source=sources.get(run.id), newer_check=_is_replaced(run, pulls[run.id], newest), test_copy=run.id in on_copy,
         **releases.get(run.id, {})) for run in runs}
     makers = _makers(db, workspace_id, runs)
     names = people.names(db, _people_in(runs, found.values()) | set(makers.values()))
@@ -319,10 +328,10 @@ def _words(run: WorkflowRun, rows: Rows, facts: ChangeFacts, reader: Reader, sai
 
 def told(
     db: Session, workspace_id: UUID, runs: Sequence[WorkflowRun], viewer: Viewer, *, apps: Optional[Sequence[PdlcApp]] = None,
-    latest: Optional[Mapping[UUID, Optional[str]]] = None,
+    latest: Optional[Mapping[UUID, Optional[LivePull]]] = None,
 ) -> List[Told]:
-    """Each run in words. ``latest``: for the runs whose pull request GitHub was asked about, its newest commit, or None when
-    GitHub did not answer."""
+    """Each run in words. ``latest``: for the runs whose pull request GitHub was asked about, what it is now, or None when GitHub
+    did not answer."""
     if not runs:
         return []
     rows = load(db, workspace_id, runs, apps if apps is not None else apps_in(db, workspace_id))
@@ -331,9 +340,9 @@ def told(
     for run in runs:
         own = rows[run.id]
         if latest is not None and run.id in latest:
-            own = replace(own, asked_github=True, latest_commit=latest[run.id])
+            own = replace(own, asked_github=True, pull=latest[run.id])
         facts = facts_of(run, own)
-        reader = Reader(viewer.person is not None, viewer.may_run, _card(db, run, own, members, viewer.person))
+        reader = plain_checks.as_it_stands(facts, Reader(viewer.person is not None, viewer.may_run, _card(db, run, own, members, viewer.person)))
         said = plain_words.say(facts, reader)
         found.append(Told(run, own, facts, reader, said, _words(run, own, facts, reader, said)))
     return found
@@ -355,13 +364,13 @@ def failed_tests(run: WorkflowRun) -> List[str]:
 
 
 def change_view(
-    db: Session, workspace_id: UUID, run: WorkflowRun, viewer: Viewer, *, asked_github: bool = False, latest: Optional[str] = None,
+    db: Session, workspace_id: UUID, run: WorkflowRun, viewer: Viewer, *, asked_github: bool = False, latest: Optional[LivePull] = None,
 ) -> Dict[str, Any]:
     """The whole record of a change, as engineers read it, and ``in_words`` for everybody else."""
-    proof = build_change_proof(db, workspace_id, run, reader=viewer.person, current_pr_head=latest)
+    proof = build_change_proof(db, workspace_id, run, reader=viewer.person, current_pr_head=latest.commit if latest is not None else None)
     [one] = told(db, workspace_id, [run], viewer, latest={run.id: latest} if asked_github else None)
     return {**proof, "in_words": in_words(one)}
 
 
-__all__ = ["APPROVAL", "Told", "Viewer", "app_of", "apps_in", "change_key", "change_view", "failed_tests", "in_words", "key_of", "linked_names",
+__all__ = ["APPROVAL", "Told", "Viewer", "apps_in", "change_view", "failed_tests", "in_words", "key_of", "linked_names",
            "newest_checks", "pull_key", "sent_back_rows", "told"]

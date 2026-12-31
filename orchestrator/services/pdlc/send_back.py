@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from core.workspaces.audit import AuditService
 from services.pdlc import plain_checks
-from services.pdlc.change_facts import SENT_BACK_ACTION, facts_in, pull_of
+from services.pdlc.change_facts import SENT_BACK_ACTION, LivePull, facts_in, pull_of
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
-from services.pdlc.change_words import Told, Viewer, failed_tests, key_of, sent_back_rows, told
+from services.pdlc.change_words import Told, Viewer, apps_in, failed_tests, key_of, sent_back_rows, told
 from services.pdlc.plain_words import APPROVAL
 from services.workflow_engine import answers
 from services.workflow_engine.marks import resource
@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 SENDING = "sending_back"
 MARK_LASTS = timedelta(minutes=2)
 MAX_NOTE = 1000
-CLOSED = "It is closed on GitHub, so there is nothing to send back."
 WAIT = "It is being sent back right now. Look again in a moment."
 
 
@@ -70,7 +69,7 @@ def target(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer) -> Opt
 
 
 def _is_sent(db: Session, run: WorkflowRun) -> bool:
-    key = key_of(run)
+    key = key_of(run, apps_in(db, run.workspace_id))
     return key is not None and key in sent_back_rows(db, run.workspace_id, {key})
 
 
@@ -86,7 +85,7 @@ def _is_marked(run: WorkflowRun, now: datetime) -> bool:
     return bool(until) and datetime.fromisoformat(str(until)) > now
 
 
-def begin(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, note: Optional[str], latest: Optional[str]) -> Letter:
+def begin(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, note: Optional[str], pull: LivePull) -> Letter:
     """Mark the run, and give what to write. The caller commits."""
     now = datetime.now(timezone.utc)
     run = _run(db, workspace_id, run_id, lock=True)
@@ -94,7 +93,7 @@ def begin(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, note: O
         return Letter(None)
     if _is_marked(run, now):
         raise CannotSendBack(WAIT)
-    one = told(db, workspace_id, [run], viewer, latest={run.id: latest})[0]
+    one = told(db, workspace_id, [run], viewer, latest={run.id: pull})[0]
     back = _allowed(one)
     run.record = {**(run.record or {}), SENDING: (now + MARK_LASTS).isoformat()}
     return Letter(plain_checks.comment(one.facts, failed_tests(run), note), back["to"])
@@ -114,7 +113,7 @@ def finish(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, letter
     run = _run(db, workspace_id, run_id, lock=True)
     _unmarked(run)
     AuditService(db).add(workspace_id, viewer.person, SENT_BACK_ACTION, **resource(run), details={
-        "change": key_of(run), "to": letter.to, "comment_url": url, "has_note": has_note})
+        "change": key_of(run, apps_in(db, workspace_id)), "to": letter.to, "comment_url": url, "has_note": has_note})
 
 
 def say_no(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, to: Optional[str]) -> None:
@@ -123,7 +122,7 @@ def say_no(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, to: Op
     run = _run(db, workspace_id, run_id)
     one = told(db, run.workspace_id, [run], viewer)[0]
     card = one.reader.card
-    if viewer.person is None or card is None or card.no is not None or one.facts.stage != APPROVAL:
+    if viewer.person is None or card is None or one.facts.stage != APPROVAL:
         return
     try:
         answers.answer(db, run.workspace_id, card.id, viewer.person, answers.NO, run_id=run.id, reason=" ".join(("Sent back", *(["to", to] if to else ()))))
@@ -131,4 +130,4 @@ def say_no(db: Session, workspace_id: UUID, run_id: UUID, viewer: Viewer, to: Op
         logger.info("[pdlc] run %s was sent back, and its approval stays open: %s", run.id, problem)
 
 
-__all__ = ["CLOSED", "CannotSendBack", "Letter", "MAX_NOTE", "NoChange", "Target", "begin", "finish", "give_up", "say_no", "target"]
+__all__ = ["CannotSendBack", "Letter", "MAX_NOTE", "NoChange", "Target", "begin", "finish", "give_up", "say_no", "target"]

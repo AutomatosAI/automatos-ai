@@ -25,12 +25,12 @@ from services.pdlc.change_proof import (
     _resolve_pull,
     list_change_proofs,
 )
+from services.pdlc.change_facts import LivePull
 from services.pdlc.change_words import Viewer, change_view
 from services.pdlc.prove_pr import (
     ProvePrError,
     PullRequestMetadata,
     WorkflowConfirmationRequiredError,
-    fetch_current_pr_head,
     fetch_pr_metadata,
     is_pdlc_enabled,
     parse_github_pr_address,
@@ -39,6 +39,7 @@ from services.pdlc.prove_pr import (
 )
 from services.pdlc.scorecard import build_verification_scorecard
 from services.pdlc.timeline import build_change_timeline
+from services.pdlc.pull_requests import pull_or_nothing
 from services.pdlc.ticket_to_merge import resolve_workspace_ticket, start_ticket_to_merge_run
 from services.sandbox.protocol import SandboxError, validate_commit_sha
 from services.workflow_engine.origin import KeptElsewhere
@@ -208,7 +209,7 @@ def _start_and_build_sync(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
         db.commit()
         db.refresh(run)
-        return change_view(db, workspace_id, run, Viewer(actor_id, may_run=True), asked_github=True, latest=meta.commit)
+        return change_view(db, workspace_id, run, Viewer(actor_id, may_run=True), asked_github=True, latest=LivePull(meta.commit))
 
 
 def _start_ticket_and_build_sync(
@@ -274,7 +275,7 @@ def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) ->
 
 
 def _build_change_view_sync(
-    request: Request, ctx: RequestContext, run_id: UUID, latest_head: Optional[str], asked_github: bool,
+    request: Request, ctx: RequestContext, run_id: UUID, latest: Optional[LivePull], asked_github: bool,
 ) -> Dict[str, Any]:
     with _open_route_db(request) as db:
         run = (
@@ -289,7 +290,7 @@ def _build_change_view_sync(
         )
         if run is None:
             raise HTTPException(status_code=404, detail="Change proof run not found.")
-        return change_view(db, ctx.workspace_id, run, viewer_of(db, ctx), asked_github=asked_github, latest=latest_head)
+        return change_view(db, ctx.workspace_id, run, viewer_of(db, ctx), asked_github=asked_github, latest=latest)
 
 
 @router.get("/status", dependencies=[VIEWER])
@@ -406,8 +407,6 @@ async def get_pdlc_change(
 ) -> Dict[str, Any]:
     """Read the unified Change Proof record for one 'Prove a pull request' run (One record, not two)."""
     repo, pull = await asyncio.to_thread(_load_run_target_sync, request, ctx.workspace_id, run_id)
-    latest_head: Optional[str] = None
     asks_github = bool(check_latest and repo and pull)
-    if asks_github:
-        latest_head = await fetch_current_pr_head(ctx.workspace_id, repo, pull)
-    return await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest_head, asks_github)
+    latest = await pull_or_nothing(ctx.workspace_id, repo, pull) if asks_github else None
+    return await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest, asks_github)

@@ -98,7 +98,7 @@ def _words_rows(items: Any) -> List[tuple]:
     return [(c.get("run_id"), c.get("what"), c.get("headline"), c.get("why") or "-") for c in changes]
 
 
-@pdlc_group.command("home", help="Show what waits for you, what is being checked, and how each app stands.")
+@pdlc_group.command("home", help="Show what waits for you, what is happening now, and how each app stands.")
 @common_options
 @click.pass_obj
 def pdlc_home(ctx: AppContext) -> None:

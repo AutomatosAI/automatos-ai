@@ -173,7 +173,7 @@ def test_a_newer_version_or_a_closed_one_is_not_written_on(place, github):
     github.says["GITHUB_GET_A_PULL_REQUEST"] = {"state": "open", "head": {"sha": NEWER}, "base": {"ref": "main"}}
     assert _send(place, run).status_code == 409
     github.says["GITHUB_GET_A_PULL_REQUEST"] = {"state": "closed", "merged": True, "head": {"sha": COMMIT}, "base": {"ref": "main"}}
-    assert _send(place, run).json()["detail"] == "It is closed on GitHub, so there is nothing to send back."
+    assert _send(place, run).json()["detail"] == "It is merged already."
     assert github.comments == [] and _sent_rows(place) == []
 
 

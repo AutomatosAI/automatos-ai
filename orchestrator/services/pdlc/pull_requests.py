@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
 from services import ticket_pr_merge as github
 from services.native_github import NativeGitHubExecutor
+from services.pdlc.change_facts import LivePull
 from services.pdlc.plain_text import MAX_NAME, plain
 from services.workflow_engine.checks import github as github_checks
 from services.workflow_engine.checks.base import CheckFailed, NoAnswer
@@ -34,11 +35,6 @@ class GithubSaysNo(Exception):
     def __init__(self, message: str, *, is_connected: bool = True) -> None:
         super().__init__(message)
         self.is_connected = is_connected
-
-
-class Pull(NamedTuple):
-    is_open: bool
-    commit: Optional[str]
 
 
 def in_words(problem: Exception) -> str:
@@ -66,10 +62,22 @@ async def _ask(workspace_id: UUID, action: str, params: Mapping[str, Any], *, ot
         raise GithubSaysNo(_in_words(str(problem), otherwise)) from None
 
 
-async def read_pull(workspace_id: UUID, repository: str, number: int) -> Pull:
+async def read_pull(workspace_id: UUID, repository: str, number: int) -> LivePull:
     owner, name = repository.split("/", 1)
     found = await _ask(workspace_id, github.GET_PULL_REQUEST, {"owner": owner, "repo": name, "pull_number": number})
-    return Pull(found.get("state") == github.OPEN and found.get("merged") is not True, github.head_sha(found))
+    commit, is_merged = github.head_sha(found), found.get("merged") is True
+    if not commit:
+        logger.warning("[pdlc] %s#%s came without its newest commit", repository, number)
+        raise GithubSaysNo(NO_ANSWER)
+    return LivePull(commit, is_open=found.get("state") == github.OPEN and not is_merged, is_merged=is_merged)
+
+
+async def pull_or_nothing(workspace_id: UUID, repository: str, number: int) -> Optional[LivePull]:
+    """The same for a page that opens also when GitHub does not answer. What it could not say is said there."""
+    try:
+        return await read_pull(workspace_id, repository, number)
+    except GithubSaysNo:
+        return None
 
 
 async def write_comment(workspace_id: UUID, repository: str, number: int, body: str) -> str:
@@ -116,4 +124,4 @@ async def open_pulls(workspace_id: UUID, repository: str) -> List[Dict[str, Any]
     return sorted(found, key=lambda one: one["updated_at"], reverse=True)[:MOST_OPEN]
 
 
-__all__ = ["GithubSaysNo", "Pull", "in_words", "open_pulls", "read_pull", "write_comment"]
+__all__ = ["GithubSaysNo", "in_words", "open_pulls", "pull_or_nothing", "read_pull", "write_comment"]
