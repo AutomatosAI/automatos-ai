@@ -166,7 +166,8 @@ function DeployTargetsCard({
   readonly canManage: boolean
 }) {
   const credentialsHref = settingsSectionHref('credentials')
-  const amplifyConnectHref = `${credentialsHref}?connect=aws_amplify_hosting`
+  const firebaseConnectHref = `${credentialsHref}?open=new&type=google_firebase_hosting`
+  const amplifyConnectHref = `${credentialsHref}?open=new&type=aws_amplify_hosting`
   return (
     <div
       className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-3"
@@ -182,7 +183,7 @@ function DeployTargetsCard({
           {canManage && deployTargets.length > 0 && (
             <>
               <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-xs">
-                <Link href={credentialsHref}>
+                <Link href={firebaseConnectHref}>
                   <Plus className="h-3 w-3" aria-hidden="true" />
                   Connect Firebase Hosting
                 </Link>
@@ -219,7 +220,7 @@ function DeployTargetsCard({
           {canManage && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <Button asChild size="sm" variant="secondary" className="gap-1.5">
-                <Link href={credentialsHref}>
+                <Link href={firebaseConnectHref}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Connect Firebase Hosting
                 </Link>

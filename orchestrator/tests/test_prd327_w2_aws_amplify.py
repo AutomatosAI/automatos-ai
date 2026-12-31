@@ -239,10 +239,26 @@ def test_us201_secret_scrubber_and_scp_error_translation():
     lim = err_mod.translate_aws_error(_client_error("LimitExceededException", "Too many", 429))
     assert lim.code == "AWS_LIMIT_EXCEEDED" and lim.transient is True
     assert err_mod.translate_aws_error(_client_error("InvalidClientTokenId", "Bad key", 401)).code == "AWS_AUTH_INVALID"
+    assert err_mod.translate_aws_error(_client_error("ExpiredTokenException", "Expired", 403)).code == "AWS_AUTH_INVALID"
+
+    with pytest.raises(AwsAmplifyHostingError):
+        err_mod.validate_aws_amplify_setup_fields(
+            {"region": "eu-north-1", "app_id": SAMPLE_APP_ID, "role_arn": "not-an-arn"},
+            require_auth_material=False,
+        )
+    valid_ext = err_mod.validate_aws_amplify_setup_fields(
+        {"region": "eu-north-1", "app_id": SAMPLE_APP_ID, "role_arn": SAMPLE_ROLE_ARN},
+        require_auth_material=False,
+    )
+    assert valid_ext["role_arn"] == SAMPLE_ROLE_ARN
 
 
 def test_us202_cloudformation_template_valid_least_privilege_and_zero_s3():
+    from pathlib import Path
     raw_yaml = auth_mod.load_cfn_template_yaml()
+    repo_root = Path(auth_mod.__file__).resolve().parents[3]
+    deploy_copy = (repo_root / "deploy" / "cloudformation" / "automatos-amplify-deploy-target.yaml").read_text(encoding="utf-8")
+    assert raw_yaml == deploy_copy, "Packaged orchestrator CFN template drifted from deploy/cloudformation copy"
     assert "s3:" not in raw_yaml.lower()
     doc = yaml.load(raw_yaml, Loader=_CfnYamlLoader)
     assert doc["AWSTemplateFormatVersion"] == "2010-09-09"
