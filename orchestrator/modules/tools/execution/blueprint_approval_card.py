@@ -26,7 +26,7 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
 _TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]{5,18}(?:Z|[+-]\d{2}:\d{2})?$")
-_ALLOWED_ROLLOUTS = frozenset({"deploys_now", "pull_request", "record_only"})
+_ALLOWED_ROLLOUTS = frozenset({"deploys_now", "pull_request", "needs_repository", "not_by_automatos"})
 _MAX_REDACT = 30
 
 
@@ -78,12 +78,21 @@ def _clean_build(raw: Any) -> Optional[Dict[str, Any]]:
         "release_id": _clean_shape(raw.get("release_id"), _UUID_RE),
         "built_at": _clean_shape(raw.get("built_at"), _TIME_RE),
         "change_title": _clean_text(raw.get("change_title"), 200),
-        "newer_build_skipped": _clean_text(raw.get("newer_build_skipped"), 280),
+        "newer_build_note": _clean_text(raw.get("newer_build_note"), 280),
     }
 
 
+def _clean_approved(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, Mapping):
+        return None
+    digest, commit = _clean_shape(raw.get("image_digest"), _DIGEST_RE), _clean_shape(raw.get("commit_sha"), _COMMIT_RE)
+    return {"image_digest": digest, "commit_sha": commit} if digest and commit else None
+
+
 def sanitize_blueprint_approval(raw: Any) -> Optional[Dict[str, Any]]:
-    """Return a validated ``blueprint_approval@1`` turn part dict, or ``None`` if invalid."""
+    """Return a validated ``blueprint_approval@1`` turn part dict, or ``None`` if invalid.
+
+    Without its approval's id: a chat is read by people who may not answer approvals, and the card asks for its own fresh copy."""
     if not isinstance(raw, Mapping):
         return None
     bp_id, app_id = _clean_text(raw.get("blueprint_id"), 64), _clean_text(raw.get("app_id"), 64)
@@ -116,10 +125,11 @@ def sanitize_blueprint_approval(raw: Any) -> Optional[Dict[str, Any]]:
         "prod_replicas": _clean_positive_int(raw.get("prod_replicas"), 2),
         "image_digest": _clean_shape(raw.get("image_digest"), _DIGEST_RE),
         "build": _clean_build(raw.get("build")),
+        "approved_build": _clean_approved(raw.get("approved_build")),
         "app_rollout": rollout if rollout in _ALLOWED_ROLLOUTS else None,
+        "app_rollout_says": _clean_text(raw.get("app_rollout_says"), 400),
         "needs_another_person": raw.get("needs_another_person") is True,
         "source_run_id": _clean_text(raw.get("source_run_id"), 64),
-        "approval_grant_id": _clean_positive_int(raw.get("approval_grant_id")),
         "digest_sha256": _clean_text(raw.get("digest_sha256"), 64),
         "plain_english_summary": _clean_text(raw.get("plain_english_summary"), 280) or "",
     }

@@ -27,7 +27,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
-from core.models.approval_grants import ApprovalGrant, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
+from core.models.approval_grants import ApprovalGrant, GrantStatus, SUBJECT_PDLC_BLUEPRINT, SUBJECT_PDLC_PROMOTION
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import (
     BRIDGE_MODE_CLUSTER_AGENT,
@@ -41,9 +41,10 @@ from core.models.pdlc_environments import (
 )
 from core.models.pdlc_releases import PdlcRelease
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
-from core.services.approval_grants import create_grant, is_authorising
+from core.services.approval_grants import create_grant, is_authorising, is_lapsed
 from core.workspaces.audit import AuditService
 from services.pdlc.approvals import get_approval_policy, policy_rules
+from services.pdlc.change_build import NOT_OF_THIS_CHANGE, change_is_of_app, commit_is_of_change
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.cluster_agent_service import (
     ClusterAgentError,
@@ -156,9 +157,9 @@ def _requires_independent_prod_approval(db: Session, workspace_id: UUID) -> bool
     return not bool(rules.get("asker_may_approve_sensitive", True))
 
 
-def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[WorkflowRun]) -> bool:
-    actor_label = f"user:{actor_id}"
-    details = grant.details if isinstance(grant.details, dict) else {}
+def _askers_and_authors(grant: Optional[ApprovalGrant], source_run: Optional[WorkflowRun]) -> set[str]:
+    """Who asked for the approval, or worked on the change: with a second person needed, none of them counts as one."""
+    details = grant.details if grant is not None and isinstance(grant.details, dict) else {}
     authors: set[str] = set()
     for key in ("requested_by", "pr_author_user_id", "author_user_id", "blueprint_composer_user_id"):
         val = details.get(key)
@@ -172,9 +173,15 @@ def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[
                 authors.update({str(val), f"user:{val}"})
         if source_run.started_by is not None:
             authors.update({str(source_run.started_by), f"user:{source_run.started_by}"})
-    return str(actor_id) in authors or actor_label in authors or (
-        grant.granted_by is not None and str(grant.granted_by) in authors
-    )
+    return authors
+
+
+def _given_by_an_asker(grant: ApprovalGrant, source_run: Optional[WorkflowRun]) -> bool:
+    return grant.granted_by is not None and str(grant.granted_by) in _askers_and_authors(grant, source_run)
+
+
+def _is_self_approval(grant: ApprovalGrant, actor_id: int, source_run: Optional[WorkflowRun]) -> bool:
+    return str(actor_id) in _askers_and_authors(grant, source_run) or _given_by_an_asker(grant, source_run)
 
 
 def _assert_grant_unused(db: Session, workspace_id: UUID, grant_id: int) -> None:
@@ -231,22 +238,11 @@ def _assert_grant_bound_and_unused(
 
 
 def _assert_source_run_matches_app(app: PdlcApp, source_run: WorkflowRun) -> None:
-    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
-    run_app_id = str(facts.get("app") or facts.get("app_id") or "").strip()
-    if run_app_id:
-        if run_app_id == str(app.id):
-            return
+    if not change_is_of_app(app, source_run):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Linked source_run_id belongs to a different PDLC app.",
+            detail="Linked source_run_id does not belong to this PDLC app or repository.",
         )
-    run_repo = str(facts.get("repo") or "").strip().lower()
-    if run_repo and run_repo == str(app.repository or "").strip().lower():
-        return
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Linked source_run_id does not belong to this PDLC app or repository.",
-    )
 
 
 def _load_locked_grant(db: Session, workspace_id: UUID, grant_id: Optional[int], env_name: str) -> ApprovalGrant:
@@ -280,12 +276,32 @@ def _verify_scorecard_green(db: Session, workspace_id: UUID, source_run: Workflo
             status_code=status.HTTP_409_CONFLICT,
             detail="Production promotion requires a green VerificationScorecard on the linked change run.",
         )
-    head_sha = str(scorecard.get("head_sha") or "").strip().lower()
-    if head_sha and head_sha != commit_sha.strip().lower():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="VerificationScorecard head_sha does not match promotion commit_sha.",
+    if not commit_is_of_change(source_run, commit_sha):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NOT_OF_THIS_CHANGE)
+
+
+def _pending_request_of(
+    db: Session, workspace_id: UUID, actor_id: int, app: PdlcApp, env: PdlcAppEnvironment, *, digest: str, commit_sha: str,
+) -> Optional[ApprovalGrant]:
+    """This person's own request for the same build in the same environment, if it still waits. Holds the environment's row until the
+    end of the transaction, so that of two clicks at once the second finds what the first one made."""
+    db.query(PdlcAppEnvironment.id).filter(
+        PdlcAppEnvironment.id == env.id, PdlcAppEnvironment.workspace_id == workspace_id,
+    ).with_for_update().one()
+    details = ApprovalGrant.details
+    waiting = (
+        db.query(ApprovalGrant)
+        .filter(
+            ApprovalGrant.workspace_id == workspace_id, ApprovalGrant.subject_type == SUBJECT_PDLC_PROMOTION,
+            ApprovalGrant.subject_id == str(app.id), ApprovalGrant.status == GrantStatus.PENDING.value,
+            details["env_name"].astext == env.env_name, details["image_digest"].astext == digest,
+            details["commit_sha"].astext == commit_sha, details["requested_by"].astext == str(actor_id),
+            details["blueprint_id"].astext.is_(None),
         )
+        .order_by(ApprovalGrant.id.desc())
+        .all()
+    )
+    return next((grant for grant in waiting if not is_lapsed(grant)), None)
 
 
 def _create_pending_promotion_grant(
@@ -299,6 +315,9 @@ def _create_pending_promotion_grant(
     digest: str,
     commit_sha: str,
 ) -> Dict[str, Any]:
+    asked_already = _pending_request_of(db, workspace_id, actor_id, app, env, digest=digest, commit_sha=commit_sha)
+    if asked_already is not None:
+        return {"status": "awaiting_approval", "approval_grant_id": asked_already.id, "promotion": None}
     grant = create_grant(
         db,
         workspace_id,

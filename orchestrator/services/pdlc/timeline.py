@@ -309,7 +309,7 @@ def _approval_stage(
     resolved_bp = str(blueprint.id) if blueprint is not None else (str(blueprint_id) if blueprint_id else None)
     return {
         "key": "prod_approval",
-        "label": "Approve for Production",
+        "label": "Approve automation" if resolved_bp else "Approve for production",
         "status": approval_status,
         "approval_grant_id": prod_grant.id if prod_grant is not None else None,
         "blueprint_id": resolved_bp,

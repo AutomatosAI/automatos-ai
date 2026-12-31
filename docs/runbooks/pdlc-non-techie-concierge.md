@@ -89,7 +89,18 @@ Instead of approving a PR merge, workflow activation, secret rotation, and Kuber
 2. Composed the blueprint, or
 3. Staged/activated the companion workflow.
 
-Ask a second workspace admin to click **Approve automation** (the button reads **Approve automation and deploy app** where a connected cluster runs `prod`). The card finds the signed build of the change itself and shows it in plain words, so nobody types its digest or commit; when there is none, it says why and what to do next. An engineer can still open **Enter the build details by hand** (or run `automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:... --commit-sha <40-hex> --source-run-id <run_id>`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, starts the `prod` rollout, and writes signed audit events.
+Ask a second workspace admin to open the automation with **Review approval** and click **Approve automation** (the button reads **Approve automation and deploy app** where a connected cluster runs `prod`). The card finds the signed and released build of the change itself and shows it in plain words, so nobody types its digest or commit; when there is none, it says why and what to do next. It also says whether the person who reads it may approve, and why not. **Check again** looks for the newest state, and **Build details** holds the full digest and commit. An engineer can still open **Enter the build details by hand** (or run `automatos pdlc blueprint approve-prod <blueprint_id> --image-digest sha256:... --commit-sha <40-hex> --source-run-id <run_id>`). On approval, Automatos atomically verifies the scorecard and `write_approved` connector, mints and dispatches an isolated `prod` HMAC secret through the configured secret bridge, activates the `prod` companion workflow, records a `prod` promotion, and writes signed audit events. Approving an automation that is already on renews its approval and deploys nothing.
+
+What the approval does to the app itself depends on how its `prod` environment is deployed, and the card says which one applies:
+
+| `prod` is deployed by | What the approval does to the app |
+| --- | --- |
+| A connected cluster | Puts the build into `prod` right away. |
+| GitOps, with a repository set | Opens a pull request. The app changes when somebody merges it. |
+| GitOps, without a repository | Nothing: an engineer has to add the repository to the environment first. |
+| Your own deployment (custom executor) | Nothing: Automatos records the yes, and your own deployment has to bring the build there. |
+
+The build has to belong to the change (its merged commit or its final head), and its release has to be signed and finished. A build that failed, was rolled back, or has a rollback asked for is refused.
 
 ### Step 8 — Production Live Rollout & Multi-Replica Shared-State Checklist
 Production deploys with `replicas: 2` (high availability), a `PodDisruptionBudget`, non-root `SecurityContext`, `ResourceQuota`, and an egress `NetworkPolicy` annotated with the server-derived Automatos webhook host. On standard Kubernetes NetworkPolicy without configured `bridge_config.egress_proxy_cidrs`, public HTTPS egress permits TCP port 443; enforce strict FQDN egress via an egress proxy (`egress_proxy_cidrs`) or an FQDN-capable CNI (such as Cilium or Calico).

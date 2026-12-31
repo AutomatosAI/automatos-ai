@@ -542,6 +542,7 @@ def test_us104_change_timeline_route_readonly_case_insensitive_and_url_guard():
     by_key = {s["key"]: s for s in tl["stages"]}
     assert by_key["dev"]["status"] == "completed" and by_key["stg"]["status"] == "completed"
     assert by_key["prod_approval"]["status"] == "action_required" and by_key["learnings"]["count"] == 1
+    assert by_key["prod_approval"]["label"] == "Approve for production"  # no automation goes with it
 
     assert _make_client(other_ws_id, other_owner).get(f"/api/v1/pdlc/changes/{run_id}/timeline").status_code == 404
 

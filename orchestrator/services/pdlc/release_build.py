@@ -105,6 +105,7 @@ __all__ = [
     "ReleaseBuildError",
     "ReleaseNotFoundError",
     "already_release_change",
+    "commits_of_change",
     "do_release_change",
     "ensure_release_build_workflow",
     "map_proposal_state_to_release_status",
@@ -555,18 +556,29 @@ def _append_unique_sha(candidates: List[str], sha: str) -> None:
         candidates.append(sha)
 
 
-def _source_run_commits(source_run: WorkflowRun) -> Tuple[Optional[str], List[str]]:
+def _merged_and_head(source_run: WorkflowRun) -> List[str]:
     record = source_run.record if isinstance(source_run.record, Mapping) else {}
     steps = record.get("steps") if isinstance(record.get("steps"), Mapping) else {}
-    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
     candidates: List[str] = []
     _append_unique_sha(candidates, _step_answer_text(steps, "merge", "merged_as"))
-    for sid in _COMMIT_STEPS:
-        sha = _step_answer_text(steps, sid, "commit")
-        if sha:
-            _append_unique_sha(candidates, sha)
-            break
-    _append_unique_sha(candidates, str(facts.get("commit") or "").strip())
+    head = next((sha for sid in _COMMIT_STEPS if (sha := _step_answer_text(steps, sid, "commit"))), "")
+    _append_unique_sha(candidates, head or _fact_commit(source_run))
+    return candidates
+
+
+def _fact_commit(source_run: WorkflowRun) -> str:
+    facts = source_run.facts if isinstance(source_run.facts, Mapping) else {}
+    return str(facts.get("commit") or "").strip()
+
+
+def commits_of_change(source_run: WorkflowRun) -> List[str]:
+    """The commits a build of this change may be of: the merged one, then the head it ended on. Never one it started from."""
+    return [sha.lower() for sha in _merged_and_head(source_run)]
+
+
+def _source_run_commits(source_run: WorkflowRun) -> Tuple[Optional[str], List[str]]:
+    candidates = _merged_and_head(source_run)
+    _append_unique_sha(candidates, _fact_commit(source_run))
     return (candidates[0] if candidates else None), candidates
 
 

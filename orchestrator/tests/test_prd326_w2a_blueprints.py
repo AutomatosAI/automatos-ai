@@ -162,7 +162,7 @@ def _seed_pdlc_run(world, app: PdlcApp, *, started_by: int, verified_good: bool 
             workspace_id=world.id, definition_id=wf.id, version=1, title="Shipment alert PR",
             about="Shipment alert PR #7", state="finished", started_by=started_by,
             facts={"app_id": str(app.id), "repo": app.repository, "pull": 7},
-            record={"steps": {"verify": {"ok": verified_good}}},
+            record={"steps": {"verify": {"ok": verified_good}, "final-head": {"state": "done", "answer": {"commit": VALID_SHA}}}},
         )
         db.add(run)
         db.commit()
@@ -580,6 +580,7 @@ def test_github_pr_author_sod_snapshot_and_cross_workspace_source_run(world, mon
         run_row = db.get(WorkflowRun, run_id)
         run_row.because = {"authors": ["gh-admin2"]}
         run_row.record = {
+            **run_row.record,
             "approval_policy": "separate",
             "approval_policy_snapshot": {"policy": "separate", "org_lock": "off"},
         }

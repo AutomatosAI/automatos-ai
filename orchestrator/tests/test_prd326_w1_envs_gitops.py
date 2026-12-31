@@ -165,6 +165,7 @@ def _seed_change_run(db, ws_id, app, started_by_id):
         workspace_id=ws_id, definition_id=wf_def.id, version=1,
         title="Release run", about="Release verification", state="running",
         facts={"app_id": str(app.id), "repo": app.repository}, started_by=started_by_id,
+        record={"steps": {"final-head": {"state": "done", "answer": {"commit": COMMIT_OK}}}},
     )
     db.add(run)
     db.flush()
@@ -420,12 +421,12 @@ def test_us103_gitops_bridge_real_fail_closed_prod_gates_and_reconcile(monkeypat
         rel = PdlcRelease(
             workspace_id=ws.id, app_id=app.id, commit_sha=COMMIT_OK,
             image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/billing-api@{DIGEST_OK}",
-            provenance_verified=True, provenance_summary={"mode": "github_attestations"},
+            provenance_verified=True, provenance_summary={"mode": "github_attestations"}, status="released",
         )
         other_rel = PdlcRelease(
             workspace_id=ws.id, app_id=other_app.id, commit_sha=COMMIT_OK,
             image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/other-api@{DIGEST_OK}",
-            provenance_verified=True,
+            provenance_verified=True, status="released",
         )
         db.add_all([rel, other_rel])
         run_app = _seed_change_run(db, ws.id, app, users["admin"].id)
@@ -611,7 +612,7 @@ def test_us103_unconditional_provenance_and_put_environments_contract(monkeypatc
         run = _seed_change_run(db, ws_id, app_row, owner.id)
         rel = PdlcRelease(
             workspace_id=ws_id, app_id=app_id, commit_sha=COMMIT_OK,
-            image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/cluster-svc@{DIGEST_OK}", provenance_verified=True,
+            image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/cluster-svc@{DIGEST_OK}", provenance_verified=True, status="released",
         )
         db.add(rel)
         grant = create_grant(
@@ -726,7 +727,7 @@ def test_us103_monorepo_run_blueprint_binding_and_fallback_webhook_dedup(monkeyp
         run_b = _seed_change_run(db, ws.id, app_b, users["admin"].id)
         rel_b = PdlcRelease(
             workspace_id=ws.id, app_id=app_b.id, commit_sha=COMMIT_OK,
-            image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/mono-b@{DIGEST_OK}", provenance_verified=True,
+            image_digest=DIGEST_OK, image_ref=f"ghcr.io/acme/mono-b@{DIGEST_OK}", provenance_verified=True, status="released",
         )
         db.add(rel_b)
         bp_id = uuid4()

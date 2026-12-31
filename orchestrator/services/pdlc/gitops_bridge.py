@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import config
@@ -73,6 +72,14 @@ _MAX_SEEN_DELIVERIES = 50
 
 class GitOpsBridgeError(ValueError):
     """Raised when GitOps overlay generation, attestation check, PR creation, or webhook auth fails."""
+
+
+class BuildNotUsableError(GitOpsBridgeError):
+    """Raised for a signed build whose release was not made yet, failed or was rolled back. ``code`` says which."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
 
 
 class ReconcileStateConflictError(GitOpsBridgeError):
@@ -169,25 +176,16 @@ def verify_provenance_for_promotion(
     release_id: Optional[UUID] = None,
     provenance_verifier: Optional[ProvenanceVerifierFn] = None,
 ) -> Dict[str, Any]:
-    """Verify image digest provenance via linked verified ``PdlcRelease`` or ``provenance_verifier``."""
+    """Verify image digest provenance via a verified ``PdlcRelease`` that was released and still stands, or ``provenance_verifier``."""
     if provenance_verifier is not None:
         result = provenance_verifier(app, digest, commit_sha)
         if not result or not result.get("verified"):
             raise GitOpsBridgeError(str((result or {}).get("reason") or "Build provenance verification failed."))
         return dict(result)
-    from core.models.pdlc_releases import PdlcRelease
+    from services.pdlc.release_standing import release_to_use
 
     clean_sha = validate_commit_ref(commit_sha)
-    query = db.query(PdlcRelease).filter(
-        PdlcRelease.workspace_id == workspace_id,
-        PdlcRelease.app_id == app.id,
-        PdlcRelease.image_digest == digest,
-        func.lower(PdlcRelease.commit_sha) == clean_sha,
-        PdlcRelease.provenance_verified.is_(True),
-    )
-    if release_id is not None:
-        query = query.filter(PdlcRelease.id == release_id)
-    rel = query.order_by(PdlcRelease.created_at.desc()).first()
+    rel = release_to_use(db, workspace_id, app.id, digest=digest, commit_sha=clean_sha, release_id=release_id)
     if rel is not None:
         return {
             "verified": True,

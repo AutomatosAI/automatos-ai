@@ -10,17 +10,18 @@ Routes:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from core.auth.a_person import require_a_person
+from core.auth.a_person import only_a_person, require_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_admin import may_answer_workspace_approvals
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import get_db
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_blueprints import PdlcAutomationBlueprint, SECRET_DELIVERY_EXTERNAL_SECRETS
@@ -32,6 +33,7 @@ from services.pdlc.blueprint_composer import (
     serialize_blueprint,
 )
 from services.pdlc.blueprint_lifecycle import approve_prod_blueprint, stage_blueprint
+from services.pdlc.build_to_approve import why_not_approve
 
 router = APIRouter(prefix="/api/v1/pdlc/blueprints", tags=["pdlc-blueprints"])
 
@@ -101,6 +103,26 @@ def _raise_blueprint_http(exc: BlueprintError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
 
+def _why_not_approve(
+    db: Session, ctx: RequestContext, bp: PdlcAutomationBlueprint, card: Mapping[str, Any],
+) -> Optional[str]:
+    """Why ``approve-prod`` would refuse this person whatever the build is, in the order that route asks."""
+    person = the_person(db, ctx)
+    if person is None:
+        return only_a_person()
+    if not workspace_permission_granted(db, ctx, "workspace:manage"):
+        return "Only an owner or admin of this workspace can approve this automation."
+    offered = (card.get("build") or {}).get("source_run_id")
+    return why_not_approve(db, ctx.workspace_id, int(person), bp, UUID(offered) if offered else bp.source_run_id)
+
+
+def _card_for(db: Session, ctx: RequestContext, bp: PdlcAutomationBlueprint, card: Dict[str, Any]) -> Dict[str, Any]:
+    """The card with what the person who reads it may do. An approval's id goes only to those who may answer approvals."""
+    reason = _why_not_approve(db, ctx, bp, card)
+    grant_id = card["approval_grant_id"] if may_answer_workspace_approvals(db, ctx) else None
+    return {**card, "approval_grant_id": grant_id, "viewer": {"may_approve": reason is None, "reason": reason}}
+
+
 @router.post("/compose", status_code=201, dependencies=[HUMAN, MANAGER])
 def post_compose_blueprint(
     body: ComposeBlueprintRequest,
@@ -136,7 +158,7 @@ def post_compose_blueprint(
         "blueprint": serialize_blueprint(composed.blueprint),
         "connect_app_card": composed.connect_app_card,
         "stg_preview": composed.stg_preview,
-        "approval_card": composed.approval_card,
+        "approval_card": _card_for(db, ctx, composed.blueprint, composed.approval_card),
     }
 
 
@@ -166,7 +188,7 @@ def get_blueprint(
     app = _get_app_or_404(db, ctx.workspace_id, bp.app_id)
     return {
         "blueprint": serialize_blueprint(bp),
-        "approval_card": build_approval_card(db, ctx.workspace_id, app, bp),
+        "approval_card": _card_for(db, ctx, bp, build_approval_card(db, ctx.workspace_id, app, bp)),
     }
 
 
@@ -193,7 +215,7 @@ def post_stage_blueprint(
         _raise_blueprint_http(exc)
     db.commit()
     db.refresh(bp)
-    return {"blueprint": serialize_blueprint(bp), **result}
+    return {"blueprint": serialize_blueprint(bp), **result, "approval_card": _card_for(db, ctx, bp, result["approval_card"])}
 
 
 @router.post("/{blueprint_id}/approve-prod", dependencies=[HUMAN, MANAGER])
@@ -219,4 +241,4 @@ def post_approve_prod_blueprint(
         _raise_blueprint_http(exc)
     db.commit()
     db.refresh(bp)
-    return {"blueprint": serialize_blueprint(bp), **result}
+    return {"blueprint": serialize_blueprint(bp), **result, "approval_card": _card_for(db, ctx, bp, result["approval_card"])}

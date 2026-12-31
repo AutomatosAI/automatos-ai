@@ -221,7 +221,7 @@ def test_request_approval_facts_app_scorecard_sha_and_provenance_commit_binding(
         seed_default_environments_for_app(db, ws.id, app)
         rel = PdlcRelease(
             workspace_id=ws.id, app_id=app.id, commit_sha=COMMIT_A,
-            image_digest=DIGEST_A, image_ref=f"ghcr.io/acme/checkout@{DIGEST_A}", provenance_verified=True,
+            image_digest=DIGEST_A, image_ref=f"ghcr.io/acme/checkout@{DIGEST_A}", provenance_verified=True, status="released",
         )
         db.add(rel)
         # Real PDLC run stores app UUID under facts["app"]

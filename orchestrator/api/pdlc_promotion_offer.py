@@ -1,10 +1,11 @@
-"""What the environments answer says about Promote: the build each environment would take, and whether its approval is there.
+"""What the environments answer says about Promote: the build each environment would take, its approval, and what this person may do.
 
 READ-ONLY prefill for the Promote form. The rules are the ones ``promote_pdlc_environment`` applies, called here, so what is offered
 is what that route takes. It checks all of them again when a person presses the button."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -13,16 +14,18 @@ from sqlalchemy.orm import Session
 
 from api.pdlc_environments import (
     PromoteEnvironmentRequest,
+    _askers_and_authors,
     _assert_grant_bound_and_unused,
     _assert_source_run_matches_app,
-    _is_self_approval,
+    _given_by_an_asker,
     _load_source_run,
     _requires_independent_prod_approval,
     _verify_scorecard_green,
 )
-from core.auth.a_person import the_person
+from core.auth.a_person import only_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import may_answer_workspace_approvals
+from core.auth.workspace_permission import workspace_permission_granted
 from core.models.approval_grants import KIND_APPROVAL, SUBJECT_PDLC_PROMOTION, ApprovalGrant, GrantStatus
 from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_environments import PdlcAppEnvironment
@@ -35,19 +38,29 @@ from services.pdlc.build_to_approve import (
     change_not_found,
     checks_not_passed,
     find_build,
-    head_commit_of,
     not_offered,
     nowhere_to_deploy,
     offered,
     other_commit,
+    rollout_of,
 )
+from services.pdlc.change_build import commit_is_of_change
 
 APPROVAL_NONE = "none"
 APPROVAL_PENDING = "pending"
 APPROVAL_GRANTED = "granted"
-APPROVAL_FOR_SOMEONE_ELSE = "granted_for_someone_else"  # granted, and this person may not use it: they asked, or made the change
+APPROVAL_EXPIRED = "expired"
+APPROVAL_USED = "used"
+APPROVAL_BY_AN_ASKER = "given_by_an_asker"  # by who asked for it or worked on the change, where a second person is needed
 APPROVAL_NOT_SHOWN = "not_shown"  # to someone who may not read this workspace's approvals
-_NOBODY = 0  # no person has this id: asks whether the approval counts for anyone at all
+_WAITS_OR_GIVEN = frozenset({APPROVAL_PENDING, APPROVAL_GRANTED})
+_TOLD_OF = (GrantStatus.GRANTED.value, GrantStatus.PENDING.value, GrantStatus.EXPIRED.value)
+
+
+@dataclass(frozen=True)
+class _Approval:
+    state: str
+    grant: Optional[ApprovalGrant] = None
 
 
 def _needs_approval(env: PdlcAppEnvironment) -> bool:
@@ -55,12 +68,18 @@ def _needs_approval(env: PdlcAppEnvironment) -> bool:
 
 
 class _Offers:
-    """One request's offers. Every environment with the same rule takes the same build, so each is looked up once."""
+    """One request's offers."""
 
     def __init__(self, db: Session, ctx: RequestContext, app: PdlcApp) -> None:
         self.db, self.ctx, self.app = db, ctx, app
         self.workspace_id: UUID = ctx.workspace_id
-        self._found: Dict[bool, Build | NotOffered] = {}
+        self.person = the_person(db, ctx)
+        self.two_people = _requires_independent_prod_approval(db, self.workspace_id)
+        self.may_run = workspace_permission_granted(db, ctx, "playbooks:execute")
+        self.may_manage = workspace_permission_granted(db, ctx, "workspace:manage")
+        self.may_answer = may_answer_workspace_approvals(db, ctx)
+
+    # --- the build
 
     def _checked_change(self, release: PdlcRelease) -> WorkflowRun:
         """The change of ``release``, as the gates of an environment that needs approval want it."""
@@ -69,7 +88,7 @@ class _Offers:
             if run is None:
                 raise change_not_found()
             _assert_source_run_matches_app(self.app, run)
-            if head_commit_of(run) != release.commit_sha.lower():
+            if not commit_is_of_change(run, release.commit_sha):
                 raise other_commit()
             _verify_scorecard_green(self.db, self.workspace_id, run, release.commit_sha)
         except HTTPException as exc:
@@ -86,47 +105,42 @@ class _Offers:
             return None
         return run
 
-    def build_for(self, env: PdlcAppEnvironment) -> Build:
-        gated = _needs_approval(env)
-        if gated not in self._found:
-            rule = self._checked_change if gated else self._any_change
-            try:
-                self._found[gated] = find_build(self.db, self.workspace_id, self.app, change_for=rule)
-            except NotOffered as why:
-                self._found[gated] = why
-        found = self._found[gated]
-        if isinstance(found, NotOffered):
-            raise found
+    def build_for(self, env: PdlcAppEnvironment, grants: List[ApprovalGrant]) -> Build:
+        """The newest build, or where an approval waits or was given for an older one, that one."""
         if (why := nowhere_to_deploy(self.db, self.workspace_id, env)) is not None:
             raise why
-        return found
+        if not _needs_approval(env):
+            return find_build(self.db, self.workspace_id, self.app, change_for=self._any_change)
+        alive = any(not is_lapsed(grant) and grant.status != GrantStatus.EXPIRED.value for grant in grants)
+        return find_build(
+            self.db, self.workspace_id, self.app, change_for=self._checked_change,
+            prefer=(lambda build: self.approval_of(env, build, grants).state in _WAITS_OR_GIVEN) if alive else None,
+        )
 
-    def _approvals_of(self, env: PdlcAppEnvironment, build: Build) -> List[ApprovalGrant]:
-        """The approvals asked or given for exactly this app, environment, digest and commit, still in time, the newest first."""
+    # --- its approval
+
+    def grants_for(self, env: PdlcAppEnvironment) -> List[ApprovalGrant]:
+        """The approvals asked or given for this app and environment, the newest first. None to who may not read approvals."""
+        if not self.may_answer or not _needs_approval(env):
+            return []
         details = ApprovalGrant.details
-        rows = (
+        return (
             self.db.query(ApprovalGrant)
             .filter(
                 ApprovalGrant.workspace_id == self.workspace_id,
                 ApprovalGrant.subject_type == SUBJECT_PDLC_PROMOTION,
                 ApprovalGrant.subject_id == str(self.app.id),
                 ApprovalGrant.kind == KIND_APPROVAL,
-                ApprovalGrant.status.in_((GrantStatus.GRANTED.value, GrantStatus.PENDING.value)),
+                ApprovalGrant.status.in_(_TOLD_OF),
                 details["app_id"].astext == str(self.app.id),
-                details["blueprint_id"].astext.is_(None),  # one for an automation counts only on that automation's card
                 details["env_name"].astext == env.env_name,
-                details["image_digest"].astext == build.digest,
-                details["commit_sha"].astext == build.commit_sha,
+                details["blueprint_id"].astext.is_(None),  # one for an automation counts only on that automation's card
             )
             .order_by(ApprovalGrant.id.desc())
             .all()
         )
-        return [row for row in rows if not is_lapsed(row)]
 
-    def _usable(self, grant: ApprovalGrant, env: PdlcAppEnvironment, build: Build, *, independent: bool) -> bool:
-        """Whether the promote route takes this approval from someone, once."""
-        if not is_authorising(grant) or (independent and _is_self_approval(grant, _NOBODY, build.run)):
-            return False
+    def _refused_by_the_route(self, grant: ApprovalGrant, env: PdlcAppEnvironment, build: Build) -> bool:
         body = PromoteEnvironmentRequest(
             image_digest=build.digest, commit_sha=build.commit_sha,
             source_run_id=build.run.id if build.run is not None else None, release_id=build.release.id,
@@ -134,48 +148,83 @@ class _Offers:
         try:
             _assert_grant_bound_and_unused(self.db, self.workspace_id, grant, self.app, env, body, build.digest, build.commit_sha)
         except HTTPException:
-            return False
-        return True
+            return True
+        return False
 
-    def approval_for(self, env: PdlcAppEnvironment, build: Build) -> Dict[str, Any]:
-        independent = _requires_independent_prod_approval(self.db, self.workspace_id)
-        if not may_answer_workspace_approvals(self.db, self.ctx):
-            return _approval(APPROVAL_NOT_SHOWN, None, independent)
-        rows = self._approvals_of(env, build)
-        granted = next((row for row in rows if self._usable(row, env, build, independent=independent)), None)
-        if granted is not None:
-            person = the_person(self.db, self.ctx)
-            theirs = independent and person is not None and _is_self_approval(granted, person, build.run)
-            return _approval(APPROVAL_FOR_SOMEONE_ELSE if theirs else APPROVAL_GRANTED, granted, independent)
-        pending = next((row for row in rows if row.status == GrantStatus.PENDING.value), None)
-        return _approval(APPROVAL_PENDING if pending is not None else APPROVAL_NONE, pending, independent)
+    def _stands(self, grant: ApprovalGrant, env: PdlcAppEnvironment, build: Build) -> str:
+        if is_lapsed(grant) or grant.status == GrantStatus.EXPIRED.value:
+            return APPROVAL_EXPIRED
+        if grant.status == GrantStatus.PENDING.value:
+            return APPROVAL_PENDING
+        if not is_authorising(grant) or self._refused_by_the_route(grant, env, build):
+            return APPROVAL_USED  # bound to this very build, so the route has only one thing left against it
+        return APPROVAL_BY_AN_ASKER if self.two_people and _given_by_an_asker(grant, build.run) else APPROVAL_GRANTED
 
+    def approval_of(self, env: PdlcAppEnvironment, build: Build, grants: List[ApprovalGrant]) -> _Approval:
+        """One that can be used, else one that waits, else what became of the last one."""
+        if not self.may_answer:
+            return _Approval(APPROVAL_NOT_SHOWN)
+        stands = [
+            _Approval(self._stands(grant, env, build), grant) for grant in grants
+            if grant.details.get("image_digest") == build.digest and grant.details.get("commit_sha") == build.commit_sha
+        ]
+        for state in (APPROVAL_GRANTED, APPROVAL_PENDING):
+            if (found := next((each for each in stands if each.state == state), None)) is not None:
+                return found
+        return _Approval(stands[0].state) if stands else _Approval(APPROVAL_NONE)
 
-def _approval(state: str, grant: Optional[ApprovalGrant], independent: bool) -> Dict[str, Any]:
-    return {
-        "needed": True, "state": state, "approval_grant_id": grant.id if grant is not None else None,
-        "expires_at": grant.expires_at.isoformat() if grant is not None and grant.expires_at else None,
-        "needs_another_person": independent,
-    }
+    # --- this person
+
+    def why_not_promote(self, env: PdlcAppEnvironment, build: Optional[Build], grant: Optional[ApprovalGrant]) -> Optional[str]:
+        if self.person is None:
+            return only_a_person()
+        if not self.may_run:
+            return "You may look here, but not promote. Ask an owner, admin or editor of this workspace."
+        if not _needs_approval(env):
+            return None
+        if not self.may_manage:
+            return f"Only an owner or admin of this workspace can promote to {env.env_name}."
+        run = build.run if build is not None else None
+        if self.two_people and str(self.person) in _askers_and_authors(grant, run):
+            return (
+                f"This workspace wants a second person for {env.env_name}. You asked for this approval or worked on the change, so "
+                "somebody else has to promote it."
+            )
+        return None
+
+    def offer_for(self, env: PdlcAppEnvironment) -> Dict[str, Any]:
+        grants = self.grants_for(env)
+        build: Optional[Build] = None
+        approval = _Approval(APPROVAL_NONE)
+        try:
+            build = self.build_for(env, grants)
+            shown = offered(build, verb="Promote")
+        except NotOffered as why:
+            shown = not_offered(why)
+        needed = _needs_approval(env)
+        if build is not None and needed:
+            approval = self.approval_of(env, build, grants)
+        why_not = self.why_not_promote(env, build, approval.grant)
+        rollout, says = rollout_of(env, self.app)
+        return {
+            "build": shown, "rollout": rollout, "rollout_says": says,
+            "approval": {
+                "needed": needed, "state": approval.state, "needs_another_person": needed and self.two_people,
+                "approval_grant_id": approval.grant.id if approval.grant is not None else None,
+                "expires_at": approval.grant.expires_at.isoformat() if approval.grant is not None and approval.grant.expires_at else None,
+            },
+            "viewer": {
+                "may_ask": needed and self.person is not None and self.may_run, "may_promote": why_not is None, "reason": why_not,
+            },
+        }
 
 
 def promotion_offers(
     db: Session, ctx: RequestContext, app: PdlcApp, rows: List[PdlcAppEnvironment],
 ) -> Dict[UUID, Dict[str, Any]]:
-    """By environment id: ``build`` (or why there is none), and ``approval`` (``needed`` false where it takes none)."""
+    """By environment id: ``build`` (or why there is none), ``approval``, what promoting does, and what ``viewer`` may do."""
     offers = _Offers(db, ctx, app)
-    answer: Dict[UUID, Dict[str, Any]] = {}
-    for env in rows:
-        approval: Dict[str, Any] = {"needed": _needs_approval(env), "state": APPROVAL_NONE}
-        try:
-            build = offers.build_for(env)
-        except NotOffered as why:
-            answer[env.id] = {"build": not_offered(why), "approval": approval}
-            continue
-        answer[env.id] = {
-            "build": offered(build), "approval": offers.approval_for(env, build) if approval["needed"] else approval,
-        }
-    return answer
+    return {env.id: offers.offer_for(env) for env in rows}
 
 
 __all__ = ["promotion_offers"]

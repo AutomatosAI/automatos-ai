@@ -344,7 +344,7 @@ def _seed_app_and_run(world, *, name: str, repo: str, bridge_mode: str, bridge_c
             title="Notify ops by email when factory receives a shipment",
             about="Alex golden path run", state="finished", started_by=world.people["admin"],
             facts={"app_id": str(app.id), "repo": app.repository, "pull": 7, "ceremony_tier": "L2"},
-            record={"steps": {"verify": {"ok": True}}},
+            record={"steps": {"verify": {"ok": True}, "final-head": {"state": "done", "answer": {"commit": COMMIT_V1}}}},
         )
         db.add(run)
         db.commit()
