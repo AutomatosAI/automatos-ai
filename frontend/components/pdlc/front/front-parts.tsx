@@ -7,12 +7,15 @@ import { AlertTriangle, Check, CheckCircle2, HelpCircle, XCircle, Clock, Minus, 
 import { ReadOnlyLine } from '@/components/shared/page/read-only-line'
 import type { PdlcAppState, PdlcCheckedState, PdlcVerdict } from '@/lib/api/pdlc-words'
 import { cn } from '@/lib/utils'
+import { FRONT_LINK } from './front-styles'
+import { PartBoundary } from './part-boundary'
+
+export { FRONT_LINK }
 
 /** The size every button on these pages has: easy to hit with a thumb. */
 export const FRONT_BUTTON = 'h-auto min-h-[44px] whitespace-normal rounded-lg px-[18px] py-2 text-[15px]'
 export const FRONT_CARD = 'rounded-[10px] border border-border bg-card'
 export const FRONT_LIST = `${FRONT_CARD} divide-y divide-border overflow-hidden`
-export const FRONT_LINK = 'underline underline-offset-4 decoration-muted-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 type Tone = 'good' | 'bad' | 'warn' | 'quiet'
 
@@ -139,7 +142,7 @@ export const ENGINEERS = 'Details for engineers'
 
 /** The technical half of a page. Its words (commits, branches, sandboxes) are used nowhere else on it. */
 export function EngineersPart(props: Omit<ClosedPartProps, 'title'>) {
-  return <ClosedPart {...props} title={ENGINEERS} />
+  return <ClosedPart {...props} title={ENGINEERS}><PartBoundary>{props.children}</PartBoundary></ClosedPart>
 }
 
 export const VIEW_ONLY = 'You can look here, but not start or approve anything. Ask a workspace admin for editor access.'

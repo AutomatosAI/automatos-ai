@@ -1,5 +1,6 @@
 'use client'
 
+import { useMemo } from 'react'
 import Link from 'next/link'
 import { CheckCircle2, XCircle } from 'lucide-react'
 
@@ -12,6 +13,7 @@ import { dayAndTimeWords } from '@/lib/pdlc/day-words'
 import { PDLC_HREF } from '@/lib/pdlc/old-links'
 import { cn } from '@/lib/utils'
 import { PdlcChangeDetails } from '../pdlc-change-details'
+import { filledProof } from '../pdlc-old-records'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { ChangeActions } from './change-actions'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
@@ -121,7 +123,8 @@ function PlainPart({ words, proof, state }: { readonly words: PdlcChangeInWords;
   )
 }
 
-function Change({ proof, state }: { readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+function Change({ proof: recorded, state }: { readonly proof: PdlcChangeProof; readonly state: ChangeState }) {
+  const proof = useMemo(() => filledProof(recorded), [recorded])
   const canAct = useCanActPdlc()
   const words = proof.in_words ?? null
   const { decision } = state
