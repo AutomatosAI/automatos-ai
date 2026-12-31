@@ -170,7 +170,7 @@ function DeployTargetsCard({
   const amplifyConnectHref = `${credentialsHref}?open=new&type=aws_amplify_hosting`
   return (
     <div
-      className="rounded-xl border border-border/60 bg-card/40 p-4 space-y-3"
+      className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2"
       data-testid="deploy-targets-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -213,12 +213,12 @@ function DeployTargetsCard({
         </div>
       </div>
       {deployTargets.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border/70 bg-background/40 px-3.5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-2.5">
           <p className="text-xs text-muted-foreground max-w-xl">
             No hosting targets connected yet. Connect Google Firebase Hosting ($0 Spark tier) or AWS Amplify to publish preview and live releases from site publish workflows.
           </p>
           {canManage && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
               <Button asChild size="sm" variant="secondary" className="gap-1.5">
                 <Link href={firebaseConnectHref}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -270,7 +270,7 @@ export function DeployTargetsSection({ canManage }: { readonly canManage: boolea
   return (
     <section
       aria-label="Connections by capability"
-      className="space-y-4 pt-2"
+      className="space-y-3 pt-1"
       data-testid="unified-connections-overview"
     >
       <SectionHeading title="Connections by capability" count={connections.length} />

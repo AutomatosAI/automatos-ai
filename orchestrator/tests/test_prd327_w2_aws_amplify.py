@@ -513,7 +513,7 @@ def test_us205_http_routes_setup_meta_template_and_custom_domain(monkeypatch):
 
     # Issue #2255: local anonymous operator (AUTH_EDITION=local, LOCAL_REMOTE_ACCESS=off|open) is allowed.
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
-    local_op = _make_client(ws_a_id, users_a["owner"], auth_type="local")
+    local_op = _make_client(ws_a_id, SimpleNamespace(id=0, clerk_user_id=None, email="local@automatos.local", system_role="super_admin"), auth_type="anonymous")
     assert local_op.get("/api/v1/pdlc/deploy-targets/aws-amplify/setup-meta").status_code == 200
     assert local_op.get("/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template").status_code == 200
     assert local_op.get(f"/api/v1/pdlc/deploy-targets/{cred_a_id}/custom-domain").status_code == 200

@@ -206,7 +206,15 @@ def _make_client(ws_id: uuid.UUID, user: Optional[SimpleNamespace], *, auth_type
             db.close()
 
     def _override_ctx() -> RequestContext:
-        u = UserContext(id=str(user.id), clerk_user_id=user.clerk_user_id, email=user.email) if user is not None else None
+        if user is not None:
+            u = UserContext(
+                id=str(user.id),
+                clerk_user_id=getattr(user, "clerk_user_id", None),
+                email=user.email,
+                system_role=getattr(user, "system_role", "user"),
+            )
+        else:
+            u = None
         return RequestContext(workspace_id=ws_id, user=u, auth_type=auth_type)
 
     app.dependency_overrides[get_db] = _override_db
@@ -479,7 +487,7 @@ def test_us103_deploy_targets_allows_local_operator_and_blocks_server_keys(mock_
         db.commit()
         ws_id, mock_id = ws.id, str(mock_c.id)
 
-    local_op = _make_client(ws_id, users["owner"], auth_type="local")
+    local_op = _make_client(ws_id, SimpleNamespace(id=0, clerk_user_id=None, email="local@automatos.local", system_role="super_admin"), auth_type="anonymous")
     api_key = _make_client(ws_id, None, auth_type="api_key")
     sdk_key = _make_client(ws_id, None, auth_type="sdk_key")
 
