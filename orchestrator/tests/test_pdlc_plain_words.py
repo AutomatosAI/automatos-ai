@@ -216,6 +216,16 @@ def test_text_from_outside_stays_words_in_a_comment():
     assert note[1].startswith(r"> \#") and r"\[x\]\(y\)" in note[2] and r"\<b\>" in note[2]
 
 
+@pytest.mark.parametrize(("change", "first", "says"), [
+    ({"tests": Suite("could not check"), "blocks": ("check_could not check",)}, "Automatos could not check everything", "Something went wrong while its tests ran."),
+    ({"ended": words.BROKE, "state": "failed", "complete": False}, "Automatos could not check everything", "Our check broke off before it was done."),
+    ({"blocks": ("review_blocking",), "review": words.REVIEW_BLOCKING, "review_count": 2}, "Automatos checked this change", "2 problems that must be fixed first"),
+])
+def test_the_comment_says_whether_something_is_wrong_or_not_known(change, first, says):
+    body = plain_checks.comment(replace(GOOD, stage=words.OVER, **{"state": "finished", **change}), [])
+    assert body.startswith(first) and says in body and "None" not in body
+
+
 def test_a_code_span_can_not_be_ended_and_a_title_is_one_line():
     assert code_span("a``b\n```c") == "`a''b '''c`"
     assert plain("a\n\tb\u202e\x00c   d") == "a b c d"

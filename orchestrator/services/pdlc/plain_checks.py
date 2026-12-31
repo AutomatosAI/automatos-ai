@@ -307,16 +307,22 @@ def check_again(facts: ChangeFacts, reader: Reader, said: Said) -> Dict[str, Any
 
 # --- the comment on GitHub ------------------------------------------------------------------------------------------------------
 
+_FOUND_WRONG = "Automatos checked this change, and it is not ready to release."
+_NOT_KNOWN_TO_BE_SAFE = "Automatos could not check everything about this change, so we can't say that it is ready to release."
+
+
 def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = None) -> str:
     """What is written on the pull request. A test's name stands in a code span, and the note in a quote (``plain_text``)."""
-    against = [text for _verdict, text in words.reasons(facts)]
-    lines = ["Automatos checked this change, and it is not ready to release.", ""]
+    reasons = words.reasons(facts)
+    against = [text for _verdict, text in reasons] or [words.say(facts).why]
+    is_bad = any(verdict == NOT_YET for verdict, _text in reasons)
+    lines = [_FOUND_WRONG if is_bad else _NOT_KNOWN_TO_BE_SAFE, ""]
     if failed and facts.tests.outcome == OUTCOME_FAILED:
         short = words.tests_words(words.Suite(OUTCOME_FAILED, facts.tests.ran, facts.tests.failed, (), facts.tests.on_main))
         once = list(dict.fromkeys(failed))
         lines += [short, "", *(f"- {code_span(one)}" for one in once[:MAX_ITEMS])]
         lines += [f"- and {len(once) - MAX_ITEMS} more"] if len(once) > MAX_ITEMS else []
-        against = against[1:] if against else []
+        against = against[1:]
         lines += [""] if against else []
     lines += [f"- {one}" for one in against]
     if note and note.strip():
