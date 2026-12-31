@@ -506,3 +506,14 @@ def test_us205_http_routes_setup_meta_template_and_custom_domain(monkeypatch):
     assert dom["target_id"] == cred_a_id and dom["domain_name"] == "example.com" and len(dom["records"]) == 3
     assert owner_a.get(f"/api/v1/pdlc/deploy-targets/{cred_b_id}/custom-domain").status_code == 404
     assert server_key.get(f"/api/v1/pdlc/deploy-targets/{cred_a_id}/custom-domain").status_code == 403
+    sdk_key = _make_client(ws_a_id, None, auth_type="sdk_key")
+    assert sdk_key.get("/api/v1/pdlc/deploy-targets/aws-amplify/setup-meta").status_code == 403
+    assert sdk_key.get("/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template").status_code == 403
+    assert sdk_key.get(f"/api/v1/pdlc/deploy-targets/{cred_a_id}/custom-domain").status_code == 403
+
+    # Issue #2255: local anonymous operator (AUTH_EDITION=local, LOCAL_REMOTE_ACCESS=off|open) is allowed.
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    local_op = _make_client(ws_a_id, users_a["owner"], auth_type="local")
+    assert local_op.get("/api/v1/pdlc/deploy-targets/aws-amplify/setup-meta").status_code == 200
+    assert local_op.get("/api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template").status_code == 200
+    assert local_op.get(f"/api/v1/pdlc/deploy-targets/{cred_a_id}/custom-domain").status_code == 200

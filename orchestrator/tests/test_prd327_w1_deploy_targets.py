@@ -407,8 +407,11 @@ def test_us103_unified_api_filters_isolation_rbac_and_probe(mock_provider, monke
 
     owner_a, viewer_a = _make_client(ws_a_id, users_a["owner"]), _make_client(ws_a_id, users_a["viewer"])
     server_key_a, owner_off = _make_client(ws_a_id, None, auth_type="api_key"), _make_client(ws_off_id, users_off["owner"])
+    sdk_key_a = _make_client(ws_a_id, None, auth_type="sdk_key")
 
     assert server_key_a.get("/api/v1/pdlc/deploy-targets").status_code == 403
+    assert sdk_key_a.get("/api/v1/pdlc/deploy-targets").status_code == 403
+    assert server_key_a.post(f"/api/v1/pdlc/deploy-targets/{mock_a_id}/probe").status_code == 403
     assert owner_off.get("/api/v1/pdlc/deploy-targets").status_code == 403
     assert owner_off.post(f"/api/v1/pdlc/deploy-targets/{mock_a_id}/probe").status_code == 403
 
@@ -465,3 +468,22 @@ def test_us103_auto_tool_platform_pdlc_list_deploy_targets_wired_and_executes(mo
         ))
         assert only_k8s["success"] is True and only_k8s["total"] == 1
         assert only_k8s["targets"][0]["provider"] == CLUSTER_AGENT_PROVIDER_ID
+
+
+def test_us103_deploy_targets_allows_local_operator_and_blocks_server_keys(mock_provider, monkeypatch):
+    """Issue #2255: default local/open operator works on /api/v1/pdlc/deploy-targets while api_key/sdk_key stay 403."""
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    with SessionLocal() as db:
+        ws, users = _seed_ws_and_users(db, pdlc_enabled=True)
+        mock_c = _seed_hosting_cred(db, ws.id, MOCK_PROVIDER_ID, "Local Mock", {"app_id": "app-loc", "region": "eu-north-1"})
+        db.commit()
+        ws_id, mock_id = ws.id, str(mock_c.id)
+
+    local_op = _make_client(ws_id, users["owner"], auth_type="local")
+    api_key = _make_client(ws_id, None, auth_type="api_key")
+    sdk_key = _make_client(ws_id, None, auth_type="sdk_key")
+
+    assert local_op.get("/api/v1/pdlc/deploy-targets").status_code == 200
+    assert local_op.post(f"/api/v1/pdlc/deploy-targets/{mock_id}/probe").status_code == 200
+    assert api_key.get("/api/v1/pdlc/deploy-targets").status_code == 403
+    assert sdk_key.post(f"/api/v1/pdlc/deploy-targets/{mock_id}/probe").status_code == 403

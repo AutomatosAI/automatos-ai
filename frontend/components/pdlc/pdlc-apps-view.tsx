@@ -622,7 +622,8 @@ export function PdlcAppsView({
   const [editing, setEditing] = useState<PdlcApp | 'new' | null>(null)
   const [editorFocusTick, setEditorFocusTick] = useState(0)
   const [activeTab, setActiveTab] = useState<string>(() => resolveInitialPdlcTab(initialTab))
-  const editorRef = useScrollIntoViewOnOpen(Boolean(editing), editorFocusTick, '#pdlc-app-name')
+  const isInitialLoading = loading && apps.length === 0 && !policy
+  const editorRef = useScrollIntoViewOnOpen(Boolean(editing) && !isInitialLoading, editorFocusTick, '#pdlc-app-name')
   const selectTab = (nextTab: string) => {
     setActiveTab(nextTab)
     const targetHref = PDLC_TAB_HREF[nextTab]
@@ -631,9 +632,13 @@ export function PdlcAppsView({
     }
   }
   const openEditor = (target: PdlcApp | 'new') => {
-    selectTab('apps')
+    setActiveTab('apps')
     setEditing(target)
     setEditorFocusTick((n) => n + 1)
+    if (typeof window !== 'undefined' && window.location.pathname !== PDLC_TAB_HREF.apps) {
+      const nextHref = target === 'new' ? `${PDLC_TAB_HREF.apps}?open=connect` : PDLC_TAB_HREF.apps
+      router.replace(nextHref as never)
+    }
   }
 
   useEffect(() => {
@@ -641,7 +646,22 @@ export function PdlcAppsView({
     if (normalized) setActiveTab(normalized)
   }, [initialTab])
 
-  if (loading && apps.length === 0 && !policy) {
+  const consumedOpenQueryRef = useRef(false)
+  useEffect(() => {
+    if (consumedOpenQueryRef.current || typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('open') !== 'connect') return
+    consumedOpenQueryRef.current = true
+    setActiveTab('apps')
+    setEditing('new')
+    setEditorFocusTick((n) => n + 1)
+    params.delete('open')
+    const qs = params.toString()
+    router.replace((qs ? `${window.location.pathname}?${qs}` : window.location.pathname) as never)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount to consume ?open=connect
+  }, [])
+
+  if (isInitialLoading) {
     return <LoadingState variant="page" label="Loading PDLC apps" />
   }
   if (error && apps.length === 0 && !policy) {

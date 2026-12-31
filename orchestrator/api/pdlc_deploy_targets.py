@@ -1,11 +1,11 @@
 """PRD-327 Wave 1 & Wave 2: Unified PDLC Deploy Targets REST API.
 
-Routes:
-  - ``GET  /api/v1/pdlc/deploy-targets``                                     (human + playbooks:read + is_pdlc_enabled)
-  - ``GET  /api/v1/pdlc/deploy-targets/aws-amplify/setup-meta``              (human + workspace:manage + is_pdlc_enabled)
-  - ``GET  /api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template`` (human + workspace:manage + is_pdlc_enabled)
-  - ``GET  /api/v1/pdlc/deploy-targets/{target_id}/custom-domain``           (human + playbooks:read + is_pdlc_enabled)
-  - ``POST /api/v1/pdlc/deploy-targets/{target_id}/probe``                   (human + workspace:manage + is_pdlc_enabled)
+Routes (NO_KEY refuses api_key/sdk_key while allowing local/open operators, matching api/credentials.py):
+  - ``GET  /api/v1/pdlc/deploy-targets``                                     (NO_KEY + playbooks:read + is_pdlc_enabled)
+  - ``GET  /api/v1/pdlc/deploy-targets/aws-amplify/setup-meta``              (NO_KEY + workspace:manage + is_pdlc_enabled)
+  - ``GET  /api/v1/pdlc/deploy-targets/aws-amplify/cloudformation-template`` (NO_KEY + workspace:manage + is_pdlc_enabled)
+  - ``GET  /api/v1/pdlc/deploy-targets/{target_id}/custom-domain``           (NO_KEY + playbooks:read + is_pdlc_enabled)
+  - ``POST /api/v1/pdlc/deploy-targets/{target_id}/probe``                   (NO_KEY + workspace:manage + is_pdlc_enabled)
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from core.auth.a_person import require_a_person
+from api.credentials import NO_KEY
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
@@ -43,7 +43,6 @@ from services.pdlc.prove_pr import is_pdlc_enabled
 
 router = APIRouter(prefix="/api/v1/pdlc/deploy-targets", tags=["pdlc-deploy-targets"])
 
-HUMAN = Depends(require_a_person)
 VIEWER = Depends(require_workspace_permission("playbooks:read"))
 MANAGER = Depends(require_workspace_permission("workspace:manage"))
 
@@ -82,7 +81,7 @@ def _fetch_amplify_cred_sync(
     return int(cred.id), dict(cred_data)
 
 
-@router.get("", dependencies=[HUMAN, VIEWER])
+@router.get("", dependencies=[NO_KEY, VIEWER])
 def get_pdlc_deploy_targets(
     provider: Optional[str] = Query(default=None, max_length=64),
     kind: Optional[str] = Query(default=None, max_length=32),
@@ -111,7 +110,7 @@ def get_pdlc_deploy_targets(
     }
 
 
-@router.get("/aws-amplify/setup-meta", dependencies=[HUMAN, MANAGER])
+@router.get("/aws-amplify/setup-meta", dependencies=[NO_KEY, MANAGER])
 def get_aws_amplify_setup_meta(
     region: Optional[str] = Query(default=None, max_length=32),
     app_name: str = Query(default="automatos-site", max_length=64),
@@ -143,7 +142,7 @@ def get_aws_amplify_setup_meta(
     }
 
 
-@router.get("/aws-amplify/cloudformation-template", dependencies=[HUMAN, MANAGER])
+@router.get("/aws-amplify/cloudformation-template", dependencies=[NO_KEY, MANAGER])
 def get_aws_amplify_cfn_template(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -161,7 +160,7 @@ def get_aws_amplify_cfn_template(
     )
 
 
-@router.get("/{target_id}/custom-domain", dependencies=[HUMAN, VIEWER])
+@router.get("/{target_id}/custom-domain", dependencies=[NO_KEY, VIEWER])
 async def get_pdlc_deploy_target_custom_domain(
     target_id: str,
     domain_name: Optional[str] = Query(default=None, max_length=255),
@@ -202,7 +201,7 @@ async def get_pdlc_deploy_target_custom_domain(
     }
 
 
-@router.post("/{target_id}/probe", dependencies=[HUMAN, MANAGER])
+@router.post("/{target_id}/probe", dependencies=[NO_KEY, MANAGER])
 async def post_pdlc_deploy_target_probe(
     target_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
