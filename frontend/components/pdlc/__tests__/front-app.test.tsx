@@ -213,6 +213,18 @@ describe('a last check that did not pass', () => {
     expect(screen.queryByRole('button', { name: 'Check it again' })).toBeNull()
   })
 
+  it('says a thing once: not again what stands above it', async () => {
+    const running = { may: false, why_not: 'A check is running already.' }
+    await open({ [HOME]: home({ apps: [appWords({ text: 'Working. A new check is running.', fix: null, check_again: running })] }) })
+    expect(screen.queryByText('A check is running already.')).toBeNull()
+    cleanup()
+    const untold = { may: false, why_not: 'An admin has to say how first.' }
+    await open({ [APP]: { ...LAST, check_command: null }, [HOME]: home({ apps: [{ ...UNDONE, check_again: untold }] }) })
+    expect(screen.getByRole('region', { name: 'How it is tested' })).toBeTruthy()
+    expect(screen.queryByText(UNDONE.fix as string)).toBeNull()
+    expect(screen.queryByText('An admin has to say how first.')).toBeNull()
+  })
+
   it('keeps the 40 characters among the details for engineers', async () => {
     await open({ [HOME]: home({ apps: [FAILS] }) })
     expect(screen.getByLabelText(/^Baseline commit SHA/).closest('details')).toBeTruthy()

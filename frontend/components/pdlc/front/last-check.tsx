@@ -33,9 +33,12 @@ export function LastCheck(props: LastCheckProps) {
   const failing = words?.failing ?? []
   const offered = mayCheck(props)
   const isFirst = !app.main_baseline && words?.state === 'not_checked'
-  const whyNot = canRun && app.check_command && words?.check_again?.may === false && words.state !== 'checking' ? words.check_again.why_not : null
+  // How it is tested has its own part above this one, which says who has to do what about it.
+  const fix = app.check_command ? words?.fix : null
+  // Without something to put right there is nothing to explain: a check that runs already is in the page's first line.
+  const whyNot = canRun && fix && words?.check_again?.may === false ? words.check_again.why_not : null
   const lost = !check.running ? check.left : null
-  const isEmpty = failing.length === 0 && !words?.fix && !check.error && !lost && !offered && !whyNot
+  const isEmpty = failing.length === 0 && !fix && !check.error && !lost && !offered && !whyNot
   return (
     <>
       <SaidLine>{progress(app, check)}</SaidLine>
@@ -47,7 +50,7 @@ export function LastCheck(props: LastCheckProps) {
               <ul className="mt-1 list-disc break-words pl-5">{failing.map((name) => <li key={name}>{name}</li>)}</ul>
             </div>
           )}
-          {words?.fix && <p>{words.fix}</p>}
+          {fix && <p>{fix}</p>}
           <ErrorNote error={check.error} className="text-sm" />
           {lost && (
             <div className="flex flex-wrap items-center gap-4">
