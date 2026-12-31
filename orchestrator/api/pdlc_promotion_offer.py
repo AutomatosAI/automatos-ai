@@ -126,7 +126,7 @@ class _Offers:
         return find_build(
             self.db, self.workspace_id, self.app, change_for=self._checked_change,
             pinned=(lambda build: _way_out(self.approval_of(env, build, grants))) if alive else None,
-            approved=sorted({str(grant.details.get("image_digest")) for grant in alive}),
+            approved=list(dict.fromkeys(str(grant.details.get("image_digest")) for grant in alive)),
         )
 
     # --- its approval

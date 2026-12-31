@@ -633,7 +633,7 @@ def promote_pdlc_environment(
         # Asking never deploys, also when the setting was turned off after the page was opened.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"{env.env_name} does not need an approval any more, so nobody was asked and nothing was promoted. Look again, then promote it.",
+            detail=f"{env.env_name} does not need an approval any more, so nobody was asked and nothing was promoted. Check again, then promote it.",
         )
     if body.approval_grant_id is None and body.request_approval:
         return _ask_for_approval(

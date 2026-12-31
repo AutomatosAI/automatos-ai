@@ -155,7 +155,7 @@ def not_offered(why: NotOffered) -> Dict[str, Any]:
 
 
 def _signed_releases(
-    db: Session, workspace_id: UUID, app_id: UUID, commits: Optional[Sequence[str]], digests: Optional[Sequence[str]] = None,
+    db: Session, workspace_id: UUID, app_id: UUID, commits: Optional[Sequence[str]], digest: Optional[str] = None,
 ) -> List[PdlcRelease]:
     query = db.query(PdlcRelease).filter(
         PdlcRelease.workspace_id == workspace_id,
@@ -164,8 +164,8 @@ def _signed_releases(
     )
     if commits is not None:
         query = query.filter(func.lower(PdlcRelease.commit_sha).in_(commits))
-    if digests is not None:
-        query = query.filter(PdlcRelease.image_digest.in_(digests))
+    if digest is not None:
+        query = query.filter(PdlcRelease.image_digest == digest)
     return query.order_by(PdlcRelease.created_at.desc(), PdlcRelease.id.desc()).limit(MAX_BUILDS_LOOKED_AT).all()
 
 
@@ -195,9 +195,11 @@ def _releases_to_try(
     """The newest ones, and after them those of the ``approved`` images, however many newer releases there are."""
     newest = _signed_releases(db, workspace_id, app_id, commits)
     yield from newest
-    if approved and len(newest) == MAX_BUILDS_LOOKED_AT:
-        seen = {release.id for release in newest}
-        yield from (release for release in _signed_releases(db, workspace_id, app_id, commits, approved) if release.id not in seen)
+    if len(newest) < MAX_BUILDS_LOOKED_AT:
+        return
+    seen = {release.id for release in newest}
+    for digest in approved[:MAX_BUILDS_LOOKED_AT]:  # each by itself, so that many releases of one do not hide the other
+        yield from (release for release in _signed_releases(db, workspace_id, app_id, commits, digest) if release.id not in seen)
 
 
 def _each_build(

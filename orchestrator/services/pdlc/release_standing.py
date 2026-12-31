@@ -79,7 +79,9 @@ def _standing_and_when(db: Session, release: PdlcRelease) -> Tuple[str, datetime
     standing = _BY_STATUS.get(status, UNSIGNED)
     if standing != WITHDRAWN:
         return standing, made
-    failed_at = proposal.updated_at if proposal is not None else None  # a rollback that got stuck counts from then, not from the release
+    # A rollback that got stuck counts from then, not from the release. Of one that was never heard of again nobody knows when it
+    # ended: its row is only touched when somebody looks at it.
+    failed_at = proposal.updated_at if proposal is not None and proposal.state == states.ROLLBACK_BLOCKED else None
     return standing, max(made, rolled_back_at or failed_at or made)
 
 

@@ -12,6 +12,7 @@ import pytest
 from core.models.approval_grants import ApprovalGrant
 from core.models.change_proposals import ChangeProposal
 from core.models.pdlc_environments import PdlcEnvironmentPromotion
+from services.changes.records import change_in
 from services.pdlc.blueprint_lifecycle import _could_not_activate
 from tests.test_prd326_build_to_approve import (  # noqa: F401 -- some are fixtures
     DIGEST,
@@ -82,6 +83,29 @@ def test_a_build_with_an_approval_is_found_behind_any_number_of_newer_ones(world
     offer = _offer(world, app, "prod")
     assert offer["build"]["image_digest"] == DIGEST and offer["approval"]["approval_grant_id"] == grant_id
     assert offer["build"]["newer_build_note"].startswith("There is a newer build, but an approval was asked or given for this one.")
+
+
+def test_many_releases_of_another_image_with_an_approval_do_not_hide_it(world, app, built):
+    grant_id = _grant(world, app)
+    with world.sessions() as db:  # used, and not yet run out: it still names its image
+        db.get(ApprovalGrant, _grant(world, app, image_digest=NEWER_DIGEST, commit_sha="e" * 40)).status = "granted"
+        db.commit()
+    for _ in range(22):
+        _release(world, app, built, minutes_ago=0, image_digest=NEWER_DIGEST)
+    offer = _offer(world, app, "prod")
+    assert (offer["build"]["image_digest"], offer["approval"]["approval_grant_id"]) == (DIGEST, grant_id)
+
+
+def test_looking_at_an_old_release_that_was_never_heard_of_again_does_not_take_back_a_newer_one(world, app, staged):
+    lost = _proposed(world, "signed", collected=True, runs_out=-5)
+    _release(world, app, staged.run_id, minutes_ago=30, change_proposal_id=lost)
+    assert _card(world, staged.id)["build"]["reason_code"] == "build_withdrawn"
+    _release(world, app, staged.run_id, minutes_ago=5)
+    assert _card(world, staged.id)["build"]["available"] is True
+    with world.sessions() as db:
+        assert change_in(db, world.id, lost, now=datetime.now(timezone.utc)).state == "expired"  # opening its ticket writes down how it ended, now
+        db.commit()
+    assert _card(world, staged.id)["build"]["available"] is True
 
 
 def test_asking_for_an_approval_that_is_not_needed_any_more_promotes_nothing(world, app, built):
