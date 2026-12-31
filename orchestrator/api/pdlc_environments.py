@@ -327,6 +327,7 @@ def _create_pending_promotion_grant(
         reason=f"Promote {app.name} to {env.env_name} ({commit_sha[:12]})",
         details={
             "app_id": str(app.id),
+            "app_name": app.name,
             "env_name": env.env_name,
             "image_digest": digest,
             "commit_sha": commit_sha,

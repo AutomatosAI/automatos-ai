@@ -172,6 +172,9 @@ export function BlueprintApprovalCard({ blueprintId, card: given, onApproved }: 
   const settled = isSettled(card.status)
   const isOn = card.status.toLowerCase() === 'active'
   const linkIsShown = Boolean(approved && !approved.result.renewed && approved.result.promotion?.gitops_pr_url)
+  const refusal = typeof error === 'string' ? error : error?.message
+  // The newest look can give the same reason in place of the build: it is said once.
+  const saidAbove = card.build?.available === false && card.build.reason === refusal
   const codes = card.approved_build ?? (card.build?.available ? card.build : null)
   return (
     <article aria-label={`Automation approval: ${card.app_name} (${card.trigger_event})`} data-testid="blueprint-approval-card" className={FRAME}>
@@ -189,7 +192,7 @@ export function BlueprintApprovalCard({ blueprintId, card: given, onApproved }: 
         )}
         {codes && <BuildDetails build={codes} more={approved ? codesOfApproval(approved.result) : []} />}
         {!settled && <SayYes card={card} isFresh={isFresh} checking={checking} busy={busy} onApprove={(build) => void approve(card, build)} />}
-        <ErrorNote error={error} />
+        {!saidAbove && <ErrorNote error={error} />}
         {loadFailed}
         {!loadError && <CheckAgain checking={checking} disabled={busy} onCheckAgain={look} />}
       </div>

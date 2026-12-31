@@ -419,6 +419,16 @@ describe('a fresh copy before anybody says yes', () => {
     expect(approveButton()).toBeDisabled()
     expect(screen.getByRole('alert').textContent).toContain('This build failed or was rolled back.') // still there after the look
   })
+
+  it('says a refusal once when the newest look gives the same reason', async () => {
+    await drawCard(SAMPLE_CARD)
+    const reason = 'This build failed or was rolled back. Start a new signed release first.'
+    api.get.mockResolvedValue({ blueprint: DRAFT_BLUEPRINT, approval_card: { ...SAMPLE_CARD, build: { available: false, reason } } })
+    api.post.mockRejectedValueOnce({ status: 422, body: { detail: reason } })
+    fireEvent.click(approveButton())
+    expect((await screen.findByTestId('no-build-yet')).textContent).toBe(reason)
+    expect(screen.getAllByText(reason)).toHaveLength(1)
+  })
 })
 
 describe('who may say yes, and what is over', () => {

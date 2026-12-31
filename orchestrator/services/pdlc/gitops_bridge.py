@@ -409,7 +409,8 @@ def _open_real_github_pr(db: Session, workspace_id: UUID, payload: Dict[str, Any
     found = find_workspace_github_app(db, workspace_id)
     if found is None:
         raise GitOpsBridgeError(
-            "No active GitHub App credential is configured in this workspace to open a GitOps PR."
+            "No GitHub App is connected to this workspace, so Automatos cannot open the pull request. "
+            "An admin has to connect one under Tools & Integrations first. Then try again."
         )
     cred, cfg = found
     return asyncio.run(_open_real_github_pr_async(db, workspace_id, cred, cfg, payload))

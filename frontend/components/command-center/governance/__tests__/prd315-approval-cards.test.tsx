@@ -56,6 +56,15 @@ function watchApproval(tool_name: string, owner: ListedGrant['owner']): ListedGr
 afterEach(cleanup)
 
 describe('what an approval leads with', () => {
+  it('a build somebody wants to promote: the app, and that a yes changes nothing by itself', () => {
+    const details = { app_name: 'Orders', env_name: 'prod', commit_sha: 'd'.repeat(40) }
+    const ask = ticketApproval({ subject_type: 'pdlc_promotion', subject_id: 'app-1', agent_id: null, owner: undefined, details })
+    render(<GrantCard grant={ask} />)
+    expect(approvalLead(ask)).toBe('Put Orders into prod')
+    expect(screen.getByTestId('approval-effect')).toHaveTextContent('Nothing changes until somebody presses Promote.')
+    expect(screen.queryByText(/an agent wants to do|and it runs/)).toBeNull()
+  })
+
   it('a ticket: its number and title', () => {
     render(<GrantCard grant={ticketApproval()} />)
     expect(screen.getByTestId('approval-lead')).toHaveTextContent(/^#0612 Update the price list$/)
