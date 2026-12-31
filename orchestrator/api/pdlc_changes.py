@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from core.auth.a_person import require_a_person, the_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
 from core.database.database import SessionLocal, get_db
 from core.models.pdlc_apps import PdlcApp
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
@@ -23,9 +23,9 @@ from services.git_proxy.grants import GitGrantError, validate_repo_slug
 from services.pdlc.change_proof import (
     PDLC_WORKFLOW_NAMES,
     _resolve_pull,
-    build_change_proof,
     list_change_proofs,
 )
+from services.pdlc.change_words import Viewer, change_view
 from services.pdlc.prove_pr import (
     ProvePrError,
     PullRequestMetadata,
@@ -63,6 +63,11 @@ class ProvePrRequest(BaseModel):
 class FromTicketRequest(BaseModel):
     app_id: UUID
     ticket_id: int = Field(..., ge=1)
+
+
+def viewer_of(db: Session, ctx: RequestContext) -> Viewer:
+    """Who reads, and whether this router's own rules let them start a check."""
+    return Viewer(the_person(db, ctx), may_run=workspace_permission_granted(db, ctx, "playbooks:execute"))
 
 
 def _resolve_repo_and_pull(body: ProvePrRequest) -> Tuple[str, int]:
@@ -104,7 +109,7 @@ def _resolve_app(db: Session, workspace_id: UUID, *, app_id: Optional[UUID], rep
     if app is None:
         raise HTTPException(
             status_code=404,
-            detail=f"No connected PDLC app found for '{repo}'. Connect the app on the Apps page first.",
+            detail=f"No connected PDLC app found for '{repo}'. Connect it on the Apps page first.",
         )
     return app
 
@@ -203,7 +208,7 @@ def _start_and_build_sync(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
         db.commit()
         db.refresh(run)
-        return build_change_proof(db, workspace_id, run, reader=actor_id, current_pr_head=meta.commit)
+        return change_view(db, workspace_id, run, Viewer(actor_id, may_run=True), asked_github=True, latest=meta.commit)
 
 
 def _start_ticket_and_build_sync(
@@ -245,7 +250,7 @@ def _start_ticket_and_build_sync(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
         db.commit()
         db.refresh(run)
-        return build_change_proof(db, workspace_id, run, reader=actor_id)
+        return change_view(db, workspace_id, run, Viewer(actor_id, may_run=True))
 
 
 def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) -> Tuple[Optional[str], Optional[int]]:
@@ -269,7 +274,7 @@ def _load_run_target_sync(request: Request, workspace_id: UUID, run_id: UUID) ->
 
 
 def _build_change_view_sync(
-    request: Request, ctx: RequestContext, run_id: UUID, latest_head: Optional[str],
+    request: Request, ctx: RequestContext, run_id: UUID, latest_head: Optional[str], asked_github: bool,
 ) -> Dict[str, Any]:
     with _open_route_db(request) as db:
         run = (
@@ -284,8 +289,7 @@ def _build_change_view_sync(
         )
         if run is None:
             raise HTTPException(status_code=404, detail="Change proof run not found.")
-        reader = the_person(db, ctx)
-        return build_change_proof(db, ctx.workspace_id, run, reader=reader, current_pr_head=latest_head)
+        return change_view(db, ctx.workspace_id, run, viewer_of(db, ctx), asked_github=asked_github, latest=latest_head)
 
 
 @router.get("/status", dependencies=[VIEWER])
@@ -403,6 +407,7 @@ async def get_pdlc_change(
     """Read the unified Change Proof record for one 'Prove a pull request' run (One record, not two)."""
     repo, pull = await asyncio.to_thread(_load_run_target_sync, request, ctx.workspace_id, run_id)
     latest_head: Optional[str] = None
-    if check_latest and repo and pull:
+    asks_github = bool(check_latest and repo and pull)
+    if asks_github:
         latest_head = await fetch_current_pr_head(ctx.workspace_id, repo, pull)
-    return await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest_head)
+    return await asyncio.to_thread(_build_change_view_sync, request, ctx, run_id, latest_head, asks_github)

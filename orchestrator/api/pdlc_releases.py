@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from api.pdlc_changes import viewer_of
 from core.auth.a_person import require_a_person
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
@@ -19,7 +20,7 @@ from core.models.pdlc_apps import PdlcApp
 from core.models.pdlc_releases import PDLC_RELEASE_STATUSES, PdlcIncidentLink, PdlcRelease
 from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_PRODUCT
 from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
-from services.pdlc.change_proof import build_change_proof
+from services.pdlc.change_words import change_view
 from services.pdlc.incident_links import (
     IncidentLinkError,
     IncidentLinkNotFoundError,
@@ -197,7 +198,7 @@ def start_release_from_change(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
     db.commit()
     db.refresh(release_run)
-    return build_change_proof(db, ctx.workspace_id, release_run, reader=person)
+    return change_view(db, ctx.workspace_id, release_run, viewer_of(db, ctx))
 
 
 @router.get("/releases", dependencies=[VIEWER])

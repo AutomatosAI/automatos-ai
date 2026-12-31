@@ -330,10 +330,14 @@ def record_main_baseline(
     return baseline
 
 
+def app_tag_of(app_id: UUID) -> str:
+    """How the name of every check of this app begins."""
+    return f"chk-{str(app_id).replace('-', '')[:8]}"
+
+
 def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:
-    app_tag = str(app_id).replace("-", "")[:8]
     run_tag = str(run_id).replace("-", "")[:12]
-    return f"chk-{app_tag}-{commit[:12]}-{run_tag}"
+    return f"{app_tag_of(app_id)}-{commit[:12]}-{run_tag}"
 
 
 def _find_active_check_session(

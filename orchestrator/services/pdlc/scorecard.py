@@ -278,7 +278,12 @@ def _evaluate_review_attestation(
     pull: Optional[int],
     head_sha: Optional[str],
 ) -> Tuple[Dict[str, Any], Optional[str], Optional[UUID], Optional[Mapping[str, Any]]]:
-    row = _find_attestation_row(db, workspace_id, run, repo, pull)
+    return _review_summary(_find_attestation_row(db, workspace_id, run, repo, pull), run, head_sha)
+
+
+def _review_summary(
+    row: Optional[AuditLog], run: WorkflowRun, head_sha: Optional[str],
+) -> Tuple[Dict[str, Any], Optional[str], Optional[UUID], Optional[Mapping[str, Any]]]:
     if row is None:
         empty = {
             "present": False,
@@ -537,6 +542,21 @@ def _assemble_scorecard_payload(
     }
 
 
+def read_blocks(run: WorkflowRun, review_row: Optional[AuditLog]) -> Dict[str, Any]:
+    """What stands against a run, as the scorecard reads it, without asking the database: a list of runs loads its rows once."""
+    repo, pull, base_sha, head_sha, _branch = _resolve_repo_pull_shas(run)
+    outcome, coverage = _resolve_check_outcome(run), _compute_ac_coverage(run, head_sha)
+    integrity = _resolve_test_integrity(run, base_sha, head_sha, None)
+    review, _at, _run_id, body = _review_summary(review_row, run, head_sha)
+    blocks: List[str] = []
+    _assess_attestation_and_blocks(run, integrity, review, outcome, coverage, [], blocks)
+    return {
+        "repo": repo or None, "pull": pull, "commit": head_sha, "outcome": outcome, "coverage": coverage,
+        "integrity": str(integrity.get("verdict") or ""), "review": review,
+        "review_found": body.get("verdict") if isinstance(body, Mapping) else None, "blocks": blocks,
+    }
+
+
 def build_verification_scorecard(
     db: Session,
     workspace_id: UUID,
@@ -589,4 +609,5 @@ __all__ = [
     "ROUTING_SEGREGATED_FOUR_EYES",
     "ROUTING_SINGLE_APPROVER",
     "build_verification_scorecard",
+    "read_blocks",
 ]

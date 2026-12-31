@@ -501,6 +501,7 @@ def start_prove_pr_run(
         "source": PROVE_PR_SOURCE,
         "authors": clean_authors,
         "pr_url": meta.pr_url,
+        "title": meta.title,
     }
     _record_prove_started_audit(db, workspace_id, actor_id, run, app, meta, clean_authors)
     db.flush()
