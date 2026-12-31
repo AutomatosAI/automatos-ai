@@ -37,6 +37,7 @@
  */
 import { recordOf } from '@/lib/proactive/wire'
 import { isDeliverableId, UNTITLED, type DeliverableKind } from '@/lib/chat/deliverables'
+import { SETUP_PAGE_URLS } from '@/lib/setup-page-urls'
 import type {
   ChatMessage,
   TurnBlueprintApproval,
@@ -145,32 +146,7 @@ function connectAppOfPart(value: unknown): TurnConnectApp | undefined {
 }
 
 const SETUP_FIELD_KINDS = new Set<TurnSetupField['kind']>(['secret', 'secret_multiline', 'text', 'url'])
-const ALLOWED_SETUP_URLS = new Set([
-  'https://app.docker.com/settings/personal-access-tokens',
-  'https://dash.cloudflare.com/profile/api-tokens',
-  'https://github.com/settings/apps',
-  'https://id.atlassian.com/manage-profile/security/api-tokens',
-])
 const URL_IN_REASON_RE = /(?:https?:\/\/|:\/\/|\bwww\.|javascript:|data:)/i
-
-function isSafeSetupUrl(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false
-  const cleaned = raw.trim()
-  if (!ALLOWED_SETUP_URLS.has(cleaned)) return false
-  try {
-    const parsed = new URL(cleaned)
-    return (
-      parsed.protocol === 'https:' &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.port &&
-      !parsed.search &&
-      !parsed.hash
-    )
-  } catch {
-    return false
-  }
-}
 
 function setupFieldOf(value: unknown): TurnSetupField | undefined {
   const rec = recordOf(value)
@@ -196,7 +172,8 @@ function setupConnectionOfPart(value: unknown): TurnSetupConnection | undefined 
   const credentialType = trimmedTextOf(part.credential_type)?.toLowerCase()
   const displayName = trimmedTextOf(part.display_name)
   if (!credentialType || !PROVIDER_SLUG.test(credentialType) || !displayName) return undefined
-  if (!isSafeSetupUrl(part.deep_link_url)) return undefined
+  const deepLinkUrl = trimmedTextOf(part.deep_link_url)
+  if (!deepLinkUrl || !SETUP_PAGE_URLS.has(deepLinkUrl)) return undefined
   const fields = Array.isArray(part.fields)
     ? part.fields.map(setupFieldOf).filter((f): f is TurnSetupField => f !== undefined)
     : []
@@ -213,7 +190,7 @@ function setupConnectionOfPart(value: unknown): TurnSetupConnection | undefined 
     credentialType,
     displayName: displayName.slice(0, MODEL_KEY_LABEL_MAX),
     category: trimmedTextOf(part.category) ?? 'integration',
-    deepLinkUrl: part.deep_link_url.trim(),
+    deepLinkUrl,
     deepLinkLabel: (trimmedTextOf(part.deep_link_label) ?? `Open ${displayName}`).slice(0, 80),
     setupSteps,
     requiredScopes,

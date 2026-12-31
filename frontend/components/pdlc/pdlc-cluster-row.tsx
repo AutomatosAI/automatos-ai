@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { KeyRound, ListChecks, ShieldOff } from 'lucide-react'
 
-import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import {
   listPdlcClusterJobs,
@@ -17,7 +17,7 @@ import {
   type PdlcClusterAgentRecord,
   type PdlcClusterJobRecord,
 } from '@/lib/api/pdlc-clusters'
-import { extractClusterError } from './pdlc-cluster-bootstrap-form'
+import { errorText } from '@/lib/error-text'
 
 function clusterStatusVariant(status: string): StatusVariant {
   if (status === 'online') return 'success'
@@ -125,7 +125,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
   const [rotating, setRotating] = useState(false)
   const [confirmingRevoke, setConfirmingRevoke] = useState(false)
   const [revoking, setRevoking] = useState(false)
-  const [rowError, setRowError] = useState<string | null>(null)
+  const [rowError, setRowError] = useState<ErrorNoteText | null>(null)
 
   const toggleJobs = async () => {
     setRowError(null)
@@ -139,7 +139,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
       const res = await listPdlcClusterJobs(cluster.id)
       setJobs(Array.isArray(res.jobs) ? res.jobs : [])
     } catch (err) {
-      setRowError(extractClusterError(err, 'Could not load cluster jobs.'))
+      setRowError(errorText(err, 'Could not load cluster jobs.'))
     } finally {
       setJobsLoading(false)
     }
@@ -155,7 +155,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
         : `Rotated keys for ${cluster.name} (key_id ${res.key_id}).`
       onUpdated(res.cluster, msg)
     } catch (err) {
-      setRowError(extractClusterError(err, 'Could not rotate cluster keys.'))
+      setRowError(errorText(err, 'Could not rotate cluster keys.'))
     } finally {
       setRotating(false)
     }
@@ -169,7 +169,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
       setConfirmingRevoke(false)
       onUpdated(res.cluster, `Revoked cluster agent ${cluster.name}.`)
     } catch (err) {
-      setRowError(extractClusterError(err, 'Could not revoke cluster agent.'))
+      setRowError(errorText(err, 'Could not revoke cluster agent.'))
     } finally {
       setRevoking(false)
     }
@@ -257,7 +257,7 @@ export function PdlcClusterRow({ cluster, canManage, onUpdated }: PdlcClusterRow
         />
       )}
 
-      {rowError && <p role="alert" className="text-destructive">{rowError}</p>}
+      <ErrorNote error={rowError} />
       {jobsOpen && <ClusterJobsDrawer clusterId={cluster.id} jobs={jobs} loading={jobsLoading} />}
     </article>
   )

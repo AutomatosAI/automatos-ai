@@ -41,10 +41,13 @@ from core.models.pdlc_environments import (
     PdlcEnvironmentPromotion,
 )
 from core.models.workflow_definitions import WorkflowRun
+from core.services.notification_links import notice_path
 from services.pdlc.change_proof import _resolve_pull
 from services.pdlc.scorecard import build_verification_scorecard
 
 CHANGE_TIMELINE_SCHEMA_VERSION = "change_timeline@1"
+PDLC_HREF = "/pdlc"
+LEARNINGS_HREF = "/pdlc/compound"
 
 
 def _resolve_app_for_run(db: Session, workspace_id: UUID, facts: Mapping[str, Any]) -> Optional[PdlcApp]:
@@ -110,7 +113,7 @@ def _spec_stage(run_id: str, facts: Mapping[str, Any]) -> Dict[str, Any]:
             "ref": str(spec_id),
             "href": f"/pdlc/changes/{run_id}#spec",
         }
-    return {"key": "spec", "label": "Spec", "status": "pending", "ref": None, "href": f"/pdlc/changes/{run_id}#spec"}
+    return {"key": "spec", "label": "Spec", "status": "pending", "ref": None, "href": None}
 
 
 def _pr_and_review_stages(
@@ -173,14 +176,14 @@ def _load_blueprint_for_run(
     )
 
 
-def _blueprint_stage(run_id: str, blueprint: Optional[PdlcAutomationBlueprint], fallback_id: Any) -> Dict[str, Any]:
+def _blueprint_stage(blueprint: Optional[PdlcAutomationBlueprint], fallback_id: Any) -> Dict[str, Any]:
     if blueprint is None:
         return {
             "key": "blueprint",
             "label": "Companion Automation",
             "status": "completed" if fallback_id else "pending",
             "ref": str(fallback_id) if fallback_id else None,
-            "href": f"/workflows/{fallback_id}" if fallback_id else None,
+            "href": None,
         }
     if blueprint.status in (BLUEPRINT_STATUS_STAGED, BLUEPRINT_STATUS_AWAITING_PROD_APPROVAL, BLUEPRINT_STATUS_ACTIVE):
         bp_status = "completed"
@@ -196,7 +199,7 @@ def _blueprint_stage(run_id: str, blueprint: Optional[PdlcAutomationBlueprint], 
         "status": bp_status,
         "ref": "0 LLM tokens · PII redacted",
         "blueprint_id": str(blueprint.id),
-        "href": f"/workflows/{wf_ref}" if wf_ref else f"/pdlc/changes/{run_id}#blueprint",
+        "href": notice_path("workflow", str(wf_ref)) if wf_ref else f"{PDLC_HREF}#blueprints-{blueprint.app_id}",
     }
 
 
@@ -325,7 +328,7 @@ def _env_stage(
     }
 
 
-def _learnings_stage(run_id: str, learnings: List[PdlcCompoundLearning], total_count: int) -> Dict[str, Any]:
+def _learnings_stage(learnings: List[PdlcCompoundLearning], total_count: int) -> Dict[str, Any]:
     items = [
         {
             "id": str(item.id),
@@ -341,7 +344,7 @@ def _learnings_stage(run_id: str, learnings: List[PdlcCompoundLearning], total_c
         "label": "Compound Learnings",
         "status": "completed" if total_count > 0 else "pending",
         "count": total_count,
-        "href": f"/pdlc/changes/{run_id}#learnings",
+        "href": LEARNINGS_HREF if total_count > 0 else None,
         "items": items,
     }
 
@@ -368,12 +371,12 @@ def _assemble_stages(
         _spec_stage(run_id, facts),
         pr_stage,
         review_stage,
-        _blueprint_stage(run_id, blueprint, blueprint_id),
+        _blueprint_stage(blueprint, blueprint_id),
         _env_stage("dev", "Dev (Sandbox)", envs.get("dev"), promos["dev"]),
         _env_stage("stg", "Staging (Allowlist)", envs.get("stg"), promos["stg"]),
         _approval_stage(prod_grant, promos["prod"], promos["stg"], blueprint_id, blueprint),
         _env_stage("prod", "Production (Live)", envs.get("prod"), promos["prod"]),
-        _learnings_stage(run_id, learnings, learnings_count),
+        _learnings_stage(learnings, learnings_count),
     ]
 
 

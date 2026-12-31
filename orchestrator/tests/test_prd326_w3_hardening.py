@@ -709,7 +709,7 @@ def test_us303_multi_replica_advisory_traceability_and_timeline_learnings():
         tl = build_change_timeline(db, ws.id, run)
         learnings_stage = next(s for s in tl["stages"] if s["key"] == "learnings")
         assert learnings_stage["count"] == 1
-        assert learnings_stage["href"] == f"/pdlc/changes/{run.id}#learnings"
+        assert learnings_stage["href"] == "/pdlc/compound"
         assert len(learnings_stage["items"]) == 1
         item = learnings_stage["items"][0]
         assert item["id"] == str(learning.id)

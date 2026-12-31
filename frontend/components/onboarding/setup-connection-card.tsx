@@ -22,20 +22,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiClient } from '@/lib/api-client'
 import { isEnterprise } from '@/lib/edition-name'
+import { SETUP_PAGE_URLS } from '@/lib/setup-page-urls'
 import { useStepUp } from '@/lib/theme-host/api'
 import type { TurnSetupConnection, TurnSetupField } from '@/types'
-
-const ALLOWED_DEEP_LINK_URLS = new Set([
-  'https://app.docker.com/settings/personal-access-tokens',
-  'https://console.aws.amazon.com/amplify/',
-  'https://console.aws.amazon.com/amplify/home',
-  'https://console.aws.amazon.com/cloudformation/',
-  'https://console.aws.amazon.com/cloudformation/home',
-  'https://console.firebase.google.com/',
-  'https://dash.cloudflare.com/profile/api-tokens',
-  'https://github.com/settings/apps',
-  'https://id.atlassian.com/manage-profile/security/api-tokens',
-])
 
 const ALLOWED_AWS_CONSOLE_PREFIXES = ['/amplify/', '/cloudformation/']
 
@@ -53,7 +42,7 @@ export function isAllowedSetupDeepLink(url: string): boolean {
     ) {
       return true
     }
-    return ALLOWED_DEEP_LINK_URLS.has(cleaned) && !parsed.search && !parsed.hash
+    return SETUP_PAGE_URLS.has(cleaned)
   } catch {
     return false
   }

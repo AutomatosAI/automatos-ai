@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, ErrorState, LoadingState, PageHeader, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -16,6 +16,8 @@ import {
   type PdlcPendingCard,
   type PdlcRiskTier,
 } from '@/lib/api/pdlc'
+import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
+import { errorText } from '@/lib/error-text'
 import {
   ChangeProofVerdictStrip,
   filterDuplicateChangedTestReasons,
@@ -170,7 +172,7 @@ function PendingCardAction({
   const [reason, setReason] = useState('')
   const [notAuthor, setNotAuthor] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
   const needsConfirm = card.unlinked_authors.length > 0 && !card.asker_may
 
   const submit = async (decision: 'yes' | 'no') => {
@@ -184,7 +186,7 @@ function PendingCardAction({
       })
       onAnswered()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record decision.')
+      setError(errorText(err, 'Could not record decision.'))
     } finally {
       setBusy(false)
     }
@@ -204,7 +206,7 @@ function PendingCardAction({
             </label>
           )}
           <Textarea rows={2} placeholder="Optional review note" value={reason} onChange={(e) => setReason(e.target.value)} />
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          <ErrorNote error={error} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={busy || (needsConfirm && !notAuthor)} onClick={() => void submit('yes')}>
               Approve
@@ -353,6 +355,7 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
   useEffect(() => {
     void load()
   }, [load])
+  useScrollToHash(proof !== null)
 
   const startFreshRun = async () => {
     if (!proof?.pr_url) return
@@ -371,11 +374,7 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
   if (loading && !proof) return <LoadingState variant="page" label="Loading change proof" />
   if (!proof) return <ErrorState error={error} onRetry={() => void load()} />
 
-  const errorBanner = error
-    ? error instanceof Error
-      ? error.message
-      : 'Could not refresh or start a new proof run.'
-    : null
+  const errorBanner = error ? errorText(error, 'Could not refresh or start a new proof run.') : null
 
   return (
     <div className="space-y-5 pb-24">
@@ -398,11 +397,10 @@ export function PdlcChangeProofView({ runId }: { runId: string }) {
 
       <PdlcScorecardPanel proof={proof} />
 
-      {errorBanner && (
-        <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-          {errorBanner}
-        </p>
-      )}
+      <ErrorNote
+        error={errorBanner}
+        className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm"
+      />
 
       {proof.newer_commit_available && (
         <div

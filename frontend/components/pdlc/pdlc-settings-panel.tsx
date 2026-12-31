@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 
-import { StatusBadge } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -14,6 +14,7 @@ import {
   type PdlcApprovalPolicyValue,
   type PdlcGithubLinkResponse,
 } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 
 const POLICY_OPTIONS: ReadonlyArray<{
   value: PdlcApprovalPolicyValue
@@ -46,13 +47,6 @@ export interface PdlcSettingsPanelProps {
   onGithubLinkChange: (next: PdlcGithubLinkResponse) => void
 }
 
-function readError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message)
-  }
-  return fallback
-}
-
 /** Workspace approval policy selector (admin) and user's own GitHub account linking controls. */
 export function PdlcSettingsPanel({
   policy,
@@ -63,10 +57,10 @@ export function PdlcSettingsPanel({
   onGithubLinkChange,
 }: PdlcSettingsPanelProps) {
   const [savingPolicy, setSavingPolicy] = useState(false)
-  const [policyError, setPolicyError] = useState<string | null>(null)
+  const [policyError, setPolicyError] = useState<ErrorNoteText | null>(null)
   const [loginInput, setLoginInput] = useState(githubLink?.link?.github_login ?? '')
   const [savingLink, setSavingLink] = useState(false)
-  const [linkError, setLinkError] = useState<string | null>(null)
+  const [linkError, setLinkError] = useState<ErrorNoteText | null>(null)
 
   useEffect(() => {
     setLoginInput(githubLink?.link?.github_login ?? '')
@@ -78,7 +72,7 @@ export function PdlcSettingsPanel({
     try {
       onPolicyChange(await updatePdlcApprovalPolicy(nextValue))
     } catch (err) {
-      setPolicyError(readError(err, 'Could not update approval policy.'))
+      setPolicyError(errorText(err, 'Could not update approval policy.'))
     } finally {
       setSavingPolicy(false)
     }
@@ -93,7 +87,7 @@ export function PdlcSettingsPanel({
       const saved = await updatePdlcGithubLink(loginInput.trim())
       onGithubLinkChange(saved)
     } catch (err) {
-      setLinkError(readError(err, 'Could not link GitHub account.'))
+      setLinkError(errorText(err, 'Could not link GitHub account.'))
     } finally {
       setSavingLink(false)
     }
@@ -107,7 +101,7 @@ export function PdlcSettingsPanel({
       setLoginInput('')
       onGithubLinkChange({ linked: false, link: null })
     } catch (err) {
-      setLinkError(readError(err, 'Could not unlink GitHub account.'))
+      setLinkError(errorText(err, 'Could not unlink GitHub account.'))
     } finally {
       setSavingLink(false)
     }
@@ -152,7 +146,7 @@ export function PdlcSettingsPanel({
         {!canManage && (
           <p className="text-xs text-muted-foreground">Only a workspace admin can change the approval policy.</p>
         )}
-        {policyError && <p role="alert" className="text-sm text-destructive">{policyError}</p>}
+        <ErrorNote error={policyError} className="text-sm" />
       </section>
 
       <section aria-label="GitHub account link" className="rounded-xl border border-border bg-card p-4 space-y-3">
@@ -191,7 +185,7 @@ export function PdlcSettingsPanel({
                 </Button>
               )}
             </form>
-            {linkError && <p role="alert" className="text-sm text-destructive">{linkError}</p>}
+            <ErrorNote error={linkError} className="text-sm" />
           </>
         )}
       </section>

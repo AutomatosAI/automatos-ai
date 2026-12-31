@@ -41,6 +41,17 @@ function outcomeVariant(outcome: string): StatusVariant {
   return 'neutral'
 }
 
+const WHY_NO_REPLAY: Readonly<Record<string, string>> = {
+  accepted: 'Already started a run',
+  duplicate: 'Same call as an earlier one',
+  rejected_auth: 'Signature was wrong',
+  rate_limited: 'Too many calls, not kept',
+  forbidden_edition: 'Not allowed here',
+}
+
+/** Why a call can't be replayed. Only one whose signature was right and that started nothing is kept, for a time. */
+const whyNoReplay = (outcome: string) => WHY_NO_REPLAY[outcome.toLowerCase()] ?? 'No longer kept'
+
 function parseOverrideJson(raw: string): { value?: Record<string, unknown>; error?: string } {
   const trimmed = raw.trim()
   if (!trimmed) return { value: undefined }
@@ -150,7 +161,9 @@ function DeliveryHeader({
       <div className="space-y-0.5">
         <h4 className="text-sm font-medium text-foreground">Delivery receipts</h4>
         {typeof retentionDays === 'number' && (
-          <p className="text-xs text-muted-foreground">Redacted payloads retained for {retentionDays} days.</p>
+          <p className="text-xs text-muted-foreground">
+            Redacted payloads retained for {retentionDays} days. You can replay a call that arrived safely but started nothing.
+          </p>
         )}
       </div>
       <div className="flex items-center gap-2">
@@ -213,12 +226,15 @@ function DeliveryRow({
               {expanded ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
               Payload
             </Button>
-            {canAct && (
+            {canAct && !delivery.can_replay && (
+              <span className="text-muted-foreground">{whyNoReplay(delivery.outcome)}</span>
+            )}
+            {canAct && delivery.can_replay && (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={!delivery.can_replay || isReplaying}
+                disabled={isReplaying}
                 aria-label={`Replay delivery ${delivery.id}`}
                 onClick={() => onReplay(delivery.id)}
               >

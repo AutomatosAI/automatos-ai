@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,6 +16,7 @@ import {
   type PdlcAppDetectResult,
   type PdlcAppUpdate,
 } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 import {
   Wave3EditorFields,
   addWave3AdminDiffs,
@@ -93,13 +95,6 @@ function parseTimeoutSeconds(raw: string): number | null {
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item, idx) => item === b[idx])
-}
-
-function failText(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message: unknown }).message)
-  }
-  return fallback
 }
 
 function buildCreatePayload(form: EditorState, canManage: boolean): PdlcAppCreate {
@@ -373,7 +368,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
   const [detecting, setDetecting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
   const detectGenRef = useRef(0)
   const formRef = useRef(form)
   formRef.current = form
@@ -422,7 +417,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
         setNotice('Detected configuration from protected branch.')
       }
     } catch (err) {
-      if (gen === detectGenRef.current) setError(failText(err, 'Detection failed.'))
+      if (gen === detectGenRef.current) setError(errorText(err, 'Detection failed.'))
     } finally {
       if (gen === detectGenRef.current) setDetecting(false)
     }
@@ -442,7 +437,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
         : await createPdlcApp(buildCreatePayload(form, canManage))
       onSaved(saved)
     } catch (err) {
-      setError(failText(err, 'Could not save app.'))
+      setError(errorText(err, 'Could not save app.'))
     } finally {
       setSaving(false)
     }
@@ -472,7 +467,7 @@ export function PdlcAppEditor({ existing, canManage = true, onSaved, onCancel }:
       />
 
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <ErrorNote error={error} className="text-sm" />
 
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={saving || detecting}>{saving ? 'Saving...' : 'Save app'}</Button>

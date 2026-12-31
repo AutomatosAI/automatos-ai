@@ -14,6 +14,7 @@ import { StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { apiClient } from '@/lib/api-client'
+import { WORKFLOWS_HREF } from '@/lib/workflow-links'
 
 export const SHOPIFY_PCD_REDACT_FIELDS = [
   'customer.email',
@@ -146,7 +147,7 @@ export function ShopifyPcdPicker({
             Setup: 1) Create a workflow in <strong>Workflows</strong> with <code className="font-mono text-foreground">profile: shopify_hmac</code> and all four <code className="font-mono text-foreground">redact_fields</code> above; 2) In <strong>Shopify Admin → Settings → Notifications → Webhooks</strong>, point your order/fulfilment webhook to that workflow trigger URL.
           </p>
           <Button asChild size="sm" variant="outline">
-            <Link href="/workflows">Open Webhook Workflows</Link>
+            <Link href={WORKFLOWS_HREF}>Open Webhook Workflows</Link>
           </Button>
         </div>
 

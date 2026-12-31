@@ -8,11 +8,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, RefreshCw, Server } from 'lucide-react'
 
-import { EmptyState } from '@/components/shared'
+import { EmptyState, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { listPdlcClusters, type PdlcClusterAgentRecord } from '@/lib/api/pdlc-clusters'
-import { extractClusterError, PdlcClusterBootstrapForm } from './pdlc-cluster-bootstrap-form'
+import { errorText } from '@/lib/error-text'
+import { PdlcClusterBootstrapForm } from './pdlc-cluster-bootstrap-form'
 import { PdlcClusterRow } from './pdlc-cluster-row'
+import { LoadFailedNote } from './pdlc-load-failed-note'
 
 export interface PdlcClustersPanelProps {
   readonly canManage?: boolean
@@ -31,7 +33,7 @@ export function PdlcClustersPanel({
   const [loading, setLoading] = useState(initialClusters === undefined)
   const [showConnectForm, setShowConnectForm] = useState(() => Boolean(connectTrigger && connectTrigger > 0))
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
   const formAnchorRef = useRef<HTMLDivElement | null>(null)
   const lastTriggerRef = useRef(connectTrigger ?? 0)
@@ -67,7 +69,7 @@ export function PdlcClustersPanel({
       }
     } catch (err) {
       if (gen === reqGenRef.current) {
-        setErrorMsg(extractClusterError(err, 'Could not load private cluster agents.'))
+        setErrorMsg(errorText(err, 'Could not load private cluster agents.'))
       }
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
@@ -115,7 +117,7 @@ export function PdlcClustersPanel({
       </div>
 
       {statusMsg && <p role="status" className="text-xs text-muted-foreground">{statusMsg}</p>}
-      {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+      <LoadFailedNote error={errorMsg} loading={loading} onRetry={() => void load()} />
 
       {showConnectForm && canManage && (
         <div ref={formAnchorRef} data-testid="pdlc-cluster-bootstrap-anchor">
@@ -128,7 +130,7 @@ export function PdlcClustersPanel({
 
       {loading && clusters.length === 0 ? (
         <p className="text-xs text-muted-foreground">Loading private cluster agents…</p>
-      ) : clusters.length === 0 ? (
+      ) : errorMsg && clusters.length === 0 ? null : clusters.length === 0 ? (
         <EmptyState
           icon={Server}
           title="No private cluster agents connected"

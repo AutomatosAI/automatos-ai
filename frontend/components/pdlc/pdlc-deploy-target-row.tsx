@@ -7,7 +7,7 @@
 import { useState } from 'react'
 import { Activity, Cloud, ExternalLink, Globe, Server } from 'lucide-react'
 
-import { StatusBadge, type StatusVariant } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge, type StatusVariant } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,6 +16,7 @@ import {
   type PdlcDeployTargetRecord,
   type ProbePdlcDeployTargetResponse,
 } from '@/lib/api/pdlc-deploy-targets'
+import { errorText } from '@/lib/error-text'
 import { PdlcCustomDomainDrawer } from './pdlc-custom-domain-drawer'
 
 const FALLBACK_PROVIDER_NAMES: Readonly<Record<string, string>> = {
@@ -23,23 +24,6 @@ const FALLBACK_PROVIDER_NAMES: Readonly<Record<string, string>> = {
   aws_amplify_hosting: 'AWS Amplify Hosting',
   kubernetes_cluster_agent: 'Kubernetes Cluster Agent',
   k8s_cluster_agent: 'Kubernetes Cluster Agent',
-}
-
-export function extractTargetError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
 }
 
 export function targetStatusVariant(status: string): StatusVariant {
@@ -71,7 +55,7 @@ export interface PdlcDeployTargetRowProps {
 export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowProps) {
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbePdlcDeployTargetResponse | null>(null)
-  const [probeError, setProbeError] = useState<string | null>(null)
+  const [probeError, setProbeError] = useState<ErrorNoteText | null>(null)
   const [showDns, setShowDns] = useState(false)
 
   const handleProbe = async () => {
@@ -82,7 +66,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
       setProbeResult(res)
     } catch (err) {
       setProbeResult(null)
-      setProbeError(extractTargetError(err, 'Connection probe failed.'))
+      setProbeError(errorText(err, 'Connection probe failed.'))
     } finally {
       setProbing(false)
     }
@@ -194,11 +178,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
         </div>
       )}
 
-      {probeError && (
-        <p role="alert" className="text-destructive">
-          {probeError}
-        </p>
-      )}
+      <ErrorNote error={probeError} />
     </article>
   )
 }

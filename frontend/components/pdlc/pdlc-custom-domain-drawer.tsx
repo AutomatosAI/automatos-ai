@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, Globe, Loader2 } from 'lucide-react'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,19 +15,7 @@ import {
   type DeployTargetCustomDomainResponse,
   type DeployTargetDnsRecord,
 } from '@/lib/api/pdlc-deploy-targets'
-
-function extractDomainError(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return 'Could not load custom domain DNS records.'
-}
+import { errorText } from '@/lib/error-text'
 
 async function copyRecordValue(value: string): Promise<boolean> {
   try {
@@ -48,7 +37,7 @@ export interface PdlcCustomDomainDrawerProps {
 export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDomainDrawerProps) {
   const [data, setData] = useState<DeployTargetCustomDomainResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   useEffect(() => {
@@ -60,7 +49,7 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
         if (active) setData(res)
       })
       .catch((err) => {
-        if (active) setError(extractDomainError(err))
+        if (active) setError(errorText(err, 'Could not load custom domain DNS records.'))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -105,7 +94,7 @@ export function PdlcCustomDomainDrawer({ targetId, customDomain }: PdlcCustomDom
           Loading DNS records…
         </p>
       ) : error ? (
-        <p role="alert" className="text-destructive">{error}</p>
+        <ErrorNote error={error} />
       ) : records.length === 0 ? (
         <p className="text-muted-foreground">No DNS records returned for this domain yet.</p>
       ) : (

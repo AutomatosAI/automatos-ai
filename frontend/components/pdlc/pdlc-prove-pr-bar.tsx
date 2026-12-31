@@ -3,37 +3,16 @@
 import { useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { startProvePr, type PdlcApp, type PdlcChangeProof } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 
 export interface PdlcProvePrBarProps {
   apps: readonly PdlcApp[]
   onStarted?: (proof: PdlcChangeProof) => void
-}
-
-function extractDetailMessage(detail: unknown): string | null {
-  if (typeof detail === 'string' && detail.trim()) return detail
-  if (detail && typeof detail === 'object' && 'message' in detail) {
-    const msg = (detail as { message: unknown }).message
-    if (typeof msg === 'string' && msg.trim()) return msg
-  }
-  return null
-}
-
-function errorMessage(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const record = err as { body?: unknown; detail?: unknown; message?: string }
-    if (record.body && typeof record.body === 'object' && 'detail' in record.body) {
-      const fromBody = extractDetailMessage((record.body as { detail: unknown }).detail)
-      if (fromBody) return fromBody
-    }
-    const fromDetail = extractDetailMessage(record.detail)
-    if (fromDetail) return fromDetail
-    if (typeof record.message === 'string' && record.message.trim()) return record.message
-  }
-  return 'Could not start pull request proof.'
 }
 
 /** Paste a GitHub PR URL to start a "Prove a pull request" workflow run. */
@@ -42,7 +21,7 @@ export function PdlcProvePrBar({ apps, onStarted }: PdlcProvePrBarProps) {
   const [prUrl, setPrUrl] = useState('')
   const [appId, setAppId] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ErrorNoteText | null>(null)
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -59,7 +38,7 @@ export function PdlcProvePrBar({ apps, onStarted }: PdlcProvePrBarProps) {
       onStarted?.(proof)
       router.push(`/pdlc/changes/${encodeURIComponent(proof.run_id)}`)
     } catch (err) {
-      setError(errorMessage(err))
+      setError(errorText(err, 'Could not start pull request proof.'))
     } finally {
       setSubmitting(false)
     }
@@ -112,11 +91,7 @@ export function PdlcProvePrBar({ apps, onStarted }: PdlcProvePrBarProps) {
           {submitting ? 'Starting...' : 'Prove PR'}
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorNote error={error} className="text-sm" />
     </form>
   )
 }

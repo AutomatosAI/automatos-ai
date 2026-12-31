@@ -7,6 +7,7 @@
 import { useState, type FormEvent } from 'react'
 import { Check, Copy, ShieldAlert } from 'lucide-react'
 
+import { ErrorNote, type ErrorNoteText } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -14,6 +15,7 @@ import {
   type CreateClusterBootstrapTokenResponse,
   type PdlcClusterAgentRecord,
 } from '@/lib/api/pdlc-clusters'
+import { errorText } from '@/lib/error-text'
 
 function parseCsvList(raw: string): string[] {
   const seen = new Set<string>()
@@ -26,23 +28,6 @@ function parseCsvList(raw: string): string[] {
     }
   }
   return out
-}
-
-export function extractClusterError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
 }
 
 function BootstrapHelmSnippet({
@@ -92,7 +77,7 @@ export function PdlcClusterBootstrapForm({ onCreated, onCancel }: PdlcClusterBoo
   const [secretsInput, setSecretsInput] = useState('')
   const [sandboxNamespace, setSandboxNamespace] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const [issued, setIssued] = useState<CreateClusterBootstrapTokenResponse | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -120,7 +105,7 @@ export function PdlcClusterBootstrapForm({ onCreated, onCancel }: PdlcClusterBoo
       setCopied(false)
       onCreated(res.cluster)
     } catch (err) {
-      setErrorMsg(extractClusterError(err, 'Could not generate cluster bootstrap token.'))
+      setErrorMsg(errorText(err, 'Could not generate cluster bootstrap token.'))
     } finally {
       setSubmitting(false)
     }
@@ -215,7 +200,7 @@ export function PdlcClusterBootstrapForm({ onCreated, onCancel }: PdlcClusterBoo
         </div>
       </form>
 
-      {errorMsg && <p role="alert" className="text-destructive">{errorMsg}</p>}
+      <ErrorNote error={errorMsg} />
 
       {issued && (
         <BootstrapHelmSnippet issued={issued} copied={copied} onCopy={() => void handleCopy()} />

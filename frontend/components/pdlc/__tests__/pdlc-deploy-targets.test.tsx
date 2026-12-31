@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  usePathname: () => window.location.pathname,
   redirect: (url: string) => nav.redirect(url),
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Copy, FileCode2 } from 'lucide-react'
 
-import { StatusBadge } from '@/components/shared'
+import { ErrorNote, type ErrorNoteText, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -18,6 +18,7 @@ import {
   type PdlcReviewSeverity,
 } from '@/lib/api/pdlc-reviews'
 import type { PdlcApp } from '@/lib/api/pdlc'
+import { errorText } from '@/lib/error-text'
 
 interface ToggleOption {
   id: string
@@ -49,23 +50,6 @@ const DEFAULT_CONFIG: PdlcReviewBotConfig = {
   max_comments: 15,
   auto_resolve: true,
   check_name: 'automatos/pr-review',
-}
-
-function extractConfigError(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object') {
-    const rec = err as { body?: unknown; detail?: unknown; message?: unknown }
-    const detail =
-      rec.body && typeof rec.body === 'object' && 'detail' in rec.body
-        ? (rec.body as { detail: unknown }).detail
-        : rec.detail
-    if (typeof detail === 'string' && detail.trim()) return detail
-    if (detail && typeof detail === 'object' && 'message' in detail) {
-      const msg = (detail as { message: unknown }).message
-      if (typeof msg === 'string' && msg.trim()) return msg
-    }
-    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message
-  }
-  return fallback
 }
 
 function parseIgnorePaths(raw: string): string[] {
@@ -349,7 +333,7 @@ function ReviewConfigForm({
   ignorePathsText: string
   validating: boolean
   statusMsg: string | null
-  errorMsg: string | null
+  errorMsg: ErrorNoteText | null
   onConfigChange: (updater: (prev: PdlcReviewBotConfig) => PdlcReviewBotConfig) => void
   onIgnorePathsChange: (next: string) => void
   onSubmit: (event: FormEvent) => void
@@ -386,11 +370,7 @@ function ReviewConfigForm({
           </p>
         )}
       </div>
-      {errorMsg && (
-        <p role="alert" className="text-sm text-destructive">
-          {errorMsg}
-        </p>
-      )}
+      <ErrorNote error={errorMsg} className="text-sm" />
     </form>
   )
 }
@@ -404,7 +384,7 @@ interface ReviewConfigCallbacks {
   draftRevRef: { current: number }
   applyConfig: (config: PdlcReviewBotConfig, yaml: string, source?: 'repo' | 'default') => void
   setStatusMsg: (msg: string | null) => void
-  setErrorMsg: (msg: string | null) => void
+  setErrorMsg: (msg: ErrorNoteText | null) => void
 }
 
 async function runRepoConfigLoad(
@@ -426,7 +406,7 @@ async function runRepoConfigLoad(
     )
   } catch (err) {
     if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
-      cb.setErrorMsg(extractConfigError(err, 'Could not load review config from repository.'))
+      cb.setErrorMsg(errorText(err, 'Could not load review config from repository.'))
     }
   } finally {
     if (cb.mountedRef.current && genRef.current === gen) setLoading(false)
@@ -452,7 +432,7 @@ async function runConfigValidation(
     cb.setStatusMsg('Configuration is valid and ready to commit as .automatos-review.yaml.')
   } catch (err) {
     if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
-      cb.setErrorMsg(extractConfigError(err, 'Could not validate review configuration.'))
+      cb.setErrorMsg(errorText(err, 'Could not validate review configuration.'))
     }
   } finally {
     if (cb.mountedRef.current && genRef.current === gen) setValidating(false)
@@ -476,7 +456,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
   const [loadingRepo, setLoadingRepo] = useState(false)
   const [validating, setValidating] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
 
   useEffect(() => {
     mountedRef.current = true

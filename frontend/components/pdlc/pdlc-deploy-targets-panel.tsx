@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Cloud, Plus, RefreshCw, Rocket, Server } from 'lucide-react'
 
-import { EmptyState } from '@/components/shared'
+import { EmptyState, type ErrorNoteText } from '@/components/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -18,8 +18,10 @@ import {
   type PdlcDeployTargetProviderRecord,
   type PdlcDeployTargetRecord,
 } from '@/lib/api/pdlc-deploy-targets'
+import { errorText } from '@/lib/error-text'
 import { PdlcClustersPanel } from './pdlc-clusters-panel'
-import { extractTargetError, PdlcDeployTargetRow } from './pdlc-deploy-target-row'
+import { PdlcDeployTargetRow } from './pdlc-deploy-target-row'
+import { LoadFailedNote } from './pdlc-load-failed-note'
 
 type TargetFilter = 'all' | 'cloud_hosting' | 'cluster_agent'
 
@@ -49,7 +51,7 @@ function useDeployTargetsList() {
   const [targets, setTargets] = useState<readonly PdlcDeployTargetRecord[]>([])
   const [providers, setProviders] = useState<readonly PdlcDeployTargetProviderRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [errorMsg, setErrorMsg] = useState<ErrorNoteText | null>(null)
   const reqGenRef = useRef(0)
 
   const load = useCallback(async () => {
@@ -64,7 +66,7 @@ function useDeployTargetsList() {
       }
     } catch (err) {
       if (gen === reqGenRef.current) {
-        setErrorMsg(extractTargetError(err, 'Could not load deploy targets.'))
+        setErrorMsg(errorText(err, 'Could not load deploy targets.'))
       }
     } finally {
       if (gen === reqGenRef.current) setLoading(false)
@@ -166,11 +168,11 @@ export function PdlcDeployTargetsPanel({ canManage = true }: PdlcDeployTargetsPa
           })}
         </div>
 
-        {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
+        <LoadFailedNote error={errorMsg} loading={loading} onRetry={() => void load()} />
 
         {loading && targets.length === 0 ? (
           <p className="text-xs text-muted-foreground">Loading deploy targets…</p>
-        ) : filteredTargets.length === 0 ? (
+        ) : errorMsg && targets.length === 0 ? null : filteredTargets.length === 0 ? (
           <EmptyState
             icon={filter === 'cluster_agent' ? Server : Rocket}
             title={filter === 'cloud_hosting' ? 'No cloud hosting targets connected' : 'No deploy targets connected'}

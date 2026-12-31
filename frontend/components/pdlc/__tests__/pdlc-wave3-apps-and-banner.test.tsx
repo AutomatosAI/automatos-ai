@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => window.location.pathname,
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
@@ -92,6 +93,8 @@ function mockAppsViewGets(app: PdlcApp) {
       }
     }
     if (path === '/api/v1/pdlc/github-link') return { linked: false, link: null }
+    if (path.includes('/environments')) return { environments: [] }
+    if (path.includes('/blueprints')) return { blueprints: [] }
     throw new Error(`Unexpected GET ${path}`)
   })
 }
