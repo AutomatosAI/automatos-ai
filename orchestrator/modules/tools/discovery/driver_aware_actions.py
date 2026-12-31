@@ -53,6 +53,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_pdlc_get_app",                          # PRD-326 W1: workspace playbooks:read person check
     "platform_pdlc_compile_spec",                     # PRD-326 W1: playbooks:create + PRD-306 message access check
     "platform_pdlc_start_change",                     # PRD-326 W1: playbooks:create + signed-in person starts run
+    "platform_pdlc_home",                             # the front page: playbooks:read, in the words for this person
     "platform_pdlc_list_changes",                     # PRD-326 W1: workspace playbooks:read person check
     "platform_sync_composio_connections",             # PRD-326 W1: admin-only Composio dashboard sync
     "platform_pdlc_compose_blueprint",                # PRD-326 W2A: playbooks:create + human-confirmed blueprint compose

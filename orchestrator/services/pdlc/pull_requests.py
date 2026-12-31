@@ -41,6 +41,12 @@ class Pull(NamedTuple):
     commit: Optional[str]
 
 
+def in_words(problem: Exception) -> str:
+    """Why GitHub could not be read. What it said itself goes to the log."""
+    logger.warning("[pdlc] GitHub could not be read: %s", problem)
+    return NOT_CONNECTED if isinstance(problem, CheckFailed) else _in_words(str(problem), NO_ANSWER)
+
+
 def _in_words(error: str, otherwise: str) -> str:
     low = error.lower()
     if any(one in low for one in ("403", "401", "not accessible", "permission", "forbidden")):
@@ -110,4 +116,4 @@ async def open_pulls(workspace_id: UUID, repository: str) -> List[Dict[str, Any]
     return sorted(found, key=lambda one: one["updated_at"], reverse=True)[:MOST_OPEN]
 
 
-__all__ = ["GithubSaysNo", "Pull", "open_pulls", "read_pull", "write_comment"]
+__all__ = ["GithubSaysNo", "Pull", "in_words", "open_pulls", "read_pull", "write_comment"]

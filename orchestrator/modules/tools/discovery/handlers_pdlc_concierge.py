@@ -38,8 +38,10 @@ from services.pdlc.blueprint_composer import (
     without_approval_id,
 )
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES, _resolve_pull
+from services.pdlc.change_words import Viewer
 from services.pdlc.cluster_agent_service import list_cluster_agents
 from services.pdlc.env_presets import list_app_environments, serialize_environment, serialize_promotion
+from services.pdlc.home import home
 from services.pdlc.living_spec import (
     MAX_INLINE_LIVING_SPEC_BYTES,
     SpecCompileError,
@@ -421,6 +423,15 @@ async def pdlc_list_changes(db: Session, workspace_id: UUID, params: Params) -> 
     return await run_in_threadpool(_list_changes_sync, db, workspace_id, limit)
 
 
+async def pdlc_home(db: Session, workspace_id: UUID, params: Params) -> Answer:
+    """Read-only front page of PDLC in words, for the person who asks."""
+    if not await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:read"):
+        return {"success": False, "error_code": "not_allowed", "error": "playbooks:read permission required."}
+    may_run = await run_in_threadpool(_has_workspace_perm, db, workspace_id, params, "playbooks:execute")
+    viewer = Viewer(_actor_id_from_params(params), may_run=may_run)
+    return {"success": True, **await run_in_threadpool(home, db, workspace_id, viewer)}
+
+
 def _sync_composio_sync(db: Session, workspace_id: UUID, actor_id: Optional[int]) -> Answer:
     from api.composio import get_composio_client
     from api.composio_connection_state import sync_dashboard_connections
@@ -584,6 +595,7 @@ PDLC_CONCIERGE_HANDLERS = {
     "platform_pdlc_compile_spec": pdlc_compile_spec,
     "platform_pdlc_start_change": pdlc_start_change,
     "platform_pdlc_list_changes": pdlc_list_changes,
+    "platform_pdlc_home": pdlc_home,
     "platform_sync_composio_connections": sync_composio_connections,
     "platform_pdlc_compose_blueprint": pdlc_compose_blueprint,
     "platform_pdlc_get_blueprint": pdlc_get_blueprint,
@@ -597,6 +609,7 @@ __all__ = [
     "pdlc_compose_blueprint",
     "pdlc_get_app",
     "pdlc_get_blueprint",
+    "pdlc_home",
     "pdlc_list_apps",
     "pdlc_list_changes",
     "pdlc_list_clusters",

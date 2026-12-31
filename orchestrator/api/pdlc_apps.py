@@ -44,6 +44,7 @@ from services.pdlc.build_provenance import ProvenanceVerificationError, normaliz
 from services.pdlc.detect import DetectionError, detect_app_from_github
 from services.pdlc.env_presets import seed_default_environments_for_app
 from services.pdlc.github_checks import check_branch_protection
+from services.pdlc.pull_requests import in_words
 from services.pdlc.release_state import (
     ReleaseNotFoundError, build_traceability_artifact_checks, verify_releasable_readiness,
 )
@@ -173,7 +174,7 @@ class PdlcAppDetectRequest(BaseModel):
 
 
 class PdlcAppBaselineRequest(BaseModel):
-    commit: str = Field(..., min_length=40, max_length=40)
+    commit: Optional[str] = Field(default=None, min_length=40, max_length=40)  # None: the newest of the default branch
     run_id: Optional[UUID] = None
 
 
@@ -657,19 +658,18 @@ async def run_pdlc_app_baseline(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Start or resume polling a baseline check on the app's default branch, audit, and promote on counted pass."""
-    row = _get_app_or_404(db, ctx.workspace_id, app_id)
-    try:
-        commit = validate_commit_sha(body.commit)
-    except SandboxError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
-    run_id = body.run_id or uuid4()
-    actor_id = the_person(db, ctx)
+    row, actor_id = _get_app_or_404(db, ctx.workspace_id, app_id), the_person(db, ctx)
+    repository, branch, run_id = str(row.repository), str(row.default_branch), body.run_id or uuid4()
+    if body.run_id is not None and body.commit is None:
+        raise HTTPException(status_code=422, detail="Send the commit that the first answer named, together with its run_id.")
+    db.commit()  # No session is held while GitHub is asked.
+    commit = await _resolve_traceable_commit(ctx.workspace_id, repository, branch, body.commit)
     async with baseline_run_lock(run_id):
         if body.run_id is not None:
             db.refresh(row)
             existing = row.main_baseline if isinstance(row.main_baseline, dict) else {}
             if existing.get("run_id") == str(run_id) and existing.get("commit") == commit:
-                return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "baseline": existing}
+                return {"status": "completed", "run_id": str(run_id), "commit": commit, "app": _serialize_app(row), "baseline": existing}
         try:
             result = await execute_app_check(
                 db, workspace_id=ctx.workspace_id, run_id=run_id, app_ref=str(row.id),
@@ -688,7 +688,7 @@ async def run_pdlc_app_baseline(
         )
         db.commit()
         db.refresh(row)
-    return {"status": "completed", "run_id": str(run_id), "app": _serialize_app(row), "check": result, "baseline": baseline}
+    return {"status": "completed", "run_id": str(run_id), "commit": commit, "app": _serialize_app(row), "check": result, "baseline": baseline}
 
 
 async def _resolve_traceable_commit(
@@ -703,9 +703,9 @@ async def _resolve_traceable_commit(
     try:
         exists, head_sha = await _fetch_branch_head_raw(workspace_id, owner, repo_name, default_branch)
     except (CheckFailed, NoAnswer) as exc:
-        raise HTTPException(status_code=422, detail=f"Could not resolve default branch head: {exc}") from None
+        raise HTTPException(status_code=422, detail=in_words(exc)) from None
     if not exists or not head_sha:
-        raise HTTPException(status_code=422, detail=f"Default branch '{default_branch}' not found on GitHub.")
+        raise HTTPException(status_code=422, detail=f"GitHub has no branch '{default_branch}' in this repository. Change it in the app's settings.")
     return head_sha
 
 

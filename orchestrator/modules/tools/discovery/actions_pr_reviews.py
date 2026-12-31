@@ -11,7 +11,7 @@ def _register_list_pr_reviews(registry: ActionRegistry) -> None:
         ActionDefinition(
             name="platform_list_pr_reviews",
             description=(
-                "List recent Sovereign PR Review Bot runs and aggregate KPI metrics (total, completed, blocking, "
+                "List recent Sovereign PR Review Bot runs (the Reviews page) and aggregate KPI metrics (total, completed, blocking, "
                 "inline/demoted comment counts, inline anchor rate, stale threads resolved) for the current workspace. "
                 "Read-only; optionally filter by repository slug (owner/repo) and limit (1..100)."
             ),

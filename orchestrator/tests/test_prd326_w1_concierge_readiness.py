@@ -168,6 +168,7 @@ def test_us101_concierge_tool_registration_rbac_and_confirmation_gates():
         "platform_pdlc_compile_spec": ("write", False, False, A_PERSON_ONLY),
         "platform_pdlc_start_change": ("write", True, False, A_PERSON_ONLY),
         "platform_pdlc_list_changes": ("read", False, False, A_PERSON_ONLY),
+        "platform_pdlc_home": ("read", False, False, A_PERSON_ONLY),
         "platform_sync_composio_connections": ("write", False, True, PLATFORM_ADMIN),
     }
     for name, (perm, confirm, admin_only, excluded_cls) in expected.items():

@@ -133,7 +133,7 @@ def _validate_start_inputs(workspace_id: UUID, app: PdlcApp, ticket: BoardTask) 
         raise TicketToMergeError("Ticket does not belong to this workspace.")
     if not (app.check_command or "").strip():
         raise TicketToMergeError(
-            f"App '{app.name}' has no check_command configured. Configure checks on the PDLC Apps page first."
+            f"App '{app.name}' has no command that runs its tests. Add one on the app's own page under Apps first."
         )
     try:
         base = validate_branch_name(str(app.default_branch or "main").strip(), field="base")

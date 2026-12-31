@@ -48,6 +48,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_pdlc_get_app": A_PERSON_ONLY,  # PRD-326 W1: /api/v1/pdlc/** routes are person-only
     "platform_pdlc_compile_spec": A_PERSON_ONLY,  # PRD-326 W1: compiles human-locked interview into living_spec@1
     "platform_pdlc_start_change": A_PERSON_ONLY,  # PRD-326 W1: human-confirmed governed PDLC change run
+    "platform_pdlc_home": A_PERSON_ONLY,  # /api/v1/pdlc/** routes are person-only
     "platform_pdlc_list_changes": A_PERSON_ONLY,  # PRD-326 W1: /api/v1/pdlc/** routes are person-only
     "platform_pdlc_compose_blueprint": A_PERSON_ONLY,  # PRD-326 W2A: human-confirmed cross-island blueprint compose
     "platform_pdlc_get_blueprint": A_PERSON_ONLY,  # PRD-326 W2A: /api/v1/pdlc/blueprints/** routes are person-only

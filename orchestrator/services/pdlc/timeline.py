@@ -341,7 +341,7 @@ def _learnings_stage(learnings: List[PdlcCompoundLearning], total_count: int) ->
     ]
     return {
         "key": "learnings",
-        "label": "Compound Learnings",
+        "label": "Lessons",
         "status": "completed" if total_count > 0 else "pending",
         "count": total_count,
         "href": LEARNINGS_HREF if total_count > 0 else None,

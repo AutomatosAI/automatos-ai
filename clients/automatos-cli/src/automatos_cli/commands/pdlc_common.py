@@ -101,6 +101,7 @@ def emit_change_proof(ctx: AppContext, data: Any) -> None:
     if not isinstance(data, dict):
         emit_data(data, ctx.output_mode)
         return
+    words = data.get("in_words") if isinstance(data.get("in_words"), dict) else {}
     risk = data.get("risk") if isinstance(data.get("risk"), dict) else {}
     check = data.get("check") if isinstance(data.get("check"), dict) else {}
     gh = data.get("github_check") if isinstance(data.get("github_check"), dict) else {}
@@ -108,6 +109,9 @@ def emit_change_proof(ctx: AppContext, data: Any) -> None:
     incidents = data.get("incidents") if isinstance(data.get("incidents"), list) else []
     rows = [
         ("run_id", data.get("run_id")),
+        ("what", words.get("what")),
+        ("verdict", words.get("headline")),
+        ("why", words.get("why")),
         ("workflow_kind", data.get("workflow_kind")),
         ("state", data.get("state")),
         ("outcome", data.get("outcome")),

@@ -92,6 +92,26 @@ def pdlc_status(ctx: AppContext) -> None:
     emit_data(data, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
+def _words_rows(items: Any) -> List[tuple]:
+    """Changes in words, one row for each. The words are the server's."""
+    changes = [c for c in items if isinstance(c, dict)] if isinstance(items, list) else []
+    return [(c.get("run_id"), c.get("what"), c.get("headline"), c.get("why") or "-") for c in changes]
+
+
+@pdlc_group.command("home", help="Show what waits for you, what is being checked, and how each app stands.")
+@common_options
+@click.pass_obj
+def pdlc_home(ctx: AppContext) -> None:
+    with human_client(ctx) as client:
+        data = client.request_json("GET", "/api/v1/pdlc/home")
+    page = data if isinstance(data, dict) else {}
+    apps = [a for a in page.get("apps") or [] if isinstance(a, dict)]
+    rows = [("waiting", *row) for row in _words_rows(page.get("waiting"))]
+    rows += [("checking", *row) for row in _words_rows(page.get("checking"))]
+    rows += [("app", a.get("id"), a.get("name"), a.get("state"), a.get("text")) for a in apps]
+    emit_data(data, ctx.output_mode, table_headers=("KIND", "ID", "WHAT", "STATE", "WHY"), table_rows=rows)
+
+
 @pdlc_group.group("apps", help="Inspect, detect, and verify connected PDLC apps (human auth).")
 def apps_group() -> None:
     pass
@@ -140,6 +160,22 @@ def apps_get(ctx: AppContext, app_id: str) -> None:
     with human_client(ctx) as client:
         data = client.request_json("GET", f"/api/v1/pdlc/apps/{clean_id}")
     emit_kv_table(ctx, data)
+
+
+@apps_group.command("open-changes", help="List an app's open pull requests, with what the newest check of each said.")
+@common_options
+@click.argument("app_id")
+@click.pass_obj
+def apps_open_changes(ctx: AppContext, app_id: str) -> None:
+    clean_id = validate_uuid(app_id, "app_id")
+    with human_client(ctx) as client:
+        data = client.request_json("GET", f"/api/v1/pdlc/apps/{clean_id}/open-changes")
+    items = [one for one in (data.get("items") if isinstance(data, dict) else None) or [] if isinstance(one, dict)]
+    rows = [
+        (f"#{one.get('pull')}", one.get("title"), one.get("made_by"), (one.get("last_check") or {}).get("headline") or "Not checked yet")
+        for one in items
+    ]
+    emit_data(data, ctx.output_mode, table_headers=("PR", "TITLE", "MADE BY", "LAST CHECK"), table_rows=rows)
 
 
 @apps_group.command("detect", help="Detect app setup/check configuration from a GitHub repository.")
@@ -261,6 +297,18 @@ def changes_get(ctx: AppContext, run_id: str) -> None:
     clean_id = validate_uuid(run_id, "run_id")
     with human_client(ctx) as client:
         data = client.request_json("GET", f"/api/v1/pdlc/changes/{clean_id}")
+    emit_change_proof(ctx, data)
+
+
+@changes_group.command("send-back", help="Tell whoever made a change what is wrong, as one comment on its pull request.")
+@common_options
+@click.argument("run_id")
+@click.option("--note", default=None, help="Your own words, added to the comment (at most 1000 characters).")
+@click.pass_obj
+def changes_send_back(ctx: AppContext, run_id: str, note: Optional[str]) -> None:
+    clean_id = validate_uuid(run_id, "run_id")
+    with human_client(ctx) as client:
+        data = client.request_json("POST", f"/api/v1/pdlc/changes/{clean_id}/send-back", json_body={"note": note})
     emit_change_proof(ctx, data)
 
 

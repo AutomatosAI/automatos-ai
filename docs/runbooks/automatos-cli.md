@@ -130,6 +130,7 @@ automatos connections sync-composio --json
 
 # PDLC apps, approval policy, GitHub link, Change Proofs, signed releases, and incident traceability
 automatos pdlc status --json
+automatos pdlc home --json
 automatos pdlc approval-policy get --json
 automatos pdlc approval-policy set separate_when_sensitive --json
 automatos pdlc github-link get --json
@@ -137,11 +138,13 @@ automatos pdlc github-link set my-handle --json
 automatos pdlc github-link delete --json
 automatos pdlc apps list
 automatos pdlc apps detect owner/repo --folder . --branch main --json
+automatos pdlc apps open-changes <app_id> --json
 automatos pdlc apps protection <app_id> --json
 automatos pdlc apps verify-traceable <app_id> --json
 automatos pdlc apps verify-releasable <app_id> --json
 automatos pdlc changes list --limit 20 --offset 0 --json
 automatos pdlc changes prove --pr-url "https://github.com/owner/repo/pull/42" --json
+automatos pdlc changes send-back <run_id> --note "Please look at the reset." --json
 automatos pdlc changes from-ticket 42 --app-id <app_id> --json
 automatos pdlc changes release <run_id> --digest sha256:<64-hex> --json
 automatos pdlc releases list --status released --json
@@ -150,7 +153,7 @@ automatos pdlc incidents context --task-id 42 --json
 automatos pdlc incidents link <release_id> --task-id 42 --reason "post-release regression" --json
 automatos pdlc incidents unlink <release_id> <link_id> --json
 
-# Sovereign PR Review Bot (PRD-323): start, wait for findings, list runs, inspect config
+# Reviews: the Sovereign PR Review Bot (PRD-323): start, wait for findings, list runs, inspect config
 automatos pdlc review owner/repo#42 --json
 automatos pdlc review "https://github.com/owner/repo/pull/42" --wait --timeout 180 --poll-interval 3 --json
 automatos pdlc review-runs --repo owner/repo --limit 25 --json
@@ -170,7 +173,7 @@ automatos pdlc scorecard <run_id> --table
 automatos pdlc scorecard <run_id> --json
 automatos pdlc scorecard <run_id> --yaml
 
-# Compound Learning Queue & Academy Drills (PRD-325 Wave 3)
+# Lessons: Compound Learning Queue & Academy Drills (PRD-325 Wave 3)
 automatos pdlc compound list --status pending --decision SUPERSEDE_REQUIRED --kind invariant --app-id <app_id> --limit 25 --json
 automatos pdlc compound show <learning_id> --json
 automatos pdlc compound extract --app-id <app_id> --run-id <run_id> --source-type review_finding --emit-academy-drills --allow-capability-specs --require-nli --json

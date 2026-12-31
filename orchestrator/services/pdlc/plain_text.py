@@ -96,4 +96,4 @@ def _no_double_gaps(lines: Sequence[str]) -> List[str]:
     return kept[:-1] if kept and not kept[-1] else kept
 
 
-__all__ = ["MAX_NAME", "MAX_TITLE", "NO_NAME", "code_span", "few", "in_a_sentence", "listed", "plain", "quoted", "readable_test_name"]
+__all__ = ["MAX_ITEMS", "MAX_NAME", "MAX_TITLE", "NO_NAME", "code_span", "few", "in_a_sentence", "listed", "plain", "quoted", "readable_test_name"]
