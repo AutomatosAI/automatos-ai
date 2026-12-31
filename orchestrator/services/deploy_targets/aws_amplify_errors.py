@@ -236,6 +236,43 @@ def translate_aws_error(exc: Exception, region: Optional[str] = None) -> AwsAmpl
     )
 
 
+def _validate_optional_plain_auth(out: Dict[str, str]) -> None:
+    if out.get("role_arn"):
+        out["role_arn"] = validate_aws_role_arn(out["role_arn"])
+    if out.get("access_key_id"):
+        out["access_key_id"] = validate_aws_access_key_id(out["access_key_id"])
+
+
+def _validate_required_auth(out: Dict[str, str], min_secret_len: int) -> None:
+    explicit = str(out.get("auth_mode") or "").strip().lower()
+    if explicit in {"assume_role", "iam_keys"}:
+        auth_mode = explicit
+    elif str(out.get("role_arn") or "").strip():
+        auth_mode = "assume_role"
+    elif str(out.get("access_key_id") or "").strip() or str(out.get("secret_access_key") or "").strip():
+        auth_mode = "iam_keys"
+    else:
+        raise AwsAmplifyHostingError(
+            "MISSING_AWS_AUTH",
+            "Provide either an IAM Role ARN (recommended) or an IAM Access Key ID and Secret Access Key.",
+        )
+    out["auth_mode"] = auth_mode
+    if auth_mode == "assume_role":
+        out["role_arn"] = validate_aws_role_arn(out.get("role_arn", ""))
+        out.pop("access_key_id", None)
+        out.pop("secret_access_key", None)
+        return
+    out["access_key_id"] = validate_aws_access_key_id(out.get("access_key_id", ""))
+    secret_key = str(out.get("secret_access_key") or "").strip()
+    if len(secret_key) < min_secret_len:
+        raise AwsAmplifyHostingError(
+            "INVALID_AWS_SECRET_KEY",
+            "AWS Secret Access Key is required and appears too short.",
+        )
+    out["secret_access_key"] = secret_key
+    out.pop("role_arn", None)
+
+
 def validate_aws_amplify_setup_fields(
     cleaned: Dict[str, str],
     *,
@@ -257,33 +294,9 @@ def validate_aws_amplify_setup_fields(
     if out.get("custom_domain"):
         out["custom_domain"] = validate_domain_name(out["custom_domain"])
     if require_auth_material:
-        explicit = str(out.get("auth_mode") or "").strip().lower()
-        if explicit in {"assume_role", "iam_keys"}:
-            auth_mode = explicit
-        elif str(out.get("role_arn") or "").strip():
-            auth_mode = "assume_role"
-        elif str(out.get("access_key_id") or "").strip() or str(out.get("secret_access_key") or "").strip():
-            auth_mode = "iam_keys"
-        else:
-            raise AwsAmplifyHostingError(
-                "MISSING_AWS_AUTH",
-                "Provide either an IAM Role ARN (recommended) or an IAM Access Key ID and Secret Access Key.",
-            )
-        out["auth_mode"] = auth_mode
-        if auth_mode == "assume_role":
-            out["role_arn"] = validate_aws_role_arn(out.get("role_arn", ""))
-            out.pop("access_key_id", None)
-            out.pop("secret_access_key", None)
-        else:
-            out["access_key_id"] = validate_aws_access_key_id(out.get("access_key_id", ""))
-            secret_key = str(out.get("secret_access_key") or "").strip()
-            if len(secret_key) < min_secret_len:
-                raise AwsAmplifyHostingError(
-                    "INVALID_AWS_SECRET_KEY",
-                    "AWS Secret Access Key is required and appears too short.",
-                )
-            out["secret_access_key"] = secret_key
-            out.pop("role_arn", None)
+        _validate_required_auth(out, min_secret_len)
+    else:
+        _validate_optional_plain_auth(out)
     return out
 
 

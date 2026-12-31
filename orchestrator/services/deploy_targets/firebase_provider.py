@@ -36,7 +36,7 @@ from services.deploy_targets.protocol import (
 )
 
 FIREBASE_PROVIDER_ID = "google_firebase_hosting"
-FIREBASE_CONNECT_HREF = "/tools?capability=deploy_target&connect=google_firebase_hosting"
+FIREBASE_CONNECT_HREF = "/settings/credentials?open=new&type=google_firebase_hosting"
 _FIREBASE_CAPABILITIES = ("static_bundle", "preview_channel", "live_promote")
 
 

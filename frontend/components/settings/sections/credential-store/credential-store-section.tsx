@@ -52,13 +52,16 @@ function ListSide({ count }: { readonly count: number }) {
 interface ColumnsProps {
   readonly rows: readonly CredentialRow[]
   readonly openId: string | null
+  readonly initialTypeName: string | null
   readonly readOnly: boolean
   readonly types: readonly CredentialType[]
   readonly onDeleted: () => void
 }
 
-function columnsOf({ rows, openId, readOnly, types, onDeleted }: ColumnsProps) {
-  if (openId === NEW_VALUE && !readOnly) return { main: <CredentialAdd />, side: <AuditCard />, opened: false }
+function columnsOf({ rows, openId, initialTypeName, readOnly, types, onDeleted }: ColumnsProps) {
+  if (openId === NEW_VALUE && !readOnly) {
+    return { main: <CredentialAdd initialTypeName={initialTypeName} />, side: <AuditCard />, opened: false }
+  }
   const row = openId === null ? undefined : rows.find((candidate) => String(candidate.id) === openId)
   if (row) {
     return {
@@ -81,9 +84,14 @@ export function CredentialStoreSection({ readOnly }: SectionBodyProps) {
   const list = useCredentialList()
   const types = useCredentialTypes()
   const router = useRouter()
-  const openId = useSearchParams()?.get(OPEN_PARAM) ?? null
+  const params = useSearchParams()
+  const openId = params?.get(OPEN_PARAM) ?? null
+  const initialTypeName = params?.get('type') ?? null
   const columns = list.data
-    ? columnsOf({ rows: list.data, openId, readOnly, types: types.data ?? [], onDeleted: () => router.replace(LIST_HREF) })
+    ? columnsOf({
+        rows: list.data, openId, initialTypeName, readOnly,
+        types: types.data ?? [], onDeleted: () => router.replace(LIST_HREF),
+      })
     : null
   return (
     <SectionFrame

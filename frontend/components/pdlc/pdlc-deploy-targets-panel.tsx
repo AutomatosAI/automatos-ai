@@ -23,8 +23,8 @@ import { extractTargetError, PdlcDeployTargetRow } from './pdlc-deploy-target-ro
 
 type TargetFilter = 'all' | 'cloud_hosting' | 'cluster_agent'
 
-const DEFAULT_FIREBASE_CONNECT_HREF = '/tools?capability=deploy_target&connect=google_firebase_hosting'
-const DEFAULT_AMPLIFY_CONNECT_HREF = '/tools?capability=deploy_target&connect=aws_amplify_hosting'
+const DEFAULT_FIREBASE_CONNECT_HREF = '/settings/credentials?open=new&type=google_firebase_hosting'
+const DEFAULT_AMPLIFY_CONNECT_HREF = '/settings/credentials?open=new&type=aws_amplify_hosting'
 
 const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: string }[] = [
   { id: 'all', label: 'All' },

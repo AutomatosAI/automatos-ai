@@ -51,14 +51,14 @@ const PROVIDERS: readonly PdlcDeployTargetProviderRecord[] = [
     display_name: 'Google Firebase Hosting',
     kind: 'cloud_hosting',
     supports_static_bundle: true,
-    connect_href: '/tools?category=deploy_target&connect=google_firebase_hosting',
+    connect_href: '/settings/credentials?open=new&type=google_firebase_hosting',
   },
   {
     provider_id: 'aws_amplify_hosting',
     display_name: 'AWS Amplify Hosting',
     kind: 'cloud_hosting',
     supports_static_bundle: true,
-    connect_href: '/tools?category=deploy_target&connect=aws_amplify_hosting',
+    connect_href: '/settings/credentials?open=new&type=aws_amplify_hosting',
   },
   {
     provider_id: 'k8s_cluster_agent',
@@ -155,9 +155,9 @@ describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
 
     // Quick connect Firebase Hosting & AWS Amplify CTAs point to provider connect_href
     const fbLink = screen.getByRole('link', { name: /Connect Firebase Hosting/i })
-    expect(fbLink).toHaveAttribute('href', '/tools?category=deploy_target&connect=google_firebase_hosting')
+    expect(fbLink).toHaveAttribute('href', '/settings/credentials?open=new&type=google_firebase_hosting')
     const amplifyLink = screen.getByRole('link', { name: /Connect AWS Amplify/i })
-    expect(amplifyLink).toHaveAttribute('href', '/tools?category=deploy_target&connect=aws_amplify_hosting')
+    expect(amplifyLink).toHaveAttribute('href', '/settings/credentials?open=new&type=aws_amplify_hosting')
 
     // Filter to Cloud Hosting: hides cluster targets and embedded cluster panel
     fireEvent.click(screen.getByRole('button', { name: /Cloud Hosting/i }))

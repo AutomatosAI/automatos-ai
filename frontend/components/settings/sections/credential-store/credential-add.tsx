@@ -31,7 +31,13 @@ import { useCredentialTypes, useRefreshCredentials } from './use-credentials'
 const POPUP_FEATURES = 'width=600,height=720,menubar=no,toolbar=no,location=no'
 const POPUP_NAME = 'credential-install'
 
-function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
+function AddForm({
+  types,
+  initialTypeName,
+}: {
+  readonly types: readonly CredentialType[]
+  readonly initialTypeName?: string | null
+}) {
   useRequireFreshStepUp(true)
   const router = useRouter()
   const refresh = useRefreshCredentials()
@@ -42,7 +48,7 @@ function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
     if (!note) { router.replace(openCredentialHref(saved.id)); return }
     if (note.installUrl) window.open(note.installUrl, POPUP_NAME, POPUP_FEATURES)
     setDone({ saved, note })
-  })
+  }, initialTypeName)
   if (done) {
     return (
       <>
@@ -76,7 +82,7 @@ function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
   )
 }
 
-export function CredentialAdd() {
+export function CredentialAdd({ initialTypeName }: { readonly initialTypeName?: string | null }) {
   const types = useCredentialTypes()
   const addable = types.data ? addableTypesOf(types.data) : null
   return (
@@ -84,7 +90,7 @@ export function CredentialAdd() {
       <BackLink />
       {types.data && addable && (addable.length === 0
         ? <p role="status" className="m-0 text-[13px] text-muted-foreground">{NO_TYPES}</p>
-        : <AddForm types={types.data} />)}
+        : <AddForm types={types.data} initialTypeName={initialTypeName} />)}
       {types.isError && !types.data && (
         <div role="alert" className="flex flex-col items-start gap-2" data-testid="credential-types-failed">
           <p className="m-0 text-[13px] text-foreground">{TYPES_FAILED}</p>

@@ -98,8 +98,20 @@ function buildExternalConfig(values: AddValues, type: CredentialType): Record<st
   return base
 }
 
-export function useAddForm(types: readonly CredentialType[], onCreated: (saved: Credential) => void) {
-  const [values, setValues] = useState<AddValues>(EMPTY)
+function initialValuesOf(types: readonly CredentialType[], initialTypeName?: string | null): AddValues {
+  const cleaned = (initialTypeName || '').trim()
+  if (!cleaned) return EMPTY
+  const match = types.find((candidate) => candidate.name === cleaned)
+  if (!match) return EMPTY
+  return { ...EMPTY, typeId: String(match.id), data: defaultsOf(match) }
+}
+
+export function useAddForm(
+  types: readonly CredentialType[],
+  onCreated: (saved: Credential) => void,
+  initialTypeName?: string | null,
+) {
+  const [values, setValues] = useState<AddValues>(() => initialValuesOf(types, initialTypeName))
   const save = useInstantSave()
   const requests = useCredentialRequests()
   const type = types.find((candidate) => String(candidate.id) === values.typeId)

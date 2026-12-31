@@ -98,6 +98,12 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
     target.metadata.custom_domain.trim().length > 0
       ? target.metadata.custom_domain.trim()
       : null
+  const isExternalAmplify =
+    target.provider === 'aws_amplify_hosting' &&
+    typeof target.metadata?.source_kind === 'string' &&
+    target.metadata.source_kind !== 'local' &&
+    target.metadata.source_kind !== 'internal_encrypted'
+  const canInspectDns = Boolean(customDomain) || isExternalAmplify
 
   return (
     <article
@@ -142,7 +148,7 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {customDomain && (
+          {canInspectDns && (
             <Button
               type="button"
               size="sm"
@@ -167,8 +173,8 @@ export function PdlcDeployTargetRow({ target, providers }: PdlcDeployTargetRowPr
         </div>
       </div>
 
-      {showDns && customDomain && (
-        <PdlcCustomDomainDrawer targetId={target.id} customDomain={customDomain} />
+      {showDns && canInspectDns && (
+        <PdlcCustomDomainDrawer targetId={target.id} customDomain={customDomain ?? 'Custom domain'} />
       )}
 
       {probeResult && (

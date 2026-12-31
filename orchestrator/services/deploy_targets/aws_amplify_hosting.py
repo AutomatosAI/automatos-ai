@@ -39,7 +39,7 @@ from services.deploy_targets.protocol import (
 )
 
 AWS_AMPLIFY_PROVIDER_ID = "aws_amplify_hosting"
-AWS_AMPLIFY_CONNECT_HREF = "/tools?capability=deploy_target&connect=aws_amplify_hosting"
+AWS_AMPLIFY_CONNECT_HREF = "/settings/credentials?open=new&type=aws_amplify_hosting"
 _AMPLIFY_CAPABILITIES = ("static_bundle", "preview_branch", "live_promote", "custom_domain")
 
 MAX_DEPLOY_FILES = 200
