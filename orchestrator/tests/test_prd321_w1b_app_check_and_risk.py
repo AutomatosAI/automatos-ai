@@ -35,6 +35,7 @@ from services.pdlc.app_check import (
     execute_app_check,
     record_main_baseline,
     redact_and_bound_log,
+    settings_mark,
 )
 from services.pdlc.junit import JUnitParseError, parse_junit_xml
 from services.pdlc.risk import (
@@ -434,7 +435,7 @@ def test_app_check_restart_polling_resume_and_take_back_cleanup(db_session, monk
 
     # Second poll: resumes polling SAME sandbox without double-starting, finishes & destroys
     ans = asyncio.run(CATALOGUE["app.check"].do(call))
-    assert ans["outcome"] == OUTCOME_PASSED and ans["tests_run"] == 3
+    assert ans["outcome"] == OUTCOME_PASSED and ans["tests_run"] == 3 and ans["settings"] == settings_mark(app)
     assert driver.created == 1 and driver.started == 1 and driver.destroyed == 1
 
     # Now test take_back when a run is stopped while still running

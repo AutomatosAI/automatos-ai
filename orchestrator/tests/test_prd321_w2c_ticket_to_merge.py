@@ -161,6 +161,7 @@ def _check_ans(passed: bool, *, commit: str = SHA_1, failed: str = "") -> Dict[s
         "failed_tests": failed,
         "main_failed_tests": "",
         "new_failed_tests": failed,
+        "settings": "",
         "log": "12 passed" if passed else f"FAILED {failed}",
     }
 

@@ -51,10 +51,10 @@ function Result({ words, proof, state, checksOn }: PlainProps) {
       {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} checksOn={checksOn} />}
       {canAct && words.check_again.may && <ChecksOffNote enabled={checksOn} />}
       {words.on_github && (
-        <NewTabLink href={words.on_github.href} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.on_github.label}</NewTabLink>
+        <NewTabLink href={words.on_github.href} className={cn(FRONT_LINK, 'inline-flex min-h-[32px] items-center self-start')}>{words.on_github.label}</NewTabLink>
       )}
-      {words.newest && <Link href={words.newest.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.newest.label}</Link>}
-      {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.ticket.label}</Link>}
+      {words.newest && <Link href={words.newest.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-[32px] items-center self-start')}>{words.newest.label}</Link>}
+      {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-[32px] items-center self-start')}>{words.ticket.label}</Link>}
     </section>
   )
 }

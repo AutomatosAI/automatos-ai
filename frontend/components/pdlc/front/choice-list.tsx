@@ -34,7 +34,7 @@ export function ChoiceList({ legend, name, choices, picked, onPick, disabled = f
         <label
           key={choice.id}
           className={cn(
-            'flex min-h-16 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:px-6',
+            'flex min-h-[64px] flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:px-6',
             choice.disabled ? 'cursor-default' : 'cursor-pointer hover:bg-muted/40',
             picked === choice.id && 'bg-muted/50',
           )}

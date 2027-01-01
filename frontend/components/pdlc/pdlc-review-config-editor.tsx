@@ -355,7 +355,7 @@ function ReviewConfigForm(props: ReviewConfigFormProps) {
     <form onSubmit={onSubmit} className="space-y-4 border-t border-border pt-4">
       <PlainChoices config={choices.config} onConfigChange={choices.onConfigChange} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={validating} className="h-auto min-h-10 whitespace-normal">
+        <Button type="submit" disabled={validating} className="h-auto min-h-[40px] whitespace-normal">
           {validating ? 'Checking…' : 'Check these choices and write the file'}
         </Button>
         <SaidLine className="text-xs text-muted-foreground">{errorMsg ? null : statusMsg}</SaidLine>

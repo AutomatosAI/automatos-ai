@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import posixpath
 import re
@@ -339,6 +341,19 @@ def record_main_baseline(
 def app_tag_of(app_id: UUID) -> str:
     """How the name of every check of this app begins."""
     return f"chk-{str(app_id).replace('-', '')[:8]}"
+
+
+# What decides how an app's tests are run, and whether we can count them.
+_RUNS_BY = (
+    "folder", "setup_command", "check_command", "junit_report_path", "sandbox_image", "timeout_seconds", "allow_forks", "package_mirror_url",
+    "allow_public_registries")
+
+
+def settings_mark(app: Optional[PdlcApp]) -> str:
+    """The same for two checks that ran with the same settings. Empty for an app that is gone."""
+    if app is None:
+        return ""
+    return hashlib.sha256(json.dumps([getattr(app, one) for one in _RUNS_BY]).encode()).hexdigest()[:16]
 
 
 def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:

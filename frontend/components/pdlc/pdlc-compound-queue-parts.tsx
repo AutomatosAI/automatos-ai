@@ -57,7 +57,7 @@ function DecisionButtons({ item, busy, showSupersede, onKeep, onReason }: {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {showSupersede && (
-        <Button type="button" variant="outline" size="sm" className="h-auto min-h-9 whitespace-normal" disabled={busy} onClick={() => onReason('supersede')}>
+        <Button type="button" variant="outline" size="sm" className="h-auto min-h-[36px] whitespace-normal" disabled={busy} onClick={() => onReason('supersede')}>
           {replaceLabel}
         </Button>
       )}

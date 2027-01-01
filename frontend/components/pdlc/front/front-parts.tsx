@@ -139,7 +139,7 @@ export function ClosedPart({ title, children, open = false, onOpen, level = 2 }:
       onToggle={(event) => onOpen?.(event.currentTarget.open)}
       className="min-w-0 rounded-[10px] border border-border px-4 py-3 sm:px-6 sm:py-4"
     >
-      <summary className="min-h-7 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="min-h-[28px] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Title className="inline !font-sans text-[15px] font-normal tracking-normal">{title}</Title>
       </summary>
       <div className="mt-4 min-w-0 space-y-4">{children}</div>

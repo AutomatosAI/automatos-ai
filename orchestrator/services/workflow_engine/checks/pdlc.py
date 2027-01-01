@@ -16,6 +16,8 @@ from services.pdlc.app_check import (
     AppCheckRunningError,
     cancel_run_check_sandboxes,
     execute_app_check,
+    find_pdlc_app,
+    settings_mark,
 )
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.approvals import read_approval_policy_rules
@@ -75,16 +77,17 @@ _TICKET_TO_MERGE_SOURCE = "pdlc_ticket_to_merge"
 
 async def do_app_check(call: Call) -> Answer:
     """Run or resume polling an async run-owned sandbox check for ``(app, commit)``."""
-    db = SessionLocal()
+    db, app_ref = SessionLocal(), str(call.inputs.get("app") or "")
     try:
-        return await execute_app_check(
+        answer = await execute_app_check(
             db,
             workspace_id=call.workspace_id,
             run_id=call.run_id,
-            app_ref=str(call.inputs.get("app") or ""),
+            app_ref=app_ref,
             commit=str(call.inputs.get("commit") or ""),
             is_fork=bool(call.inputs.get("is_fork", False)),
         )
+        return {**answer, "settings": settings_mark(find_pdlc_app(db, call.workspace_id, app_ref))}
     except AppCheckRunningError as exc:
         raise NotYet(str(exc)) from None
     finally:
@@ -411,6 +414,7 @@ APP_CHECK = Check(
             "main_failed_tests": "text",
             "new_failed_tests": "text",
             "log": "text",
+            "settings": "text",
         },
         changes=False,
     ),

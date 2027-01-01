@@ -288,7 +288,7 @@ export function ChangeActions(props: ChangeActionsProps) {
         ? <Buttons words={words} proof={proof} acts={acts} offer={offer} note={note} refusing={refusing} noButton={noButton} onApprove={onApprove} onRefuse={refuse} />
         : <ErrorNote error={acts.error} className="text-sm" />}
       {offer.check && approveIsMain && (
-        <button type="button" disabled={acts.busy !== null} onClick={acts.checkAgain} className={cn(FRONT_LINK, 'min-h-8 self-start text-sm')}>
+        <button type="button" disabled={acts.busy !== null} onClick={acts.checkAgain} className={cn(FRONT_LINK, 'min-h-[32px] self-start text-sm')}>
           {acts.busy === 'check_again' ? 'Starting…' : 'Check again first'}
         </button>
       )}

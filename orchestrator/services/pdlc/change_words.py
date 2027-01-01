@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime
 from typing import Any, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 from uuid import UUID
 
@@ -25,6 +24,7 @@ from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, Wo
 from core.services.approval_grants import is_authorising
 from core.services.notification_links import PAGES
 from core.workspaces.audit import AuditLog
+from services.pdlc.app_check import settings_mark
 from services.pdlc import change_facts, plain_checks, plain_words
 from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
 from services.pdlc.change_proof import _extract_check, _pr_url_for, _step_answer, _step_entry, _workflow_kind, build_change_proof
@@ -374,13 +374,13 @@ def told(
 
 
 def _settings(one: Told) -> Optional[Dict[str, Any]]:
-    """Where what kept us from knowing is put right, and who can do that. ``changed_since``: somebody changed the app after this
-    check, so a new one may say more."""
+    """Where what kept us from knowing is put right, and who can do that. ``changed_since``: how the app is tested was changed after
+    this check, so a new one may say more. A check from before this was kept with it says nothing about that."""
     found, app = plain_checks.fix_in_settings(one.facts, one.said), one.rows.app
     if found is None or app is None:
         return None
     return {"href": f"/pdlc/apps/{app.id}?settings={found.field}", "label": "Open the app's settings", "who": found.who,
-            "changed_since": app.updated_at > datetime.fromisoformat(change_facts.at_of(one.run))}
+            "changed_since": one.facts.tests.settings not in ("", settings_mark(app))}
 
 
 def _on_github(run: WorkflowRun, facts: ChangeFacts) -> Optional[Dict[str, Any]]:

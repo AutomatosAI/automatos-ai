@@ -120,7 +120,7 @@ export function PdlcCompoundQueuePanel({
               type="button"
               size="sm"
               aria-pressed={activeFilter === filter}
-              className="h-auto min-h-9 whitespace-normal"
+              className="h-auto min-h-[36px] whitespace-normal"
               variant={activeFilter === filter ? 'default' : 'outline'}
               onClick={() => handleFilterClick(filter)}
             >

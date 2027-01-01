@@ -166,6 +166,7 @@ def _extract_check(run: WorkflowRun) -> Dict[str, Any]:
         "main_failed_tests": _split_lines(ans.get("main_failed_tests")),
         "new_failed_tests": _split_lines(ans.get("new_failed_tests")),
         "log": str(ans.get("log") or ""),
+        "settings": str(ans.get("settings") or ""),
         "why": entry.get("why"),
         "error": entry.get("error"),
     }

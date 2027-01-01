@@ -218,7 +218,7 @@ def _tests(run: WorkflowRun) -> Tuple[Suite, Dict[str, Any]]:
     return Suite(
         outcome=str(check["outcome"]) if check["outcome"] else None, ran=_number(check["tests_run"]),
         failed=max(_number(check["failed_count"]), len(check["failed_tests"])), names=names,
-        on_main=len(check["main_failed_tests"]), log=check["log"].lstrip()[:200]), check
+        on_main=len(check["main_failed_tests"]), log=check["log"].lstrip()[:200], settings=check["settings"]), check
 
 
 def _blocks(run: WorkflowRun, read: Mapping[str, Any], check: Mapping[str, Any], *, is_open: bool) -> Tuple[str, ...]:

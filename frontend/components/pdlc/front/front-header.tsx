@@ -29,7 +29,7 @@ export function FrontHeader({ title, lede, actions, back = false, className }: F
       {back && (
         <Link
           href={PDLC_HREF.apps}
-          className="inline-flex min-h-8 items-center self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          className="inline-flex min-h-[32px] items-center self-start text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
         >
           Back to Apps
         </Link>

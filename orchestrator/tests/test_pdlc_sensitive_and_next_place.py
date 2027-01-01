@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
 
 import pytest
 
 from config import config
+from core.models.pdlc_apps import PdlcApp
 from services.pdlc import plain_checks, plain_words as words
-from services.pdlc.change_facts import at_of
+from services.pdlc.app_check import record_main_baseline, settings_mark
 from services.pdlc.risk import TIER_ROUTINE, TIER_SENSITIVE, TIER_STANDARD, DiffFile, evaluate_risk
 from services.pdlc.sensitive_areas import LABELS, PAYMENTS, PERSONAL, SIGN_IN, areas_of
 from services.workflow_engine.checks import CATALOGUE
@@ -61,6 +61,8 @@ def _approved(place, **fields):
     ("services/pay/run.py", (PAYMENTS,)), ("lib/charges.rb", (PAYMENTS,)), ("src/paymentwebhook.py", (PAYMENTS,)),
     ("app/controllers/users_controller.rb", (PERSONAL,)), ("src/UserService.java", (PERSONAL,)), ("src/userRepository.ts", (PERSONAL,)),
     ("CustomerDto.cs", (PERSONAL,)), ("db/migrate/2020_create_users.rb", (PERSONAL,)), ("src/shippingAddress.ts", (PERSONAL,)),
+    ("app/controllers/sessions_controller.rb", (SIGN_IN,)), ("src/SessionStore.ts", (SIGN_IN,)), ("src/userSessions.ts", (SIGN_IN,)),
+    ("app/controllers/profiles_controller.rb", (PERSONAL,)), ("users_api.py", (PERSONAL,)),
 ])
 def test_a_file_is_sensitive_by_its_own_name_or_its_folders(path, areas):
     assert areas_of(path) == areas
@@ -73,6 +75,7 @@ def test_a_file_is_sensitive_by_its_own_name_or_its_folders(path, areas):
     "src/author.py", "authors/list.py", "apps/customer-portal/src/index.ts", "src/UserMenu.tsx", "src/profiler.py", "design/tokens.ts",
     "src/signal/in.ts", "src/designer.ts", "src/accountant.ts", "src/checkouts.css", "src/card.tsx", "src/keys/shortcut.ts",
     "src/net/ip_address.py", "src/build_profiles.py", "src/logInfo.ts", "src/session_length_chart.ts", "public/locales/en/login.json",
+    "user-service/src/index.ts", "packages/account-data/src/chart.ts", "components/UserTable.tsx",
 ])
 def test_a_name_that_only_looks_like_one_is_not(path):
     assert areas_of(path) == ()
@@ -162,12 +165,33 @@ def test_what_is_put_right_in_the_settings_links_to_that_field(place, github, te
     assert found == {"href": f"/pdlc/apps/{place.app.id}?settings={field}", "label": "Open the app's settings", "who": who, "changed_since": found["changed_since"]}
 
 
-@pytest.mark.parametrize(("minutes", "changed"), [(-1, False), (1, True)])
-def test_settings_that_were_changed_after_the_check_are_said_to_be(place, github, minutes, changed):
-    run = place.check(suite("no tests found"))
-    place.app.updated_at = datetime.fromisoformat(at_of(run)) + timedelta(minutes=minutes)
+def test_settings_that_were_changed_after_the_check_are_said_to_be_and_nothing_else_is(place, github):
+    run = place.check({**suite("no tests found"), "settings": settings_mark(place.app)})
+    said = lambda: _words(place, run)["settings"]["changed_since"]  # noqa: E731
+    record_main_baseline(place.db, place.app, {**suite("no tests found"), "log": ""})
+    place.app.name = "Portal 2"
     place.db.flush()
-    assert _words(place, run)["settings"]["changed_since"] is changed
+    assert said() is False
+    place.app.check_command = "npm run test:all"
+    place.db.flush()
+    assert said() is True
+
+
+def test_a_check_from_before_its_settings_were_kept_says_nothing_about_them(place, github):
+    run = place.check(suite("no tests found"))
+    place.app.check_command = "npm run test:all"
+    place.db.flush()
+    assert _words(place, run)["settings"]["changed_since"] is False
+
+
+def test_a_check_keeps_which_settings_it_ran_with():
+    assert CATALOGUE["app.check"].spec.gives["settings"] == "text"
+    app = PdlcApp(check_command="npm test", timeout_seconds=600)
+    before = settings_mark(app)
+    app.name = "Another name"
+    assert settings_mark(app) == before != "" and settings_mark(None) == ""
+    app.junit_report_path = "reports/junit.xml"
+    assert settings_mark(app) != before
 
 
 def test_an_app_that_is_gone_has_no_settings_to_open(place, github):

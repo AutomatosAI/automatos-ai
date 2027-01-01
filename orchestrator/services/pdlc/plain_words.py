@@ -63,7 +63,7 @@ NAMES_IN_WHY = 2
 @dataclass(frozen=True)
 class Suite:
     """One run of the tests. ``names``: the ones that failed, in readable words. ``on_main``: how many of those also fail
-    without this change."""
+    without this change. ``settings``: a mark of the app's settings that they ran with."""
 
     outcome: Optional[str] = None
     ran: int = 0
@@ -71,6 +71,7 @@ class Suite:
     names: Tuple[str, ...] = ()
     on_main: int = 0
     log: str = ""
+    settings: str = ""
 
 
 @dataclass(frozen=True)
