@@ -9,6 +9,9 @@ export type PdlcVerdict = 'safe' | 'not_yet' | 'checking' | 'could_not_check' | 
 export type PdlcAppState = 'working' | 'failing' | 'checking' | 'not_checked'
 export type PdlcCheckedState = 'ok' | 'bad' | 'note' | 'unknown'
 
+/** Who may change what is missing in an app's settings. An admin may do all that an editor may. */
+export type PdlcSettingsRole = 'admin' | 'editor'
+
 export interface PdlcChangeWords {
   readonly run_id: string
   readonly href: string
@@ -39,6 +42,8 @@ export interface PdlcAppWords {
   readonly failing?: readonly string[]
   /** What to do now, when the last check failed or couldn't be done. */
   readonly fix?: string | null
+  /** Who can put that right in the app's settings, when it is put right there. */
+  readonly fix_in_settings?: PdlcSettingsRole | null
   readonly check_again?: { readonly may: boolean; readonly why_not: string | null }
 }
 
@@ -92,6 +97,12 @@ export interface PdlcChangeInWords extends PdlcChangeWords {
   readonly approve: PdlcApproveWords
   readonly send_back: PdlcSendBackWords
   readonly check_again: { readonly may: boolean; readonly why_not: string | null }
+  /** Only GitHub didn't answer: looking again is enough, and nothing has to be tested again. */
+  readonly look_again?: boolean
+  /** Where what kept us from knowing is put right. This and the next: an older server doesn't send them. */
+  readonly settings?: { readonly href: string; readonly label: string; readonly who: PdlcSettingsRole } | null
+  /** The change where its code is. `is_next`: it is approved, and somebody merges it there now. */
+  readonly on_github?: { readonly href: string; readonly label: string; readonly is_next: boolean } | null
   /** The check that took the place of this one. */
   readonly newest?: { readonly href: string; readonly label: string } | null
 }

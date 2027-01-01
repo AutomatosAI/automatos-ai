@@ -44,7 +44,7 @@ const NOT_SIGNED_IN = "This workspace is not signed in to GitHub yet, so we can'
 export function SignInFirst({ canManage, onConnected, note }: { readonly canManage: boolean; readonly onConnected: () => void; readonly note: ReactNode }) {
   return (
     <>
-      <FrontHeader back title="Which app?" lede={canManage ? SIGN_IN : NOT_SIGNED_IN} />
+      <FrontHeader back title="Connect an app" lede={canManage ? SIGN_IN : NOT_SIGNED_IN} />
       {note}
       <ConnectAppCard appName="GITHUB" displayName="GitHub" onConnected={onConnected} />
       {canManage && (
@@ -105,7 +105,7 @@ export function PickRepo({ github, picked, onPick, onNext, connected, note }: Pi
   const searchable = github.repos.length >= SEARCH_FROM || github.more
   return (
     <>
-      <FrontHeader back title="Which app?" lede="These are the apps your GitHub account can see." />
+      <FrontHeader back title="Connect an app" lede="Pick one of the apps that your GitHub account can see." />
       {note}
       {github.answered && (
         <p className="flex flex-wrap items-center gap-2">

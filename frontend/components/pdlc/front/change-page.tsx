@@ -17,7 +17,7 @@ import { filledProof } from '../pdlc-old-records'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { ChangeActions } from './change-actions'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { CheckedIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LINK, FRONT_LIST, FrontColumn, FrontSection, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
+import { CheckedIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FRONT_CARD, FRONT_LINK, FRONT_LIST, FrontColumn, FrontSection, NewTabLink, useTitleFocus, VerdictIcon, verdictBox, ViewOnlyLine } from './front-parts'
 import { useChange, type ChangeDecision, type ChangeState } from './use-change'
 
 /** "Customer Portal. Made by Sam, checked today at 09:41." When it was made isn't known, so no time stands next to that. */
@@ -50,6 +50,9 @@ function Result({ words, proof, state, checksOn }: PlainProps) {
       </div>
       {canAct && <ChangeActions key={words.run_id} words={words} proof={proof} acts={state.acts} checksOn={checksOn} />}
       {canAct && words.check_again.may && <ChecksOffNote enabled={checksOn} />}
+      {words.on_github && !(canAct && words.on_github.is_next) && (
+        <NewTabLink href={words.on_github.href} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.on_github.label}</NewTabLink>
+      )}
       {words.newest && <Link href={words.newest.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.newest.label}</Link>}
       {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-8 items-center self-start')}>{words.ticket.label}</Link>}
     </section>
@@ -84,6 +87,7 @@ function NextSteps({ steps }: { readonly steps: readonly string[] }) {
 /** Right after someone answers: that it is saved, and what the server says happens now. */
 function Decided({ decision, onClose }: { readonly decision: ChangeDecision; readonly onClose: () => void }) {
   const approved = decision.saidYes
+  const merge = approved && decision.words?.on_github?.is_next ? decision.words.on_github : null
   const Icon = approved ? CheckCircle2 : XCircle
   return (
     <div className="flex flex-col gap-5 pt-6">
@@ -91,7 +95,10 @@ function Decided({ decision, onClose }: { readonly decision: ChangeDecision; rea
       <FrontHeader title={decision.title} lede={decision.words?.why || 'Your answer is saved.'} />
       <NextSteps steps={decision.words?.next ?? []} />
       <div className="flex flex-col gap-2.5 sm:flex-row">
-        <Button asChild className={FRONT_BUTTON}><Link href={PDLC_HREF.apps}>Back to Apps</Link></Button>
+        {merge && (
+          <Button asChild className={FRONT_BUTTON}><NewTabLink href={merge.href}>{merge.label}</NewTabLink></Button>
+        )}
+        <Button asChild variant={merge ? 'outline' : 'default'} className={FRONT_BUTTON}><Link href={PDLC_HREF.apps}>Back to Apps</Link></Button>
         <Button type="button" variant="outline" className={FRONT_BUTTON} onClick={onClose}>See this change</Button>
       </div>
     </div>

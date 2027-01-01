@@ -26,7 +26,7 @@ from core.services.notification_links import PAGES
 from core.workspaces.audit import AuditLog
 from services.pdlc import change_facts, plain_checks, plain_words
 from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
-from services.pdlc.change_proof import _extract_check, _step_answer, _step_entry, _workflow_kind, build_change_proof
+from services.pdlc.change_proof import _extract_check, _pr_url_for, _step_answer, _step_entry, _workflow_kind, build_change_proof
 from services.pdlc.plain_text import plain
 from services.pdlc.plain_words import APPROVAL, PROVE, RELEASE, TICKET, Card, ChangeFacts, Reader, Said
 from services.pdlc.prove_pr import PROVE_PR_WORKFLOW_NAME
@@ -372,6 +372,22 @@ def told(
     return found
 
 
+def _settings(one: Told) -> Optional[Dict[str, Any]]:
+    """Where what kept us from knowing is put right, and who can do that."""
+    who = plain_checks.fix_in_settings(one.facts, one.said)
+    if who is None or one.rows.app is None:
+        return None
+    return {"href": f"/pdlc/apps/{one.rows.app.id}?settings=tests", "label": "Open the app's settings", "who": who}
+
+
+def _on_github(one: Told) -> Optional[Dict[str, Any]]:
+    """The change where its code is. ``is_next``: somebody merges it there now."""
+    url = _pr_url_for(one.run) or ""
+    if one.facts.kind == RELEASE or not url.startswith("https://"):
+        return None
+    return {"href": url, "label": "Open it on GitHub", "is_next": plain_checks.merge_is_next(one.facts, one.said)}
+
+
 def in_words(one: Told) -> Dict[str, Any]:
     """The front page's words about a change, and the rest of its own page."""
     facts, reader, said = one.facts, one.reader, one.said
@@ -380,6 +396,9 @@ def in_words(one: Told) -> Dict[str, Any]:
         "approve": plain_checks.approve(facts, reader, said),
         "send_back": plain_checks.send_back(facts, reader, said, failed_tests(one.run)),
         "check_again": plain_checks.check_again(facts, reader, said),
+        # Another look is enough when only GitHub was silent: nothing has to be tested again.
+        "look_again": said.verdict == plain_words.UNKNOWN and plain_words.waits_only_for_github(facts),
+        "settings": _settings(one), "on_github": _on_github(one),
         "newest": {"href": f"/pdlc/changes/{one.rows.newest_check}", "label": "Open the newest check"} if one.rows.newest_check is not None else None,
     }
 

@@ -143,6 +143,10 @@ export function PdlcSettingsPanel({
             )
           })}
         </div>
+        <p className="text-xs text-muted-foreground">
+          A change is sensitive when it touches payments, sign-in, personal data, its own tests, how the app is built, or a part that
+          your team marked. We go by the names of its files, so we can miss something.
+        </p>
         {!canManage && (
           <p className="text-xs text-muted-foreground">Only an owner or admin can change this.</p>
         )}

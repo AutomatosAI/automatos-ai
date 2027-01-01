@@ -528,7 +528,7 @@ def _happy_path_stub(
     static_steps: Dict[str, Dict[str, Any]] = {
         "diff-v1": {"commit": SHA_1, "files_changed": 1, "changed_files": "billing.py", "diff": "+Decimal(x)", "annotated_diff": "", "standards": "", "truncated": False},
         "build": _build_stub_answer(container_enabled),
-        "risk": {"tier": "standard", "is_sensitive": False, "reasons": "Standard change", "changed_tests": ""},
+        "risk": {"tier": "standard", "is_sensitive": False, "reasons": "Standard change", "changed_tests": "", "looked_for": ""},
         "github-check": {"check_run_id": 9901, "name": "automatos/approved (main)", "commit": SHA_3, "branch": "main", "conclusion": "success", "html_url": "https://github.com/acme/billing/runs/9901"},
         "mark-ready": {"ready": True, "pull": 205, "commit": SHA_3, "pr_url": "https://github.com/acme/billing/pull/205"},
         "merge": {"merged_as": SHA_3},

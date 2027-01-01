@@ -30,7 +30,7 @@ const EXAMPLE: PdlcHome = {
       made_by: 'Priya',
       at: null,
       verdict: 'safe',
-      headline: 'Safe to release',
+      headline: 'Ready to approve',
       why: 'None of its 48 tests failed. It needs your approval.',
       action: 'Review and approve',
     },

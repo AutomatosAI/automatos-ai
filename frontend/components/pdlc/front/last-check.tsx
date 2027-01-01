@@ -11,6 +11,8 @@ export interface LastCheckProps {
   readonly app: PdlcApp
   readonly words: PdlcAppWords | null
   readonly check: FirstCheck
+  /** Opens the app's settings where its tests are set up. Null: this person can't change what is missing there. */
+  readonly onSettings: (() => void) | null
   /** This person may start one, and checks are switched on. */
   readonly canRun: boolean
 }
@@ -29,7 +31,7 @@ function progress(app: PdlcApp, check: FirstCheck): string | null {
 
 /** What failed the last time the app itself was checked, what to do about it, and the button that checks it again. */
 export function LastCheck(props: LastCheckProps) {
-  const { app, words, check, canRun } = props
+  const { app, words, check, canRun, onSettings } = props
   const failing = words?.failing ?? []
   const offered = mayCheck(props)
   const isFirst = !app.main_baseline && words?.state === 'not_checked'
@@ -51,6 +53,9 @@ export function LastCheck(props: LastCheckProps) {
             </div>
           )}
           {fix && <p>{fix}</p>}
+          {fix && words?.fix_in_settings && onSettings && (
+            <Button type="button" className={`${FRONT_BUTTON} self-start`} onClick={onSettings}>Open the app&apos;s settings</Button>
+          )}
           <ErrorNote error={check.error} className="text-sm" />
           {lost && (
             <div className="flex flex-wrap items-center gap-4">
@@ -60,7 +65,7 @@ export function LastCheck(props: LastCheckProps) {
           )}
           {offered && (
             <Button type="button" variant={isFirst ? 'default' : 'outline'} className={`${FRONT_BUTTON} self-start`} onClick={() => void check.start()}>
-              {isFirst ? 'Run the first check' : 'Check it again'}
+              {isFirst ? 'Run the first check' : 'Check again'}
             </Button>
           )}
           {whyNot && <p className="text-muted-foreground">{whyNot}</p>}

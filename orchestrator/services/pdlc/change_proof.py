@@ -137,6 +137,7 @@ def _extract_risk(run: WorkflowRun) -> Dict[str, Any]:
         "is_sensitive": bool(ans.get("is_sensitive")) if "is_sensitive" in ans else None,
         "reasons": _split_lines(ans.get("reasons")),
         "changed_tests": _split_lines(ans.get("changed_tests")),
+        "looked_for": _split_lines(ans.get("looked_for")),
         "error": entry.get("error"),
     }
 

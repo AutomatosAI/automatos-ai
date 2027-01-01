@@ -51,6 +51,7 @@ from services.pdlc.release_build import (
     do_release_change,
     take_back_release_change,
 )
+from services.pdlc import sensitive_areas
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
 from services.pdlc.scorecard_checks import do_run_pr_review, emit_scorecard_for_run_best_effort, persist_run_sec08
 from services.pdlc.spec_checks import do_compile_context_packet, do_load_living_spec
@@ -305,7 +306,8 @@ async def do_app_risk(call: Call) -> Answer:
     base_sha = result.pop("base_sha", None)
     await asyncio.to_thread(persist_run_sec08, call.workspace_id, call.run_id, base_sha, sec08)
     await _refresh_ticket_run_authors(call, repo, pull_number, raw_commit)
-    return result
+    # A run keeps its answer. One from before these were looked for doesn't name them, so no page says that they were.
+    return {**result, "looked_for": "\n".join(sensitive_areas.LABELS)}
 
 
 async def do_approval_policy(call: Call) -> Answer:
@@ -526,6 +528,7 @@ APP_RISK = Check(
             "is_sensitive": "yes/no",
             "reasons": "text",
             "changed_tests": "text",
+            "looked_for": "text",
         },
         changes=False,
     ),

@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.changes import states as release_states
-from services.pdlc import plain_words as words
+from services.pdlc import plain_words as words, sensitive_areas
 from services.pdlc.app_check import (
     NO_COMMAND,
     NO_FORKS,
@@ -19,7 +19,8 @@ from services.pdlc.app_check import (
     SETUP_FAILED,
     TOOK_TOO_LONG,
 )
-from services.pdlc.plain_text import MAX_ITEMS, code_span, few, quoted
+from services.pdlc.plain_apps import ADMIN, EDITOR
+from services.pdlc.plain_text import MAX_ITEMS, code_span, few, listed, quoted
 from services.pdlc.plain_words import DONE, NOT_YET, PROVE, RELEASE, SAFE, TICKET, UNKNOWN, ChangeFacts, Reader, Said
 
 OK, BAD, NOTE, NOT_KNOWN = "ok", "bad", "note", "unknown"
@@ -79,6 +80,9 @@ RISK_WORDS: Tuple[Tuple[str, str], ...] = (
     ("Contains binary", "A file that we can't read"),
     ("Diff contains binary", "A file that we can't read"),
     ("Matches workspace sensitive path", "A part that your team marked as sensitive"),
+    (f"Touches {sensitive_areas.PAYMENTS} ", "Payments, going by the names of its files"),
+    (f"Touches {sensitive_areas.SIGN_IN} ", "How people sign in, or what they may do, going by the names of its files"),
+    (f"Touches {sensitive_areas.PERSONAL} ", "Personal data, going by the names of its files"),
     ("Test count dropped", "Fewer tests ran than on the main version"),
     ("Diff was truncated", "It is too big for us to read in full"),
     ("Lockfile", "The outside parts that the app uses"),
@@ -91,11 +95,20 @@ def _risk_words(reasons: Sequence[str]) -> List[str]:
     return [next((said for start, said in RISK_WORDS if one.startswith(start)), OTHER_RISK) for one in reasons]
 
 
+def _looked_for(facts: ChangeFacts) -> Tuple[str, ...]:
+    """What "nothing sensitive" rests on. Said each time, because a name can hide what a file does."""
+    always = ("its own tests", "how it is built", "the rules that your team works by")
+    if not facts.looked_for:
+        return (f"We looked for {listed(always)}. We did not look for payments, sign-in or personal data at that time.",)
+    return (f"Going by the names of its files, we looked for {listed((*facts.looked_for, *always))}.",
+            "An owner or admin can add other parts in the app's settings.")
+
+
 def _risk(facts: ChangeFacts) -> Optional[Item]:
     if facts.sensitive is None:
         return None
     if not facts.sensitive:
-        return _item("risk", OK, "It does not touch anything that we treat as sensitive.")
+        return _item("risk", OK, "We found nothing sensitive in it.", _looked_for(facts))
     people = f" So {facts.needs} people must approve it, not one." if (facts.needs or 0) > 1 else ""
     return _item("risk", NOTE, f"It touches something sensitive.{people}", _risk_words(facts.risks))
 
@@ -161,10 +174,14 @@ _RELEASE_NEXT: Mapping[str, Tuple[str, ...]] = {
 }
 
 
+# Who can, because it is not done here and a person who only approves can't do it.
+MERGES_IT = "Someone who works on the app's code merges it on GitHub"
+
+
 def _approval_steps(facts: ChangeFacts) -> List[str]:
     left = (facts.needs or 1) - len(facts.approved_by)
     who = f"{left} people approve it" if left > 1 else "One more person approves it" if facts.approved_by else "Someone approves it"
-    return [who, "It is merged into the app's main version" if facts.merges_itself else "Someone merges it on GitHub"]
+    return [who, "It is merged into the app's main version" if facts.merges_itself else MERGES_IT]
 
 
 def _next_check_steps(facts: ChangeFacts) -> List[str]:
@@ -219,7 +236,7 @@ def coming(facts: ChangeFacts, said: Said) -> List[str]:
         return _repair_steps(facts, said)
     if said.verdict != DONE or facts.release is not None:
         return []
-    return ["Someone merges it on GitHub" if facts.is_newest else "Someone merges it on GitHub, if nobody has yet"]
+    return [MERGES_IT if facts.is_newest else f"{MERGES_IT}, if nobody has yet"]
 
 
 # --- approve -------------------------------------------------------------------------------------------------------------------
@@ -340,6 +357,25 @@ def _whose(facts: ChangeFacts) -> str:
     return words.NO_GITHUB + _TRY_AGAIN if facts.is_silent else f"{_NOT_ITS_FAULT} Check it again."
 
 
+# What an admin has to change before a new check can say more. A check that took too long may pass the next time.
+_ONLY_SETTINGS = (SETUP_FAILED, NO_COMMAND, NO_FORKS)
+
+
+def fix_in_settings(facts: ChangeFacts, said: Said) -> Optional[str]:
+    """Who can put right, in the app's settings, what kept us from knowing. None when that is not where it is put right."""
+    if said.verdict != UNKNOWN or not facts.has_app or not facts.is_app_clear:
+        return None
+    outcome = facts.tests.outcome
+    if outcome == OUTCOME_PASSED_UNCOUNTED:
+        return EDITOR
+    return ADMIN if outcome == OUTCOME_NO_TESTS or (outcome == OUTCOME_COULD_NOT_CHECK and facts.tests.log.startswith(_ONLY_SETTINGS)) else None
+
+
+def merge_is_next(facts: ChangeFacts, said: Said) -> bool:
+    """It is approved, and what is left is done by a person on GitHub."""
+    return said.verdict == DONE and facts.approved and facts.release is None and not facts.is_over_there
+
+
 def _why_not_back(facts: ChangeFacts, reader: Reader, said: Said) -> Optional[str]:
     rules: Tuple[Tuple[Callable[[], bool], str], ...] = (
         (lambda: facts.sent_back is not None, "It was sent back already."),
@@ -407,4 +443,4 @@ def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = Non
     return "\n".join(lines)
 
 
-__all__ = ["approve", "as_it_stands", "check_again", "checked", "coming", "comment", "does", "send_back"]
+__all__ = ["approve", "as_it_stands", "check_again", "checked", "coming", "comment", "does", "fix_in_settings", "merge_is_next", "send_back"]

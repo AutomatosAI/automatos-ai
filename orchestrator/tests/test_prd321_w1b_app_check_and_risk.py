@@ -614,7 +614,7 @@ def test_evaluate_risk_routine_standard_and_no_text_can_lower_tier():
     assert evaluate_risk([DiffFile("docs/exploit.sh")], check_outcome=OUTCOME_PASSED).tier == TIER_STANDARD
     assert (
         evaluate_risk(
-            [DiffFile("docs/auth.md", previous_filename="src/auth.py", status="renamed")],
+            [DiffFile("docs/service.md", previous_filename="src/service.py", status="renamed")],
             check_outcome=OUTCOME_PASSED,
         ).tier
         == TIER_STANDARD
@@ -668,6 +668,7 @@ def test_app_risk_workflow_check_integration(db_session, monkeypatch):
     ans = asyncio.run(CATALOGUE["app.risk"].do(call))
     assert ans["tier"] == TIER_SENSITIVE and ans["is_sensitive"] is True
     assert "billing/charge.py" in ans["reasons"]
+    assert ans["looked_for"] == "payments\nsign-in\npersonal data" and set(ans) == set(CATALOGUE["app.risk"].spec.gives)
 
     # Binary file with changes==0, patch==None must classify as Sensitive
     bin_call = Call(

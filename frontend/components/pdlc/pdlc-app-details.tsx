@@ -106,6 +106,8 @@ export interface PdlcAppDetailsProps {
   readonly canAct: boolean
   readonly canManage: boolean
   readonly editing: boolean
+  /** The form was opened to say how the app is tested: the keyboard goes to that field. */
+  readonly atTests?: boolean
   readonly onEditing: (editing: boolean) => void
   /** How often a check that runs here is asked about. */
   readonly pollMs?: number
@@ -115,14 +117,16 @@ export interface PdlcAppDetailsProps {
 
 /** What an engineer sees of an app: its level, its branch's protection, the main baseline, and every field. */
 export function PdlcAppDetails(props: PdlcAppDetailsProps) {
-  const { app, protection, canAct, canManage, editing, onEditing, onChanged } = props
+  const { app, protection, canAct, canManage, editing, atTests = false, onEditing, onChanged } = props
   const form = useRef<HTMLDivElement>(null)
   // The form can be asked for from the top of the page, where it isn't seen: the page and the keyboard go to it.
   useEffect(() => {
     if (!editing) return
-    form.current?.scrollIntoView?.({ block: 'start' })
-    form.current?.querySelector<HTMLElement>('#pdlc-app-name')?.focus({ preventScroll: true })
-  }, [editing])
+    const field = form.current?.querySelector<HTMLElement>(atTests ? '#pdlc-app-check' : '#pdlc-app-name')
+    const top = atTests ? field : form.current
+    top?.scrollIntoView?.({ block: atTests ? 'center' : 'start' })
+    field?.focus({ preventScroll: true })
+  }, [editing, atTests])
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">

@@ -96,7 +96,7 @@ export function FirstVisit({ canAct, sandboxesEnabled, onSeeExample }: FirstVisi
       <ChecksOffNote enabled={sandboxesEnabled} />
       <ConnectCard canAct={canAct} />
       <section aria-label="After that" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-4">
-        <LaterCard title="Check a change" words="Find out whether a change is safe to release, in one sentence." />
+        <LaterCard title="Check a change" words="Find out whether a change is ready, in one sentence." />
         <LaterCard title="Build something new" words="Describe it, or point to a ticket. You approve it before it goes live." />
       </section>
       <AskAuto />

@@ -1,7 +1,8 @@
 """PRD-321 US-106: Deterministic PR risk-tier evaluator and `app.risk` workflow check.
 
 Evaluates risk strictly from changed file paths, lockfile diff URLs, test counts,
-diff completeness, and workspace-configured sensitive paths. Built-in Sensitive
+diff completeness, the parts of an app that are sensitive by their names
+(``sensitive_areas``), and workspace-configured sensitive paths. Built-in Sensitive
 rules cannot be disabled and no text in a diff, PR title, or commit message can
 ever lower a tier (PRD-321 §4.3).
 """
@@ -18,6 +19,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 from core.database.database import SessionLocal
+from services.pdlc import sensitive_areas
 from services.pdlc.app_check import OUTCOME_PASSED, find_pdlc_app
 from services.pdlc.test_integrity import (
     APP_YAML_PATH,
@@ -347,6 +349,7 @@ def _collect_path_reasons(
     for key, label in labels:
         if buckets[key]:
             reasons.append(f"{label}: {', '.join(buckets[key])}.")
+    reasons += sensitive_areas.reasons_for([path for df in diff_files for path in _paths_of(df)])
     return reasons, buckets["tests"]
 
 

@@ -126,6 +126,7 @@ def _app(app: PdlcApp, released: Optional[datetime], is_checking: bool, may_edit
     has_command = bool((app.check_command or "").strip())
     return {"id": str(app.id), "name": plain(app.name), "href": f"/pdlc/apps/{app.id}", **plain_apps.app_words(main, is_checking),
             "failing": plain_apps.failing(main), "fix": plain_apps.fix(main, is_checking=is_checking, has_command=has_command),
+            "fix_in_settings": plain_apps.fix_in_settings(main, is_checking=is_checking, has_command=has_command),
             "check_again": plain_apps.check_again(may=may_edit, is_checking=is_checking, has_command=has_command),
             "at": at, "at_text": said, "commit": None}
 

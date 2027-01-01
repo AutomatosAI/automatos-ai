@@ -44,6 +44,13 @@ function useFollowed(appId: string, check: FirstCheck): void {
   }, [followed, start, router, appId])
 }
 
+const TESTS = 'tests'
+
+/** `?settings=tests` opens the settings where its tests are set up: a change that could not be checked links to them. */
+function asksForSettings(): boolean {
+  return new URLSearchParams(window.location.search).get('settings') === TESTS
+}
+
 function StartButtons({ appId }: { readonly appId: string }) {
   const query = `?${new URLSearchParams({ app: appId }).toString()}`
   return (
@@ -59,11 +66,13 @@ interface AppSetupProps {
   readonly check: FirstCheck
   readonly onChanged: () => void
   readonly editing: boolean
+  /** The form was opened to say how the app is tested. */
+  readonly atTests: boolean
   readonly onEditing: (editing: boolean) => void
   readonly pollMs?: number
 }
 
-function AppSetup({ app, check, onChanged, editing, onEditing, pollMs }: AppSetupProps) {
+function AppSetup({ app, check, onChanged, editing, atTests, onEditing, pollMs }: AppSetupProps) {
   const canAct = useCanActPdlc()
   const canManage = useCanManagePdlc()
   const load = useCallback(() => getPdlcProtection(app.id), [app.id])
@@ -87,6 +96,7 @@ function AppSetup({ app, check, onChanged, editing, onEditing, pollMs }: AppSetu
           canAct={canAct}
           canManage={canManage}
           editing={editing}
+          atTests={atTests}
           onEditing={onEditing}
           pollMs={pollMs}
           onChanged={onChanged}
@@ -116,10 +126,16 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
   const canManage = useCanManagePdlc()
   const checksOn = status.sandboxes_enabled !== false
   const check = useFirstCheck(app.id, reload, pollMs)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(() => canAct && asksForSettings())
+  const [atTests, setAtTests] = useState(editing)
+  const edit = (next: boolean, tests = false) => {
+    setAtTests(tests)
+    setEditing(next)
+  }
   // Without either of these a check or a build can only be refused.
   const canStart = canAct && checksOn && Boolean(app.check_command)
   const words = home?.apps.find((one) => one.id === app.id) ?? null
+  const mayFix = words?.fix_in_settings === 'editor' ? canAct : canManage
   useFollowed(app.id, check)
   useScrollToHash(true)
   return (
@@ -137,11 +153,11 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         app={app}
         canManage={canManage}
         onConfirmed={(runnable) => { reload(); if (runnable && checksOn) void check.start() }}
-        onEdit={() => setEditing(true)}
+        onEdit={() => edit(true, true)}
       />
-      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} />
+      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} onSettings={mayFix ? () => edit(true, true) : null} />
       <AppChanges app={app} home={home} canCheck={canStart} />
-      <AppSetup app={app} check={check} onChanged={reload} editing={editing} onEditing={setEditing} pollMs={pollMs} />
+      <AppSetup app={app} check={check} onChanged={reload} editing={editing} atTests={atTests} onEditing={edit} pollMs={pollMs} />
     </FrontColumn>
   )
 }

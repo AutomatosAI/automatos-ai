@@ -35,6 +35,7 @@ const FAILED: Readonly<Record<ChangeAct, string>> = {
   refuse: 'Your answer was not saved.',
   send_back: 'It was not sent back.',
   check_again: 'The new check did not start.',
+  look_again: 'We could not look again.',
 }
 
 interface ChangeRead {
@@ -173,6 +174,9 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       if (!current.pr_url) return
       const next = await startProvePr({ pr_url: current.pr_url, app_id: current.app?.id })
       router.push(pdlcChangeHref(next.run_id) as never)
+    }),
+    lookAgain: () => void act('look_again', async () => {
+      await read()
     }),
   }
 

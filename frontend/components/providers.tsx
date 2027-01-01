@@ -50,7 +50,7 @@ const CLERK_LIGHT_VARIABLES = {
   colorInputText: '#1a1814',
   colorTextSecondary: '#5a5448',   // muted ink
   colorNeutral: '#1a1814',
-  colorDanger: '#c44a1a',          // burnt orange — consequence
+  colorDanger: '#a63a17',          // burnt orange — consequence (--destructive: 15 76% 37%)
 }
 
 // Matches `.studio.dark` tokens in app/globals.css:L290-L308.
@@ -64,7 +64,7 @@ const CLERK_DARK_VARIABLES = {
   colorInputText: '#f0e8db',
   colorTextSecondary: '#b0a38d',   // muted cream (--muted-foreground: 38 18% 62%)
   colorNeutral: '#f0e8db',
-  colorDanger: '#e86235',          // lifted burnt orange (--destructive: 15 80% 56%)
+  colorDanger: '#ea6d43',          // lifted burnt orange (--destructive: 15 80% 59%)
 }
 
 const CLERK_ELEMENTS = {

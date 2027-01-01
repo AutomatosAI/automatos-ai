@@ -49,7 +49,9 @@ REVIEW_STALE, REVIEW_INVALID, REVIEW_MISSING = "stale", "invalid", "missing"
 SAID_NO, BY_HAND, BROKE = "said_no", "by_hand", "broke"
 
 RELEASE_OF = "Release of "
-HEAD_SAFE, HEAD_NOT_YET, HEAD_UNKNOWN = "Safe to release", "Don't release this yet", "We can't tell if this is safe"
+# The best that is said of a change is what we know: that it passed what we looked at. It is no promise that nothing can go wrong.
+HEAD_SAFE, HEAD_PASSED = "Ready to approve", "It passed our checks"
+HEAD_NOT_YET, HEAD_UNKNOWN = "Don't release this yet", "We can't tell if this is safe"
 NEWER = "It was changed after we checked it. The new version has not been checked."
 NEWER_CHECK = "It was checked again later. Look at the newest check."
 NO_GITHUB = "We could not ask GitHub whether this is still the newest version."
@@ -105,6 +107,8 @@ class ChangeFacts:
     asked: Optional[Asked] = None
     sensitive: Optional[bool] = None
     risks: Tuple[str, ...] = ()
+    # The parts of the app that were looked for by name (``sensitive_areas``). None, for a run from before they were.
+    looked_for: Tuple[str, ...] = ()
     build: Optional[bool] = None
     alerts: Optional[bool] = None
     # Whether there is a newer version than the one checked. None: not known. ``is_silent``: GitHub was asked and did not answer.
@@ -315,7 +319,7 @@ def _judged(facts: ChangeFacts, reader: Reader) -> Said:
     if not facts.is_newest:
         tests = f"When we checked it, {tests[0].lower()}{tests[1:]}"  # Nobody asked GitHub since, so it may have been changed.
     looked = "" if facts.review != REVIEW_NONE else f" {NOBODY_LOOKED}"
-    return Said(SAFE, HEAD_SAFE, f"{tests}{looked}{_needs_words(facts, reader)}")
+    return Said(SAFE, HEAD_SAFE if facts.stage == APPROVAL else HEAD_PASSED, f"{tests}{looked}{_needs_words(facts, reader)}")
 
 
 def _needs_words(facts: ChangeFacts, reader: Reader) -> str:

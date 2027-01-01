@@ -36,7 +36,7 @@ afterEach(cleanup)
 
 const SAFE = inWords({
   verdict: 'safe',
-  headline: 'Safe to release',
+  headline: 'Ready to approve',
   why: 'None of its 48 tests failed.',
   checked: [
     { key: 'tests', state: 'ok', text: 'None of its 48 tests failed', items: [] },
@@ -108,14 +108,14 @@ describe('what the page says', () => {
     expect(screen.getByRole('alert').textContent).toContain('Could not load this change.')
     api.get.mockResolvedValue(makeProof({ in_words: SAFE }))
     fireEvent.click(again)
-    expect(await screen.findByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Ready to approve' })).toBeTruthy()
   })
 
   it('asks again while the check runs, and says the result aloud when there is one', async () => {
     await open(inWords({ verdict: 'checking', headline: 'Being checked', why: '' }), 5)
     expect(said()).toBe('Being checked')
     api.get.mockResolvedValue(makeProof({ in_words: SAFE }))
-    await waitFor(() => expect(said()).toBe('Safe to release'))
+    await waitFor(() => expect(said()).toBe('Ready to approve'))
     const then = api.get.mock.calls.length
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(api.get.mock.calls.length).toBe(then)
@@ -137,7 +137,7 @@ describe('what the page says', () => {
     ended = true
     expect(await screen.findByText('There is a newer version.')).toBeTruthy()
     watch.disconnect()
-    expect(said.join(' ')).not.toContain('Safe to release')
+    expect(said.join(' ')).not.toContain('Ready to approve')
   })
 
   it.each(['#scorecard', '#spec'])('opens the details for a link to %s', async (hash) => {
@@ -214,7 +214,7 @@ describe('approving', () => {
     await open({ ...SAFE, send_back: NOT_YET.send_back })
     expect(bar()).toBeNull()
     expect(screen.getByTestId('read-only-line').textContent).toContain('Ask an owner or admin')
-    expect(screen.getByRole('heading', { level: 2, name: 'Safe to release' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Ready to approve' })).toBeTruthy()
   })
 })
 
@@ -291,7 +291,7 @@ it('keeps the buttons at the foot of a phone screen, however long the page is', 
 
 describe('an approval that is not the last one', () => {
   const twice = { ...SAFE, approve: { ...SAFE.approve, still_needed: 2 } }
-  const after = (still_needed: number) => makeProof({ in_words: inWords({ verdict: 'safe', headline: 'Safe to release', approve: { ...SAFE.approve, may: false, why_not: 'You said yes already.', still_needed } }) })
+  const after = (still_needed: number) => makeProof({ in_words: inWords({ verdict: 'safe', headline: 'Ready to approve', approve: { ...SAFE.approve, may: false, why_not: 'You said yes already.', still_needed } }) })
 
   it.each([[1, 'One more is needed.'], [2, 'Two more are needed.']])('is never called approved while %i more must', async (left, words) => {
     await open(twice)
@@ -459,7 +459,7 @@ it('has an empty line for what is said aloud before there is anything to say', a
   const line = document.querySelector('p[role="status"].sr-only') as HTMLElement
   expect(line.textContent).toBe('')
   answer(makeProof({ in_words: SAFE }))
-  await waitFor(() => expect(line.textContent).toBe('Safe to release'))
+  await waitFor(() => expect(line.textContent).toBe('Ready to approve'))
   expect(line.isConnected).toBe(true)
 })
 

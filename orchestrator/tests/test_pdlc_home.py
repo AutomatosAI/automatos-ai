@@ -74,7 +74,7 @@ def test_what_waits_the_most_urgent_first(place):
         "what": "Add card payments", "made_by": "Alice", "at": failed.ended_at.isoformat(), "verdict": "not_yet", "headline": "Don't release this yet",
         "why": "2 of its 48 tests failed: sign in with saved password and sign in after reset.", "action": "See what to do", "ticket": None}
     last = page["waiting"][2]
-    assert (last["verdict"], last["headline"], last["action"]) == ("safe", "Safe to release", "Review and approve")
+    assert (last["verdict"], last["headline"], last["action"]) == ("safe", "Ready to approve", "Review and approve")
     assert last["why"] == "When we checked it, none of its 48 tests failed. Nobody has looked for security problems. It needs your approval."
 
 
@@ -198,7 +198,7 @@ def test_how_each_app_stands(place):
     assert [(one["name"], one["state"]) for one in apps] == [("Customer Portal", "working"), ("Labels", "checking"), ("Orders", "failing"), ("Queue", "not_checked")]
     assert apps[0] == {"id": str(place.app.id), "name": "Customer Portal", "href": f"/pdlc/apps/{place.app.id}", "state": "working", "commit": None,
                        "text": "Working. Its tests passed the last time we checked.", "at": "2026-12-19T10:00:00+00:00", "at_text": "Last checked",
-                       "failing": [], "fix": None, "check_again": {"may": True, "why_not": None}}
+                       "failing": [], "fix": None, "fix_in_settings": None, "check_again": {"may": True, "why_not": None}}
     assert (apps[3]["at"], apps[3]["at_text"]) == (None, None)
 
 
@@ -246,7 +246,7 @@ def test_a_passed_check_that_nobody_reviewed_says_so(place):
     assert words["verdict"] == "safe"
     states = {one["key"]: one["state"] for one in words["checked"]}
     assert states == {"tests": "ok", "asked_for": "unknown", "security": "unknown", "risk": "ok"}
-    assert words["next"] == ["Someone approves it", "Someone merges it on GitHub"]
+    assert words["next"] == ["Someone approves it", "Someone who works on the app's code merges it on GitHub"]
     assert words["approve"] == {
         "may": True, "card_id": words["approve"]["card_id"], "why_not": None, "still_needed": 1, "answer": "yes", "confirm_not_author": False,
         "does": "When you approve, we tell GitHub. Someone still has to merge it there. Automatos does not release it: that is a separate step."}
