@@ -672,9 +672,12 @@ describe('PdlcReviewBotPanel', () => {
 
 describe('what a review says to someone who does not read code', () => {
   it.each([
-    ['does not match', { verified: false, digest_valid: false, signature_status: 'invalid' }, true],
-    ['is only unsigned', { verified: false, digest_valid: true, signature_status: 'not_signed' }, false],
-  ])('warns in plain sight when its saved record %s: %s', async (_how, record, warned) => {
+    ['does not match', { verified: false, digest_valid: true, signature_status: 'altered' }, /^The saved record of this review does not match/],
+    ['does not match its own sum', { verified: false, digest_valid: false, signature_status: 'not_signed' }, /^The saved record of this review does not match/],
+    ['is signed with a key we do not have', { verified: false, digest_valid: true, signature_status: 'key_unknown' }, /^We cannot confirm that the saved record/],
+    ['is only unsigned', { verified: false, digest_valid: true, signature_status: 'not_signed' }, null],
+    ['is intact', { verified: true, digest_valid: true, signature_status: 'intact' }, null],
+  ])('says in plain sight what is wrong, and no more, when its saved record %s', async (_how, record, warning) => {
     const run = { ...SAMPLE_RUNS_RESPONSE.runs[0], attestation_event_id: 'evt-1' }
     api.get.mockImplementation(async (path: string) => {
       if (path.startsWith('/api/v1/pdlc/reviews/runs?')) return { ...SAMPLE_RUNS_RESPONSE, runs: [run] }
@@ -683,10 +686,13 @@ describe('what a review says to someone who does not read code', () => {
     })
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
     fireEvent.click(await screen.findByRole('button', { name: 'See what it found' }))
-    await screen.findByText(warned ? /^Check failed/ : 'Unsigned, digest intact')
-    const warning = screen.queryByText(/^The saved record of this review does not match/)
-    expect(Boolean(warning)).toBe(warned)
-    if (warning) expect(warning.closest('details')).toBeNull()
+    await screen.findByText(/^(Check failed|Unsigned|Verified)/)
+    const alerts = screen.queryAllByRole('alert')
+    expect(alerts).toHaveLength(warning ? 1 : 0)
+    if (warning) {
+      expect(alerts[0].textContent).toMatch(warning)
+      expect(alerts[0].closest('details')).toBeNull()
+    }
   })
 
   it.each([

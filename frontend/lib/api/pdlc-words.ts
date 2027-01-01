@@ -12,6 +12,10 @@ export type PdlcCheckedState = 'ok' | 'bad' | 'note' | 'unknown'
 /** Who may change what is missing in an app's settings. An admin may do all that an editor may. */
 export type PdlcSettingsRole = 'admin' | 'editor'
 
+/** What in an app's settings is missing: how its tests are run, how it is set up, where its tests write their results, and
+ * whether changes from someone else's copy are checked. */
+export type PdlcSettingsField = 'tests' | 'setup' | 'results' | 'forks'
+
 export interface PdlcChangeWords {
   readonly run_id: string
   readonly href: string
@@ -42,8 +46,8 @@ export interface PdlcAppWords {
   readonly failing?: readonly string[]
   /** What to do now, when the last check failed or couldn't be done. */
   readonly fix?: string | null
-  /** Who can put that right in the app's settings, when it is put right there. */
-  readonly fix_in_settings?: PdlcSettingsRole | null
+  /** What has to change in the app's settings, and who may change it, when it is put right there. */
+  readonly fix_in_settings?: { readonly field: PdlcSettingsField; readonly who: PdlcSettingsRole } | null
   readonly check_again?: { readonly may: boolean; readonly why_not: string | null }
 }
 
@@ -100,9 +104,15 @@ export interface PdlcChangeInWords extends PdlcChangeWords {
   /** Only GitHub didn't answer: looking again is enough, and nothing has to be tested again. */
   readonly look_again?: boolean
   /** Where what kept us from knowing is put right. This and the next: an older server doesn't send them. */
-  readonly settings?: { readonly href: string; readonly label: string; readonly who: PdlcSettingsRole } | null
-  /** The change where its code is. `is_next`: it is approved, and somebody merges it there now. */
-  readonly on_github?: { readonly href: string; readonly label: string; readonly is_next: boolean } | null
+  readonly settings?: {
+    readonly href: string
+    readonly label: string
+    readonly who: PdlcSettingsRole
+    /** The app was changed after this check, so a new one may say more. */
+    readonly changed_since: boolean
+  } | null
+  /** The change where its code is, for whoever merges it there. */
+  readonly on_github?: { readonly href: string; readonly label: string } | null
   /** The check that took the place of this one. */
   readonly newest?: { readonly href: string; readonly label: string } | null
 }

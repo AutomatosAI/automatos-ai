@@ -16,8 +16,8 @@ export function PdlcReviewsPage() {
     <div className="space-y-6 pb-24">
       <FrontHeader title="Reviews" lede="What the automatic code review found in your changes, and how strict it is." />
       <p className="max-w-[65ch] text-sm text-muted-foreground">
-        A check runs the app&apos;s tests. A review has an AI read the change for mistakes and security problems. It gives
-        advice, and does not stop a change by itself.
+        A check runs the app&apos;s tests. A review has an AI read the change for mistakes and security problems. What
+        it says counts the next time we show how that change stands, and it can hold the change back.
       </p>
       <LoadFailedNote error={error} loading={loading} onRetry={() => void reload()} />
       {!data && loading && <LoadingState label="Loading your apps" />}

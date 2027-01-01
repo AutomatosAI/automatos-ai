@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Collection, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 from uuid import UUID
 
@@ -373,19 +374,19 @@ def told(
 
 
 def _settings(one: Told) -> Optional[Dict[str, Any]]:
-    """Where what kept us from knowing is put right, and who can do that."""
-    who = plain_checks.fix_in_settings(one.facts, one.said)
-    if who is None or one.rows.app is None:
+    """Where what kept us from knowing is put right, and who can do that. ``changed_since``: somebody changed the app after this
+    check, so a new one may say more."""
+    found, app = plain_checks.fix_in_settings(one.facts, one.said), one.rows.app
+    if found is None or app is None:
         return None
-    return {"href": f"/pdlc/apps/{one.rows.app.id}?settings=tests", "label": "Open the app's settings", "who": who}
+    return {"href": f"/pdlc/apps/{app.id}?settings={found.field}", "label": "Open the app's settings", "who": found.who,
+            "changed_since": app.updated_at > datetime.fromisoformat(change_facts.at_of(one.run))}
 
 
-def _on_github(one: Told) -> Optional[Dict[str, Any]]:
-    """The change where its code is. ``is_next``: somebody merges it there now."""
-    url = _pr_url_for(one.run) or ""
-    if one.facts.kind == RELEASE or not url.startswith("https://"):
-        return None
-    return {"href": url, "label": "Open it on GitHub", "is_next": plain_checks.merge_is_next(one.facts, one.said)}
+def _on_github(run: WorkflowRun, facts: ChangeFacts) -> Optional[Dict[str, Any]]:
+    """The change where its code is."""
+    url = _pr_url_for(run) or ""
+    return {"href": url, "label": "Open it on GitHub"} if facts.kind != RELEASE and url.startswith("https://") else None
 
 
 def in_words(one: Told) -> Dict[str, Any]:
@@ -398,7 +399,7 @@ def in_words(one: Told) -> Dict[str, Any]:
         "check_again": plain_checks.check_again(facts, reader, said),
         # Another look is enough when only GitHub was silent: nothing has to be tested again.
         "look_again": said.verdict == plain_words.UNKNOWN and plain_words.waits_only_for_github(facts),
-        "settings": _settings(one), "on_github": _on_github(one),
+        "settings": _settings(one), "on_github": _on_github(one.run, facts),
         "newest": {"href": f"/pdlc/changes/{one.rows.newest_check}", "label": "Open the newest check"} if one.rows.newest_check is not None else None,
     }
 

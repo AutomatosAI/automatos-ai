@@ -21,7 +21,7 @@ const TERMINAL_STATUSES = new Set(['merged', 'rejected', 'superseded'])
 
 export function canProposePr(item: PdlcCompoundLearning): boolean {
   if (item.decision === 'REJECT' || item.decision === 'HOLD_FOR_HUMAN') return false
-  if (TERMINAL_STATUSES.has(item.status)) return false
+  if (TERMINAL_STATUSES.has(item.status) || item.status === 'applied_to_memory') return false
   if (item.decision === 'SUPERSEDE_REQUIRED' && item.supersede_approval_grant_id == null) return false
   return true
 }

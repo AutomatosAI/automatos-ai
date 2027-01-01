@@ -3,7 +3,7 @@
 Pure functions, under the same rule as ``plain_words``: what is not known is said to be not known."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from services.pdlc.app_check import (
     CANCELLED,
@@ -21,8 +21,16 @@ from services.pdlc.plain_words import Suite, tests_words
 
 WORKING, FAILING, CHECKING, NOT_CHECKED = "working", "failing", "checking", "not_checked"
 MOST_NAMES = 10
-# Who may change what is missing in an app's settings. An admin may do all that an editor may.
-ADMIN, EDITOR = "admin", "editor"
+
+
+class Setting(NamedTuple):
+    """What is missing in an app's settings. ``who`` may change it: an admin may do all that an editor may."""
+
+    field: str
+    who: str
+
+
+HOW_TESTED, HOW_SET_UP, FORKS, RESULTS = Setting("tests", "admin"), Setting("setup", "admin"), Setting("forks", "admin"), Setting("results", "editor")
 _THEN = ", and then it can be checked again."
 _TELL_HOW = f"An owner or admin has to say in the app's settings how to run its tests{_THEN}"
 _WORDS: Mapping[str, str] = {
@@ -90,16 +98,17 @@ def check_again(*, may: bool, is_checking: bool, has_command: bool) -> Dict[str,
     return {"may": no is None, "why_not": no}
 
 
-def fix_in_settings(main: Optional[Mapping[str, Any]], *, is_checking: bool, has_command: bool) -> Optional[str]:
-    """Who can put it right in the app's settings, when that is what has to be done: an admin, or an editor too."""
+def fix_in_settings(main: Optional[Mapping[str, Any]], *, is_checking: bool, has_command: bool) -> Optional[Setting]:
+    """What has to be put right in the app's settings, when that is what has to be done."""
     main = main or {}
     if is_checking or not has_command:  # Without a command the page asks for one in its own part, in one press.
         return None
     outcome = main.get("outcome")
     if outcome == OUTCOME_PASSED_UNCOUNTED:
-        return EDITOR
-    needs_admin = outcome == OUTCOME_NO_TESTS or (outcome == OUTCOME_COULD_NOT_CHECK and main.get("why") in (SETUP_FAILED, NO_COMMAND))
-    return ADMIN if needs_admin else None
+        return RESULTS
+    if outcome == OUTCOME_NO_TESTS:
+        return HOW_TESTED
+    return {SETUP_FAILED: HOW_SET_UP, NO_COMMAND: HOW_TESTED}.get(str(main.get("why"))) if outcome == OUTCOME_COULD_NOT_CHECK else None
 
 
-__all__ = ["app_words", "check_again", "failing", "fix", "fix_in_settings"]
+__all__ = ["FORKS", "HOW_SET_UP", "HOW_TESTED", "RESULTS", "Setting", "app_words", "check_again", "failing", "fix", "fix_in_settings"]

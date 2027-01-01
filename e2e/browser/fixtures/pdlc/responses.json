@@ -63,7 +63,10 @@
         "at_text": null,
         "failing": [],
         "fix": "Say in the app's settings how to run its tests.",
-        "fix_in_settings": "admin",
+        "fix_in_settings": {
+          "field": "tests",
+          "who": "admin"
+        },
         "check_again": {
           "may": true,
           "why_not": null
@@ -350,12 +353,12 @@
       "settings": {
         "href": "/pdlc/apps/app-1?settings=tests",
         "label": "Open the app's settings",
-        "who": "admin"
+        "who": "admin",
+        "changed_since": false
       },
       "on_github": {
         "href": "https://github.com/acme/portal/pull/42",
-        "label": "Open it on GitHub",
-        "is_next": false
+        "label": "Open it on GitHub"
       }
     }
   },

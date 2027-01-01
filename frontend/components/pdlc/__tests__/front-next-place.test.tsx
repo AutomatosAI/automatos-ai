@@ -60,9 +60,9 @@ const NO_TESTS = inWords({
   verdict: 'could_not_check', headline: "We can't tell if this is safe", why: 'We found no tests to run.',
   send_back: { may: false, to: 'Sam', why_not: "An owner or admin has to say in the app's settings how to run its tests.", preview: '', sent_at: null },
   check_again: { may: true, why_not: null },
-  settings: { href: '/pdlc/apps/app-1?settings=tests', label: "Open the app's settings", who: 'admin' },
+  settings: { href: '/pdlc/apps/app-1?settings=tests', label: "Open the app's settings", who: 'admin', changed_since: false },
 })
-const ON_GITHUB = { href: 'https://github.com/acme/portal/pull/42', label: 'Open it on GitHub', is_next: false }
+const ON_GITHUB = { href: 'https://github.com/acme/portal/pull/42', label: 'Open it on GitHub' }
 
 describe('a change whose app has to be set up first', () => {
   it('leads to the settings with the loud button, and a new check stays quiet', async () => {
@@ -87,6 +87,12 @@ describe('a change whose app has to be set up first', () => {
   })
 })
 
+it('asks for a new check first once the app was changed after the last one', async () => {
+  await openChange({ ...NO_TESTS, settings: { ...NO_TESTS.settings!, changed_since: true } })
+  expect(names()).toEqual(['Check again', "Open the app's settings"])
+  expect(louds()).toEqual(['Check again'])
+})
+
 describe('a change that only GitHub was silent about', () => {
   const SILENT = { ...NO_TESTS, settings: null, look_again: true, why: 'We could not ask GitHub.' }
 
@@ -99,68 +105,58 @@ describe('a change that only GitHub was silent about', () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it('keeps what is on the page when that fails too, and says so', async () => {
+  it('says so beside the buttons when GitHub is silent again, and not once it answers', async () => {
+    await openChange(SILENT)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    const said = await screen.findByText(/^GitHub still has not answered\./)
+    expect(said.closest('[role="alert"]')).toBeTruthy()
+    expect(screen.getByTestId('change-buttons').parentElement?.contains(said)).toBe(true)
+    api.get.mockResolvedValue(makeProof({ in_words: inWords({ verdict: 'safe', headline: 'Ready to approve' }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByRole('heading', { level: 2, name: 'Ready to approve' })
+    expect(screen.queryByText(/^GitHub still/)).toBeNull()
+  })
+
+  it('keeps what is on the page when that fails too, and says so beside the buttons', async () => {
     await openChange(SILENT)
     api.get.mockRejectedValue(new Error('down'))
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText(/^Could not load this change\./)).toBeTruthy()
+    expect(await screen.findByText(/^We could not look again\./)).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: NO_TESTS.headline })).toBeTruthy()
   })
 })
 
 describe('where a change is merged', () => {
-  const APPROVED = inWords({ verdict: 'finished', headline: 'Approved', on_github: { ...ON_GITHUB, is_next: true }, check_again: { may: true, why_not: null } })
   const WAITS = inWords({
     verdict: 'safe', headline: 'Ready to approve', on_github: ON_GITHUB,
     approve: { may: true, card_id: 77, why_not: null, still_needed: 1, does: 'We tell GitHub.', answer: 'yes', confirm_not_author: false },
   })
+  const github = () => screen.getByRole('link', { name: /^Open it on GitHub/ })
 
-  it('is the loud button once it is approved, in a tab of its own', async () => {
-    await openChange(APPROVED)
-    expect(louds()).toEqual(['Open it on GitHub (opens in a new tab)'])
-    const link = screen.getByRole('link', { name: /^Open it on GitHub/ })
-    expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual([ON_GITHUB.href, '_blank', 'noopener noreferrer'])
+  it.each(['admin', 'editor', 'viewer'] as const)('is a quiet link for %s, in a tab of its own: merging is not for everybody', async (role) => {
+    member.role = role
+    await openChange(WAITS)
+    expect([github().getAttribute('href'), github().getAttribute('target'), github().getAttribute('rel')]).toEqual([ON_GITHUB.href, '_blank', 'noopener noreferrer'])
+    expect([isLoud(github()), bar().includes(github())]).toEqual([false, false])
   })
 
-  it('is offered right after the approval, before the way back', async () => {
+  it('is offered right after the approval too, where the way back stays the loud one', async () => {
     await openChange(WAITS)
-    expect(louds()).toEqual(['Approve'])
     api.post.mockResolvedValue({})
-    api.get.mockResolvedValue(makeProof({ in_words: { ...APPROVED, approve: { ...APPROVED.approve, still_needed: 0 } } }))
+    api.get.mockResolvedValue(makeProof({ in_words: { ...WAITS, verdict: 'checking', approve: { ...WAITS.approve, may: false, still_needed: 0 } } }))
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await screen.findByRole('heading', { level: 1, name: 'Approved' })
-    const links = screen.getAllByRole('link')
-    expect(links.map((one) => one.textContent)).toEqual(['Open it on GitHub (opens in a new tab)', 'Back to Apps'])
-    expect(links.map(isLoud)).toEqual([true, false])
-  })
-
-  it('is not offered after an approval that is not the last one', async () => {
-    await openChange({ ...WAITS, approve: { ...WAITS.approve, still_needed: 2 } })
-    api.post.mockResolvedValue({})
-    api.get.mockResolvedValue(makeProof({ in_words: { ...WAITS, approve: { ...WAITS.approve, may: false, still_needed: 1 } } }))
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
-    await screen.findByRole('heading', { level: 1, name: /^Your approval is saved/ })
-    expect(screen.queryByRole('link', { name: /GitHub/ })).toBeNull()
-  })
-
-  it('is a quiet link before that, and for who may only look', async () => {
-    await openChange(WAITS)
-    expect(screen.getAllByRole('link', { name: /^Open it on GitHub/ })).toHaveLength(1)
-    cleanup()
-    member.role = 'viewer'
-    await openChange(APPROVED)
-    expect(bar()).toEqual([])
-    expect(screen.getAllByRole('link', { name: /^Open it on GitHub/ })).toHaveLength(1)
+    expect(screen.getAllByRole('link').map((one) => [one.textContent, isLoud(one)])).toEqual([['Open it on GitHub (opens in a new tab)', false], ['Back to Apps', true]])
   })
 })
 
 describe('the app, when its settings are what to change', () => {
   const LAST = { ...PORTAL, main_baseline: { ...PORTAL.main_baseline, outcome: 'no tests found' } }
-  const STUCK = appWords({ state: 'not_checked', text: 'Not checked yet. We found no tests to run.', fix: 'Say how to run its tests.', fix_in_settings: 'admin', check_again: { may: true, why_not: null } })
+  const STUCK = appWords({ state: 'not_checked', text: 'Not checked yet. We found no tests to run.', fix: 'Say how to run its tests.', fix_in_settings: { field: 'tests', who: 'admin' }, check_again: { may: true, why_not: null } })
 
-  async function openApp(address = '/pdlc/apps/app-1') {
+  async function openApp(address = '/pdlc/apps/app-1', stuck = STUCK) {
     window.history.replaceState(null, '', address)
-    api.get.mockImplementation(answers(appPageRoutes({ '/api/v1/pdlc/apps/app-1': LAST, '/api/v1/pdlc/home': home({ apps: [STUCK] }) })))
+    api.get.mockImplementation(answers(appPageRoutes({ '/api/v1/pdlc/apps/app-1': LAST, '/api/v1/pdlc/home': home({ apps: [stuck] }) })))
     render(<PdlcAppPage appId="app-1" status={STATUS_ON} pollMs={0} />)
     await screen.findByRole('region', { name: 'The last check' })
   }
@@ -176,9 +172,46 @@ describe('the app, when its settings are what to change', () => {
     expect(command()?.closest('details')?.open).toBe(true)
   })
 
+  it('goes there again when it is pressed again, also after the part was closed by hand', async () => {
+    await openApp('/pdlc/apps/app-1?settings=tests')
+    await waitFor(() => expect(document.activeElement).toBe(command()))
+    const part = command()?.closest('details') as HTMLDetailsElement
+    part.open = false
+    const settings = screen.getByRole('button', { name: "Open the app's settings" })
+    settings.focus()
+    fireEvent.click(settings)
+    expect([part.open, document.activeElement === command()]).toEqual([true, true])
+  })
+
+  it('has one loud button, and after a change here that is a new check', async () => {
+    await openApp()
+    const loud = () => [...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)
+    expect(loud()).toEqual(["Open the app's settings"])
+    fireEvent.click(screen.getByRole('button', { name: "Open the app's settings" }))
+    fireEvent.change(command() as HTMLInputElement, { target: { value: 'npm run test:all' } })
+    api.patch.mockResolvedValue(LAST)
+    fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
+    await waitFor(() => expect(loud()).toContain('Check again'))
+    expect(loud()).not.toContain("Open the app's settings")
+  })
+
+  it.each([['setup', '#pdlc-app-setup'], ['forks', '#pdlc-app-forks'], ['results', '#pdlc-app-junit']] as const)('opens them at %s for the link that names it', async (field, where) => {
+    await openApp(`/pdlc/apps/app-1?settings=${field}`)
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector(where)))
+    expect(window.location.search).toBe('')
+  })
+
   it('opens them by itself for the link of a change', async () => {
     await openApp('/pdlc/apps/app-1?settings=tests')
     await waitFor(() => expect(document.activeElement).toBe(command()))
+  })
+
+  it('opens them at where its tests write their results for an editor, who may change that', async () => {
+    member.role = 'editor'
+    await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'results', who: 'editor' } })
+    fireEvent.click(screen.getByRole('button', { name: "Open the app's settings" }))
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('pdlc-app-junit')))
+    expect(command()).toBeDisabled()
   })
 
   it('has no such button for who may not change that', async () => {

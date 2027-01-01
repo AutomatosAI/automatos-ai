@@ -111,7 +111,7 @@ A change is sensitive when any of these is true. The first six are built in and 
 - It touches what judges the change: `.automatos/`, `CODEOWNERS`, or instruction files that agents read, such as `AGENTS.md`.
 - A lockfile points to a source that it did not point to before.
 - The diff could not be read whole: cut short, too large, or binary.
-- It touches payments, sign-in or personal data. This goes by the names of its files and folders (`services/pdlc/sensitive_areas.py`), so it can miss one. Documents, styles and pictures do not count. The page says what was looked for, and how.
+- It touches payments, sign-in or personal data. This goes by the names of its files and folders (`services/pdlc/sensitive_areas.py`), so it can miss one. Documents, styles, pictures and translations do not count. The page says what was looked for, and how.
 - It touches a path on the workspace's own list.
 
 An agent may raise the tier and say why. Nothing in a run can lower it. No tier starts with no approval.

@@ -59,6 +59,15 @@ interface Attestation {
 /** The record of a review is unsigned on an installation without a key: that is no sign that anyone changed it. */
 const isUnsigned = (att: PdlcReviewAttestationResponse): boolean => att.digest_valid && att.signature_status === 'not_signed'
 
+/** What everybody has to know about the record of a review. A key that is missing here is no sign that anyone changed it. */
+function recordWarning(att: PdlcReviewAttestationResponse): string | null {
+  if (!att.digest_valid || att.signature_status === 'altered') {
+    return "The saved record of this review does not match what was saved at the time. Don't rely on it: ask an engineer to look."
+  }
+  if (att.verified || isUnsigned(att)) return null
+  return 'We cannot confirm that the saved record of this review is unchanged. Ask an engineer to look.'
+}
+
 function useAttestation(runId: string, eventId?: string | null): Attestation {
   const [att, setAtt] = useState<PdlcReviewAttestationResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -267,17 +276,13 @@ export function ReviewRunRow(props: ReviewRunRowProps) {
   const { run, name, expanded, detail, detailLoading, detailError, onRetryDetail } = props
   const reviewUrl = safeHttpsUrl(run.review_url)
   const attestation = useAttestation(run.run_id, expanded ? detail?.attestation_event_id : null)
-  const changed = attestation.att !== null && !attestation.att.verified && !isUnsigned(attestation.att)
+  const warning = attestation.att ? recordWarning(attestation.att) : null
   return (
     <article aria-label={`Review of ${name.charAt(0).toLowerCase()}${name.slice(1)}`} className="bg-card">
       <RowHead run={run} name={name} expanded={expanded} onToggle={props.onToggle} />
       {expanded && (
         <div data-testid={`pdlc-review-findings-${run.run_id}`} className="space-y-3 border-t border-border bg-muted/20 pb-3">
-          {changed && (
-            <p role="alert" className="bg-destructive/10 p-3 text-sm text-destructive">
-              The saved record of this review does not match what was saved at the time. Don&apos;t rely on it: ask an engineer to look.
-            </p>
-          )}
+          {warning && <p role="alert" className="bg-destructive/10 p-3 text-sm text-destructive">{warning}</p>}
           <Findings detail={detail} loading={detailLoading} error={detailError} onRetry={onRetryDetail} />
           <div className="space-y-3 px-3">
             {reviewUrl && (

@@ -220,7 +220,7 @@ function EngineerChoices({ config, ignorePathsText, onConfigChange, onIgnorePath
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        The built-in review gives advice only: it does not read the lenses or the block setting below. Only a mention or a
+        The built-in review comments on GitHub and never fails its own check there, and it does not read the lenses below. What it finds can still hold back a check of the same change here. Only a mention or a
         reviewer request starts it by itself.
       </p>
       <CheckboxOptionGrid

@@ -23,19 +23,21 @@ export interface PdlcPage {
   readonly path: string
   /** The title of the page with the sample data in it. */
   readonly title: string
+  /** Words of the sample data, or of a part that needs it: they are there only once the page has what it asked for. */
+  readonly shows: string
 }
 
 export const PDLC_PAGES: readonly PdlcPage[] = [
-  { path: '/pdlc', title: 'Apps' },
-  { path: '/pdlc/apps/app-1', title: 'Customer Portal' },
-  { path: '/pdlc/changes/run-42', title: 'Add card payments' },
-  { path: '/pdlc/check', title: 'Check a change' },
-  { path: '/pdlc/build', title: 'Build something new' },
-  { path: '/pdlc/connect', title: 'Connect an app' },
-  { path: '/pdlc/reviews', title: 'Reviews' },
-  { path: '/pdlc/compound', title: 'Lessons' },
-  { path: '/pdlc/targets', title: 'Hosting' },
-  { path: '/pdlc/settings', title: 'Who approves' },
+  { path: '/pdlc', title: 'Apps', shows: 'Customer Portal' },
+  { path: '/pdlc/apps/app-1', title: 'Customer Portal', shows: 'We found no tests to run.' },
+  { path: '/pdlc/changes/run-42', title: 'Add card payments', shows: 'We found no tests to run.' },
+  { path: '/pdlc/check', title: 'Check a change', shows: 'Customer Portal' },
+  { path: '/pdlc/build', title: 'Build something new', shows: 'Customer Portal' },
+  { path: '/pdlc/connect', title: 'Connect an app', shows: 'acme-alex' },
+  { path: '/pdlc/reviews', title: 'Reviews', shows: 'A charge can be taken twice.' },
+  { path: '/pdlc/compound', title: 'Lessons', shows: 'Ask the payment service once' },
+  { path: '/pdlc/targets', title: 'Hosting', shows: 'No hosting connected' },
+  { path: '/pdlc/settings', title: 'Who approves', shows: 'Who has to approve' },
 ]
 
 /** The sample answer's key for an address, or null for one that is not these pages' own. */

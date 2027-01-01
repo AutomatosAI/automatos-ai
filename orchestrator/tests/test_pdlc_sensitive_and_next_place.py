@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
 from config import config
 from services.pdlc import plain_checks, plain_words as words
+from services.pdlc.change_facts import at_of
 from services.pdlc.risk import TIER_ROUTINE, TIER_SENSITIVE, TIER_STANDARD, DiffFile, evaluate_risk
 from services.pdlc.sensitive_areas import LABELS, PAYMENTS, PERSONAL, SIGN_IN, areas_of
 from services.workflow_engine.checks import CATALOGUE
@@ -54,6 +56,11 @@ def _approved(place, **fields):
     ("lib/OAuth2Client.ts", (SIGN_IN,)), ("lib/2fa.ts", (SIGN_IN,)), ("pkg/apiKey.go", (SIGN_IN,)), ("config/credentials.yml", (SIGN_IN,)),
     ("src/address/form.tsx", (PERSONAL,)), ("models/user.py", (PERSONAL,)), ("src/users/list.ts", (PERSONAL,)), ("user.service.ts", (PERSONAL,)),
     ("Customers/Export.cs", (PERSONAL,)), ("auth/profile.py", (SIGN_IN, PERSONAL)),
+    ("src/LogInForm.tsx", (SIGN_IN,)), ("app/log_in.py", (SIGN_IN,)), ("authorizer.py", (SIGN_IN,)), ("middleware/authenticated.ts", (SIGN_IN,)),
+    ("api/passwordreset.py", (SIGN_IN,)), ("src/userauth.py", (SIGN_IN,)), ("secrets.txt", (SIGN_IN,)), ("app/login/page.mdx", (SIGN_IN,)),
+    ("services/pay/run.py", (PAYMENTS,)), ("lib/charges.rb", (PAYMENTS,)), ("src/paymentwebhook.py", (PAYMENTS,)),
+    ("app/controllers/users_controller.rb", (PERSONAL,)), ("src/UserService.java", (PERSONAL,)), ("src/userRepository.ts", (PERSONAL,)),
+    ("CustomerDto.cs", (PERSONAL,)), ("db/migrate/2020_create_users.rb", (PERSONAL,)), ("src/shippingAddress.ts", (PERSONAL,)),
 ])
 def test_a_file_is_sensitive_by_its_own_name_or_its_folders(path, areas):
     assert areas_of(path) == areas
@@ -65,6 +72,7 @@ def test_a_file_is_sensitive_by_its_own_name_or_its_folders(path, areas):
 @pytest.mark.parametrize("path", [
     "src/author.py", "authors/list.py", "apps/customer-portal/src/index.ts", "src/UserMenu.tsx", "src/profiler.py", "design/tokens.ts",
     "src/signal/in.ts", "src/designer.ts", "src/accountant.ts", "src/checkouts.css", "src/card.tsx", "src/keys/shortcut.ts",
+    "src/net/ip_address.py", "src/build_profiles.py", "src/logInfo.ts", "src/session_length_chart.ts", "public/locales/en/login.json",
 ])
 def test_a_name_that_only_looks_like_one_is_not(path):
     assert areas_of(path) == ()
@@ -137,16 +145,29 @@ def test_a_change_that_nobody_can_approve_now_is_not_called_ready_to_approve():
 
 # --- where the next thing is done -------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize(("tests", "who"), [
-    (suite("no tests found"), "admin"), (suite("passed (uncounted)"), "editor"),
-    (suite("could not check", log="App has no check_command configured."), "admin"), (suite("could not check", log="Setup command failed (exit 1)."), "admin"),
+@pytest.mark.parametrize(("tests", "field", "who"), [
+    (suite("no tests found"), "tests", "admin"), (suite("passed (uncounted)"), "results", "editor"),
+    (suite("could not check", log="App has no check_command configured."), "tests", "admin"),
+    (suite("could not check", log="Setup command failed (exit 1)."), "setup", "admin"),
+    (suite("could not check", log="Pull requests from forks are disabled for this app."), "forks", "admin"),
     # A new check may pass, so that comes first.
-    (suite("could not check", log="App check timed out."), None), (suite("could not check", log="boom"), None),
-    (suite("failed", failed=("tests.test_login::test_sign_in",)), None), (suite(), None),
+    (suite("could not check", log="App check timed out."), None, None), (suite("could not check", log="boom"), None, None),
+    (suite("failed", failed=("tests.test_login::test_sign_in",)), None, None), (suite(), None, None),
 ])
-def test_what_is_put_right_in_the_settings_links_to_them(place, github, tests, who):
+def test_what_is_put_right_in_the_settings_links_to_that_field(place, github, tests, field, who):
     found = _words(place, place.check(tests))["settings"]
-    assert found == (None if who is None else {"href": f"/pdlc/apps/{place.app.id}?settings=tests", "label": "Open the app's settings", "who": who})
+    if who is None:
+        assert found is None
+        return
+    assert found == {"href": f"/pdlc/apps/{place.app.id}?settings={field}", "label": "Open the app's settings", "who": who, "changed_since": found["changed_since"]}
+
+
+@pytest.mark.parametrize(("minutes", "changed"), [(-1, False), (1, True)])
+def test_settings_that_were_changed_after_the_check_are_said_to_be(place, github, minutes, changed):
+    run = place.check(suite("no tests found"))
+    place.app.updated_at = datetime.fromisoformat(at_of(run)) + timedelta(minutes=minutes)
+    place.db.flush()
+    assert _words(place, run)["settings"]["changed_since"] is changed
 
 
 def test_an_app_that_is_gone_has_no_settings_to_open(place, github):
@@ -156,27 +177,23 @@ def test_an_app_that_is_gone_has_no_settings_to_open(place, github):
     assert _words(place, run)["settings"] is None
 
 
-@pytest.mark.parametrize(("main", "who"), [
-    ({"outcome": "no tests found"}, "admin"), ({"outcome": "passed (uncounted)"}, "editor"), ({"outcome": "could not check", "why": "Setup command failed"}, "admin"),
-    ({"outcome": "could not check", "why": "App check timed out"}, None), ({"outcome": "could not check"}, None), ({"outcome": "failed", "tests_run": 2}, None),
-    ({"outcome": "passed", "tests_run": 2}, None), (None, None),
+@pytest.mark.parametrize(("main", "field", "who"), [
+    ({"outcome": "no tests found"}, "tests", "admin"), ({"outcome": "passed (uncounted)"}, "results", "editor"),
+    ({"outcome": "could not check", "why": "Setup command failed"}, "setup", "admin"),
+    ({"outcome": "could not check", "why": "App check timed out"}, None, None), ({"outcome": "could not check"}, None, None),
+    ({"outcome": "failed", "tests_run": 2}, None, None), ({"outcome": "passed", "tests_run": 2}, None, None), (None, None, None),
 ])
-def test_an_app_says_whether_its_settings_are_what_to_change(place, main, who):
+def test_an_app_says_what_in_its_settings_has_to_change(place, main, field, who):
     place.app.main_baseline = main
-    assert place.client("admin").get(HOME).json()["apps"][0]["fix_in_settings"] == who
+    found = place.client("admin").get(HOME).json()["apps"][0]["fix_in_settings"]
+    assert found == ({"field": field, "who": who} if who else None)
 
 
-def test_after_the_approval_the_change_links_to_where_it_is_merged(place, github):
-    run = _approved(place)
+def test_a_change_links_to_where_it_is_merged_before_its_approval_and_after(place, github):
     link = {"href": "https://github.com/acme/portal/pull/42", "label": "Open it on GitHub"}
-    words_now = _words(place, run)
-    assert words_now["on_github"] == {**link, "is_next": True} and words_now["next"] == ["Someone who works on the app's code merges it on GitHub"]
-    github.says[READ] = {"state": "closed", "merged": True, "head": {"sha": COMMIT}, "base": {"ref": "main"}}
-    assert _words(place, run)["on_github"] == {**link, "is_next": False}
-
-
-def test_before_the_approval_the_link_is_there_and_is_not_the_next_step(place, github):
-    assert _words(place, place.check(waits=True))["on_github"]["is_next"] is False
+    assert _words(place, place.check(waits=True))["on_github"] == link
+    after = _words(place, _approved(place))
+    assert after["on_github"] == link and after["next"] == ["Someone who works on the app's code merges it on GitHub"]
 
 
 @pytest.mark.parametrize("address", ["javascript:alert(1)", "http://github.com/acme/portal/pull/42"])

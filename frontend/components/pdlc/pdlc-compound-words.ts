@@ -35,7 +35,7 @@ export function lessonBadge({ status, decision, proposed_pr_url: proposed }: Pdl
   if (ENDED[status]) return ENDED[status]
   if (status === 'rejected') return decision === 'REJECT' ? OPEN.REJECT : { words: 'Dropped', status: 'neutral' }
   if (status === 'patch_proposed') {
-    return { words: proposed ? 'Proposed, not in the rules yet' : 'Written out, not in the rules yet', status: 'info' }
+    return { words: proposed ? 'Proposed' : 'Written out', status: 'info' }
   }
   return OPEN[decision] ?? { words: 'We could not tell where this stands', status: 'neutral' }
 }
@@ -76,7 +76,7 @@ function keepDoes(item: PdlcCompoundLearning): string {
 }
 
 function writtenOut(item: PdlcCompoundLearning): string {
-  if (item.proposed_pr_url) return 'The change is proposed. It is not in the rules until someone merges it.'
+  if (item.proposed_pr_url) return 'The change is proposed. Someone has to merge it on GitHub, and we have not heard yet that they did.'
   return 'The change is not in the rules yet: someone has to add it. Press Keep to see the text again, under Details for engineers.'
 }
 

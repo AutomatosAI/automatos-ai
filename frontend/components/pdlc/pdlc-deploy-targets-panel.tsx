@@ -35,7 +35,7 @@ const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: stri
 
 /** Releases are carried out by an Executor, which is not one of the places listed here. */
 const RELEASED_ELSEWHERE =
-  'Releases can also go out through a system that is not listed here, so your app can say Released while this is empty.'
+  'Releases can also go out through a system that is not listed here, so a change can say Released while this is empty.'
 
 function resolveProviderConnectHref(
   providers: readonly PdlcDeployTargetProviderRecord[],

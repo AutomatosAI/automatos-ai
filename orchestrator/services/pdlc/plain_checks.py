@@ -19,7 +19,7 @@ from services.pdlc.app_check import (
     SETUP_FAILED,
     TOOK_TOO_LONG,
 )
-from services.pdlc.plain_apps import ADMIN, EDITOR
+from services.pdlc.plain_apps import FORKS, HOW_SET_UP, HOW_TESTED, RESULTS, Setting
 from services.pdlc.plain_text import MAX_ITEMS, code_span, few, listed, quoted
 from services.pdlc.plain_words import DONE, NOT_YET, PROVE, RELEASE, SAFE, TICKET, UNKNOWN, ChangeFacts, Reader, Said
 
@@ -357,23 +357,18 @@ def _whose(facts: ChangeFacts) -> str:
     return words.NO_GITHUB + _TRY_AGAIN if facts.is_silent else f"{_NOT_ITS_FAULT} Check it again."
 
 
-# What an admin has to change before a new check can say more. A check that took too long may pass the next time.
-_ONLY_SETTINGS = (SETUP_FAILED, NO_COMMAND, NO_FORKS)
+# What has to change before a new check can say more, by what the log begins with. One that took too long may pass the next time.
+_ONLY_SETTINGS: Mapping[str, Setting] = {SETUP_FAILED: HOW_SET_UP, NO_COMMAND: HOW_TESTED, NO_FORKS: FORKS}
 
 
-def fix_in_settings(facts: ChangeFacts, said: Said) -> Optional[str]:
-    """Who can put right, in the app's settings, what kept us from knowing. None when that is not where it is put right."""
+def fix_in_settings(facts: ChangeFacts, said: Said) -> Optional[Setting]:
+    """What in the app's settings kept us from knowing. None when that is not where it is put right."""
     if said.verdict != UNKNOWN or not facts.has_app or not facts.is_app_clear:
         return None
     outcome = facts.tests.outcome
-    if outcome == OUTCOME_PASSED_UNCOUNTED:
-        return EDITOR
-    return ADMIN if outcome == OUTCOME_NO_TESTS or (outcome == OUTCOME_COULD_NOT_CHECK and facts.tests.log.startswith(_ONLY_SETTINGS)) else None
-
-
-def merge_is_next(facts: ChangeFacts, said: Said) -> bool:
-    """It is approved, and what is left is done by a person on GitHub."""
-    return said.verdict == DONE and facts.approved and facts.release is None and not facts.is_over_there
+    if outcome == OUTCOME_COULD_NOT_CHECK:
+        return next((one for start, one in _ONLY_SETTINGS.items() if facts.tests.log.startswith(start)), None)
+    return {OUTCOME_PASSED_UNCOUNTED: RESULTS, OUTCOME_NO_TESTS: HOW_TESTED}.get(outcome or "")
 
 
 def _why_not_back(facts: ChangeFacts, reader: Reader, said: Said) -> Optional[str]:
@@ -443,4 +438,4 @@ def comment(facts: ChangeFacts, failed: Sequence[str], note: Optional[str] = Non
     return "\n".join(lines)
 
 
-__all__ = ["approve", "as_it_stands", "check_again", "checked", "coming", "comment", "does", "fix_in_settings", "merge_is_next", "send_back"]
+__all__ = ["approve", "as_it_stands", "check_again", "checked", "coming", "comment", "does", "fix_in_settings", "send_back"]

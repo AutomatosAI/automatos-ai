@@ -352,7 +352,7 @@ function AppEditorFields({
 
       <div className="flex flex-wrap gap-4 text-sm text-foreground">
         <label className="inline-flex items-center gap-2">
-          <input type="checkbox" disabled={!canManage} checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
+          <input id="pdlc-app-forks" type="checkbox" disabled={!canManage} checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
           <span>Allow checks on pull requests from forks</span>
         </label>
         <label className="inline-flex items-center gap-2">

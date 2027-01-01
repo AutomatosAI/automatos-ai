@@ -13,7 +13,7 @@ import { dayAndTimeWords } from '@/lib/pdlc/day-words'
 import { cn } from '@/lib/utils'
 import { useCanActPdlc, useCanManagePdlc } from '../pdlc-change-proof-helpers'
 import { cardWords, isApproval } from './card-words'
-import { FRONT_BUTTON, FRONT_LINK, NewTabLink, SaidLine } from './front-parts'
+import { FRONT_BUTTON, FRONT_LINK, SaidLine } from './front-parts'
 
 const NOTE_MAX = 1000
 
@@ -153,7 +153,7 @@ function SentBack({ words, unsentNote }: { readonly words: PdlcChangeInWords; re
   )
 }
 
-type MainButton = 'approve' | 'send_back' | 'check_again' | 'look_again' | 'settings' | 'on_github' | null
+type MainButton = 'approve' | 'send_back' | 'check_again' | 'look_again' | 'settings' | null
 
 interface Offered {
   readonly approve: boolean
@@ -169,7 +169,7 @@ interface Offered {
 /**
  * Approve is loud only when the change is safe. When we could not check it, that is not the fault of whoever made it, so
  * the next step is a new check, not sending it back; or the app's settings, when a new check would only say the same again;
- * or another look, when only GitHub was silent. Once it is approved, somebody merges it on GitHub. Once it is sent back the next step is theirs, and a change that is
+ * or another look, when only GitHub was silent. Once it is sent back the next step is theirs, and a change that is
  * safe or done needs no new check, so that button stays quiet.
  */
 function offered({ words, proof, checksOn }: ChangeActionsProps, mayOpenSettings: boolean): Offered {
@@ -180,8 +180,7 @@ function offered({ words, proof, checksOn }: ChangeActionsProps, mayOpenSettings
   const settings = mayOpenSettings && words.settings ? words.settings.href : null
   const lookAgain = Boolean(words.look_again)
   const pick = (): MainButton => {
-    if (words.on_github?.is_next) return 'on_github'
-    if (words.settings) return settings ? 'settings' : null
+    if (words.settings && !words.settings.changed_since) return settings ? 'settings' : null
     if (lookAgain) return 'look_again'
     if (approve && (words.verdict === 'safe' || !isApproval(proof))) return 'approve'
     if (sendBack && !(check && words.verdict === 'could_not_check')) return 'send_back'
@@ -218,15 +217,13 @@ function Buttons({ words, proof, acts, offer, note, refusing, noButton, onApprov
       {acts.busy === which ? whileBusy : label}
     </Button>
   )
-  const link = (which: 'settings' | 'on_github', label: string, href: string) => (
-    <Button key={which} asChild variant={main === which ? 'default' : 'outline'} className={main === which ? LOUD_BUTTON : BAR_BUTTON}>
-      {which === 'settings' ? <Link href={href as never}>{label}</Link> : <NewTabLink href={href}>{label}</NewTabLink>}
-    </Button>
-  )
   const mayRefuse = offer.approve && !refusing && (main === 'approve' || !offer.sendBack)
   const buttons = [
-    main === 'on_github' && words.on_github && link('on_github', words.on_github.label, words.on_github.href),
-    offer.settings && words.settings && link('settings', words.settings.label, offer.settings),
+    offer.settings && (
+      <Button key="settings" asChild variant={main === 'settings' ? 'default' : 'outline'} className={main === 'settings' ? LOUD_BUTTON : BAR_BUTTON}>
+        <Link href={offer.settings as never}>{words.settings?.label}</Link>
+      </Button>
+    ),
     offer.lookAgain && button('look_again', 'Try again', 'Asking GitHub…', acts.lookAgain),
     offer.sendBack && main !== 'approve' && button('send_back', `Send back${to ? ` to ${to}` : ''}`, 'Sending…', () => acts.sendBack(note)),
     offer.approve && button('approve', ask.yes, 'Saving…', onApprove),

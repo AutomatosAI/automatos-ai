@@ -38,6 +38,9 @@ const FAILED: Readonly<Record<ChangeAct, string>> = {
   look_again: 'We could not look again.',
 }
 
+/** Another look that brought nothing new has to say so, or the button seems to do nothing. */
+const STILL_SILENT: ErrorText = { message: 'GitHub still has not answered. Try again in a few minutes.' }
+
 interface ChangeRead {
   readonly proof: PdlcChangeProof | null
   /** Shows what an answer brought. A read that was on its way is older, so it is dropped. */
@@ -146,6 +149,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
   const { busy, error, act } = useActing(proof)
   const [decision, setDecision] = useState<ChangeDecision | null>(null)
   const [unsentNote, setUnsentNote] = useState<string | null>(null)
+  const [askedInVain, setAskedInVain] = useState(false)
   useKeptFresh(change, busy !== null, pollMs)
 
   const answer = (kind: 'approve' | 'refuse', body: { reason?: string; not_an_author?: boolean }) =>
@@ -160,7 +164,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
 
   const acts: ChangeActsState = {
     busy,
-    error,
+    error: error ?? (askedInVain && !busy && proof?.in_words?.look_again ? STILL_SILENT : null),
     unsentNote,
     approve: (notAnAuthor) => void answer('approve', notAnAuthor ? { not_an_author: true } : {}),
     refuse: (reason) => void answer('refuse', reason.trim() ? { reason: reason.trim() } : {}),
@@ -176,7 +180,9 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       router.push(pdlcChangeHref(next.run_id) as never)
     }),
     lookAgain: () => void act('look_again', async () => {
-      await read()
+      const next = await getPdlcChange(runId, true)
+      show(next)
+      setAskedInVain(true)
     }),
   }
 

@@ -7,10 +7,10 @@ import { useRouter } from 'next/navigation'
 import { LoadFailedNote, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { getPdlcApp, getPdlcProtection, type PdlcApp, type PdlcModuleStatus } from '@/lib/api/pdlc'
-import { getPdlcHome, type PdlcHome } from '@/lib/api/pdlc-words'
+import { getPdlcHome, type PdlcHome, type PdlcSettingsField } from '@/lib/api/pdlc-words'
 import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
 import { PDLC_HREF, pdlcAppHref } from '@/lib/pdlc/old-links'
-import { PdlcAppDetails } from '../pdlc-app-details'
+import { type FormAsked, PdlcAppDetails } from '../pdlc-app-details'
 import { PdlcBlueprintPanel } from '../pdlc-blueprint-panel'
 import { useCanActPdlc, useCanManagePdlc } from '../pdlc-change-proof-helpers'
 import { PdlcEnvironmentsPanel } from '../pdlc-environments-panel'
@@ -44,18 +44,32 @@ function useFollowed(appId: string, check: FirstCheck): void {
   }, [followed, start, router, appId])
 }
 
-const TESTS = 'tests'
+const SETTINGS = 'settings'
+const LINKED_FIELDS: readonly PdlcSettingsField[] = ['tests', 'setup', 'results', 'forks']
 
-/** `?settings=tests` opens the settings where its tests are set up: a change that could not be checked links to them. */
-function asksForSettings(): boolean {
-  return new URLSearchParams(window.location.search).get('settings') === TESTS
+/** `?settings=tests` opens the settings at that field: a change that could not be checked links to it. */
+function formLinkedTo(): FormAsked | null {
+  const asked = new URLSearchParams(window.location.search).get(SETTINGS)
+  const field = LINKED_FIELDS.find((one) => one === asked)
+  return field ? { field } : null
 }
 
-function StartButtons({ appId }: { readonly appId: string }) {
+/** The link is followed once: a reload, or coming back, does not open the form again. */
+function useLinkFollowedOnce(): void {
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has(SETTINGS)) return
+    url.searchParams.delete(SETTINGS)
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  }, [])
+}
+
+/** `quiet`: something has to be put right first, and that has the page's one loud button. */
+function StartButtons({ appId, quiet }: { readonly appId: string; readonly quiet: boolean }) {
   const query = `?${new URLSearchParams({ app: appId }).toString()}`
   return (
     <>
-      <Button asChild className={FRONT_BUTTON}><Link href={`${PDLC_HREF.check}${query}` as never}>Check a change</Link></Button>
+      <Button asChild variant={quiet ? 'outline' : 'default'} className={FRONT_BUTTON}><Link href={`${PDLC_HREF.check}${query}` as never}>Check a change</Link></Button>
       <Button asChild variant="outline" className={FRONT_BUTTON}><Link href={`${PDLC_HREF.build}${query}` as never}>Build something new</Link></Button>
     </>
   )
@@ -65,14 +79,12 @@ interface AppSetupProps {
   readonly app: PdlcApp
   readonly check: FirstCheck
   readonly onChanged: () => void
-  readonly editing: boolean
-  /** The form was opened to say how the app is tested. */
-  readonly atTests: boolean
+  readonly asked: FormAsked | null
   readonly onEditing: (editing: boolean) => void
   readonly pollMs?: number
 }
 
-function AppSetup({ app, check, onChanged, editing, atTests, onEditing, pollMs }: AppSetupProps) {
+function AppSetup({ app, check, onChanged, asked, onEditing, pollMs }: AppSetupProps) {
   const canAct = useCanActPdlc()
   const canManage = useCanManagePdlc()
   const load = useCallback(() => getPdlcProtection(app.id), [app.id])
@@ -85,7 +97,7 @@ function AppSetup({ app, check, onChanged, editing, atTests, onEditing, pollMs }
       <ClosedPart title="Automations that go with it" level={3}>
         <PdlcBlueprintPanel appId={app.id} appName={app.name} canManage={canManage} />
       </ClosedPart>
-      <EngineersPart level={3} open={editing}>
+      <EngineersPart level={3} open={asked !== null}>
         <PdlcAppDetails
           app={app}
           protection={protection.data}
@@ -95,8 +107,7 @@ function AppSetup({ app, check, onChanged, editing, atTests, onEditing, pollMs }
           check={check}
           canAct={canAct}
           canManage={canManage}
-          editing={editing}
-          atTests={atTests}
+          asked={asked}
           onEditing={onEditing}
           pollMs={pollMs}
           onChanged={onChanged}
@@ -125,17 +136,17 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
   const canAct = useCanActPdlc()
   const canManage = useCanManagePdlc()
   const checksOn = status.sandboxes_enabled !== false
-  const check = useFirstCheck(app.id, reload, pollMs)
-  const [editing, setEditing] = useState(() => canAct && asksForSettings())
-  const [atTests, setAtTests] = useState(editing)
-  const edit = (next: boolean, tests = false) => {
-    setAtTests(tests)
-    setEditing(next)
-  }
+  const [asked, setAsked] = useState<FormAsked | null>(() => (canAct ? formLinkedTo() : null))
+  const [changedHere, setChangedHere] = useState(false)
+  // What a new check says is about the app as it is now.
+  const check = useFirstCheck(app.id, () => { setChangedHere(false); reload() }, pollMs)
+  useLinkFollowedOnce()
   // Without either of these a check or a build can only be refused.
   const canStart = canAct && checksOn && Boolean(app.check_command)
   const words = home?.apps.find((one) => one.id === app.id) ?? null
-  const mayFix = words?.fix_in_settings === 'editor' ? canAct : canManage
+  const missing = app.check_command ? words?.fix_in_settings ?? null : null
+  const mayFix = missing?.who === 'editor' ? canAct : canManage
+  const fixFirst = missing !== null && mayFix && !changedHere
   useFollowed(app.id, check)
   useScrollToHash(true)
   return (
@@ -144,7 +155,7 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         back
         title={app.name}
         lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{appSentence(words)}</span> : undefined}
-        actions={canStart ? <StartButtons appId={app.id} /> : undefined}
+        actions={canStart ? <StartButtons appId={app.id} quiet={fixFirst} /> : undefined}
       />
       {homeNote}
       {!canAct && <ViewOnlyLine />}
@@ -153,11 +164,11 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         app={app}
         canManage={canManage}
         onConfirmed={(runnable) => { reload(); if (runnable && checksOn) void check.start() }}
-        onEdit={() => edit(true, true)}
+        onEdit={() => setAsked({ field: 'tests' })}
       />
-      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} onSettings={mayFix ? () => edit(true, true) : null} />
+      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} changedHere={changedHere} onSettings={missing && mayFix ? () => setAsked({ field: missing.field }) : null} />
       <AppChanges app={app} home={home} canCheck={canStart} />
-      <AppSetup app={app} check={check} onChanged={reload} editing={editing} atTests={atTests} onEditing={edit} pollMs={pollMs} />
+      <AppSetup app={app} check={check} onChanged={() => { setChangedHere(true); reload() }} asked={asked} onEditing={(next) => setAsked(next ? { field: null } : null)} pollMs={pollMs} />
     </FrontColumn>
   )
 }

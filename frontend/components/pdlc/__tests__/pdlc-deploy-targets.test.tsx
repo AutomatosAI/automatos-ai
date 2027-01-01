@@ -328,12 +328,12 @@ describe('one Refresh, and what an empty list means', () => {
   it.each([
     [true, 'To add hosting here, use one of the Connect buttons above.'],
     [false, 'To add hosting here, ask an owner or admin.'],
-  ])('says an app can be Released with nothing connected here (can manage: %s)', async (canManage, then) => {
+  ])('says a change can be Released with nothing connected here (can manage: %s)', async (canManage, then) => {
     api.get.mockImplementation(empty)
     render(<PdlcDeployTargetsPanel canManage={canManage} />)
     const title = await screen.findByText('No hosting connected')
     expect(title.parentElement?.textContent).toContain(
-      'Releases can also go out through a system that is not listed here, so your app can say Released while this is empty.',
+      'Releases can also go out through a system that is not listed here, so a change can say Released while this is empty.',
     )
     expect(title.parentElement?.textContent).toContain(then)
   })

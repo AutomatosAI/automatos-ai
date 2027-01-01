@@ -109,7 +109,7 @@ describe('PdlcCompoundQueuePanel', () => {
     render(<PdlcCompoundQueuePanel items={[item, draftItem]} onProposePr={onProposePr} />)
 
     const card = screen.getByTestId('compound-card-learn-1')
-    expect(within(card).getByText('Proposed, not in the rules yet')).toBeTruthy()
+    expect(within(card).getByText('Proposed')).toBeTruthy()
     expect(within(card).getByText('ACCEPT · B1:CLEAR · B2:neutral').closest('details')).not.toHaveAttribute('open')
     expect(within(card).getByTestId('compound-sha-learn-1').textContent).toContain(PATCH_SHA.slice(0, 12))
     expect(within(card).getByTestId('compound-sha-learn-1').closest('details')).toBeTruthy()
@@ -268,7 +268,7 @@ describe('what a lesson says to someone who does not read code', () => {
     [{ status: 'superseded' }, 'Replaced by a newer one', 'A newer lesson replaced it, so it cannot be kept.'],
     [{ status: 'merged' }, 'Kept: in the rules', 'It is in the rules.'],
     [{ status: 'applied_to_memory', target_artifact: 'workspace_memory/a.md' }, 'Kept', 'It is saved for your workspace.'],
-    [{ status: 'patch_proposed' }, 'Written out, not in the rules yet', 'someone has to add it'],
+    [{ status: 'patch_proposed' }, 'Written out', 'someone has to add it'],
     [{}, 'Ready to keep', 'It does not send it to GitHub: someone has to add it there.'],
     [{ target_artifact: 'workspace_memory/a.md' }, 'Ready to keep', 'Keep saves it for your workspace'],
   ])('%o', (overrides, badge, line) => {
