@@ -287,6 +287,22 @@ describe('what a lesson says to someone who does not read code', () => {
     expect(within(card).queryByRole('button', { name: /Allow/ })).toBeNull()
   })
 
+  it('says of an older lesson that was kept here that a file may still hold it', () => {
+    render(<PdlcCompoundQueuePanel items={[makeLearning({ decision: 'SUPERSEDE_REQUIRED', conflicting_rule_ids: ['learning:old-1'] })]} />)
+    expect(screen.getByTestId('compound-card-learn-1').textContent).toContain('If the older rule is also written in a file, it stays there until someone takes it out.')
+  })
+
+  it.each([
+    [{ status: 'patch_proposed' }, 'An editor or admin can open its text here.'],
+    [{}, 'It waits for an editor or admin to keep it or drop it.'],
+  ])('does not send a viewer to a button that they do not have: %o', (overrides, line) => {
+    workspace.role = 'viewer'
+    render(<PdlcCompoundQueuePanel items={[makeLearning(overrides)]} />)
+    const said = within(screen.getByTestId('compound-card-learn-1')).getByRole('status').textContent ?? ''
+    expect(said).toContain(line)
+    expect(said).not.toContain('Press Keep')
+  })
+
   it('keeps engineers words out of the page until their part is opened', () => {
     const items = (['ACCEPT', 'SUPERSEDE_REQUIRED', 'HOLD_FOR_HUMAN', 'REJECT'] as const).map((decision) =>
       makeLearning({ id: decision, decision, patch_diff_sha256: PATCH_SHA, reason_code: 'stale_path', stale_paths: ['src/a.py'] }))

@@ -344,10 +344,10 @@ def app_tag_of(app_id: UUID) -> str:
     return f"chk-{str(app_id).replace('-', '')[:8]}"
 
 
-# What decides how an app's tests are run, and whether we can count them.
+# What decides which of an app's tests are run, how, and whether we can count them.
 _RUNS_BY = (
-    "folder", "setup_command", "check_command", "junit_report_path", "sandbox_image", "timeout_seconds", "allow_forks", "package_mirror_url",
-    "allow_public_registries")
+    "default_branch", "folder", "setup_command", "check_command", "junit_report_path", "sandbox_image", "timeout_seconds", "allow_forks",
+    "package_mirror_url", "allow_public_registries")
 
 
 def settings_mark(app: Optional[PdlcApp]) -> str:

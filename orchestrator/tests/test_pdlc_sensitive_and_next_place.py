@@ -190,8 +190,10 @@ def test_a_check_keeps_which_settings_it_ran_with():
     before = settings_mark(app)
     app.name = "Another name"
     assert settings_mark(app) == before != "" and settings_mark(None) == ""
-    app.junit_report_path = "reports/junit.xml"
-    assert settings_mark(app) != before
+    for field, value in (("junit_report_path", "reports/junit.xml"), ("default_branch", "trunk")):
+        last = settings_mark(app)
+        setattr(app, field, value)
+        assert settings_mark(app) != last
 
 
 def test_an_app_that_is_gone_has_no_settings_to_open(place, github):

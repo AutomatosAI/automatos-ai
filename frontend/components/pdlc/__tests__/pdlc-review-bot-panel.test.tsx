@@ -36,7 +36,7 @@ import type {
 } from '@/lib/api/pdlc-reviews'
 import { PdlcReviewsPage } from '../front/reviews-page'
 import { PdlcReviewBotPanel } from '../pdlc-review-bot-panel'
-import { reviewResult } from '../pdlc-review-words'
+import { reviewName, reviewResult } from '../pdlc-review-words'
 import { ENGINEERS_WORDS, textOutsideEngineers } from './support/plain-words'
 
 const SAMPLE_APPS: PdlcApp[] = [
@@ -607,6 +607,12 @@ describe('PdlcReviewBotPanel', () => {
     const findingsBox = await screen.findByTestId('pdlc-review-findings-rev-live')
     await within(findingsBox).findByText('Missing idempotency key on charge creation')
     expect(detailCall).toBe(2)
+  })
+
+  it('names a connected app only for a change on GitHub', () => {
+    const run = { repo: SAMPLE_APPS[0].repository, pull: 42 }
+    expect(reviewName({ ...run, forge: 'github' }, SAMPLE_APPS)).toBe(`Change 42 to ${SAMPLE_APPS[0].name}`)
+    expect(reviewName({ ...run, forge: 'gitlab' }, SAMPLE_APPS)).toBe(`Change 42 in ${SAMPLE_APPS[0].repository}`)
   })
 
   it('renders GitLab forge badge and PRD-313 Evidence Plane attestation banner when attested', async () => {

@@ -16,12 +16,24 @@ const ENGINEERS_WORDS = /\b(baselines?|scorecards?|provenance|digest|attestation
 /** Dates and ids as a computer writes them. */
 const RAW_VALUES = /\b\d{4}-\d\d-\d\dT[\d:.]+|\b[0-9a-f]{32,}\b/g
 const AGAIN = /^(Try again|Retry)$/
+const WORKSPACE_PATH = '/api/workspaces/current'
 const SIZES = [{ name: 'a desktop', size: DESKTOP }, { name: 'a phone', size: PHONE }] as const
 
 const titles = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 })
 
 async function wordsInSight(page: Page): Promise<string> {
   return page.getByRole('main').innerText()
+}
+
+/** Keeps back which workspace this is, until it is released. */
+async function holdWorkspace(page: Page): Promise<{ readonly asked: Promise<unknown>; readonly release: () => void }> {
+  let release: () => void = () => undefined
+  const released = new Promise<void>((resolve) => { release = resolve })
+  await page.route((url) => url.pathname === WORKSPACE_PATH, async (route) => {
+    await released
+    await route.continue()
+  })
+  return { asked: page.waitForRequest((request) => new URL(request.url()).pathname === WORKSPACE_PATH), release }
 }
 
 test.describe('the pages under /pdlc', () => {
@@ -73,11 +85,16 @@ test('a change that could not be checked leads to the setting that puts it right
 })
 
 test('a link to a setting opens it in a new tab too, and is followed once', { tag: '@smoke' }, async ({ page }) => {
+  // A page that is drawn before its workspace is known is drawn a second time, and has then lost what the link asked for.
+  const workspace = await holdWorkspace(page)
+  const asked: string[] = []
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname))
   await openPdlcPage(page, '/pdlc/apps/app-1?settings=results')
-  const report = page.locator('#pdlc-app-junit')
-  await expect(report).toBeFocused()
+  await workspace.asked
+  await expect(page.getByRole('main').locator('[aria-label="Loading"]')).toBeVisible()
+  expect(asked.filter((path) => path.startsWith('/api/v1/pdlc/'))).toEqual([])
+  workspace.release()
+
+  await expect(page.locator('#pdlc-app-junit')).toBeFocused()
   await expect(page).toHaveURL(/\/pdlc\/apps\/app-1$/)
-  // A page that is drawn a second time, once the workspace is known, would close the form again in this time.
-  await page.waitForTimeout(1_000)
-  await expect(report).toBeFocused()
 })

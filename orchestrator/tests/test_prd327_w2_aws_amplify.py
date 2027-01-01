@@ -13,6 +13,7 @@ import httpx
 import pytest
 import yaml
 from botocore.exceptions import ClientError
+from cryptography.fernet import Fernet
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
@@ -463,7 +464,7 @@ def test_us203_lockstep_registration_redaction_and_guided_setup_pinning():
 
 def test_us205_http_routes_setup_meta_template_and_custom_domain(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "saas")
-    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "a" * 32)
+    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", Fernet.generate_key().decode())
     fake_client = _FakeAmplifyClient()
     monkeypatch.setattr(
         "services.deploy_targets.aws_amplify_hosting.boto3.client",

@@ -68,15 +68,17 @@ export function lessonWhy(reason: string | null): string | null {
 const MEMORY_TARGET = /^workspace_memory\/[a-z0-9][a-z0-9._-]{0,80}\.md$/
 
 /** A workspace note is saved straight away. Anything else is a change to a file that a person has to make. */
-function keepDoes(item: PdlcCompoundLearning): string {
+function keepDoes(item: PdlcCompoundLearning, canAct: boolean): string {
+  if (!canAct) return 'It waits for an editor or admin to keep it or drop it.'
   if (MEMORY_TARGET.test(item.target_artifact.trim())) {
     return 'Keep saves it for your workspace, and it can be given to agents on later work.'
   }
   return 'Keep writes out the change to the rules. It does not send it to GitHub: someone has to add it there.'
 }
 
-function writtenOut(item: PdlcCompoundLearning): string {
+function writtenOut(item: PdlcCompoundLearning, canAct: boolean): string {
   if (item.proposed_pr_url) return 'The change is proposed. Someone has to merge it on GitHub, and we have not heard yet that they did.'
+  if (!canAct) return 'The change is not in the rules yet: someone has to add it. An editor or admin can open its text here.'
   return 'The change is not in the rules yet: someone has to add it. Press Keep to see the text again, under Details for engineers.'
 }
 
@@ -87,7 +89,7 @@ function waitsForYes(canManage: boolean): string {
 }
 
 /** What happened to it, or what Keep would do, or why Keep can't be pressed. */
-export function lessonLine(item: PdlcCompoundLearning, canManage: boolean): string {
+export function lessonLine(item: PdlcCompoundLearning, { canAct, canManage }: { readonly canAct: boolean; readonly canManage: boolean }): string {
   const { status, decision } = item
   if (status === 'merged') return 'It is in the rules.'
   if (status === 'superseded') return 'A newer lesson replaced it, so it cannot be kept.'
@@ -100,11 +102,14 @@ export function lessonLine(item: PdlcCompoundLearning, canManage: boolean): stri
   if (decision === 'HOLD_FOR_HUMAN') return 'You cannot keep this one here: it could not be checked against the older rules.'
   if (status === 'applied_to_memory') return 'It is saved for your workspace.'
   if (decision === 'SUPERSEDE_REQUIRED' && item.supersede_approval_grant_id == null) return waitsForYes(canManage)
-  if (status === 'patch_proposed') return writtenOut(item)
-  return keepDoes(item)
+  if (status === 'patch_proposed') return writtenOut(item, canAct)
+  return keepDoes(item, canAct)
 }
 
-/** Only a lesson kept in the workspace is retired for a newer one; a line in a file stays until somebody removes it. */
-export function olderLineStays(item: PdlcCompoundLearning): boolean {
-  return item.decision === 'SUPERSEDE_REQUIRED' && item.conflicting_rule_ids.some((id) => !id.startsWith('learning:'))
+/** A lesson that was kept here is retired for a newer one. Its line in a file, if it has one, stays until somebody removes it. */
+export function olderRuleNote(item: PdlcCompoundLearning): string | null {
+  if (item.decision !== 'SUPERSEDE_REQUIRED' || item.conflicting_rule_ids.length === 0) return null
+  return item.conflicting_rule_ids.some((id) => !id.startsWith('learning:'))
+    ? 'The older rule stays written down until someone takes it out.'
+    : 'If the older rule is also written in a file, it stays there until someone takes it out.'
 }

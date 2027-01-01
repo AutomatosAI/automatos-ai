@@ -145,7 +145,7 @@ interface Standing {
 function loudButton(now: Standing): LoudButton {
   if (now.isEditing) return 'save'
   if (now.needsTesting) return 'testing'
-  if (now.mayCheck && (now.isFirst || (now.mayFix && now.hasChanged))) return 'check'
+  if (now.mayCheck && (now.isFirst || now.hasChanged)) return 'check'
   if (now.mayFix) return 'settings'
   return now.waits ? 'changes' : 'start'
 }

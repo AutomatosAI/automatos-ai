@@ -14,7 +14,7 @@ import {
   formatStageBLabel,
   isSafeHttpUrl,
 } from './pdlc-compound-queue-sections'
-import { lessonBadge, lessonLine, lessonWhy, olderLineStays } from './pdlc-compound-words'
+import { lessonBadge, lessonLine, lessonWhy, olderRuleNote } from './pdlc-compound-words'
 import { EngineersPart, SaidLine } from './front/front-parts'
 
 const TERMINAL_STATUSES = new Set(['merged', 'rejected', 'superseded'])
@@ -156,6 +156,7 @@ export function CompoundQueueCard(props: CompoundQueueCardProps) {
   const canAct = useCanActPdlc()
   const canManage = useCanManagePdlc()
   const badge = lessonBadge(item)
+  const olderNote = olderRuleNote(item)
   const why = item.status === 'pending' || item.decision === 'REJECT' ? lessonWhy(item.reason_code) : null
   const safePrUrl = isSafeHttpUrl(item.proposed_pr_url) ? item.proposed_pr_url : null
 
@@ -171,10 +172,8 @@ export function CompoundQueueCard(props: CompoundQueueCardProps) {
       </div>
       <p className="break-words text-xs text-foreground">{item.statement}</p>
       {why && <p className="text-xs text-muted-foreground">{why}</p>}
-      <SaidLine className="text-xs text-foreground">{lessonLine(item, canManage)}</SaidLine>
-      {olderLineStays(item) && (
-        <p className="text-xs text-muted-foreground">The older rule stays written down until someone takes it out.</p>
-      )}
+      <SaidLine className="text-xs text-foreground">{lessonLine(item, { canAct, canManage })}</SaidLine>
+      {olderNote && <p className="text-xs text-muted-foreground">{olderNote}</p>}
       {safePrUrl && (
         <a href={safePrUrl} target="_blank" rel="noreferrer" className="inline-block text-xs text-primary underline underline-offset-2">
           See the proposed change on GitHub

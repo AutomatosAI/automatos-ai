@@ -49,6 +49,8 @@ interface ChangeRead {
   readonly loadError: ErrorText | null
   /** Null when it failed, or when a newer read took its place. */
   readonly read: (justWaiting?: boolean) => Promise<PdlcChangeProof | null>
+  /** Asks GitHub once more. Null when something newer was asked or shown meanwhile. It throws, so that its button can say so. */
+  readonly lookAgain: () => Promise<PdlcChangeProof | null>
 }
 
 /**
@@ -102,7 +104,20 @@ function useChangeRead(runId: string): ChangeRead {
     setLoadError(null)
   }, [])
 
-  return { proof, show, loading, loadError, read }
+  const lookAgain = useCallback(async (): Promise<PdlcChangeProof | null> => {
+    const mine = ++generation.current
+    try {
+      const next = await getPdlcChange(runId, true)
+      if (mine !== generation.current) return null
+      setProof(next)
+      setLoadError(null)
+      return next
+    } finally {
+      if (mine === generation.current) setLoading(false)
+    }
+  }, [runId])
+
+  return { proof, show, loading, loadError, read, lookAgain }
 }
 
 interface Acting {
@@ -145,7 +160,7 @@ function useKeptFresh({ proof, read }: ChangeRead, busy: boolean, pollMs?: numbe
 export function useChange(runId: string, pollMs?: number): ChangeState {
   const router = useRouter()
   const change = useChangeRead(runId)
-  const { proof, show, loading, loadError, read } = change
+  const { proof, show, loading, loadError, read, lookAgain } = change
   const { busy, error, act } = useActing(proof)
   const [decision, setDecision] = useState<ChangeDecision | null>(null)
   const [unsentNote, setUnsentNote] = useState<string | null>(null)
@@ -180,9 +195,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       router.push(pdlcChangeHref(next.run_id) as never)
     }),
     lookAgain: () => void act('look_again', async () => {
-      const next = await getPdlcChange(runId, true)
-      show(next)
-      setAskedInVain(true)
+      setAskedInVain((await lookAgain()) !== null)
     }),
   }
 

@@ -41,11 +41,11 @@ export function reviewWhen({ started_at: started, ended_at: ended }: Pick<PdlcRe
   return 'When it ran is not recorded'
 }
 
-/** The app is named when only one of them is kept where the change is. */
-export function reviewName(run: Pick<PdlcReviewRunSummary, 'repo' | 'pull'>, apps: readonly PdlcApp[]): string {
+/** The app is named when only one of them is kept where the change is. Apps are on GitHub: one elsewhere only shares the name. */
+export function reviewName(run: Pick<PdlcReviewRunSummary, 'repo' | 'pull' | 'forge'>, apps: readonly PdlcApp[]): string {
   const change = run.pull !== null ? `Change ${run.pull}` : 'A change'
   if (!run.repo) return `${change}, and we do not know to which app`
-  const here = apps.filter((app) => app.repository?.toLowerCase() === run.repo?.toLowerCase())
+  const here = (run.forge ?? 'github') !== 'github' ? [] : apps.filter((app) => app.repository?.toLowerCase() === run.repo?.toLowerCase())
   return here.length === 1 ? `${change} to ${here[0].name}` : `${change} in ${run.repo}`
 }
 

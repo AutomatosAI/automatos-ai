@@ -117,6 +117,20 @@ describe('a change that only GitHub was silent about', () => {
     expect(screen.queryByText(/^GitHub still/)).toBeNull()
   })
 
+  it('drops a late answer when the page was read again meanwhile', async () => {
+    await openChange(SILENT)
+    let late: (proof: unknown) => void = () => undefined
+    api.get.mockImplementationOnce(() => new Promise((resolve) => { late = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    api.get.mockResolvedValue(makeProof({ in_words: inWords({ verdict: 'safe', headline: 'Ready to approve' }) }))
+    fireEvent.click(screen.getByText('Details for engineers'))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('heading', { level: 2, name: 'Ready to approve' })
+    await act(async () => late(makeProof({ in_words: SILENT })))
+    expect(screen.getByRole('heading', { level: 2, name: 'Ready to approve' })).toBeTruthy()
+    expect(screen.queryByText(/^GitHub still/)).toBeNull()
+  })
+
   it('keeps what is on the page when that fails too, and says so beside the buttons', async () => {
     await openChange(SILENT)
     api.get.mockRejectedValue(new Error('down'))
@@ -193,6 +207,13 @@ describe('the app, when its settings are what to change', () => {
 
   it('asks for a new check first once its settings were changed after the last one, also after a reload', async () => {
     await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'tests', who: 'admin', changed_since: true } })
+    expect([...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)).toEqual(['Check again'])
+  })
+
+  it('asks an editor for a new check first too, once an admin has changed what only an admin may', async () => {
+    member.role = 'editor'
+    await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'tests', who: 'admin', changed_since: true } })
+    expect(screen.queryByRole('button', { name: "Open the app's settings" })).toBeNull()
     expect([...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)).toEqual(['Check again'])
   })
 
