@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, Copy, FileCode2 } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 
 import { ErrorNote, type ErrorNoteText, StatusBadge } from '@/components/shared'
 import { Button } from '@/components/ui/button'
@@ -19,6 +19,7 @@ import {
 } from '@/lib/api/pdlc-reviews'
 import type { PdlcApp } from '@/lib/api/pdlc'
 import { errorText } from '@/lib/error-text'
+import { EngineersPart, SaidLine } from './front/front-parts'
 
 interface ToggleOption {
   id: string
@@ -27,10 +28,10 @@ interface ToggleOption {
 }
 
 const TRIGGER_OPTIONS: readonly ToggleOption[] = [
-  { id: 'webhook', label: 'Webhook', description: 'Run automatically on PR webhook events.' },
-  { id: 'reviewer_assigned', label: 'Reviewer assigned', description: 'Run when the bot is requested as reviewer.' },
-  { id: 'mention', label: 'Mention', description: 'Run when mentioned in a PR comment.' },
-  { id: 'poll', label: 'Poll', description: 'Run via periodic repository polling.' },
+  { id: 'webhook', label: 'Webhook', description: 'The built-in review does not start from this.' },
+  { id: 'reviewer_assigned', label: 'Reviewer assigned', description: 'Run when the bot is requested as reviewer (GitHub).' },
+  { id: 'mention', label: 'Mention', description: 'Run when mentioned in a PR comment (GitHub).' },
+  { id: 'poll', label: 'Poll', description: 'The built-in review does not start from this.' },
 ]
 
 const LENS_OPTIONS: readonly ToggleOption[] = [
@@ -122,7 +123,7 @@ function RepoConfigLoaderBar({
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
       <div className="flex-1 space-y-1">
-        <Label htmlFor="pdlc-review-config-repo">Repository (optional)</Label>
+        <Label htmlFor="pdlc-review-config-repo">Where the app&apos;s code is kept (optional)</Label>
         <Input
           id="pdlc-review-config-repo"
           list="pdlc-review-repo-suggestions"
@@ -143,59 +144,39 @@ function RepoConfigLoaderBar({
         )}
       </div>
       <Button type="button" variant="outline" disabled={loading || !repo.trim()} onClick={onLoad}>
-        {loading ? 'Loading...' : 'Load from repo'}
+        {loading ? 'Loading…' : 'Load its settings'}
       </Button>
     </div>
   )
 }
 
-function ReviewPolicyFields({
-  config,
-  ignorePathsText,
-  onConfigChange,
-  onIgnorePathsChange,
-}: {
-  config: PdlcReviewBotConfig
-  ignorePathsText: string
-  onConfigChange: (updater: (prev: PdlcReviewBotConfig) => PdlcReviewBotConfig) => void
-  onIgnorePathsChange: (next: string) => void
-}) {
+type ConfigUpdate = (updater: (prev: PdlcReviewBotConfig) => PdlcReviewBotConfig) => void
+
+const SELECT_CLASS = 'h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground'
+
+/** The choices a review follows that need no knowledge of code. */
+function PlainChoices({ config, onConfigChange }: { config: PdlcReviewBotConfig; onConfigChange: ConfigUpdate }) {
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1">
-          <Label htmlFor="pdlc-review-min-severity">Minimum severity</Label>
+          <Label htmlFor="pdlc-review-min-severity">Smallest problem to write on the change</Label>
           <select
             id="pdlc-review-min-severity"
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            className={SELECT_CLASS}
             value={config.min_severity}
             onChange={(e) =>
               onConfigChange((prev) => ({ ...prev, min_severity: e.target.value as PdlcReviewSeverity }))
             }
           >
-            <option value="nit">nit</option>
-            <option value="minor">minor</option>
-            <option value="major">major</option>
-            <option value="blocker">blocker</option>
+            <option value="nit">Very small</option>
+            <option value="minor">Small</option>
+            <option value="major">Serious</option>
+            <option value="blocker">Very serious</option>
           </select>
         </div>
         <div className="space-y-1">
-          <Label htmlFor="pdlc-review-block-on">Block PR on</Label>
-          <select
-            id="pdlc-review-block-on"
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            value={config.block_on}
-            onChange={(e) =>
-              onConfigChange((prev) => ({ ...prev, block_on: e.target.value as PdlcReviewBlockOn }))
-            }
-          >
-            <option value="none">none</option>
-            <option value="blocker">blocker</option>
-            <option value="major">major</option>
-          </select>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="pdlc-review-max-comments">Max comments (1–25)</Label>
+          <Label htmlFor="pdlc-review-max-comments">Most notes to write on one change (1 to 25)</Label>
           <Input
             id="pdlc-review-max-comments"
             type="number"
@@ -211,12 +192,11 @@ function ReviewPolicyFields({
           />
         </div>
       </div>
-
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
-        <div className="space-y-0.5">
-          <Label htmlFor="pdlc-review-auto-resolve">Auto-resolve stale threads</Label>
+        <div className="min-w-0 space-y-0.5">
+          <Label htmlFor="pdlc-review-auto-resolve">Close old notes once the problem is gone</Label>
           <p className="text-xs text-muted-foreground">
-            Automatically resolve previous review threads once new commits fix the finding.
+            When a later review no longer finds a problem, its earlier note is marked as dealt with.
           </p>
         </div>
         <Switch
@@ -225,7 +205,53 @@ function ReviewPolicyFields({
           onCheckedChange={(checked) => onConfigChange((prev) => ({ ...prev, auto_resolve: checked }))}
         />
       </div>
+    </>
+  )
+}
 
+interface EngineerChoicesProps {
+  config: PdlcReviewBotConfig
+  ignorePathsText: string
+  onConfigChange: ConfigUpdate
+  onIgnorePathsChange: (next: string) => void
+}
+
+function EngineerChoices({ config, ignorePathsText, onConfigChange, onIgnorePathsChange }: EngineerChoicesProps) {
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">
+        The built-in review gives advice only: it does not read the lenses or the block setting below. Only a mention or a
+        reviewer request starts it by itself.
+      </p>
+      <CheckboxOptionGrid
+        label="Triggers"
+        idPrefix="pdlc-review-trigger"
+        options={TRIGGER_OPTIONS}
+        selected={config.triggers}
+        onToggle={(id) => onConfigChange((prev) => ({ ...prev, triggers: toggleValue(prev.triggers, id) }))}
+      />
+      <CheckboxOptionGrid
+        label="Review lenses"
+        idPrefix="pdlc-review-lens"
+        options={LENS_OPTIONS}
+        selected={config.lenses}
+        onToggle={(id) => onConfigChange((prev) => ({ ...prev, lenses: toggleValue(prev.lenses, id) }))}
+      />
+      <div className="space-y-1">
+        <Label htmlFor="pdlc-review-block-on">Block PR on</Label>
+        <select
+          id="pdlc-review-block-on"
+          className={SELECT_CLASS}
+          value={config.block_on}
+          onChange={(e) =>
+            onConfigChange((prev) => ({ ...prev, block_on: e.target.value as PdlcReviewBlockOn }))
+          }
+        >
+          <option value="none">none</option>
+          <option value="blocker">blocker</option>
+          <option value="major">major</option>
+        </select>
+      </div>
       <div className="space-y-1">
         <Label htmlFor="pdlc-review-ignore-paths">Ignore paths (one glob per line)</Label>
         <Textarea
@@ -264,7 +290,7 @@ function ValidatedYamlPreview({ yaml, onCopyError }: { yaml: string; onCopyError
         setCopied(false)
       }, 2000)
     } catch {
-      onCopyError('Could not copy YAML to clipboard.')
+      onCopyError('Could not copy the file.')
     }
   }
 
@@ -301,76 +327,44 @@ function ValidatedYamlPreview({ yaml, onCopyError }: { yaml: string; onCopyError
 function ConfigEditorHeader({ configSource }: { configSource: 'repo' | 'default' | null }) {
   return (
     <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <FileCode2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <h3 className="text-base font-semibold text-foreground">
-          <code className="font-mono text-sm">.automatos-review.yaml</code> Posture Configurator
-        </h3>
-        {configSource && (
-          <StatusBadge status={configSource === 'repo' ? 'info' : 'neutral'}>
-            {configSource === 'repo' ? 'Repo config' : 'Default config'}
-          </StatusBadge>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Load an existing repository configuration or adjust lenses, blocking threshold, and path ignores to generate a validated YAML file.
+      {configSource && (
+        <StatusBadge status={configSource === 'repo' ? 'info' : 'neutral'}>
+          {configSource === 'repo' ? "From the app's code" : 'Usual settings'}
+        </StatusBadge>
+      )}
+      <p className="text-sm text-muted-foreground">
+        This page does not save these choices. It writes them into a settings file, which someone adds to the app&apos;s
+        code. A review follows the file once it is there.
       </p>
     </div>
   )
 }
 
-function ReviewConfigForm({
-  config,
-  ignorePathsText,
-  validating,
-  statusMsg,
-  errorMsg,
-  onConfigChange,
-  onIgnorePathsChange,
-  onSubmit,
-}: {
-  config: PdlcReviewBotConfig
-  ignorePathsText: string
+interface ReviewConfigFormProps extends EngineerChoicesProps {
   validating: boolean
   statusMsg: string | null
   errorMsg: ErrorNoteText | null
-  onConfigChange: (updater: (prev: PdlcReviewBotConfig) => PdlcReviewBotConfig) => void
-  onIgnorePathsChange: (next: string) => void
+  yamlPreview: string
+  onCopyError: (msg: string) => void
   onSubmit: (event: FormEvent) => void
-}) {
+}
+
+function ReviewConfigForm(props: ReviewConfigFormProps) {
+  const { validating, statusMsg, errorMsg, yamlPreview, onCopyError, onSubmit, ...choices } = props
   return (
     <form onSubmit={onSubmit} className="space-y-4 border-t border-border pt-4">
-      <CheckboxOptionGrid
-        label="Triggers"
-        idPrefix="pdlc-review-trigger"
-        options={TRIGGER_OPTIONS}
-        selected={config.triggers}
-        onToggle={(id) => onConfigChange((prev) => ({ ...prev, triggers: toggleValue(prev.triggers, id) }))}
-      />
-      <CheckboxOptionGrid
-        label="Review lenses"
-        idPrefix="pdlc-review-lens"
-        options={LENS_OPTIONS}
-        selected={config.lenses}
-        onToggle={(id) => onConfigChange((prev) => ({ ...prev, lenses: toggleValue(prev.lenses, id) }))}
-      />
-      <ReviewPolicyFields
-        config={config}
-        ignorePathsText={ignorePathsText}
-        onConfigChange={onConfigChange}
-        onIgnorePathsChange={onIgnorePathsChange}
-      />
+      <PlainChoices config={choices.config} onConfigChange={choices.onConfigChange} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={validating}>
-          {validating ? 'Validating...' : 'Validate & Generate YAML'}
+        <Button type="submit" disabled={validating} className="h-auto min-h-10 whitespace-normal">
+          {validating ? 'Checking…' : 'Check these choices and write the file'}
         </Button>
-        {statusMsg && !errorMsg && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {statusMsg}
-          </p>
-        )}
+        <SaidLine className="text-xs text-muted-foreground">{errorMsg ? null : statusMsg}</SaidLine>
       </div>
       <ErrorNote error={errorMsg} className="text-sm" />
+      <EngineersPart level={3}>
+        <EngineerChoices {...choices} />
+        {yamlPreview && <ValidatedYamlPreview yaml={yamlPreview} onCopyError={onCopyError} />}
+      </EngineersPart>
     </form>
   )
 }
@@ -401,12 +395,12 @@ async function runRepoConfigLoad(
     cb.applyConfig(res.config, res.yaml, res.source)
     cb.setStatusMsg(
       res.source === 'repo'
-        ? `Loaded .automatos-review.yaml from ${res.repo}.`
-        : `No .automatos-review.yaml found in ${res.repo} — loaded defaults.`,
+        ? `Loaded the settings from ${res.repo}.`
+        : `${res.repo} has no settings file yet, so these are the usual settings.`,
     )
   } catch (err) {
     if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
-      cb.setErrorMsg(errorText(err, 'Could not load review config from repository.'))
+      cb.setErrorMsg(errorText(err, 'Could not load the settings.'))
     }
   } finally {
     if (cb.mountedRef.current && genRef.current === gen) setLoading(false)
@@ -425,14 +419,14 @@ async function runConfigValidation(
     const res = await validatePdlcReviewConfig({ config: payload })
     if (!cb.mountedRef.current || cb.draftRevRef.current !== rev) return
     if (!res.valid) {
-      cb.setErrorMsg('Review config did not pass validation.')
+      cb.setErrorMsg('These settings did not pass the check.')
       return
     }
     cb.applyConfig(res.config, res.yaml)
-    cb.setStatusMsg('Configuration is valid and ready to commit as .automatos-review.yaml.')
+    cb.setStatusMsg("These choices are fine. The settings file is under Details for engineers, for someone to add to the app's code.")
   } catch (err) {
     if (cb.mountedRef.current && cb.draftRevRef.current === rev) {
-      cb.setErrorMsg(errorText(err, 'Could not validate review configuration.'))
+      cb.setErrorMsg(errorText(err, 'Could not check these choices.'))
     }
   } finally {
     if (cb.mountedRef.current && genRef.current === gen) setValidating(false)
@@ -487,7 +481,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
   const handleLoadFromRepo = () => {
     const cleanRepo = repo.trim()
     if (!cleanRepo) {
-      setErrorMsg('Enter a repository (owner/repo) to load its config.')
+      setErrorMsg("Say where the app's code is kept first.")
       return
     }
     setLoadingRepo(true)
@@ -499,7 +493,7 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
   const handleValidate = (event: FormEvent) => {
     event.preventDefault()
     if (config.lenses.length === 0) {
-      setErrorMsg('Select at least one review lens.')
+      setErrorMsg('Under Details for engineers, pick at least one review lens.')
       return
     }
     const payload: PdlcReviewBotConfig = {
@@ -515,9 +509,9 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
 
   return (
     <section
-      aria-label=".automatos-review.yaml configurator"
+      aria-label="Review settings"
       data-testid="pdlc-review-config-editor"
-      className="rounded-xl border border-border bg-card p-4 space-y-4"
+      className="min-w-0 space-y-4"
     >
       <ConfigEditorHeader configSource={configSource} />
       <RepoConfigLoaderBar
@@ -536,6 +530,8 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
         validating={validating}
         statusMsg={statusMsg}
         errorMsg={errorMsg}
+        yamlPreview={yamlPreview}
+        onCopyError={setErrorMsg}
         onConfigChange={(updater) => {
           invalidatePreview()
           setConfig(updater)
@@ -546,7 +542,6 @@ export function PdlcReviewConfigEditor({ apps = [] }: PdlcReviewConfigEditorProp
         }}
         onSubmit={handleValidate}
       />
-      {yamlPreview && <ValidatedYamlPreview yaml={yamlPreview} onCopyError={setErrorMsg} />}
     </section>
   )
 }

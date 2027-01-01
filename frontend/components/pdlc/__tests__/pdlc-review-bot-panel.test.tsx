@@ -36,6 +36,8 @@ import type {
 } from '@/lib/api/pdlc-reviews'
 import { PdlcReviewsPage } from '../front/reviews-page'
 import { PdlcReviewBotPanel } from '../pdlc-review-bot-panel'
+import { reviewResult } from '../pdlc-review-words'
+import { ENGINEERS_WORDS, textOutsideEngineers } from './support/plain-words'
 
 const SAMPLE_APPS: PdlcApp[] = [
   {
@@ -67,7 +69,7 @@ const SAMPLE_RUNS_RESPONSE: PdlcReviewRunsResponse = {
   runs: [
     {
       run_id: 'rev-1',
-      state: 'completed',
+      state: 'finished',
       outcome: 'changes_requested',
       repo: 'acme/checkout',
       pull: 42,
@@ -87,7 +89,7 @@ const SAMPLE_RUNS_RESPONSE: PdlcReviewRunsResponse = {
     },
     {
       run_id: 'rev-2',
-      state: 'completed',
+      state: 'finished',
       outcome: 'approved',
       repo: 'acme/checkout',
       pull: 43,
@@ -175,29 +177,37 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
     const strip = await screen.findByTestId('pdlc-review-metrics-strip')
-    expect(strip.textContent).toContain('10')
-    expect(strip.textContent).toContain('8 completed')
-    expect(strip.textContent).toContain('75%')
-    expect(strip.textContent).toContain('15 inline · 5 demoted')
-    expect(strip.textContent).toContain('6')
-    expect(strip.textContent).toContain('2')
+    expect(strip.textContent).toContain('10reviews counted here')
+    expect(strip.textContent).toContain('2of them found something that must be fixed first')
+    const numbers = screen.getByTestId('pdlc-review-metrics-engineers')
+    expect(numbers.closest('details')).not.toHaveAttribute('open')
+    expect(numbers.textContent).toContain('8 completed')
+    expect(numbers.textContent).toContain('75%')
+    expect(numbers.textContent).toContain('15 inline · 5 demoted')
+    expect(numbers.textContent).toContain('Auto-resolved stale threads: 6')
 
-    const row1 = screen.getByRole('article', { name: 'Review acme/checkout#42' })
-    expect(row1.textContent).toContain('1234567')
-    expect(row1.textContent).toContain('Blocking')
-    expect(within(row1).getByRole('link', { name: /Review/i })).toHaveAttribute(
-      'href',
-      'https://github.com/acme/checkout/pull/42#pullrequestreview-99',
-    )
-    expect(within(row1).getByRole('link', { name: /Check run/i })).toHaveAttribute(
+    const row1 = screen.getByRole('article', { name: 'Review of change 42 to Checkout API' })
+    expect(row1.textContent).toContain('Found 2 things, at least 1 must be fixed first')
+    expect(row1.textContent).toContain('Ended Dec 29, 2026, 08:02 UTC')
+    expect(row1.textContent).not.toContain('1234567')
+    fireEvent.click(within(row1).getByRole('button', { name: 'See what it found' }))
+    expect(within(row1).getByText('1234567').closest('details')).not.toHaveAttribute('open')
+    expect(within(row1).getByText('feat/billing').closest('details')).toBeTruthy()
+    expect(within(row1).getByRole('link', { name: /Check run/i, hidden: true })).toHaveAttribute(
       'href',
       'https://github.com/acme/checkout/runs/555',
     )
+    expect(within(row1).getByRole('link', { name: 'Read it on GitHub' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/checkout/pull/42#pullrequestreview-99',
+    )
 
     // Unsafe javascript: and http:// URLs must be suppressed
-    const row2 = screen.getByRole('article', { name: 'Review acme/checkout#43' })
-    expect(within(row2).queryByRole('link', { name: /Review/i })).toBeNull()
-    expect(within(row2).queryByRole('link', { name: /Check run/i })).toBeNull()
+    const row2 = screen.getByRole('article', { name: 'Review of change 43 to Checkout API' })
+    expect(row2.textContent).toContain('Nothing that must be fixed')
+    fireEvent.click(within(row2).getByRole('button', { name: 'See what it found' }))
+    expect(within(row2).queryByRole('link', { name: /Read it on/i, hidden: true })).toBeNull()
+    expect(within(row2).queryByRole('link', { name: /Check run/i, hidden: true })).toBeNull()
   })
 
   it('starts a review of one change on happy path, refreshes list, and shows 409/422 error alerts', async () => {
@@ -232,7 +242,7 @@ describe('PdlcReviewBotPanel', () => {
       })
       expect(api.get).toHaveBeenCalledTimes(2)
     })
-    expect(await screen.findByText(/^The review of/)).toHaveTextContent('The review of acme/checkout#4 has started.')
+    expect(await screen.findByText(/^The review of/)).toHaveTextContent('The review of change 4 in acme/checkout has started.')
     expect(screen.getByRole('link', { name: 'Open the change' })).toHaveAttribute(
       'href',
       'https://github.com/acme/checkout/pull/4',
@@ -252,21 +262,25 @@ describe('PdlcReviewBotPanel', () => {
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
-    const row = await screen.findByRole('article', { name: 'Review acme/checkout#42' })
-    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
+    const row = await screen.findByRole('article', { name: 'Review of change 42 to Checkout API' })
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
 
     const findingsBox = await screen.findByTestId('pdlc-review-findings-rev-1')
     expect(api.get).toHaveBeenCalledWith('/api/v1/pdlc/reviews/runs/rev-1')
-    expect(findingsBox.textContent).toContain('blocker')
-    expect(findingsBox.textContent).toContain('src/billing.py:84 (RIGHT)')
+    await within(findingsBox).findByText('Missing idempotency key on charge creation')
+    expect(findingsBox.textContent).toContain('Very serious')
+    const where = within(findingsBox).getByRole('list', { name: 'Where each finding is', hidden: true })
+    expect(where.closest('details')).not.toHaveAttribute('open')
+    expect(where.textContent).toContain('blocker · src/billing.py:84 (RIGHT)')
     expect(findingsBox.textContent).toContain('Missing idempotency key on charge creation')
     expect(findingsBox.textContent).toContain('Pass an idempotency key to prevent duplicate charges on retry.')
-    expect(findingsBox.textContent).toContain('minor')
+    expect(findingsBox.textContent).toContain('Small')
+    expect(where.textContent).toContain('minor')
 
     // Collapsing and re-expanding uses cached detail without refetching
-    fireEvent.click(within(row).getByRole('button', { name: 'Hide findings' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Hide what it found' }))
     expect(screen.queryByTestId('pdlc-review-findings-rev-1')).toBeNull()
-    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
     expect(await screen.findByTestId('pdlc-review-findings-rev-1')).toBeTruthy()
     expect(api.get.mock.calls.filter(([p]) => p === '/api/v1/pdlc/reviews/runs/rev-1')).toHaveLength(1)
   })
@@ -299,27 +313,27 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
     await screen.findByTestId('pdlc-review-config-editor')
-    fireEvent.click(screen.getByRole('button', { name: 'Load from repo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load its settings' }))
 
     await waitFor(() => {
       expect(api.get).toHaveBeenCalledWith('/api/v1/pdlc/reviews/config?repo=acme%2Fcheckout')
     })
-    expect(await screen.findByText('Repo config')).toBeTruthy()
-    expect((screen.getByLabelText('Minimum severity') as HTMLSelectElement).value).toBe('major')
+    expect(await screen.findByText("From the app's code")).toBeTruthy()
+    expect((screen.getByLabelText('Smallest problem to write on the change') as HTMLSelectElement).value).toBe('major')
     expect((screen.getByLabelText('Block PR on') as HTMLSelectElement).value).toBe('major')
-    expect((screen.getByLabelText('Max comments (1–25)') as HTMLInputElement).value).toBe('8')
+    expect((screen.getByLabelText('Most notes to write on one change (1 to 25)') as HTMLInputElement).value).toBe('8')
     expect((screen.getByLabelText('Ignore paths (one glob per line)') as HTMLTextAreaElement).value).toBe(
       'docs/**\n**/*.snap',
     )
 
     // Edit posture settings and validate
     fireEvent.change(screen.getByLabelText('Block PR on'), { target: { value: 'blocker' } })
-    fireEvent.change(screen.getByLabelText('Max comments (1–25)'), { target: { value: '12' } })
-    fireEvent.click(screen.getByLabelText('Auto-resolve stale threads'))
+    fireEvent.change(screen.getByLabelText('Most notes to write on one change (1 to 25)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByLabelText('Close old notes once the problem is gone'))
     fireEvent.change(screen.getByLabelText('Ignore paths (one glob per line)'), {
       target: { value: 'vendor/**\n' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check these choices and write the file' }))
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/reviews/validate-config', {
@@ -390,7 +404,7 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
     await screen.findByTestId('pdlc-review-config-editor')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check these choices and write the file' }))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/api/v1/pdlc/reviews/validate-config', {
         config: {
@@ -413,7 +427,7 @@ describe('PdlcReviewBotPanel', () => {
     expect(screen.getByLabelText(/Mention/i)).toBeTruthy()
     expect(screen.getByLabelText(/Poll/i)).toBeTruthy()
     expect(screen.getByLabelText(/Performance/i)).toBeTruthy()
-    const severitySelect = screen.getByLabelText('Minimum severity') as HTMLSelectElement
+    const severitySelect = screen.getByLabelText('Smallest problem to write on the change') as HTMLSelectElement
     fireEvent.change(severitySelect, { target: { value: 'nit' } })
     expect(severitySelect.value).toBe('nit')
   })
@@ -445,13 +459,15 @@ describe('PdlcReviewBotPanel', () => {
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
-    const strip = await screen.findByTestId('pdlc-review-metrics-strip')
-    expect(strip.textContent).toContain('—')
-    expect(strip.textContent).not.toContain('100%')
-    expect(strip.textContent).not.toContain('0%')
+    const numbers = await screen.findByTestId('pdlc-review-metrics-engineers')
+    expect(numbers.textContent).toContain('—')
+    expect(numbers.textContent).not.toContain('100%')
+    expect(numbers.textContent).not.toContain('0%')
 
-    const row = screen.getByRole('article', { name: 'Review rev-null' })
-    expect(row.textContent).toContain('— · —')
+    const row = await screen.findByRole('article', { name: 'Review of a change, and we do not know to which app' })
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
+    expect(within(row).getByText('Commit').parentElement?.textContent).toBe('Commit—')
+    expect(within(row).getByText('Branch').parentElement?.textContent).toBe('Branch—')
   })
 
   it('keeps configurator visible when initial runs load fails and syncs async apps repo unless dirty', async () => {
@@ -461,7 +477,7 @@ describe('PdlcReviewBotPanel', () => {
 
     expect(await screen.findByText('Reviews API unavailable')).toBeTruthy()
     expect(screen.getByTestId('pdlc-review-config-editor')).toBeTruthy()
-    const repoInput = screen.getByLabelText('Repository (optional)') as HTMLInputElement
+    const repoInput = screen.getByLabelText("Where the app's code is kept (optional)") as HTMLInputElement
     expect(repoInput.value).toBe('')
 
     rerender(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
@@ -500,7 +516,7 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
     await screen.findByTestId('pdlc-review-config-editor')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check these choices and write the file' }))
     expect(await screen.findByTestId('pdlc-review-yaml-preview')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Copy \.automatos-review\.yaml/i })).toBeTruthy()
 
@@ -522,7 +538,7 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
     await screen.findByTestId('pdlc-review-config-editor')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Validate & Generate YAML' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check these choices and write the file' }))
     const blockSelect = screen.getByLabelText('Block PR on') as HTMLSelectElement
     fireEvent.change(blockSelect, { target: { value: 'blocker' } })
 
@@ -543,7 +559,7 @@ describe('PdlcReviewBotPanel', () => {
     })
 
     await waitFor(() => {
-      expect((screen.getByRole('button', { name: 'Validate & Generate YAML' }) as HTMLButtonElement).disabled).toBe(false)
+      expect((screen.getByRole('button', { name: 'Check these choices and write the file' }) as HTMLButtonElement).disabled).toBe(false)
     })
     expect(blockSelect.value).toBe('blocker')
     expect(screen.queryByTestId('pdlc-review-yaml-preview')).toBeNull()
@@ -560,7 +576,7 @@ describe('PdlcReviewBotPanel', () => {
     }
     const completedRun = {
       ...runningRun,
-      state: 'completed',
+      state: 'finished',
       outcome: 'changes_requested',
       findings_count: 1,
       ended_at: '2026-12-29T08:05:00Z',
@@ -582,14 +598,14 @@ describe('PdlcReviewBotPanel', () => {
     })
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
-    const row = await screen.findByRole('article', { name: 'Review acme/checkout#42' })
-    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
-    expect(await screen.findByText('No structured findings recorded for this review run.')).toBeTruthy()
+    const row = await screen.findByRole('article', { name: 'Review of change 42 to Checkout API' })
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
+    expect(await screen.findByText('Nothing is listed yet.')).toBeTruthy()
     expect(detailCall).toBe(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     const findingsBox = await screen.findByTestId('pdlc-review-findings-rev-live')
-    expect(findingsBox.textContent).toContain('Missing idempotency key on charge creation')
+    await within(findingsBox).findByText('Missing idempotency key on charge creation')
     expect(detailCall).toBe(2)
   })
 
@@ -643,14 +659,56 @@ describe('PdlcReviewBotPanel', () => {
     })
 
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
-    const row = await screen.findByRole('article', { name: 'Review acme/platform/payments!12' })
-    expect(within(row).getByText('GitLab')).toBeTruthy()
-    expect(within(row).getByText('Attested')).toBeTruthy()
-
-    fireEvent.click(within(row).getByRole('button', { name: 'View findings' }))
+    const row = await screen.findByRole('article', { name: 'Review of change 12 in acme/platform/payments' })
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
+    expect(within(row).getByText('GitLab').closest('details')).not.toHaveAttribute('open')
+    expect(within(row).getByText('Attested').closest('details')).toBeTruthy()
     const banner = await screen.findByTestId('pdlc-review-attestation-rev-gl-1')
     expect(await within(banner).findByText(/Verified \(intact\)/)).toBeTruthy()
     expect(banner.textContent).toContain('event=evt-9988')
     expect(banner.textContent).toContain('diff=dddddddddddd')
+  })
+})
+
+describe('what a review says to someone who does not read code', () => {
+  it.each([
+    ['running', false, 0, 'Still running'],
+    ['paused', false, 0, 'Waiting, so it has not finished'],
+    ['failed', false, 0, 'It did not finish'],
+    ['failed', true, 2, 'It did not finish. It had already found something that must be fixed first'],
+    ['stopped', false, 0, 'It was stopped before it finished'],
+    ['finished', false, 0, 'Nothing that must be fixed'],
+    ['finished', true, 0, 'It says something must be fixed first, but lists nothing'],
+    ['finished', false, 1, 'Found 1 thing, nothing that must be fixed first'],
+    ['finished', false, 3, 'Found 3 things, nothing that must be fixed first'],
+    ['finished', true, 1, 'Found 1 thing, and it must be fixed first'],
+    ['finished', true, 2, 'Found 2 things, at least 1 must be fixed first'],
+    ['something-new', false, 0, 'We could not tell what came of it'],
+  ])('a %s review (must fix: %s, found: %i) says so', (state, blocking, found, words) => {
+    expect(reviewResult({ state, blocking, findings_count: found })).toBe(words)
+  })
+
+  it('keeps engineers words out of the page until their part is opened, with one way to refresh', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/pdlc/apps') return { items: SAMPLE_APPS, total: 1 }
+      if (path.startsWith('/api/v1/pdlc/reviews/runs?')) return SAMPLE_RUNS_RESPONSE
+      if (path === '/api/v1/pdlc/reviews/runs/rev-1') return SAMPLE_DETAIL
+      throw new Error(`Unexpected GET ${path}`)
+    })
+    render(<PdlcReviewsPage />)
+    const row = await screen.findByRole('article', { name: 'Review of change 42 to Checkout API' })
+    fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
+    await within(row).findByText('Missing idempotency key on charge creation')
+
+    // What the review itself wrote is its own, and the file it points at may stay small beside it.
+    const own = [
+      ...SAMPLE_DETAIL.findings.flatMap((finding) => [finding.title, finding.body, finding.path]),
+      ...SAMPLE_RUNS_RESPONSE.runs.map((run) => run.summary),
+    ]
+    const text = own.reduce((page, said) => page.split(said).join(''), textOutsideEngineers())
+    for (const word of ENGINEERS_WORDS) expect(text).not.toMatch(word)
+    expect(text).toContain('A review has an AI read the change')
+    expect(screen.getAllByRole('button', { name: /Refresh/ })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 2, name: 'How strict it is' }).closest('details')).not.toHaveAttribute('open')
   })
 })
