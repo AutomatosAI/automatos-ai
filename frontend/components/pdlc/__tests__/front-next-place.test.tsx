@@ -103,7 +103,7 @@ describe('a change that only GitHub was silent about', () => {
     await openChange(SILENT)
     api.get.mockRejectedValue(new Error('down'))
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not load this change.'))
+    expect(await screen.findByText(/^Could not load this change\./)).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: NO_TESTS.headline })).toBeTruthy()
   })
 })

@@ -79,6 +79,14 @@ with the first item of its list. When a page is over its limit, fold it or page 
 Settings > Billing has a limit in PRD-315 and no test here: its plans and ledger are read only in the
 hosted build, and this lane runs the local one.
 
+## The pages under /pdlc (PRD-321)
+
+`specs/pdlc-pages.spec.ts` (`@smoke`, Chromium and WebKit) opens every page under `/pdlc`, on a desktop and a
+phone, with the sample data in `fixtures/pdlc/responses.json`. These pages are for people who do not read code.
+So each one must have one title, must not scroll sideways, and must show none of the engineers' words outside
+"Details for engineers". When the backend refuses, each one must say so and offer another try. One more test
+follows a change that could not be checked to the field in its app's settings that puts it right.
+
 ## Play from the Design Kit (PRD-261 A-17a)
 
 The workflow's `package` job checks out the Design Kit (`AutomatosAI/automatos-design-kit`, public, so

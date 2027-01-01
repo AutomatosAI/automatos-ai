@@ -1,0 +1,455 @@
+{
+  "/api/v1/pdlc/apps/app-1": {
+    "id": "app-1",
+    "workspace_id": "ws-1",
+    "name": "Customer Portal",
+    "repository": "acme/checkout",
+    "folder": "services/api",
+    "default_branch": "main",
+    "setup_command": "pip install -r requirements.txt",
+    "check_command": "pytest --junitxml=junit.xml",
+    "junit_report_path": "junit.xml",
+    "sandbox_image": "python:3.12-slim",
+    "timeout_seconds": 600,
+    "owner_user_id": 1,
+    "level": "checkable",
+    "allow_forks": false,
+    "package_mirror_url": null,
+    "allow_public_registries": false,
+    "sensitive_paths": [
+      "auth/"
+    ],
+    "main_baseline": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outcome": "no tests found",
+      "passed": true,
+      "counted": true,
+      "tests_run": 42,
+      "failing_tests": [],
+      "checked_at": "2026-12-25T12:00:00Z"
+    },
+    "detected_config": null,
+    "created_at": "2026-12-25T10:00:00Z",
+    "updated_at": "2026-12-25T12:00:00Z"
+  },
+  "/api/v1/pdlc/home": {
+    "waiting": [
+      {
+        "run_id": "run-42",
+        "href": "/pdlc/changes/run-42",
+        "app": {
+          "id": "app-1",
+          "name": "Customer Portal"
+        },
+        "what": "Add card payments",
+        "made_by": "Sam",
+        "at": "2026-12-25T18:00:00Z",
+        "verdict": "could_not_check",
+        "headline": "We can't tell if this is safe",
+        "why": "We found no tests to run.",
+        "action": "See what to do"
+      }
+    ],
+    "waiting_total": 1,
+    "checking": [],
+    "apps": [
+      {
+        "id": "app-1",
+        "name": "Customer Portal",
+        "href": "/pdlc/apps/app-1",
+        "state": "not_checked",
+        "text": "Not checked yet. We found no tests to run.",
+        "at": null,
+        "at_text": null,
+        "failing": [],
+        "fix": "Say in the app's settings how to run its tests.",
+        "fix_in_settings": "admin",
+        "check_again": {
+          "may": true,
+          "why_not": null
+        }
+      }
+    ],
+    "finished": []
+  },
+  "/api/v1/pdlc/apps/app-1/protection": {
+    "app_id": "app-1",
+    "repository": "acme/checkout",
+    "branch": "main",
+    "status": "not protected",
+    "protected": false,
+    "requires_check": true,
+    "requires_our_app": false,
+    "expected_check_name": "automatos/approved (main)",
+    "expected_app_id": 777001,
+    "missing_reasons": [
+      "Required check 'automatos/approved (main)' is not locked to the Automatos GitHub App (app_id=777001)."
+    ]
+  },
+  "/api/v1/pdlc/apps/app-1/open-changes": {
+    "items": [
+      {
+        "pull": 42,
+        "title": "Add card payments",
+        "made_by": "Sam",
+        "updated_at": "2026-12-29T08:00:00Z",
+        "last_check": {
+          "run_id": "run-42",
+          "href": "/pdlc/changes/run-42",
+          "app": {
+            "id": "app-1",
+            "name": "Customer Portal"
+          },
+          "what": "Add card payments",
+          "made_by": "Sam",
+          "at": "2026-12-25T18:00:00Z",
+          "verdict": "could_not_check",
+          "headline": "We can't tell if this is safe",
+          "why": "We found no tests to run.",
+          "action": "See what to do"
+        }
+      }
+    ]
+  },
+  "/api/v1/pdlc/apps/app-1/environments": {
+    "environments": []
+  },
+  "/api/v1/pdlc/apps/app-1/blueprints": {
+    "items": [],
+    "blueprints": []
+  },
+  "/api/v1/pdlc/blueprints": {
+    "items": [],
+    "blueprints": []
+  },
+  "/api/v1/pdlc/changes": {
+    "items": [],
+    "total": 0
+  },
+  "/api/v1/pdlc/changes/status": {
+    "enabled": true,
+    "module_id": "automatos.pdlc",
+    "source": "module",
+    "reason": null,
+    "sandboxes_enabled": true,
+    "webhook_triggers_allowed": false,
+    "workflow": {
+      "installed": true,
+      "definition_id": "d1",
+      "version": 1,
+      "runs_version": 1,
+      "waits_for_confirmation": false
+    }
+  },
+  "/api/v1/pdlc/apps": {
+    "items": [
+      {
+        "id": "app-1",
+        "workspace_id": "ws-1",
+        "name": "Customer Portal",
+        "repository": "acme/checkout",
+        "folder": "services/api",
+        "default_branch": "main",
+        "setup_command": "pip install -r requirements.txt",
+        "check_command": "pytest --junitxml=junit.xml",
+        "junit_report_path": "junit.xml",
+        "sandbox_image": "python:3.12-slim",
+        "timeout_seconds": 600,
+        "owner_user_id": 1,
+        "level": "checkable",
+        "allow_forks": false,
+        "package_mirror_url": null,
+        "allow_public_registries": false,
+        "sensitive_paths": [
+          "auth/"
+        ],
+        "main_baseline": {
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "outcome": "no tests found",
+          "passed": true,
+          "counted": true,
+          "tests_run": 42,
+          "failing_tests": [],
+          "checked_at": "2026-12-25T12:00:00Z"
+        },
+        "detected_config": null,
+        "created_at": "2026-12-25T10:00:00Z",
+        "updated_at": "2026-12-25T12:00:00Z"
+      }
+    ],
+    "total": 1
+  },
+  "/api/v1/pdlc/approval-policy": {
+    "policy": "separate",
+    "is_default": true,
+    "updated_by": null,
+    "updated_at": null,
+    "asker_may_approve_standard": false,
+    "asker_may_approve_sensitive": false,
+    "sensitive_approvals_needed": 2
+  },
+  "/api/v1/pdlc/github-link": {
+    "linked": false,
+    "link": null
+  },
+  "/api/v1/pdlc/changes/run-42": {
+    "run_id": "run-42",
+    "definition_id": "def-1",
+    "version": 1,
+    "title": "Prove a pull request",
+    "about": "acme/checkout#42 (main)",
+    "state": "running",
+    "outcome": null,
+    "started_at": "2026-12-25T18:00:00Z",
+    "ended_at": null,
+    "started_by": "Alice",
+    "pr_url": "https://github.com/acme/checkout/pull/42",
+    "repo": "acme/checkout",
+    "pull": 42,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "main",
+    "is_fork": false,
+    "newer_commit_available": true,
+    "latest_pr_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "app": {
+      "id": "app-1",
+      "name": "Checkout API",
+      "repository": "acme/checkout",
+      "folder": "services/api",
+      "default_branch": "main",
+      "level": "checkable"
+    },
+    "risk": {
+      "state": "done",
+      "tier": "sensitive",
+      "is_sensitive": true,
+      "reasons": [
+        "Changed or removed test file(s): tests/test_billing.py."
+      ],
+      "changed_tests": [
+        "tests/test_billing.py"
+      ],
+      "error": null
+    },
+    "check": {
+      "state": "done",
+      "outcome": "failed",
+      "passed": false,
+      "counted": true,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tests_run": 42,
+      "failed_count": 2,
+      "failed_tests": [
+        "test_flaky_main",
+        "test_discount_calc"
+      ],
+      "main_failed_tests": [
+        "test_flaky_main"
+      ],
+      "new_failed_tests": [
+        "test_discount_calc"
+      ],
+      "log": "FAILED test_discount_calc",
+      "why": null,
+      "error": null
+    },
+    "policy": {
+      "policy": "separate",
+      "asker_may_approve_standard": false,
+      "asker_may_approve_sensitive": false,
+      "sensitive_approvals_needed": 2
+    },
+    "approvals": {
+      "completed": [
+        {
+          "card_id": 10,
+          "step": "approve-flexible",
+          "by_id": 1,
+          "by_name": "Alice",
+          "at": "2026-12-25T18:05:00Z",
+          "reason": "Reviewed",
+          "self_approved": true,
+          "policy_at_time": "flexible",
+          "confirmed_not_author": false
+        }
+      ],
+      "pending": [],
+      "unlinked_authors": [
+        "external-dev"
+      ]
+    },
+    "github_check": {
+      "posted": false,
+      "state": "off",
+      "name": "automatos/approved (main)",
+      "check_run_id": null,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "branch": "main",
+      "conclusion": null,
+      "html_url": "",
+      "why": null,
+      "error": null
+    },
+    "audit_trail": [
+      {
+        "id": 1,
+        "action": "pdlc_change:prove_started",
+        "actor_type": "user",
+        "actor_id": 1,
+        "actor_name": "Alice",
+        "created_at": "2026-12-25T18:00:00Z",
+        "details": {}
+      }
+    ],
+    "in_words": {
+      "run_id": "run-42",
+      "href": "/pdlc/changes/run-42",
+      "app": {
+        "id": "app-1",
+        "name": "Customer Portal"
+      },
+      "what": "Add card payments",
+      "made_by": "Sam",
+      "at": "2026-12-25T18:00:00Z",
+      "verdict": "could_not_check",
+      "headline": "We can't tell if this is safe",
+      "why": "We found no tests to run.",
+      "action": "See what to do",
+      "checked": [
+        {
+          "key": "tests",
+          "state": "unknown",
+          "text": "We found no tests to run.",
+          "items": []
+        }
+      ],
+      "next": [
+        "An owner or admin says in the app's settings how its tests are run",
+        "Someone checks the change again"
+      ],
+      "approve": {
+        "may": false,
+        "card_id": null,
+        "why_not": null,
+        "still_needed": 0,
+        "does": "",
+        "answer": null,
+        "confirm_not_author": false
+      },
+      "send_back": {
+        "may": false,
+        "to": "Sam",
+        "why_not": null,
+        "preview": "",
+        "sent_at": null
+      },
+      "check_again": {
+        "may": true,
+        "why_not": null
+      },
+      "settings": {
+        "href": "/pdlc/apps/app-1?settings=tests",
+        "label": "Open the app's settings",
+        "who": "admin"
+      },
+      "on_github": {
+        "href": "https://github.com/acme/portal/pull/42",
+        "label": "Open it on GitHub",
+        "is_next": false
+      }
+    }
+  },
+  "/api/v1/pdlc/deploy-targets": {
+    "targets": [],
+    "providers": []
+  },
+  "/api/v1/pdlc/clusters": {
+    "clusters": [],
+    "total": 0
+  },
+  "/api/v1/pdlc/reviews/runs": {
+    "runs": [
+      {
+        "run_id": "rev-1",
+        "state": "finished",
+        "outcome": "changes_requested",
+        "repo": "acme/portal",
+        "pull": 42,
+        "commit": "1234567890abcdef1234567890abcdef12345678",
+        "branch": "feat/billing",
+        "started_at": "2026-12-29T08:00:00Z",
+        "ended_at": "2026-12-29T08:02:00Z",
+        "summary": "A charge can be taken twice.",
+        "blocking": true,
+        "inline_count": 1,
+        "demoted_count": 0,
+        "resolved_stale_count": 0,
+        "findings_count": 1,
+        "review_url": "https://github.com/acme/portal/pull/42",
+        "check_url": "https://github.com/acme/portal/runs/555",
+        "event": "pull_request"
+      }
+    ],
+    "metrics": {
+      "total_reviews": 1,
+      "completed_reviews": 1,
+      "blocking_reviews": 1,
+      "total_inline_comments": 1,
+      "total_demoted_comments": 0,
+      "inline_anchor_rate": 1,
+      "total_resolved_stale": 0
+    }
+  },
+  "/api/v1/pdlc/compound": {
+    "items": [
+      {
+        "id": "lesson-1",
+        "workspace_id": "ws-1",
+        "app_id": "app-1",
+        "source_run_id": "run-42",
+        "fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "kind": "rule",
+        "title": "Ask the payment service once",
+        "statement": "Send the same key with every try of one payment, so nobody pays twice.",
+        "target_artifact": "AGENTS.md",
+        "provenance": null,
+        "evidence_summary": null,
+        "test_evidence_path": null,
+        "confidence": 0.9,
+        "severity": "major",
+        "stage_b1_decision": "ACCEPT",
+        "stage_b2_nli": null,
+        "decision": "ACCEPT",
+        "reason_code": "accepted_verified",
+        "explanation": null,
+        "conflicting_rule_ids": [],
+        "duplicate_of_rule_id": null,
+        "stale_paths": [],
+        "supersede_approval_grant_id": null,
+        "status": "pending",
+        "proposed_pr_url": null,
+        "patch_diff_sha256": null,
+        "has_academy_drill": false,
+        "academy_drill": null,
+        "created_by_user_id": null,
+        "created_at": "2026-12-29T08:00:00Z",
+        "updated_at": null
+      }
+    ],
+    "total": 1
+  },
+  "/api/v1/pdlc/changes/run-42/timeline": null,
+  "github/repos": {
+    "repos": [
+      {
+        "full_name": "acme/portal",
+        "name": "portal",
+        "default_branch": "main",
+        "updated_at": "2026-12-29T08:00:00Z"
+      }
+    ],
+    "page": 1,
+    "per_page": 100,
+    "account": "acme-alex"
+  }
+}

@@ -50,7 +50,16 @@ function ExternalButtonLink({ href, children }: { href: string; children: string
   )
 }
 
-function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string | null }) {
+interface Attestation {
+  readonly att: PdlcReviewAttestationResponse | null
+  readonly loading: boolean
+  readonly error: ErrorNoteText | null
+}
+
+/** The record of a review is unsigned on an installation without a key: that is no sign that anyone changed it. */
+const isUnsigned = (att: PdlcReviewAttestationResponse): boolean => att.digest_valid && att.signature_status === 'not_signed'
+
+function useAttestation(runId: string, eventId?: string | null): Attestation {
   const [att, setAtt] = useState<PdlcReviewAttestationResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<ErrorNoteText | null>(null)
@@ -79,6 +88,11 @@ function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string
     }
   }, [runId, eventId])
 
+  return { att, loading, error }
+}
+
+function AttestationBanner({ runId, eventId, attestation }: { runId: string; eventId?: string | null; attestation: Attestation }) {
+  const { att, loading, error } = attestation
   if (!eventId) return null
   return (
     <div
@@ -94,14 +108,14 @@ function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string
             status={
               att.verified
                 ? 'success'
-                : att.digest_valid && att.signature_status === 'not_signed'
+                : isUnsigned(att)
                   ? 'warning'
                   : 'error'
             }
           >
             {att.verified
               ? `Verified (${att.signature_status})`
-              : att.digest_valid && att.signature_status === 'not_signed'
+              : isUnsigned(att)
                 ? 'Unsigned, digest intact'
                 : `Check failed (${att.signature_status})`}
           </StatusBadge>
@@ -189,7 +203,7 @@ function RunFacts({ run }: { run: PdlcReviewRunSummary }) {
   )
 }
 
-function RunEngineers({ run, detail }: { run: PdlcReviewRunSummary; detail?: PdlcReviewRunDetail }) {
+function RunEngineers({ run, detail, attestation }: { run: PdlcReviewRunSummary; detail?: PdlcReviewRunDetail; attestation: Attestation }) {
   const checkUrl = safeHttpsUrl(run.check_url)
   return (
     <EngineersPart level={3}>
@@ -208,7 +222,7 @@ function RunEngineers({ run, detail }: { run: PdlcReviewRunSummary; detail?: Pdl
           ))}
         </ul>
       )}
-      {detail && <AttestationBanner runId={detail.run_id} eventId={detail.attestation_event_id} />}
+      {detail && <AttestationBanner runId={detail.run_id} eventId={detail.attestation_event_id} attestation={attestation} />}
     </EngineersPart>
   )
 }
@@ -252,11 +266,18 @@ function RowHead({ run, name, expanded, onToggle }: Pick<ReviewRunRowProps, 'run
 export function ReviewRunRow(props: ReviewRunRowProps) {
   const { run, name, expanded, detail, detailLoading, detailError, onRetryDetail } = props
   const reviewUrl = safeHttpsUrl(run.review_url)
+  const attestation = useAttestation(run.run_id, expanded ? detail?.attestation_event_id : null)
+  const changed = attestation.att !== null && !attestation.att.verified && !isUnsigned(attestation.att)
   return (
     <article aria-label={`Review of ${name.charAt(0).toLowerCase()}${name.slice(1)}`} className="bg-card">
       <RowHead run={run} name={name} expanded={expanded} onToggle={props.onToggle} />
       {expanded && (
         <div data-testid={`pdlc-review-findings-${run.run_id}`} className="space-y-3 border-t border-border bg-muted/20 pb-3">
+          {changed && (
+            <p role="alert" className="bg-destructive/10 p-3 text-sm text-destructive">
+              The saved record of this review does not match what was saved at the time. Don&apos;t rely on it: ask an engineer to look.
+            </p>
+          )}
           <Findings detail={detail} loading={detailLoading} error={detailError} onRetry={onRetryDetail} />
           <div className="space-y-3 px-3">
             {reviewUrl && (
@@ -264,7 +285,7 @@ export function ReviewRunRow(props: ReviewRunRowProps) {
                 {run.forge === 'gitlab' ? 'Read it on GitLab' : 'Read it on GitHub'}
               </ExternalButtonLink>
             )}
-            <RunEngineers run={run} detail={detail} />
+            <RunEngineers run={run} detail={detail} attestation={attestation} />
           </div>
         </div>
       )}

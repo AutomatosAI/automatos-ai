@@ -672,6 +672,24 @@ describe('PdlcReviewBotPanel', () => {
 
 describe('what a review says to someone who does not read code', () => {
   it.each([
+    ['does not match', { verified: false, digest_valid: false, signature_status: 'invalid' }, true],
+    ['is only unsigned', { verified: false, digest_valid: true, signature_status: 'not_signed' }, false],
+  ])('warns in plain sight when its saved record %s: %s', async (_how, record, warned) => {
+    const run = { ...SAMPLE_RUNS_RESPONSE.runs[0], attestation_event_id: 'evt-1' }
+    api.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/pdlc/reviews/runs?')) return { ...SAMPLE_RUNS_RESPONSE, runs: [run] }
+      if (path.endsWith('/attestation')) return { event_id: 'evt-1', attestation: {}, ...record }
+      return { ...SAMPLE_DETAIL, attestation_event_id: 'evt-1' }
+    })
+    render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'See what it found' }))
+    await screen.findByText(warned ? /^Check failed/ : 'Unsigned, digest intact')
+    const warning = screen.queryByText(/^The saved record of this review does not match/)
+    expect(Boolean(warning)).toBe(warned)
+    if (warning) expect(warning.closest('details')).toBeNull()
+  })
+
+  it.each([
     ['running', false, 0, 'Still running'],
     ['paused', false, 0, 'Waiting, so it has not finished'],
     ['failed', false, 0, 'It did not finish'],
