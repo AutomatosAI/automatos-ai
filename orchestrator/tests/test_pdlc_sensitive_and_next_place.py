@@ -7,7 +7,7 @@ import pytest
 
 from config import config
 from core.models.pdlc_apps import PdlcApp
-from services.pdlc import plain_checks, plain_words as words
+from services.pdlc import plain_apps, plain_checks, plain_words as words
 from services.pdlc.app_check import record_main_baseline, settings_mark
 from services.pdlc.risk import TIER_ROUTINE, TIER_SENSITIVE, TIER_STANDARD, DiffFile, evaluate_risk
 from services.pdlc.sensitive_areas import LABELS, PAYMENTS, PERSONAL, SIGN_IN, areas_of
@@ -214,14 +214,16 @@ def test_an_app_says_what_in_its_settings_has_to_change(place, main, field, who)
 
 
 def test_an_app_says_when_its_settings_were_changed_after_its_last_check(place):
-    said = lambda: place.client("admin").get(HOME).json()["apps"][0]["fix_in_settings"]["changed_since"]  # noqa: E731
+    def said():
+        app = place.client("admin").get(HOME).json()["apps"][0]
+        return app["fix_in_settings"]["changed_since"], app["fix"]
     record_main_baseline(place.db, place.app, suite("no tests found"))
     place.app.name = "Portal 2"
     place.db.flush()
-    assert said() is False
+    assert said() == (False, plain_apps.fix({"outcome": "no tests found"}, is_checking=False, has_command=True))
     place.app.check_command = "npm run test:all"
     place.db.flush()
-    assert said() is True
+    assert said() == (True, "Its settings were changed after the last check. Check it again.")
 
 
 def test_a_change_links_to_where_it_is_merged_before_its_approval_and_after(place, github):

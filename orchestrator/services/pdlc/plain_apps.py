@@ -49,6 +49,7 @@ _FIX_BY_WHY: Mapping[str, str] = {
     NO_COMMAND: _TELL_HOW,
     CANCELLED: "Check it again.",
 }
+CHECK_IT_NOW = "Its settings were changed after the last check. Check it again."
 _FIX_ELSE = "Check it again. If that does not help, ask an owner or admin to look at the app's settings."
 
 
@@ -111,4 +112,4 @@ def fix_in_settings(main: Optional[Mapping[str, Any]], *, is_checking: bool, has
     return {SETUP_FAILED: HOW_SET_UP, NO_COMMAND: HOW_TESTED}.get(str(main.get("why"))) if outcome == OUTCOME_COULD_NOT_CHECK else None
 
 
-__all__ = ["FORKS", "HOW_SET_UP", "HOW_TESTED", "RESULTS", "Setting", "app_words", "check_again", "failing", "fix", "fix_in_settings"]
+__all__ = ["CHECK_IT_NOW", "FORKS", "HOW_SET_UP", "HOW_TESTED", "RESULTS", "Setting", "app_words", "check_again", "failing", "fix", "fix_in_settings"]

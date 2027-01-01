@@ -18,7 +18,7 @@ import { AppChanges } from './app-changes'
 import { ConfirmTesting } from './confirm-testing'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
 import { AppStateIcon, ChecksOffNote, ClosedPart, EngineersPart, FRONT_BUTTON, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
-import { LastCheck } from './last-check'
+import { isFirstCheck, LastCheck, type LoudButton, mayCheck } from './last-check'
 import { appSentence } from './plain-app'
 import { useFirstCheck, type CheckRun, type FirstCheck } from './use-first-check'
 import { useAskAgain, useLoaded } from './use-loaded'
@@ -131,6 +131,25 @@ function useAppData(appId: string) {
   return { app, home }
 }
 
+interface Standing {
+  readonly isEditing: boolean
+  readonly needsTesting: boolean
+  readonly mayFix: boolean
+  readonly hasChanged: boolean
+  readonly mayCheck: boolean
+  readonly isFirst: boolean
+  readonly waits: boolean
+}
+
+/** The page has one loud button: the first thing to do. */
+function loudButton(now: Standing): LoudButton {
+  if (now.isEditing) return 'save'
+  if (now.needsTesting) return 'testing'
+  if (now.mayCheck && (now.isFirst || (now.mayFix && now.hasChanged))) return 'check'
+  if (now.mayFix) return 'settings'
+  return now.waits ? 'changes' : 'start'
+}
+
 function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: AppData; readonly status: PdlcModuleStatus; readonly reload: () => void; readonly homeNote: React.ReactNode; readonly pollMs?: number }) {
   const { app, home } = data
   const canAct = useCanActPdlc()
@@ -145,8 +164,15 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
   const missing = app.check_command ? words?.fix_in_settings ?? null : null
   const mayFix = missing?.who === 'editor' ? canAct : canManage
   const toSettings = missing && mayFix ? () => setAsked({ field: missing.field }) : null
-  // The page has one loud button: what has to be put right, or Save while the settings are open.
-  const quiet = toSettings !== null || asked !== null
+  const loud = loudButton({
+    isEditing: asked !== null,
+    needsTesting: canManage && !app.check_command,
+    mayFix: toSettings !== null,
+    hasChanged: Boolean(missing?.changed_since),
+    mayCheck: mayCheck({ app, words, check, canRun: canAct && checksOn }),
+    isFirst: isFirstCheck(app, words),
+    waits: Boolean(home?.waiting.some((change) => change.app?.id === app.id)),
+  })
   useFollowed(app.id, check)
   useScrollToHash(true)
   return (
@@ -155,7 +181,7 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         back
         title={app.name}
         lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{appSentence(words)}</span> : undefined}
-        actions={canStart ? <StartButtons appId={app.id} quiet={quiet} /> : undefined}
+        actions={canStart ? <StartButtons appId={app.id} quiet={loud !== 'start'} /> : undefined}
       />
       {homeNote}
       {!canAct && <ViewOnlyLine />}
@@ -163,11 +189,12 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
       <ConfirmTesting
         app={app}
         canManage={canManage}
+        isLoud={loud === 'testing'}
         onConfirmed={(runnable) => { reload(); if (runnable && checksOn) void check.start() }}
         onEdit={() => setAsked({ field: 'tests' })}
       />
-      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} isEditing={asked !== null} onSettings={toSettings} />
-      <AppChanges app={app} home={home} canCheck={canStart} quiet={quiet} />
+      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} loud={loud} onSettings={toSettings} />
+      <AppChanges app={app} home={home} canCheck={canStart} quiet={loud !== 'changes'} />
       <AppSetup app={app} check={check} onChanged={reload} asked={asked} onEditing={(next) => setAsked(next ? { field: null } : null)} pollMs={pollMs} />
     </FrontColumn>
   )

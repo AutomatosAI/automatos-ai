@@ -49,7 +49,7 @@ interface AppChangesProps {
   readonly app: PdlcApp
   readonly home: PdlcHome | null
   readonly canCheck: boolean
-  /** The page's one loud button is another one now. */
+  /** Something else on the page comes first. */
   readonly quiet: boolean
 }
 

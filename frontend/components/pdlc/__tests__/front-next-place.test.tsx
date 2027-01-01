@@ -24,7 +24,7 @@ import type { PdlcModuleStatus } from '@/lib/api/pdlc'
 import { PdlcAppPage } from '../front/app-page'
 import { PdlcChangePage } from '../front/change-page'
 import { PdlcCheckPage } from '../front/check-page'
-import { answers, APP_CHECKABLE, appPageRoutes, appWords, home, inWords, makeProof, STATUS_ON } from './support/pdlc-fixtures'
+import { answers, APP_CHECKABLE, appPageRoutes, appWords, changeWords, home, inWords, makeProof, STATUS_ON } from './support/pdlc-fixtures'
 
 const CHANGE = '/api/v1/pdlc/changes/run-42'
 const PORTAL = { ...APP_CHECKABLE, name: 'Customer Portal' }
@@ -194,6 +194,19 @@ describe('the app, when its settings are what to change', () => {
   it('asks for a new check first once its settings were changed after the last one, also after a reload', async () => {
     await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'tests', who: 'admin', changed_since: true } })
     expect([...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)).toEqual(['Check again'])
+  })
+
+  it.each([
+    ['its first check, before anything else', { ...LAST, main_baseline: null }, appWords({ state: 'not_checked', text: 'Not checked yet.', check_again: { may: true, why_not: null } }), true, ['Run the first check']],
+    ['how it is tested, when nobody said so', { ...LAST, check_command: null }, appWords({ state: 'not_checked', text: 'Not checked yet.' }), true, ['See how it would be tested']],
+    ['a change that waits', LAST, appWords(), true, ["See what to do: Customer Portal: Add card payments"]],
+    ['a new change, when nothing waits', LAST, appWords(), false, ['Check a change']],
+  ] as const)('has one loud button for %s', async (_what, app, words, waits, loud) => {
+    const waiting = waits ? [changeWords()] : []
+    window.history.replaceState(null, '', '/pdlc/apps/app-1')
+    api.get.mockImplementation(answers(appPageRoutes({ '/api/v1/pdlc/apps/app-1': app, '/api/v1/pdlc/home': home({ apps: [words], waiting, waiting_total: waiting.length }) })))
+    render(<PdlcAppPage appId="app-1" status={STATUS_ON} />)
+    await waitFor(() => expect([...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)).toEqual(loud))
   })
 
   it.each([['setup', '#pdlc-app-setup'], ['forks', '#pdlc-app-forks'], ['results', '#pdlc-app-junit']] as const)('opens them at %s for the link that names it', async (field, where) => {
