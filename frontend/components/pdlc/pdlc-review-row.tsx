@@ -102,7 +102,7 @@ function AttestationBanner({ runId, eventId }: { runId: string; eventId?: string
             {att.verified
               ? `Verified (${att.signature_status})`
               : att.digest_valid && att.signature_status === 'not_signed'
-                ? 'Unsigned — digest intact'
+                ? 'Unsigned, digest intact'
                 : `Check failed (${att.signature_status})`}
           </StatusBadge>
         )}
@@ -179,9 +179,9 @@ function Fact({ name, value }: { name: string; value: string | number }) {
 function RunFacts({ run }: { run: PdlcReviewRunSummary }) {
   return (
     <dl className="space-y-1 text-xs">
-      <Fact name="Repository" value={run.repo ?? '—'} />
-      <Fact name="Commit" value={run.commit ? run.commit.slice(0, 7) : '—'} />
-      <Fact name="Branch" value={run.branch || '—'} />
+      <Fact name="Repository" value={run.repo ?? 'not known'} />
+      <Fact name="Commit" value={run.commit ? run.commit.slice(0, 7) : 'not known'} />
+      <Fact name="Branch" value={run.branch || 'not known'} />
       <Fact name="State" value={run.outcome ? `${run.state}: ${run.outcome}` : run.state} />
       <Fact name="Comments" value={`${run.inline_count} inline · ${run.demoted_count} demoted · ${run.resolved_stale_count} resolved`} />
       <Fact name="Findings" value={run.findings_count} />

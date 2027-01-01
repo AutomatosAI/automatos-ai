@@ -460,14 +460,14 @@ describe('PdlcReviewBotPanel', () => {
     render(<PdlcReviewBotPanel apps={SAMPLE_APPS} />)
 
     const numbers = await screen.findByTestId('pdlc-review-metrics-engineers')
-    expect(numbers.textContent).toContain('—')
+    expect(numbers.textContent).toContain('Inline anchor rate: not known')
     expect(numbers.textContent).not.toContain('100%')
     expect(numbers.textContent).not.toContain('0%')
 
     const row = await screen.findByRole('article', { name: 'Review of a change, and we do not know to which app' })
     fireEvent.click(within(row).getByRole('button', { name: 'See what it found' }))
-    expect(within(row).getByText('Commit').parentElement?.textContent).toBe('Commit—')
-    expect(within(row).getByText('Branch').parentElement?.textContent).toBe('Branch—')
+    expect(within(row).getByText('Commit').parentElement?.textContent).toBe('Commitnot known')
+    expect(within(row).getByText('Branch').parentElement?.textContent).toBe('Branchnot known')
   })
 
   it('keeps configurator visible when initial runs load fails and syncs async apps repo unless dirty', async () => {

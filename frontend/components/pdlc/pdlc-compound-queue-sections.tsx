@@ -27,7 +27,7 @@ export function formatStageB2(nli: PdlcCompoundLearning['stage_b2_nli']): string
 }
 
 export function formatStageBLabel(item: PdlcCompoundLearning): string {
-  const b1 = item.stage_b1_decision ?? '—'
+  const b1 = item.stage_b1_decision ?? 'none'
   const b2 = formatStageB2(item.stage_b2_nli)
   return b2 ? `B1:${b1} · B2:${b2}` : `B1:${b1}`
 }

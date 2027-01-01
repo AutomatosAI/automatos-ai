@@ -36,7 +36,7 @@ function MetricCard({ value, caption }: { value: number; caption: string }) {
 /** The server counts the reviews it sends, which are the latest 25 at most. */
 function MetricsStrip({ metrics }: { metrics: PdlcReviewMetrics }) {
   const anchor =
-    metrics.inline_anchor_rate === null ? '—' : `${Math.round(metrics.inline_anchor_rate * 100)}%`
+    metrics.inline_anchor_rate === null ? 'not known' : `${Math.round(metrics.inline_anchor_rate * 100)}%`
   return (
     <section aria-label="Review numbers" className="space-y-3">
       <div data-testid="pdlc-review-metrics-strip" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
