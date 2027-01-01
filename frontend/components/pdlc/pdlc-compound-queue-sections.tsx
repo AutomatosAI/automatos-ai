@@ -32,13 +32,6 @@ export function formatStageBLabel(item: PdlcCompoundLearning): string {
   return b2 ? `B1:${b1} · B2:${b2}` : `B1:${b1}`
 }
 
-export function stageBVariant(item: PdlcCompoundLearning): StatusVariant {
-  if (item.decision === 'ACCEPT') return 'success'
-  if (item.decision === 'SUPERSEDE_REQUIRED') return 'warning'
-  if (item.decision === 'REJECT') return 'error'
-  return 'neutral'
-}
-
 export function isSafeHttpUrl(url: string | null | undefined): boolean {
   if (!url) return false
   return url.startsWith('https://') || url.startsWith('http://')
@@ -51,7 +44,6 @@ export function ConflictStaleBanner({ item }: { item: PdlcCompoundLearning }) {
   const tone = hasConflicts ? 'border-destructive/40 bg-destructive/10' : 'border-warning/40 bg-warning/10'
   return (
     <div
-      role="alert"
       data-testid={`compound-warning-${item.id}`}
       className={`rounded-lg border p-2.5 text-xs text-foreground space-y-1 ${tone}`}
     >

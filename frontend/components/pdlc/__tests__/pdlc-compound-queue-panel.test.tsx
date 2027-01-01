@@ -11,6 +11,10 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+const workspace = vi.hoisted(() => ({ role: 'admin' }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: workspace.role } }),
+}))
 
 import {
   approvePdlcCompoundSupersede,
@@ -25,6 +29,7 @@ import {
 import { PdlcCompoundQueuePanel } from '../pdlc-compound-queue-panel'
 import { canProposePr } from '../pdlc-compound-queue-parts'
 import { PdlcCompoundQueue } from '../pdlc-compound-queue'
+import { ENGINEERS_WORDS, textOutsideEngineers } from './support/plain-words'
 
 const PATCH_SHA = 'b'.repeat(64)
 
@@ -69,6 +74,7 @@ function makeLearning(overrides: Partial<PdlcCompoundLearning> = {}): PdlcCompou
 }
 
 beforeEach(() => {
+  workspace.role = 'admin'
   api.get.mockReset()
   api.post.mockReset()
   api.put.mockReset()
@@ -84,7 +90,7 @@ describe('PdlcCompoundQueuePanel', () => {
     expect(screen.getByTestId('pdlc-compound-queue-empty').textContent).toContain('No lessons to show here')
   })
 
-  it('enables Propose PR for ACCEPT, renders real NLI relation, and shows safe PR link only', async () => {
+  it('enables Keep for ACCEPT, renders real NLI relation, and shows safe PR link only', async () => {
     const onProposePr = vi.fn().mockResolvedValue({
       ...makeLearning(),
       patch_diff: '--- a/AGENTS.md\n+++ b/AGENTS.md\n+timeout=10.0',
@@ -103,25 +109,27 @@ describe('PdlcCompoundQueuePanel', () => {
     render(<PdlcCompoundQueuePanel items={[item, draftItem]} onProposePr={onProposePr} />)
 
     const card = screen.getByTestId('compound-card-learn-1')
-    expect(within(card).getByText('ACCEPT')).toBeTruthy()
-    expect(within(card).getByText('B1:CLEAR · B2:neutral')).toBeTruthy()
+    expect(within(card).getByText('Proposed, not in the rules yet')).toBeTruthy()
+    expect(within(card).getByText('ACCEPT · B1:CLEAR · B2:neutral').closest('details')).not.toHaveAttribute('open')
     expect(within(card).getByTestId('compound-sha-learn-1').textContent).toContain(PATCH_SHA.slice(0, 12))
-    expect(within(card).getByRole('link', { name: 'View proposed PR' }).getAttribute('href')).toBe(
+    expect(within(card).getByTestId('compound-sha-learn-1').closest('details')).toBeTruthy()
+    expect(within(card).getByRole('link', { name: 'See the proposed change on GitHub' }).getAttribute('href')).toBe(
       'https://github.com/acme/api/pull/99',
     )
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Propose PR' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Keep' }))
     await waitFor(() => expect(onProposePr).toHaveBeenCalledWith('learn-1'))
-    expect(await within(card).findByTestId('compound-diff-preview-learn-1')).toBeTruthy()
-    expect(within(card).getByRole('button', { name: 'Copy Diff' })).toBeTruthy()
+    const diff = await within(card).findByTestId('compound-diff-preview-learn-1')
+    expect(diff.closest('details')).not.toHaveAttribute('open')
+    expect(within(card).getByRole('button', { name: 'Copy Diff', hidden: true })).toBeTruthy()
 
     const draftCard = screen.getByTestId('compound-card-learn-draft')
-    expect(within(draftCard).getByText('B1:CLEAR · B2:skipped')).toBeTruthy()
-    expect(within(draftCard).queryByRole('link', { name: 'View proposed PR' })).toBeNull()
+    expect(within(draftCard).getByText('ACCEPT · B1:CLEAR · B2:skipped')).toBeTruthy()
+    expect(within(draftCard).queryByRole('link', { name: /See the proposed change/ })).toBeNull()
     expect(within(draftCard).getByTestId('compound-draft-ref-learn-draft').textContent).toContain('draft://compound/learn-draft')
   })
 
-  it('gates Propose PR on SUPERSEDE_REQUIRED and keeps Renew Supersede after grant is set', async () => {
+  it('gates Keep on SUPERSEDE_REQUIRED and keeps the renewal after the yes is given', async () => {
     const onApproveSupersede = vi.fn().mockResolvedValue(undefined)
     const pendingSupersede = makeLearning({
       id: 'learn-sup',
@@ -140,17 +148,18 @@ describe('PdlcCompoundQueuePanel', () => {
     )
 
     const card = screen.getByTestId('compound-card-learn-sup')
-    expect(within(card).getByText('B1:CONFLICT · B2:contradicts')).toBeTruthy()
-    expect((within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(card).getByText('SUPERSEDE_REQUIRED · B1:CONFLICT · B2:contradicts').closest('details')).toBeTruthy()
+    expect(card.textContent).toContain('You cannot keep it yet.')
+    expect((within(card).getByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(true)
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Approve Supersede' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow it to replace the older rule' }))
     expect(within(card).getByTestId('compound-validation-learn-sup').textContent).toContain(
-      'Provide a reason before approving supersede.',
+      'Write why before you allow the replacement.',
     )
     expect(onApproveSupersede).not.toHaveBeenCalled()
 
     fireEvent.change(within(card).getByTestId('compound-reason-learn-sup'), { target: { value: 'Replaces legacy rule' } })
-    fireEvent.click(within(card).getByRole('button', { name: 'Approve Supersede' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow it to replace the older rule' }))
     await waitFor(() => expect(onApproveSupersede).toHaveBeenCalledWith('learn-sup', 'Replaces legacy rule'))
 
     rerender(
@@ -161,8 +170,8 @@ describe('PdlcCompoundQueuePanel', () => {
     )
 
     const after = screen.getByTestId('compound-card-learn-sup')
-    expect((within(after).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(false)
-    expect(within(after).getByRole('button', { name: 'Renew Supersede' })).toBeTruthy()
+    expect((within(after).getByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(after).getByRole('button', { name: 'Allow the replacement again' })).toBeTruthy()
   })
 
   it('tracks concurrent in-flight actions independently per card via pendingIds Set', async () => {
@@ -178,8 +187,8 @@ describe('PdlcCompoundQueuePanel', () => {
         onProposePr={onProposePr}
       />,
     )
-    const btnA = within(screen.getByTestId('compound-card-learn-a')).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
-    const btnB = within(screen.getByTestId('compound-card-learn-b')).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement
+    const btnA = within(screen.getByTestId('compound-card-learn-a')).getByRole('button', { name: 'Keep' }) as HTMLButtonElement
+    const btnB = within(screen.getByTestId('compound-card-learn-b')).getByRole('button', { name: 'Keep' }) as HTMLButtonElement
 
     fireEvent.click(btnA)
     fireEvent.click(btnB)
@@ -216,11 +225,15 @@ describe('PdlcCompoundQueuePanel', () => {
     render(<PdlcCompoundQueuePanel items={[item]} onReject={onReject} />)
 
     const card = screen.getByTestId('compound-card-learn-rej')
-    expect(within(card).getByTestId('compound-warning-learn-rej').textContent).toContain('docs/old-http.md')
-    expect((within(card).getByRole('button', { name: 'Propose PR' }) as HTMLButtonElement).disabled).toBe(true)
+    const warning = within(card).getByTestId('compound-warning-learn-rej')
+    expect(warning.textContent).toContain('docs/old-http.md')
+    expect(warning.textContent).toContain('src/legacy.py')
+    expect(warning.closest('details')).not.toHaveAttribute('open')
+    expect(card.textContent).toContain('You cannot keep this one: the automatic checks turned it down.')
+    expect((within(card).getByRole('button', { name: 'Keep' }) as HTMLButtonElement).disabled).toBe(true)
 
     fireEvent.change(within(card).getByTestId('compound-reason-learn-rej'), { target: { value: 'Outdated guidance' } })
-    fireEvent.click(within(card).getByRole('button', { name: 'Reject' }))
+    fireEvent.click(within(card).getByRole('button', { name: 'Drop' }))
     await waitFor(() => expect(onReject).toHaveBeenCalledWith('learn-rej', 'Outdated guidance'))
   })
 
@@ -247,6 +260,42 @@ describe('PdlcCompoundQueuePanel', () => {
   })
 })
 
+describe('what a lesson says to someone who does not read code', () => {
+  it.each([
+    [{ decision: 'HOLD_FOR_HUMAN' as const }, 'Needs a closer look', 'You cannot keep this one here: it could not be checked against the older rules.'],
+    [{ decision: 'REJECT' as const, status: 'rejected' }, 'Turned down by the checks', 'the automatic checks turned it down'],
+    [{ status: 'rejected' }, 'Dropped', 'It was dropped, so it cannot be kept.'],
+    [{ status: 'superseded' }, 'Replaced by a newer one', 'A newer lesson replaced it, so it cannot be kept.'],
+    [{ status: 'merged' }, 'Kept: in the rules', 'It is in the rules.'],
+    [{ status: 'applied_to_memory', target_artifact: 'workspace_memory/a.md' }, 'Kept', 'It is saved for your workspace.'],
+    [{ status: 'patch_proposed' }, 'Written out, not in the rules yet', 'someone has to add it'],
+    [{}, 'Ready to keep', 'It does not send it to GitHub: someone has to add it there.'],
+    [{ target_artifact: 'workspace_memory/a.md' }, 'Ready to keep', 'Keep saves it for your workspace'],
+  ])('%o', (overrides, badge, line) => {
+    render(<PdlcCompoundQueuePanel items={[makeLearning(overrides)]} />)
+    const card = screen.getByTestId('compound-card-learn-1')
+    expect(within(card).getByText(badge)).toBeTruthy()
+    expect(within(card).getByRole('status').textContent).toContain(line)
+  })
+
+  it('tells someone who cannot allow a replacement who can', () => {
+    workspace.role = 'editor'
+    render(<PdlcCompoundQueuePanel items={[makeLearning({ decision: 'SUPERSEDE_REQUIRED', conflicting_rule_ids: ['AGENTS.md#L3'] })]} />)
+    const card = screen.getByTestId('compound-card-learn-1')
+    expect(card.textContent).toContain('an owner or admin has to allow it to replace the older rule first')
+    expect(card.textContent).toContain('The older rule stays written down until someone takes it out.')
+    expect(within(card).queryByRole('button', { name: /Allow/ })).toBeNull()
+  })
+
+  it('keeps engineers words out of the page until their part is opened', () => {
+    const items = (['ACCEPT', 'SUPERSEDE_REQUIRED', 'HOLD_FOR_HUMAN', 'REJECT'] as const).map((decision) =>
+      makeLearning({ id: decision, decision, patch_diff_sha256: PATCH_SHA, reason_code: 'stale_path', stale_paths: ['src/a.py'] }))
+    render(<PdlcCompoundQueuePanel items={items} />)
+    const text = textOutsideEngineers().split(makeLearning().statement).join('')
+    for (const word of ENGINEERS_WORDS) expect(text).not.toMatch(word)
+  })
+})
+
 describe('PdlcCompoundQueue server filtering and pagination', () => {
   it('passes decision filter to list API and appends pages via Load more', async () => {
     api.get
@@ -262,7 +311,7 @@ describe('PdlcCompoundQueue server filtering and pagination', () => {
     await screen.findByTestId('compound-card-p2')
     expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?limit=50&offset=1')
 
-    fireEvent.click(screen.getByRole('button', { name: 'REJECT' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turned down by the checks' }))
     await screen.findByTestId('compound-card-p3')
     expect(api.get).toHaveBeenLastCalledWith('/api/v1/pdlc/compound?decision=REJECT&limit=50&offset=0')
   })

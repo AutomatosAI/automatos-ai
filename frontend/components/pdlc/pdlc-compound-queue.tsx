@@ -117,13 +117,13 @@ export function PdlcCompoundQueue() {
       loadError={loadError ? errorText(loadError, 'Could not load the lessons.') : null}
       onRetry={() => void loadPage(decisionFilter, failedAppendRef.current ? items.length : 0, failedAppendRef.current)}
       onApproveSupersede={(id, reason) =>
-        runMutation(id, () => approvePdlcCompoundSupersede(id, reason), 'Could not approve supersede.')
+        runMutation(id, () => approvePdlcCompoundSupersede(id, reason), 'The replacement was not allowed.')
       }
       onProposePr={(id) =>
-        runMutation(id, () => proposePdlcCompoundPr(id), 'Could not propose pull request.')
+        runMutation(id, () => proposePdlcCompoundPr(id), 'It was not kept.')
       }
       onReject={(id, reason) =>
-        runMutation(id, () => rejectPdlcCompoundLearning(id, reason), 'Could not reject learning.')
+        runMutation(id, () => rejectPdlcCompoundLearning(id, reason), 'It was not dropped.')
       }
       onLoadDrill={(id) => getPdlcCompoundDrill(id)}
     />
