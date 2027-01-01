@@ -24,7 +24,7 @@ from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, Wo
 from core.services.approval_grants import is_authorising
 from core.services.notification_links import PAGES
 from core.workspaces.audit import AuditLog
-from services.pdlc.app_check import settings_mark
+from services.pdlc.app_check import settings_changed
 from services.pdlc import change_facts, plain_checks, plain_words
 from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
 from services.pdlc.change_proof import _extract_check, _pr_url_for, _step_answer, _step_entry, _workflow_kind, build_change_proof
@@ -380,7 +380,7 @@ def _settings(one: Told) -> Optional[Dict[str, Any]]:
     if found is None or app is None:
         return None
     return {"href": f"/pdlc/apps/{app.id}?settings={found.field}", "label": "Open the app's settings", "who": found.who,
-            "changed_since": one.facts.tests.settings not in ("", settings_mark(app))}
+            "changed_since": settings_changed(one.facts.tests.settings, app)}
 
 
 def _on_github(run: WorkflowRun, facts: ChangeFacts) -> Optional[Dict[str, Any]]:

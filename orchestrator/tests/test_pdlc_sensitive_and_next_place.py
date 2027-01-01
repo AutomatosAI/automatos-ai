@@ -210,7 +210,18 @@ def test_an_app_that_is_gone_has_no_settings_to_open(place, github):
 def test_an_app_says_what_in_its_settings_has_to_change(place, main, field, who):
     place.app.main_baseline = main
     found = place.client("admin").get(HOME).json()["apps"][0]["fix_in_settings"]
-    assert found == ({"field": field, "who": who} if who else None)
+    assert found == ({"field": field, "who": who, "changed_since": False} if who else None)
+
+
+def test_an_app_says_when_its_settings_were_changed_after_its_last_check(place):
+    said = lambda: place.client("admin").get(HOME).json()["apps"][0]["fix_in_settings"]["changed_since"]  # noqa: E731
+    record_main_baseline(place.db, place.app, suite("no tests found"))
+    place.app.name = "Portal 2"
+    place.db.flush()
+    assert said() is False
+    place.app.check_command = "npm run test:all"
+    place.db.flush()
+    assert said() is True
 
 
 def test_a_change_links_to_where_it_is_merged_before_its_approval_and_after(place, github):

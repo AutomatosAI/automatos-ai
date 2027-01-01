@@ -152,7 +152,7 @@ describe('where a change is merged', () => {
 
 describe('the app, when its settings are what to change', () => {
   const LAST = { ...PORTAL, main_baseline: { ...PORTAL.main_baseline, outcome: 'no tests found' } }
-  const STUCK = appWords({ state: 'not_checked', text: 'Not checked yet. We found no tests to run.', fix: 'Say how to run its tests.', fix_in_settings: { field: 'tests', who: 'admin' }, check_again: { may: true, why_not: null } })
+  const STUCK = appWords({ state: 'not_checked', text: 'Not checked yet. We found no tests to run.', fix: 'Say how to run its tests.', fix_in_settings: { field: 'tests', who: 'admin', changed_since: false }, check_again: { may: true, why_not: null } })
 
   async function openApp(address = '/pdlc/apps/app-1', stuck = STUCK) {
     window.history.replaceState(null, '', address)
@@ -183,16 +183,17 @@ describe('the app, when its settings are what to change', () => {
     expect([part.open, document.activeElement === command()]).toEqual([true, true])
   })
 
-  it('has one loud button, and after a change here that is a new check', async () => {
+  it('has one loud button, which is Save while the settings are open', async () => {
     await openApp()
     const loud = () => [...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)
     expect(loud()).toEqual(["Open the app's settings"])
     fireEvent.click(screen.getByRole('button', { name: "Open the app's settings" }))
-    fireEvent.change(command() as HTMLInputElement, { target: { value: 'npm run test:all' } })
-    api.patch.mockResolvedValue(LAST)
-    fireEvent.click(screen.getByRole('button', { name: 'Save app' }))
-    await waitFor(() => expect(loud()).toContain('Check again'))
-    expect(loud()).not.toContain("Open the app's settings")
+    expect(loud()).toEqual(['Save app'])
+  })
+
+  it('asks for a new check first once its settings were changed after the last one, also after a reload', async () => {
+    await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'tests', who: 'admin', changed_since: true } })
+    expect([...document.querySelectorAll<HTMLElement>('a, button')].filter(isLoud).map((one) => one.textContent)).toEqual(['Check again'])
   })
 
   it.each([['setup', '#pdlc-app-setup'], ['forks', '#pdlc-app-forks'], ['results', '#pdlc-app-junit']] as const)('opens them at %s for the link that names it', async (field, where) => {
@@ -208,7 +209,7 @@ describe('the app, when its settings are what to change', () => {
 
   it('opens them at where its tests write their results for an editor, who may change that', async () => {
     member.role = 'editor'
-    await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'results', who: 'editor' } })
+    await openApp('/pdlc/apps/app-1', { ...STUCK, fix_in_settings: { field: 'results', who: 'editor', changed_since: false } })
     fireEvent.click(screen.getByRole('button', { name: "Open the app's settings" }))
     await waitFor(() => expect(document.activeElement).toBe(document.getElementById('pdlc-app-junit')))
     expect(command()).toBeDisabled()

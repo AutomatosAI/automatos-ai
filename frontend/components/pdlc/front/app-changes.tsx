@@ -45,7 +45,15 @@ function ofThisApp(home: PdlcHome | null, appId: string): readonly PdlcChangeWor
 }
 
 /** Every change of the app that is not in yet: those the front page knows, then the rest of what GitHub has open. */
-export function AppChanges({ app, home, canCheck }: { readonly app: PdlcApp; readonly home: PdlcHome | null; readonly canCheck: boolean }) {
+interface AppChangesProps {
+  readonly app: PdlcApp
+  readonly home: PdlcHome | null
+  readonly canCheck: boolean
+  /** The page's one loud button is another one now. */
+  readonly quiet: boolean
+}
+
+export function AppChanges({ app, home, canCheck, quiet }: AppChangesProps) {
   const load = useCallback(() => listPdlcOpenChanges(app.id), [app.id])
   const { data, error, loading, reload } = useLoaded(load, 'Could not load the changes from GitHub.')
   const known = ofThisApp(home, app.id)
@@ -58,7 +66,7 @@ export function AppChanges({ app, home, canCheck }: { readonly app: PdlcApp; rea
     <FrontSection title="Its changes">
       {known.length + others.length > 0 && (
         <ul className={FRONT_LIST}>
-          {known.map((change) => <ChangeRow key={change.run_id} change={fresh.get(change.run_id) ?? change} quiet={!mine.has(change.run_id)} />)}
+          {known.map((change) => <ChangeRow key={change.run_id} change={fresh.get(change.run_id) ?? change} quiet={quiet || !mine.has(change.run_id)} />)}
           {others.map((change) => (change.last_check
             ? <ChangeRow key={change.pull} change={change.last_check} quiet />
             : <UncheckedRow key={change.pull} app={app} change={change} canCheck={canCheck} />))}

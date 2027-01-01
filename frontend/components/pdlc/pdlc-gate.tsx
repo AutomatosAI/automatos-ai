@@ -14,10 +14,14 @@ export interface PdlcGateProps {
  * PRD-321 §5 & Rule 12 — Core PDLC pages show only while the PDLC module or capability
  * is enabled for the active workspace; switching workspaces refetches status and remounts
  * the gated subtree while discarding stale responses from the previous workspace.
+ *
+ * It waits until the workspace is known: a page that is drawn before that is drawn a second time when it is, and has then
+ * already followed and dropped what was in its address.
  */
 export function PdlcGate({ children }: PdlcGateProps) {
   const wsCtx = useWorkspaceOptional()
   const workspaceId = wsCtx?.workspace?.id ?? null
+  const waiting = workspaceId === null && Boolean(wsCtx?.isLoading)
   const [status, setStatus] = useState<PdlcModuleStatus | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [loading, setLoading] = useState(true)
@@ -42,10 +46,10 @@ export function PdlcGate({ children }: PdlcGateProps) {
   useEffect(() => {
     setStatus(null)
     setError(null)
-    void load()
-  }, [workspaceId, load])
+    if (!waiting) void load()
+  }, [workspaceId, waiting, load])
 
-  if (loading && !status) {
+  if (waiting || (loading && !status)) {
     return <LoadingState variant="page" label="Loading" />
   }
   if (!status) {

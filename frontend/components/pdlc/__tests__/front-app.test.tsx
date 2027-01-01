@@ -70,6 +70,7 @@ describe('the app', () => {
         { pull: 18, title: 'New address form', made_by: 'Priya', updated_at: '2020-03-04T10:00:00Z', last_check: null },
       ] },
     })
+    await changes().findByRole('link', { name: /^Check it/ })
     expect(changes().getByRole('link', { name: /^See what to do/ }).className).toMatch(/(^| )bg-primary( |$)/)
     const rows = changes().getAllByRole('listitem').map((row) => row.textContent)
     expect(rows).toHaveLength(2)

@@ -329,6 +329,7 @@ def record_main_baseline(
         "tests_run": int(check_answer.get("tests_run") or 0),
         "failing_tests": failed_list,
         "why": next((cause for cause in _KNOWN_CAUSES if log.startswith(cause)), None),
+        "settings": settings_mark(app),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     app.main_baseline = baseline
@@ -354,6 +355,11 @@ def settings_mark(app: Optional[PdlcApp]) -> str:
     if app is None:
         return ""
     return hashlib.sha256(json.dumps([getattr(app, one) for one in _RUNS_BY]).encode()).hexdigest()[:16]
+
+
+def settings_changed(kept: Any, app: PdlcApp) -> bool:
+    """Whether the app's settings are others now than a check ran with. A check that did not keep its mark says nothing about it."""
+    return bool(kept) and kept != settings_mark(app)
 
 
 def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:

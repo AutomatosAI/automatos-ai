@@ -65,7 +65,8 @@
         "fix": "Say in the app's settings how to run its tests.",
         "fix_in_settings": {
           "field": "tests",
-          "who": "admin"
+          "who": "admin",
+          "changed_since": false
         },
         "check_again": {
           "may": true,

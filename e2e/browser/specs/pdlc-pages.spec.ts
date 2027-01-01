@@ -71,3 +71,13 @@ test('a change that could not be checked leads to the setting that puts it right
   await expect(command).toBeFocused()
   await expect(command).toBeInViewport()
 })
+
+test('a link to a setting opens it in a new tab too, and is followed once', { tag: '@smoke' }, async ({ page }) => {
+  await openPdlcPage(page, '/pdlc/apps/app-1?settings=results')
+  const report = page.locator('#pdlc-app-junit')
+  await expect(report).toBeFocused()
+  await expect(page).toHaveURL(/\/pdlc\/apps\/app-1$/)
+  // A page that is drawn a second time, once the workspace is known, would close the form again in this time.
+  await page.waitForTimeout(1_000)
+  await expect(report).toBeFocused()
+})

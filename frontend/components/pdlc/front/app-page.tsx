@@ -64,7 +64,7 @@ function useLinkFollowedOnce(): void {
   }, [])
 }
 
-/** `quiet`: something has to be put right first, and that has the page's one loud button. */
+/** `quiet`: the page's one loud button is another one now. */
 function StartButtons({ appId, quiet }: { readonly appId: string; readonly quiet: boolean }) {
   const query = `?${new URLSearchParams({ app: appId }).toString()}`
   return (
@@ -137,16 +137,16 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
   const canManage = useCanManagePdlc()
   const checksOn = status.sandboxes_enabled !== false
   const [asked, setAsked] = useState<FormAsked | null>(() => (canAct ? formLinkedTo() : null))
-  const [changedHere, setChangedHere] = useState(false)
-  // What a new check says is about the app as it is now.
-  const check = useFirstCheck(app.id, () => { setChangedHere(false); reload() }, pollMs)
+  const check = useFirstCheck(app.id, reload, pollMs)
   useLinkFollowedOnce()
   // Without either of these a check or a build can only be refused.
   const canStart = canAct && checksOn && Boolean(app.check_command)
   const words = home?.apps.find((one) => one.id === app.id) ?? null
   const missing = app.check_command ? words?.fix_in_settings ?? null : null
   const mayFix = missing?.who === 'editor' ? canAct : canManage
-  const fixFirst = missing !== null && mayFix && !changedHere
+  const toSettings = missing && mayFix ? () => setAsked({ field: missing.field }) : null
+  // The page has one loud button: what has to be put right, or Save while the settings are open.
+  const quiet = toSettings !== null || asked !== null
   useFollowed(app.id, check)
   useScrollToHash(true)
   return (
@@ -155,7 +155,7 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         back
         title={app.name}
         lede={words ? <span className="inline-flex items-center gap-2"><AppStateIcon state={words.state} />{appSentence(words)}</span> : undefined}
-        actions={canStart ? <StartButtons appId={app.id} quiet={fixFirst} /> : undefined}
+        actions={canStart ? <StartButtons appId={app.id} quiet={quiet} /> : undefined}
       />
       {homeNote}
       {!canAct && <ViewOnlyLine />}
@@ -166,9 +166,9 @@ function AppView({ data, status, reload, homeNote, pollMs }: { readonly data: Ap
         onConfirmed={(runnable) => { reload(); if (runnable && checksOn) void check.start() }}
         onEdit={() => setAsked({ field: 'tests' })}
       />
-      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} changedHere={changedHere} onSettings={missing && mayFix ? () => setAsked({ field: missing.field }) : null} />
-      <AppChanges app={app} home={home} canCheck={canStart} />
-      <AppSetup app={app} check={check} onChanged={() => { setChangedHere(true); reload() }} asked={asked} onEditing={(next) => setAsked(next ? { field: null } : null)} pollMs={pollMs} />
+      <LastCheck app={app} words={words} check={check} canRun={canAct && checksOn} isEditing={asked !== null} onSettings={toSettings} />
+      <AppChanges app={app} home={home} canCheck={canStart} quiet={quiet} />
+      <AppSetup app={app} check={check} onChanged={reload} asked={asked} onEditing={(next) => setAsked(next ? { field: null } : null)} pollMs={pollMs} />
     </FrontColumn>
   )
 }

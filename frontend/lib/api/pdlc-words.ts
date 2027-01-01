@@ -47,7 +47,12 @@ export interface PdlcAppWords {
   /** What to do now, when the last check failed or couldn't be done. */
   readonly fix?: string | null
   /** What has to change in the app's settings, and who may change it, when it is put right there. */
-  readonly fix_in_settings?: { readonly field: PdlcSettingsField; readonly who: PdlcSettingsRole } | null
+  readonly fix_in_settings?: {
+    readonly field: PdlcSettingsField
+    readonly who: PdlcSettingsRole
+    /** The settings were changed after the last check, so a new one may say more. */
+    readonly changed_since: boolean
+  } | null
   readonly check_again?: { readonly may: boolean; readonly why_not: string | null }
 }
 

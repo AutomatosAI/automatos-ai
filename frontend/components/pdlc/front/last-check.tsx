@@ -13,8 +13,8 @@ export interface LastCheckProps {
   readonly check: FirstCheck
   /** Opens the app's settings where its tests are set up. Null: this person can't change what is missing there. */
   readonly onSettings: (() => void) | null
-  /** The app was changed on this page since: a new check may say more, so that comes first now. */
-  readonly changedHere: boolean
+  /** The settings are open, and their Save is the loud button. */
+  readonly isEditing: boolean
   /** This person may start one, and checks are switched on. */
   readonly canRun: boolean
 }
@@ -33,7 +33,9 @@ function progress(app: PdlcApp, check: FirstCheck): string | null {
 
 /** What failed the last time the app itself was checked, what to do about it, and the button that checks it again. */
 export function LastCheck(props: LastCheckProps) {
-  const { app, words, check, canRun, onSettings, changedHere } = props
+  const { app, words, check, canRun, onSettings, isEditing } = props
+  // The settings were changed after the last check: a new one may say more, so that comes first now.
+  const hasChanged = Boolean(words?.fix_in_settings?.changed_since)
   const failing = words?.failing ?? []
   const offered = mayCheck(props)
   const isFirst = !app.main_baseline && words?.state === 'not_checked'
@@ -56,7 +58,7 @@ export function LastCheck(props: LastCheckProps) {
           )}
           {fix && <p>{fix}</p>}
           {fix && onSettings && (
-            <Button type="button" variant={changedHere ? 'outline' : 'default'} className={`${FRONT_BUTTON} self-start`} onClick={onSettings}>Open the app&apos;s settings</Button>
+            <Button type="button" variant={hasChanged || isEditing ? 'outline' : 'default'} className={`${FRONT_BUTTON} self-start`} onClick={onSettings}>Open the app&apos;s settings</Button>
           )}
           <ErrorNote error={check.error} className="text-sm" />
           {lost && (
@@ -66,7 +68,7 @@ export function LastCheck(props: LastCheckProps) {
             </div>
           )}
           {offered && (
-            <Button type="button" variant={isFirst || (changedHere && onSettings) ? 'default' : 'outline'} className={`${FRONT_BUTTON} self-start`} onClick={() => void check.start()}>
+            <Button type="button" variant={!isEditing && (isFirst || (hasChanged && onSettings)) ? 'default' : 'outline'} className={`${FRONT_BUTTON} self-start`} onClick={() => void check.start()}>
               {isFirst ? 'Run the first check' : 'Check again'}
             </Button>
           )}
