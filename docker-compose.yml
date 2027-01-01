@@ -203,7 +203,7 @@ services:
     # `docker compose up` and the fresh-clone smoke lane. Chainguard publishes a
     # maintained build; its free tier offers only `latest`, so the digest pins it
     # and Dependabot moves the digest weekly (.github/dependabot.yml, PRD-262).
-    image: cgr.dev/chainguard/minio:latest@sha256:a983f12acfd924339915814eac52147034055aaf58d3f1374f1f51dd4a1bc8e9
+    image: cgr.dev/chainguard/minio:latest@sha256:b0fc52c15a40ea904b64ee10dbc6a4c2031c7244b3b73c9c4147f05ae712e6f5
     container_name: automatos_minio
     logging: *logging
     restart: unless-stopped
@@ -738,7 +738,7 @@ services:
   # ADMIN TOOLS PROFILE - Add with: --profile all
   
   adminer:
-    image: adminer:latest@sha256:037125c2bc4836b4917d4fd08a16f817eac2848778c4e9aab87a8340aef08dfd
+    image: adminer:latest@sha256:352b9b23fd11edf088515c625a9f3b4fcf8fc5c168d6d021556cfd9ef228dd36
     container_name: automatos_adminer
     logging: *logging
     restart: unless-stopped
