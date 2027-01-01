@@ -14,7 +14,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import { cssRules } from '@/lib/__tests__/css-cascade'
-import { contrastRatio } from '@/lib/look-kit/contrast'
+import { contrastRatio, mixHex } from '@/lib/look-kit/contrast'
 import { hexToHsl, tripletToHex } from '@/lib/look-kit/hsl'
 import { MOBILE_AA_TEXT, MOBILE_AA_UI, MOBILE_TOKEN_NAMES } from '@/lib/theme-host/mobile-manifest'
 
@@ -70,6 +70,15 @@ describe("STUDIO_OWN_COLOURS — globals.css's own Studio colours", () => {
 
   it.each(STUDIO_TONES)("%s: the error colour is Studio's own --destructive", (tone) => {
     expect(STUDIO_DESTRUCTIVE[tone]).toBe(hexOf(declared(tone)['--destructive']))
+  })
+
+  it.each(STUDIO_TONES)('%s: an error can be read on the page, on a card, and on the red tint (10%%) it is drawn on', (tone) => {
+    const { background, surface } = STUDIO_OWN_COLOURS[tone]
+    const red = STUDIO_DESTRUCTIVE[tone]
+    for (const under of [background, surface]) {
+      expect(contrastRatio(red, under)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(red, mixHex(under, red, 0.1))).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('writes every colour as lower-case #rrggbb', () => {

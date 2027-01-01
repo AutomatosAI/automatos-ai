@@ -525,7 +525,7 @@ def test_cr10_ticket_run_refreshes_pr_and_commit_authors_before_approval(db_sess
     monkeypatch.setattr(pdlc_checks, "SessionLocal", lambda: db_session)
 
     async def _fake_risk(*_args, **_kwargs):
-        return {"tier": "standard", "is_sensitive": False, "reasons": "Standard change", "changed_tests": ""}
+        return {"tier": "standard", "is_sensitive": False, "reasons": "Standard change", "changed_tests": "", "looked_for": ""}
 
     async def _fake_pr_meta(_ws_id, _repo, _pull):
         return PullRequestMetadata(

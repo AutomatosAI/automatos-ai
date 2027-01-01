@@ -35,7 +35,11 @@ const FAILED: Readonly<Record<ChangeAct, string>> = {
   refuse: 'Your answer was not saved.',
   send_back: 'It was not sent back.',
   check_again: 'The new check did not start.',
+  look_again: 'We could not look again.',
 }
+
+/** Another look that brought nothing new has to say so, or the button seems to do nothing. */
+const STILL_SILENT: ErrorText = { message: 'GitHub still has not answered. Try again in a few minutes.' }
 
 interface ChangeRead {
   readonly proof: PdlcChangeProof | null
@@ -45,6 +49,8 @@ interface ChangeRead {
   readonly loadError: ErrorText | null
   /** Null when it failed, or when a newer read took its place. */
   readonly read: (justWaiting?: boolean) => Promise<PdlcChangeProof | null>
+  /** Asks GitHub once more. Null when something newer was asked or shown meanwhile. It throws, so that its button can say so. */
+  readonly lookAgain: () => Promise<PdlcChangeProof | null>
 }
 
 /**
@@ -98,7 +104,20 @@ function useChangeRead(runId: string): ChangeRead {
     setLoadError(null)
   }, [])
 
-  return { proof, show, loading, loadError, read }
+  const lookAgain = useCallback(async (): Promise<PdlcChangeProof | null> => {
+    const mine = ++generation.current
+    try {
+      const next = await getPdlcChange(runId, true)
+      if (mine !== generation.current) return null
+      setProof(next)
+      setLoadError(null)
+      return next
+    } finally {
+      if (mine === generation.current) setLoading(false)
+    }
+  }, [runId])
+
+  return { proof, show, loading, loadError, read, lookAgain }
 }
 
 interface Acting {
@@ -141,10 +160,11 @@ function useKeptFresh({ proof, read }: ChangeRead, busy: boolean, pollMs?: numbe
 export function useChange(runId: string, pollMs?: number): ChangeState {
   const router = useRouter()
   const change = useChangeRead(runId)
-  const { proof, show, loading, loadError, read } = change
+  const { proof, show, loading, loadError, read, lookAgain } = change
   const { busy, error, act } = useActing(proof)
   const [decision, setDecision] = useState<ChangeDecision | null>(null)
   const [unsentNote, setUnsentNote] = useState<string | null>(null)
+  const [askedInVain, setAskedInVain] = useState(false)
   useKeptFresh(change, busy !== null, pollMs)
 
   const answer = (kind: 'approve' | 'refuse', body: { reason?: string; not_an_author?: boolean }) =>
@@ -159,7 +179,7 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
 
   const acts: ChangeActsState = {
     busy,
-    error,
+    error: error ?? (askedInVain && !busy && proof?.in_words?.look_again ? STILL_SILENT : null),
     unsentNote,
     approve: (notAnAuthor) => void answer('approve', notAnAuthor ? { not_an_author: true } : {}),
     refuse: (reason) => void answer('refuse', reason.trim() ? { reason: reason.trim() } : {}),
@@ -173,6 +193,9 @@ export function useChange(runId: string, pollMs?: number): ChangeState {
       if (!current.pr_url) return
       const next = await startProvePr({ pr_url: current.pr_url, app_id: current.app?.id })
       router.push(pdlcChangeHref(next.run_id) as never)
+    }),
+    lookAgain: () => void act('look_again', async () => {
+      setAskedInVain((await lookAgain()) !== null)
     }),
   }
 

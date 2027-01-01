@@ -16,6 +16,8 @@ from services.pdlc.app_check import (
     AppCheckRunningError,
     cancel_run_check_sandboxes,
     execute_app_check,
+    find_pdlc_app,
+    settings_mark,
 )
 from services.pdlc.app_yaml import AppYamlError, validate_branch_name
 from services.pdlc.approvals import read_approval_policy_rules
@@ -51,6 +53,7 @@ from services.pdlc.release_build import (
     do_release_change,
     take_back_release_change,
 )
+from services.pdlc import sensitive_areas
 from services.pdlc.risk import RISK_TIERS, RiskEvaluationError, evaluate_pr_risk
 from services.pdlc.scorecard_checks import do_run_pr_review, emit_scorecard_for_run_best_effort, persist_run_sec08
 from services.pdlc.spec_checks import do_compile_context_packet, do_load_living_spec
@@ -74,16 +77,17 @@ _TICKET_TO_MERGE_SOURCE = "pdlc_ticket_to_merge"
 
 async def do_app_check(call: Call) -> Answer:
     """Run or resume polling an async run-owned sandbox check for ``(app, commit)``."""
-    db = SessionLocal()
+    db, app_ref = SessionLocal(), str(call.inputs.get("app") or "")
     try:
-        return await execute_app_check(
+        answer = await execute_app_check(
             db,
             workspace_id=call.workspace_id,
             run_id=call.run_id,
-            app_ref=str(call.inputs.get("app") or ""),
+            app_ref=app_ref,
             commit=str(call.inputs.get("commit") or ""),
             is_fork=bool(call.inputs.get("is_fork", False)),
         )
+        return {**answer, "settings": settings_mark(find_pdlc_app(db, call.workspace_id, app_ref))}
     except AppCheckRunningError as exc:
         raise NotYet(str(exc)) from None
     finally:
@@ -305,7 +309,8 @@ async def do_app_risk(call: Call) -> Answer:
     base_sha = result.pop("base_sha", None)
     await asyncio.to_thread(persist_run_sec08, call.workspace_id, call.run_id, base_sha, sec08)
     await _refresh_ticket_run_authors(call, repo, pull_number, raw_commit)
-    return result
+    # A run keeps its answer. One from before these were looked for doesn't name them, so no page says that they were.
+    return {**result, "looked_for": "\n".join(sensitive_areas.LABELS)}
 
 
 async def do_approval_policy(call: Call) -> Answer:
@@ -409,6 +414,7 @@ APP_CHECK = Check(
             "main_failed_tests": "text",
             "new_failed_tests": "text",
             "log": "text",
+            "settings": "text",
         },
         changes=False,
     ),
@@ -526,6 +532,7 @@ APP_RISK = Check(
             "is_sensitive": "yes/no",
             "reasons": "text",
             "changed_tests": "text",
+            "looked_for": "text",
         },
         changes=False,
     ),

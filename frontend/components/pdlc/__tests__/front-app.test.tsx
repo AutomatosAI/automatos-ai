@@ -70,6 +70,7 @@ describe('the app', () => {
         { pull: 18, title: 'New address form', made_by: 'Priya', updated_at: '2020-03-04T10:00:00Z', last_check: null },
       ] },
     })
+    await changes().findByRole('link', { name: /^Check it/ })
     expect(changes().getByRole('link', { name: /^See what to do/ }).className).toMatch(/(^| )bg-primary( |$)/)
     const rows = changes().getAllByRole('listitem').map((row) => row.textContent)
     expect(rows).toHaveLength(2)
@@ -88,14 +89,14 @@ describe('the app', () => {
 
   it("takes GitHub's word over the front page's for the same check", async () => {
     await open({
-      [HOME]: home({ apps: [appWords()], waiting: [changeWords({ verdict: 'safe', headline: 'Safe to release' })], waiting_total: 1 }),
+      [HOME]: home({ apps: [appWords()], waiting: [changeWords({ verdict: 'safe', headline: 'Ready to approve' })], waiting_total: 1 }),
       '/api/v1/pdlc/apps/app-1/open-changes': { items: [
         { pull: 17, title: 'Add card payments', made_by: 'Sam', updated_at: '2020-03-05T10:00:00Z', last_check: changeWords({ why: 'There is a newer version.' }) },
       ] },
     })
     expect(changes().getAllByRole('listitem')).toHaveLength(1)
     expect(changes().getByText('There is a newer version.')).toBeTruthy()
-    expect(screen.queryByText('Safe to release')).toBeNull()
+    expect(screen.queryByText('Ready to approve')).toBeNull()
   })
 
   it('says a list of changes that failed did, not that there is none', async () => {
@@ -185,7 +186,7 @@ describe('a last check that did not pass', () => {
     expect(part.getByText('Ask the team that builds it to fix these, then check it again.')).toBeTruthy()
     expect(headingsInOrder()).toBe(true)
     api.post.mockResolvedValue({ status: 'completed', run_id: 'run-5', app_id: 'app-1', commit: COMMIT_A })
-    fireEvent.click(part.getByRole('button', { name: 'Check it again' }))
+    fireEvent.click(part.getByRole('button', { name: 'Check again' }))
     await screen.findByText('The check of Customer Portal is finished.')
     expect(api.post.mock.calls).toEqual([[FIRST_CHECK, {}]])
   })
@@ -193,14 +194,14 @@ describe('a last check that did not pass', () => {
   it('that could not be done at all is no dead end either', async () => {
     await open({ [APP]: LAST, [HOME]: home({ apps: [UNDONE] }) })
     expect(screen.getByText('Ask an admin to say how it is tested.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Check it again' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Run the first check' })).toBeNull()
   })
 
   it('says why it cannot be checked again, and offers no button for it', async () => {
     await open({ [APP]: LAST, [HOME]: home({ apps: [{ ...UNDONE, check_again: { may: false, why_not: 'An admin has to connect GitHub first.' } }] }) })
     expect(screen.getByText('An admin has to connect GitHub first.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Check it again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
   })
 
   it.each([
@@ -210,7 +211,7 @@ describe('a last check that did not pass', () => {
     set()
     await open({ [HOME]: home({ apps: [FAILS] }) }, status)
     expect(screen.getByText('Paying by card')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Check it again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
   })
 
   it('says a thing once: not again what stands above it', async () => {
@@ -308,9 +309,9 @@ describe('an app nobody has said how to test', () => {
     api.post.mockRejectedValue(refused(502, 'GitHub could not be read.'))
     fireEvent.click(screen.getByRole('button', { name: 'See how it would be tested' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Fill it in yourself' }))
-    const name = screen.getByLabelText<HTMLInputElement>('App name')
-    expect(name.closest('details')?.open).toBe(true)
-    expect(document.activeElement).toBe(name)
+    const command = document.getElementById('pdlc-app-check') as HTMLInputElement
+    expect(command.closest('details')?.open).toBe(true)
+    expect(document.activeElement).toBe(command)
   })
 })
 

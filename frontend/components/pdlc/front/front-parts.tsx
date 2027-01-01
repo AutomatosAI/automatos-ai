@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, type AnchorHTMLAttributes, type ReactNode, type RefObject } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Check, CheckCircle2, HelpCircle, XCircle, Clock, Minus, X, type LucideIcon } from 'lucide-react'
 
@@ -96,10 +96,19 @@ export function FrontColumn({ children, className }: { readonly children: ReactN
   return <div className={cn('flex min-w-0 max-w-[900px] flex-col gap-8 py-2 pb-24 text-[15px] leading-normal text-foreground sm:py-4 sm:pb-24', className)}>{children}</div>
 }
 
-export function FrontSection({ title, children, label }: { readonly title: string; readonly children: ReactNode; readonly label?: string }) {
+export interface FrontSectionProps {
+  readonly title: string
+  readonly children: ReactNode
+  readonly label?: string
+  /** Drawn beside the title: what adds something to the part. */
+  readonly action?: ReactNode
+}
+
+export function FrontSection({ title, children, label, action }: FrontSectionProps) {
+  const heading = <h2 className="font-serif text-[22px] font-medium leading-tight">{title}</h2>
   return (
     <section aria-label={label ?? title} className="flex min-w-0 flex-col gap-3.5">
-      <h2 className="font-serif text-[22px] font-medium leading-tight">{title}</h2>
+      {action ? <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">{heading}{action}</div> : heading}
       {children}
     </section>
   )
@@ -130,7 +139,7 @@ export function ClosedPart({ title, children, open = false, onOpen, level = 2 }:
       onToggle={(event) => onOpen?.(event.currentTarget.open)}
       className="min-w-0 rounded-[10px] border border-border px-4 py-3 sm:px-6 sm:py-4"
     >
-      <summary className="min-h-7 cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="min-h-[28px] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Title className="inline !font-sans text-[15px] font-normal tracking-normal">{title}</Title>
       </summary>
       <div className="mt-4 min-w-0 space-y-4">{children}</div>
@@ -176,6 +185,11 @@ export function QuietLink({ href, children }: { readonly href: string; readonly 
     </Link>
   )
 }
+
+/** A link out of Automatos, which says to a screen reader that it opens beside this page. */
+export const NewTabLink = forwardRef<HTMLAnchorElement, AnchorHTMLAttributes<HTMLAnchorElement>>(function NewTabLink({ children, ...rest }, ref) {
+  return <a ref={ref} {...rest} target="_blank" rel="noopener noreferrer">{children}<span className="sr-only"> (opens in a new tab)</span></a>
+})
 
 /** Moves the keyboard, and a screen reader, to the page's title when `step` changes. Never when the page opens. */
 export function useTitleFocus(step: unknown): RefObject<HTMLDivElement> {

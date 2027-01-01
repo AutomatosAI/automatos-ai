@@ -164,7 +164,7 @@ def test_open_changes_without_a_newest_commit_are_not_called_safe(place, github)
 def test_the_front_page_says_safe_only_about_the_time_of_the_check(place):
     place.check(waits=True)
     [one] = place.client("bob").get(HOME).json()["waiting"]
-    assert one["headline"] == "Safe to release" and one["why"].startswith("When we checked it, none of its 48 tests failed.")
+    assert one["headline"] == "Ready to approve" and one["why"].startswith("When we checked it, none of its 48 tests failed.")
 
 
 # --- after it was sent back, and what is not sent back ---------------------------------------------------------------------------------------

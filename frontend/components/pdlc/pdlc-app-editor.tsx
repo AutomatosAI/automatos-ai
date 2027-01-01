@@ -343,13 +343,16 @@ function AppEditorFields({
         </div>
         <div className="space-y-1 sm:col-span-2">
           <Label htmlFor="pdlc-app-sensitive">Sensitive paths (one per line)</Label>
-          <Textarea id="pdlc-app-sensitive" rows={2} disabled={!canManage} placeholder="auth/&#10;billing/**" value={form.sensitivePathsText} onChange={(e) => patch('sensitivePathsText', e.target.value)} />
+          <Textarea id="pdlc-app-sensitive" rows={2} disabled={!canManage} placeholder="src/ledger/&#10;reports/**" value={form.sensitivePathsText} onChange={(e) => patch('sensitivePathsText', e.target.value)} aria-describedby="pdlc-app-sensitive-help" />
+          <p id="pdlc-app-sensitive-help" className="text-xs text-muted-foreground">
+            Files named for payments, sign-in or personal data are sensitive already. Add what their names don&apos;t show.
+          </p>
         </div>
       </div>
 
       <div className="flex flex-wrap gap-4 text-sm text-foreground">
         <label className="inline-flex items-center gap-2">
-          <input type="checkbox" disabled={!canManage} checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
+          <input id="pdlc-app-forks" type="checkbox" disabled={!canManage} checked={form.allowForks} onChange={(e) => patch('allowForks', e.target.checked)} />
           <span>Allow checks on pull requests from forks</span>
         </label>
         <label className="inline-flex items-center gap-2">

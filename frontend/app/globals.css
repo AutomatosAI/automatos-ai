@@ -193,7 +193,7 @@
     /* Accent — BURNT ORANGE IS CONSEQUENCE (destructive flavour, brand pop) */
     --accent: 15 76% 44%;            /* #c44a1a burnt orange */
     --accent-foreground: 38 50% 96%;
-    --destructive: 15 76% 42%;       /* the accent a step darker: reads as text on the paper */
+    --destructive: 15 76% 37%;       /* the accent, darker: reads as text (4.5:1) on the paper, and on its own 10% tint */
     --destructive-foreground: 38 50% 96%;
 
     /* Edges — tan borders */
@@ -314,7 +314,7 @@
     --muted-foreground: 38 18% 62%;
     --accent: 15 80% 56%;            /* burnt orange, lifted */
     --accent-foreground: 30 12% 9%;
-    --destructive: 15 80% 56%;
+    --destructive: 15 80% 59%;       /* lifted further: reads as text on its own 10% tint over a card */
     --destructive-foreground: 30 12% 9%;
     --border: 30 10% 22%;
     --input: 30 10% 22%;

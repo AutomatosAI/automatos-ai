@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import Link from 'next/link'
 
 import { ErrorNote } from '@/components/shared'
 import { Button } from '@/components/ui/button'
@@ -10,12 +11,13 @@ import type { PdlcChangeInWords, PdlcVerdict } from '@/lib/api/pdlc-words'
 import type { ErrorText } from '@/lib/error-text'
 import { dayAndTimeWords } from '@/lib/pdlc/day-words'
 import { cn } from '@/lib/utils'
+import { useCanActPdlc, useCanManagePdlc } from '../pdlc-change-proof-helpers'
 import { cardWords, isApproval } from './card-words'
 import { FRONT_BUTTON, FRONT_LINK, SaidLine } from './front-parts'
 
 const NOTE_MAX = 1000
 
-export type ChangeAct = 'approve' | 'refuse' | 'send_back' | 'check_again'
+export type ChangeAct = 'approve' | 'refuse' | 'send_back' | 'check_again' | 'look_again'
 
 export interface ChangeActsState {
   readonly busy: ChangeAct | null
@@ -26,6 +28,8 @@ export interface ChangeActsState {
   readonly refuse: (reason: string) => void
   readonly sendBack: (note: string) => void
   readonly checkAgain: () => void
+  /** Reads the change again, when only GitHub did not answer. */
+  readonly lookAgain: () => void
 }
 
 export interface ChangeActionsProps {
@@ -149,33 +153,41 @@ function SentBack({ words, unsentNote }: { readonly words: PdlcChangeInWords; re
   )
 }
 
-type MainButton = 'approve' | 'send_back' | 'check_again' | null
+type MainButton = 'approve' | 'send_back' | 'check_again' | 'look_again' | 'settings' | null
 
 interface Offered {
   readonly approve: boolean
   readonly sendBack: boolean
   readonly check: boolean
+  readonly lookAgain: boolean
+  /** The app's settings, for who may put right there what kept us from knowing. */
+  readonly settings: string | null
   /** The one loud button. Null: nothing here is the next step. */
   readonly main: MainButton
 }
 
 /**
  * Approve is loud only when the change is safe. When we could not check it, that is not the fault of whoever made it, so
- * the next step is a new check, not sending it back. Once it is sent back the next step is theirs, and a change that is
+ * the next step is a new check, not sending it back; or the app's settings, when a new check would only say the same again;
+ * or another look, when only GitHub was silent. Once it is sent back the next step is theirs, and a change that is
  * safe or done needs no new check, so that button stays quiet.
  */
-function offered({ words, proof, checksOn }: ChangeActionsProps): Offered {
+function offered({ words, proof, checksOn }: ChangeActionsProps, mayOpenSettings: boolean): Offered {
   const { approve: card, send_back: back } = words
   const approve = card.may && card.card_id !== null && card.answer !== null
   const sendBack = back.may
   const check = checksOn && words.check_again.may && proof.pr_url !== null
+  const settings = mayOpenSettings && words.settings ? words.settings.href : null
+  const lookAgain = Boolean(words.look_again)
   const pick = (): MainButton => {
+    if (words.settings && !words.settings.changed_since) return settings ? 'settings' : null
+    if (lookAgain) return 'look_again'
     if (approve && (words.verdict === 'safe' || !isApproval(proof))) return 'approve'
     if (sendBack && !(check && words.verdict === 'could_not_check')) return 'send_back'
     const isSettled = words.verdict === 'safe' || words.verdict === 'finished'
     return check && !back.sent_at && !isSettled ? 'check_again' : null
   }
-  return { approve, sendBack, check, main: pick() }
+  return { approve, sendBack, check, lookAgain, settings, main: pick() }
 }
 
 interface BarProps extends Omit<ChangeActionsProps, 'checksOn'> {
@@ -207,11 +219,17 @@ function Buttons({ words, proof, acts, offer, note, refusing, noButton, onApprov
   )
   const mayRefuse = offer.approve && !refusing && (main === 'approve' || !offer.sendBack)
   const buttons = [
+    offer.settings && (
+      <Button key="settings" asChild variant={main === 'settings' ? 'default' : 'outline'} className={main === 'settings' ? LOUD_BUTTON : BAR_BUTTON}>
+        <Link href={offer.settings as never}>{words.settings?.label}</Link>
+      </Button>
+    ),
+    offer.lookAgain && button('look_again', 'Try again', 'Asking GitHub…', acts.lookAgain),
     offer.sendBack && main !== 'approve' && button('send_back', `Send back${to ? ` to ${to}` : ''}`, 'Sending…', () => acts.sendBack(note)),
     offer.approve && button('approve', ask.yes, 'Saving…', onApprove),
     mayRefuse && button('refuse', ask.no, 'Saving…', onRefuse),
     offer.check && main !== 'approve' && button('check_again', 'Check again', 'Starting…', acts.checkAgain),
-  ].filter((one): one is JSX.Element => one !== false)
+  ].filter((one): one is JSX.Element => Boolean(one))
   return (
     <ButtonBar>
       {[...buttons.filter((one) => one.key === main), ...buttons.filter((one) => one.key !== main)]}
@@ -244,7 +262,9 @@ export function ChangeActions(props: ChangeActionsProps) {
   const [askedToTick, setAskedToTick] = useState(false)
   const { refusing, noButton, refuse, cancel } = useRefusing()
   const { approve } = words
-  const offer = offered(props)
+  const canAct = useCanActPdlc()
+  const canManage = useCanManagePdlc()
+  const offer = offered(props, words.settings?.who === 'editor' ? canAct : canManage)
   const approveIsMain = offer.main === 'approve'
   const none = whyNoButton(words)
 
@@ -264,12 +284,12 @@ export function ChangeActions(props: ChangeActionsProps) {
           onChange={(next) => { setNotMine(next); setAskedToTick(false) }}
         />
       )}
-      {(offer.approve || offer.sendBack || offer.check)
+      {(offer.approve || offer.sendBack || offer.check || offer.lookAgain || offer.main !== null)
         ? <Buttons words={words} proof={proof} acts={acts} offer={offer} note={note} refusing={refusing} noButton={noButton} onApprove={onApprove} onRefuse={refuse} />
         : <ErrorNote error={acts.error} className="text-sm" />}
       {offer.check && approveIsMain && (
-        <button type="button" disabled={acts.busy !== null} onClick={acts.checkAgain} className={cn(FRONT_LINK, 'min-h-8 self-start text-sm')}>
-          {acts.busy === 'check_again' ? 'Starting…' : 'Check it again first'}
+        <button type="button" disabled={acts.busy !== null} onClick={acts.checkAgain} className={cn(FRONT_LINK, 'min-h-[32px] self-start text-sm')}>
+          {acts.busy === 'check_again' ? 'Starting…' : 'Check again first'}
         </button>
       )}
       {refusing && approve.card_id !== null && <RefuseForm sureNo={cardWords(proof).sureNo} busy={acts.busy === 'refuse'} onRefuse={acts.refuse} onCancel={cancel} />}

@@ -343,7 +343,7 @@ def test_after_the_last_yes_the_words_are_those_of_an_approved_change(place):
     assert _words(place, run)["next"][0] == "One more person approves it" and _words(place, run)["approve"]["may"] is True  # One more is needed.
     _answer(place, run, "admin", answers.YES)
     words = _words(place, run)
-    assert (words["headline"], words["next"], words["approve"]["why_not"]) == ("Approved, and nearly done", ["Someone merges it on GitHub"], "It is approved already.")
+    assert (words["headline"], words["next"], words["approve"]["why_not"]) == ("Approved, and nearly done", ["Someone who works on the app's code merges it on GitHub"], "It is approved already.")
     assert words["approve"]["may"] is False and words["send_back"]["may"] is False
 
 

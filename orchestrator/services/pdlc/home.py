@@ -17,7 +17,7 @@ from core.models.pdlc_releases import RELEASE_STATUS_RELEASED, PdlcRelease
 from core.models.sandbox_sessions import OWNER_KIND_APP_BASELINE, STATUS_ACTIVE, SandboxSession
 from core.models.workflow_definitions import ENDED_STATES, OPEN_STATES, WorkflowDefinition, WorkflowRun
 from services.pdlc import plain_apps, plain_words
-from services.pdlc.app_check import app_tag_of
+from services.pdlc.app_check import app_tag_of, settings_changed
 from services.pdlc.change_facts import at_of, facts_in
 from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
 from services.pdlc.change_words import Told, Viewer, apps_in, told
@@ -124,8 +124,12 @@ def _app(app: PdlcApp, released: Optional[datetime], is_checking: bool, may_edit
     checked_at = str(main["checked_at"]) if main and main.get("checked_at") else None
     at, said = (released.isoformat(), _LAST_RELEASED) if released is not None else (checked_at, _LAST_CHECKED if checked_at else None)
     has_command = bool((app.check_command or "").strip())
+    missing = plain_apps.fix_in_settings(main, is_checking=is_checking, has_command=has_command)
+    has_changed = missing is not None and settings_changed((main or {}).get("settings"), app)
+    fix = plain_apps.CHECK_IT_NOW if has_changed else plain_apps.fix(main, is_checking=is_checking, has_command=has_command)
     return {"id": str(app.id), "name": plain(app.name), "href": f"/pdlc/apps/{app.id}", **plain_apps.app_words(main, is_checking),
-            "failing": plain_apps.failing(main), "fix": plain_apps.fix(main, is_checking=is_checking, has_command=has_command),
+            "failing": plain_apps.failing(main), "fix": fix,
+            "fix_in_settings": {**missing._asdict(), "changed_since": has_changed} if missing else None,
             "check_again": plain_apps.check_again(may=may_edit, is_checking=is_checking, has_command=has_command),
             "at": at, "at_text": said, "commit": None}
 

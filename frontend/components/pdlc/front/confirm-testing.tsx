@@ -25,7 +25,7 @@ function testingFields(app: PdlcApp, found: Found): PdlcAppUpdate {
   return downloadsPackages(found) ? { ...fields, allow_public_registries: true } : fields
 }
 
-function Confirm({ app, onConfirmed, onEdit }: { readonly app: PdlcApp; readonly onConfirmed: (runnable: boolean) => void; readonly onEdit: () => void }) {
+function Confirm({ app, isLoud, onConfirmed, onEdit }: Omit<ConfirmTestingProps, 'canManage'>) {
   const load = useCallback(async (): Promise<Found> => ({
     name: app.name,
     branch: app.default_branch || 'main',
@@ -57,7 +57,7 @@ function Confirm({ app, onConfirmed, onEdit }: { readonly app: PdlcApp; readonly
       {found && <p>{howTested(found, true)}</p>}
       <ErrorNote error={saveError} className="text-sm" />
       <div className="flex flex-wrap gap-2.5">
-        {usable && <Button type="button" className={FRONT_BUTTON} disabled={saving} onClick={() => void confirm()}>{saving ? 'Saving…' : 'Yes, test it that way'}</Button>}
+        {usable && <Button type="button" variant={isLoud ? 'default' : 'outline'} className={FRONT_BUTTON} disabled={saving} onClick={() => void confirm()}>{saving ? 'Saving…' : 'Yes, test it that way'}</Button>}
         {(found || error) && <Button type="button" variant="outline" className={FRONT_BUTTON} disabled={saving} onClick={onEdit}>Fill it in yourself</Button>}
       </div>
     </>
@@ -67,6 +67,8 @@ function Confirm({ app, onConfirmed, onEdit }: { readonly app: PdlcApp; readonly
 export interface ConfirmTestingProps {
   readonly app: PdlcApp
   readonly canManage: boolean
+  /** Its button is the page's one loud button. */
+  readonly isLoud: boolean
   /** Saved. `runnable`: nothing else is missing, so a first check can run now. */
   readonly onConfirmed: (runnable: boolean) => void
   /** Opens the full form. */
@@ -74,7 +76,7 @@ export interface ConfirmTestingProps {
 }
 
 /** An app whose testing nobody with the right to has confirmed: an admin does it here in one press. */
-export function ConfirmTesting({ app, canManage, onConfirmed, onEdit }: ConfirmTestingProps) {
+export function ConfirmTesting({ app, canManage, isLoud, onConfirmed, onEdit }: ConfirmTestingProps) {
   const [asked, setAsked] = useState(false)
   if (app.check_command) return null
   return (
@@ -83,8 +85,8 @@ export function ConfirmTesting({ app, canManage, onConfirmed, onEdit }: ConfirmT
         Nobody has confirmed how {app.name} is tested yet, so its changes can&apos;t be checked.
         {!canManage && ' Ask an owner or admin to open this page and confirm it.'}
       </p>
-      {canManage && !asked && <Button type="button" className={`${FRONT_BUTTON} self-start`} onClick={() => setAsked(true)}>See how it would be tested</Button>}
-      {canManage && asked && <Confirm app={app} onConfirmed={onConfirmed} onEdit={onEdit} />}
+      {canManage && !asked && <Button type="button" variant={isLoud ? 'default' : 'outline'} className={`${FRONT_BUTTON} self-start`} onClick={() => setAsked(true)}>See how it would be tested</Button>}
+      {canManage && asked && <Confirm app={app} isLoud={isLoud} onConfirmed={onConfirmed} onEdit={onEdit} />}
     </section>
   )
 }

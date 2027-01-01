@@ -1,8 +1,9 @@
 /** PRD-321: an app's page, a change's details (they lead with risk), the settings and the module's gate. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
-const workspaceState = vi.hoisted(() => ({ id: 'ws-1', role: 'admin' as 'owner' | 'admin' | 'editor' | 'viewer' }))
+const workspaceState = vi.hoisted(() => ({ id: 'ws-1' as string | null, isLoading: false, role: 'admin' as 'owner' | 'admin' | 'editor' | 'viewer' }))
 const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -18,7 +19,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/components/workspace-provider', () => ({
-  useWorkspaceOptional: () => ({ workspace: { id: workspaceState.id, role: workspaceState.role } }),
+  useWorkspaceOptional: () => ({ workspace: workspaceState.id ? { id: workspaceState.id, role: workspaceState.role } : null, isLoading: workspaceState.isLoading }),
 }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
 vi.mock('@/components/theme-host/placement-slot', async (importOriginal) => {
@@ -50,8 +51,7 @@ function workCard(cardId: number) {
 }
 
 beforeEach(() => {
-  workspaceState.id = 'ws-1'
-  workspaceState.role = 'admin'
+  Object.assign(workspaceState, { id: 'ws-1', isLoading: false, role: 'admin' })
   nav.push.mockReset()
   api.get.mockReset()
   api.post.mockReset()
@@ -84,6 +84,33 @@ describe('PdlcGate', () => {
     expect(await screen.findByText('PDLC is not enabled for this workspace')).toBeTruthy()
     expect(screen.getByText('The PDLC module is switched off in this workspace.')).toBeTruthy()
     expect(screen.queryByText('Hidden content')).toBeNull()
+  })
+
+  it('draws the page once, when the workspace is known: what is in its address is followed once', async () => {
+    const mounted = vi.fn()
+    const Page = () => {
+      useEffect(() => { mounted() }, [])
+      return <p>The page</p>
+    }
+    api.get.mockResolvedValue(STATUS_ON)
+    workspaceState.id = null
+    workspaceState.isLoading = true
+    const { rerender } = render(<PdlcGate><Page /></PdlcGate>)
+    await act(async () => {})
+    expect([api.get.mock.calls.length, mounted.mock.calls.length]).toEqual([0, 0])
+
+    workspaceState.id = 'ws-1'
+    workspaceState.isLoading = false
+    rerender(<PdlcGate><Page /></PdlcGate>)
+    expect(await screen.findByText('The page')).toBeTruthy()
+    expect([api.get.mock.calls.length, mounted.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('goes on without a workspace when that could not be read', async () => {
+    api.get.mockResolvedValue(STATUS_ON)
+    workspaceState.id = null
+    render(<PdlcGate><p>The page</p></PdlcGate>)
+    expect(await screen.findByText('The page')).toBeTruthy()
   })
 })
 

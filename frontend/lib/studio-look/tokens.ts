@@ -36,10 +36,10 @@ export const STUDIO_OWN_COLOURS: Readonly<Record<StudioTone, StudioToneColours>>
   },
 }
 
-/** Studio's own `--destructive` per tone (globals.css: 15 76% 42% Light, 15 80% 56% Dark): the error colour. */
+/** Studio's own `--destructive` per tone (globals.css: 15 76% 37% Light, 15 80% 59% Dark): the error colour. */
 export const STUDIO_DESTRUCTIVE: Readonly<Record<StudioTone, string>> = {
-  light: '#bc421a',
-  dark: '#e96235',
+  light: '#a63a17',
+  dark: '#ea6d43',
 }
 
 /** The secondary text (`--muted-foreground`) starts this far from the text toward the background (Studio's own step is about a third). */

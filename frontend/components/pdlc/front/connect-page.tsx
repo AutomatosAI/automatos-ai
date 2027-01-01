@@ -95,7 +95,7 @@ export function PdlcConnectPage({ status }: { readonly status: PdlcModuleStatus 
   if (canAct) return <Connect status={status} />
   return (
     <FrontColumn>
-      <FrontHeader back title="Which app?" />
+      <FrontHeader back title="Connect an app" />
       <ViewOnlyLine />
     </FrontColumn>
   )

@@ -16,7 +16,7 @@ import type { BuildCodes, FoundBuild } from '@/types/pdlc-build'
 const SHORT_COMMIT = 7
 
 /** A button that may hold a long label: it wraps instead of being wider than a phone. */
-export const WRAPPING_BUTTON = 'h-auto min-h-9 max-w-full whitespace-normal py-1.5'
+export const WRAPPING_BUTTON = 'h-auto min-h-[36px] max-w-full whitespace-normal py-1.5'
 
 export function BuildInWords({ appName, build }: { readonly appName: string; readonly build: FoundBuild }) {
   return (

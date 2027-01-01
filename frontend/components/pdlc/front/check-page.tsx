@@ -15,7 +15,7 @@ import { useCanActPdlc } from '../pdlc-change-proof-helpers'
 import { AppChoice, NoAppYet, UntestedNote, usePickedApp } from './app-choice'
 import { ChoiceList } from './choice-list'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
-import { ChecksOffNote, ClosedPart, FRONT_BUTTON, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
+import { ChecksOffNote, FRONT_BUTTON, FrontColumn, FrontSection, ViewOnlyLine } from './front-parts'
 import { useLoaded } from './use-loaded'
 
 const NO_ANSWER = 'The check did not start.'
@@ -40,7 +40,7 @@ function useStartCheck() {
 
 type StartCheck = ReturnType<typeof useStartCheck>
 
-/** "Made by Sam. Changed yesterday. Last check: Safe to release." */
+/** "Made by Sam. Changed yesterday. Last check: Ready to approve." */
 function aboutChange(change: PdlcOpenChange): string {
   const changed = changedWords(change.updated_at)
   return [
@@ -107,7 +107,7 @@ function PasteLink({ app, check }: { readonly app: PdlcApp | null; readonly chec
     void check.start({ pr_url: address, ...(sameApp ? { app_id: app.id } : {}) })
   }
   return (
-    <ClosedPart title="Or paste a link to the change">
+    <FrontSection title="Or paste a link to the change">
       <form onSubmit={submit} className="flex flex-col gap-2">
         <label htmlFor={id}>The link to it on GitHub</label>
         <div className="flex flex-wrap gap-2.5">
@@ -125,7 +125,7 @@ function PasteLink({ app, check }: { readonly app: PdlcApp | null; readonly chec
           </Button>
         </div>
       </form>
-    </ClosedPart>
+    </FrontSection>
   )
 }
 
@@ -135,7 +135,7 @@ function PickAndCheck({ apps }: { readonly apps: readonly PdlcApp[] }) {
   return (
     <>
       <AppChoice apps={apps} app={app} onPick={pick} disabled={check.starting} />
-      {app && <UntestedNote app={app}>so a check can&apos;t say whether a change is safe.</UntestedNote>}
+      {app && <UntestedNote app={app}>so a check can&apos;t say whether a change is ready.</UntestedNote>}
       {app && <OpenChanges key={app.id} app={app} check={check} />}
       <ErrorNote error={check.error} className="text-sm" />
       {apps.some((one) => one.check_command) && <PasteLink app={app} check={check} />}
@@ -143,7 +143,7 @@ function PickAndCheck({ apps }: { readonly apps: readonly PdlcApp[] }) {
   )
 }
 
-/** `/pdlc/check`: pick an app, pick one of its changes, and find out whether it is safe to release. */
+/** `/pdlc/check`: pick an app, pick one of its changes, and find out whether it is ready. */
 export function PdlcCheckPage({ status }: { readonly status: PdlcModuleStatus }) {
   const canAct = useCanActPdlc()
   const canCheck = canAct && status.sandboxes_enabled !== false
@@ -151,7 +151,7 @@ export function PdlcCheckPage({ status }: { readonly status: PdlcModuleStatus })
   const { data, error, loading, reload } = useLoaded(canCheck ? load : null, 'Could not load your apps.')
   return (
     <FrontColumn>
-      <FrontHeader back title="Check a change" lede="Find out whether a change is safe to release, in one sentence." />
+      <FrontHeader back title="Check a change" lede="Find out whether a change is ready, in one sentence." />
       {!canAct && <ViewOnlyLine />}
       <ChecksOffNote enabled={status.sandboxes_enabled} />
       <LoadFailedNote error={error} loading={loading} onRetry={() => void reload()} />

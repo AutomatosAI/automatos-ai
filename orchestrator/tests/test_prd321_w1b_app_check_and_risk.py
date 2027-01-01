@@ -35,6 +35,7 @@ from services.pdlc.app_check import (
     execute_app_check,
     record_main_baseline,
     redact_and_bound_log,
+    settings_mark,
 )
 from services.pdlc.junit import JUnitParseError, parse_junit_xml
 from services.pdlc.risk import (
@@ -434,7 +435,7 @@ def test_app_check_restart_polling_resume_and_take_back_cleanup(db_session, monk
 
     # Second poll: resumes polling SAME sandbox without double-starting, finishes & destroys
     ans = asyncio.run(CATALOGUE["app.check"].do(call))
-    assert ans["outcome"] == OUTCOME_PASSED and ans["tests_run"] == 3
+    assert ans["outcome"] == OUTCOME_PASSED and ans["tests_run"] == 3 and ans["settings"] == settings_mark(app)
     assert driver.created == 1 and driver.started == 1 and driver.destroyed == 1
 
     # Now test take_back when a run is stopped while still running
@@ -614,7 +615,7 @@ def test_evaluate_risk_routine_standard_and_no_text_can_lower_tier():
     assert evaluate_risk([DiffFile("docs/exploit.sh")], check_outcome=OUTCOME_PASSED).tier == TIER_STANDARD
     assert (
         evaluate_risk(
-            [DiffFile("docs/auth.md", previous_filename="src/auth.py", status="renamed")],
+            [DiffFile("docs/service.md", previous_filename="src/service.py", status="renamed")],
             check_outcome=OUTCOME_PASSED,
         ).tier
         == TIER_STANDARD
@@ -668,6 +669,7 @@ def test_app_risk_workflow_check_integration(db_session, monkeypatch):
     ans = asyncio.run(CATALOGUE["app.risk"].do(call))
     assert ans["tier"] == TIER_SENSITIVE and ans["is_sensitive"] is True
     assert "billing/charge.py" in ans["reasons"]
+    assert ans["looked_for"] == "payments\nsign-in\npersonal data" and set(ans) == set(CATALOGUE["app.risk"].spec.gives)
 
     # Binary file with changes==0, patch==None must classify as Sensitive
     bin_call = Call(

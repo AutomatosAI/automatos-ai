@@ -10,7 +10,7 @@ import type { PdlcModuleStatus } from '@/lib/api/pdlc'
 import { getPdlcHome, type PdlcHome } from '@/lib/api/pdlc-words'
 import { movedPdlcAddress, PDLC_HREF } from '@/lib/pdlc/old-links'
 import { useCanActPdlc } from '../pdlc-change-proof-helpers'
-import { EveryDay, UnderApps, waitingWords } from './every-day'
+import { ConnectAnother, EveryDay, UnderApps, waitingWords } from './every-day'
 import { ExampleHome } from './example-home'
 import { FirstVisit } from './first-visit'
 import { FrontHeader } from '@/components/pdlc/front/front-header'
@@ -52,7 +52,7 @@ function SetUp({ home, status }: { readonly home: PdlcHome; readonly status: Pdl
       <FrontHeader title="Apps" lede={waitingWords(home.waiting_total)} actions={canAct && checksOn ? <StartButtons /> : undefined} />
       {!canAct && <ViewOnlyLine />}
       <ChecksOffNote enabled={status.sandboxes_enabled} />
-      <EveryDay home={home} underApps={<UnderApps canAct={canAct} />} />
+      <EveryDay home={home} besideApps={canAct ? <ConnectAnother /> : undefined} underApps={<UnderApps />} />
     </>
   )
 }

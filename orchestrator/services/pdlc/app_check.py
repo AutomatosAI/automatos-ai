@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import posixpath
 import re
@@ -327,6 +329,7 @@ def record_main_baseline(
         "tests_run": int(check_answer.get("tests_run") or 0),
         "failing_tests": failed_list,
         "why": next((cause for cause in _KNOWN_CAUSES if log.startswith(cause)), None),
+        "settings": settings_mark(app),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
     app.main_baseline = baseline
@@ -339,6 +342,24 @@ def record_main_baseline(
 def app_tag_of(app_id: UUID) -> str:
     """How the name of every check of this app begins."""
     return f"chk-{str(app_id).replace('-', '')[:8]}"
+
+
+# What decides which of an app's tests are run, how, and whether we can count them.
+_RUNS_BY = (
+    "default_branch", "folder", "setup_command", "check_command", "junit_report_path", "sandbox_image", "timeout_seconds", "allow_forks",
+    "package_mirror_url", "allow_public_registries")
+
+
+def settings_mark(app: Optional[PdlcApp]) -> str:
+    """The same for two checks that ran with the same settings. Empty for an app that is gone."""
+    if app is None:
+        return ""
+    return hashlib.sha256(json.dumps([getattr(app, one) for one in _RUNS_BY]).encode()).hexdigest()[:16]
+
+
+def settings_changed(kept: Any, app: PdlcApp) -> bool:
+    """Whether the app's settings are others now than a check ran with. A check that did not keep its mark says nothing about it."""
+    return bool(kept) and kept != settings_mark(app)
 
 
 def _check_task_id(app_id: UUID, run_id: UUID, commit: str) -> str:

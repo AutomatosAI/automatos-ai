@@ -37,7 +37,7 @@ afterEach(cleanup)
 
 const HOME = '/api/v1/pdlc/home'
 const SET_UP = home({
-  waiting: [changeWords(), changeWords({ run_id: 'run-43', href: '/pdlc/changes/run-43', what: 'New address form', verdict: 'safe', headline: 'Safe to release', why: 'None of its 48 tests failed. It needs your approval.', action: 'Review and approve' })],
+  waiting: [changeWords(), changeWords({ run_id: 'run-43', href: '/pdlc/changes/run-43', what: 'New address form', verdict: 'safe', headline: 'Ready to approve', why: 'None of its 48 tests failed. It needs your approval.', action: 'Review and approve' })],
   waiting_total: 2,
   checking: [changeWords({ run_id: 'run-44', href: '/pdlc/changes/run-44', what: 'Faster search', verdict: 'checking', headline: 'Being checked', why: '', action: 'See how it goes' })],
   apps: [appWords()],
@@ -119,7 +119,7 @@ describe('every day', () => {
     const waiting = within(screen.getByRole('region', { name: 'Waiting for you' }))
     expect(waiting.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
       expect.stringContaining("Don't release this yet2 tests failed.Customer Portal: Add card payments"),
-      expect.stringContaining('Safe to releaseNone of its 48 tests failed. It needs your approval.Customer Portal: New address form'),
+      expect.stringContaining('Ready to approveNone of its 48 tests failed. It needs your approval.Customer Portal: New address form'),
     ])
     expect(waiting.getByRole('link', { name: /^Review and approve ?: Customer Portal: New address form$/ })).toHaveAttribute('href', '/pdlc/changes/run-43')
     expect(within(screen.getByRole('region', { name: 'Happening now' })).getByText('Being checked')).toBeTruthy()

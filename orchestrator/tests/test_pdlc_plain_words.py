@@ -36,7 +36,7 @@ def _everything_said(facts: ChangeFacts, reader: Reader = MAY) -> str:
 
 def test_safe_when_everything_is_known_and_good():
     said = say(GOOD, MAY)
-    assert (said.verdict, said.headline) == ("safe", "Safe to release")
+    assert (said.verdict, said.headline) == ("safe", "Ready to approve")
     assert said.why == "None of its 48 tests failed. It needs your approval."
 
 

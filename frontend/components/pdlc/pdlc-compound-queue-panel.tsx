@@ -15,6 +15,7 @@ import {
   type PdlcCompoundLearning,
 } from '@/lib/api/pdlc-compound'
 import { CompoundQueueCard } from './pdlc-compound-queue-parts'
+import { FILTER_WORDS } from './pdlc-compound-words'
 
 const DECISION_FILTERS: readonly ('ALL' | PdlcCompoundDecision)[] = [
   'ALL', 'ACCEPT', 'SUPERSEDE_REQUIRED', 'HOLD_FOR_HUMAN', 'REJECT',
@@ -86,11 +87,11 @@ export function PdlcCompoundQueuePanel({
   }
 
   const handleApproveSupersede = (id: string, reason: string) =>
-    runAction(id, () => Promise.resolve(onApproveSupersede ? onApproveSupersede(id, reason) : approvePdlcCompoundSupersede(id, reason)), 'Could not approve supersede for this learning.')
+    runAction(id, () => Promise.resolve(onApproveSupersede ? onApproveSupersede(id, reason) : approvePdlcCompoundSupersede(id, reason)), 'The replacement was not allowed.')
   const handleProposePr = (id: string) =>
-    runAction(id, () => Promise.resolve(onProposePr ? onProposePr(id) : proposePdlcCompoundPr(id)), 'Could not propose pull request for this learning.')
+    runAction(id, () => Promise.resolve(onProposePr ? onProposePr(id) : proposePdlcCompoundPr(id)), 'It was not kept.')
   const handleReject = (id: string, reason: string) =>
-    runAction(id, () => Promise.resolve(onReject ? onReject(id, reason) : rejectPdlcCompoundLearning(id, reason)), 'Could not reject this learning.')
+    runAction(id, () => Promise.resolve(onReject ? onReject(id, reason) : rejectPdlcCompoundLearning(id, reason)), 'It was not dropped.')
   const handleLoadDrill = (id: string): Promise<PdlcAcademyDrill> =>
     onLoadDrill ? onLoadDrill(id) : getPdlcCompoundDrill(id)
 
@@ -110,19 +111,20 @@ export function PdlcCompoundQueuePanel({
               </span>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">Review Stage B1/B2 decisions, resolve rule conflicts, and propose rule PRs.</p>
+          <p className="text-xs text-muted-foreground">Keep the ones worth following, and drop the rest.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by decision">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Show which lessons">
           {DECISION_FILTERS.map((filter) => (
             <Button
               key={filter}
               type="button"
               size="sm"
               aria-pressed={activeFilter === filter}
+              className="h-auto min-h-[36px] whitespace-normal"
               variant={activeFilter === filter ? 'default' : 'outline'}
               onClick={() => handleFilterClick(filter)}
             >
-              {filter === 'ALL' ? 'All' : filter}
+              {FILTER_WORDS[filter]}
             </Button>
           ))}
         </div>
@@ -156,7 +158,7 @@ export function PdlcCompoundQueuePanel({
       {hasMore && (
         <div className="flex justify-center pt-1">
           <Button type="button" variant="outline" size="sm" data-testid="compound-load-more" disabled={loadingMore} onClick={() => onLoadMore?.()}>
-            {loadingMore ? 'Loading...' : `Load more (${items.length} / ${total})`}
+            {loadingMore ? 'Loading…' : `Show more (${items.length} of ${total})`}
           </Button>
         </div>
       )}

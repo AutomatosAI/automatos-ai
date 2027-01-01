@@ -80,7 +80,7 @@ describe('AuthBoundary Clerk appearance theme sync', () => {
       colorInputBackground: '#1a1714',
       colorInputText: '#f0e8db',
       colorTextSecondary: '#b0a38d',
-      colorDanger: '#e86235',
+      colorDanger: '#ea6d43',
     })
 
     expect(appearance.elements).toMatchObject({
@@ -115,7 +115,7 @@ describe('AuthBoundary Clerk appearance theme sync', () => {
       colorInputBackground: '#fbf8f1',
       colorInputText: '#1a1814',
       colorTextSecondary: '#5a5448',
-      colorDanger: '#c44a1a',
+      colorDanger: '#a63a17',
     })
   })
 

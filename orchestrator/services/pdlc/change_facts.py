@@ -218,7 +218,7 @@ def _tests(run: WorkflowRun) -> Tuple[Suite, Dict[str, Any]]:
     return Suite(
         outcome=str(check["outcome"]) if check["outcome"] else None, ran=_number(check["tests_run"]),
         failed=max(_number(check["failed_count"]), len(check["failed_tests"])), names=names,
-        on_main=len(check["main_failed_tests"]), log=check["log"].lstrip()[:200]), check
+        on_main=len(check["main_failed_tests"]), log=check["log"].lstrip()[:200], settings=check["settings"]), check
 
 
 def _blocks(run: WorkflowRun, read: Mapping[str, Any], check: Mapping[str, Any], *, is_open: bool) -> Tuple[str, ...]:
@@ -383,6 +383,7 @@ def facts_of(run: WorkflowRun, rows: Rows) -> ChangeFacts:
         **base, "maker": maker, "stage": _AFTER_YES[stage] if has_yes else stage, "stuck": any(isinstance(one, Mapping) and one.get("stuck") for one in run.waits or ()),
         "tests": tests, "blocks": _blocks(run, read, check, is_open=run.state in OPEN_STATES), "complete": complete,
         "review": review, "review_count": found, "asked": _asked(run, read), "sensitive": risk["is_sensitive"], "risks": tuple(risk["reasons"]),
+        "looked_for": tuple(risk["looked_for"]),
         "build": _passed(run, "build"), "alerts": _passed(run, "alert-rules-check"),
         **_on_github(rows, read["commit"]), "newer_check": rows.newest_check is not None,
         "escalated": any(state_of(run, step) not in (None, journal.OFF) for step in ("escalate-checks", "escalate-review", *HELP_STEPS)),

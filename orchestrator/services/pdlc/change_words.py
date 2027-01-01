@@ -24,9 +24,10 @@ from core.models.workflow_definitions import OPEN_STATES, WorkflowDefinition, Wo
 from core.services.approval_grants import is_authorising
 from core.services.notification_links import PAGES
 from core.workspaces.audit import AuditLog
+from services.pdlc.app_check import settings_changed
 from services.pdlc import change_facts, plain_checks, plain_words
 from services.pdlc.change_facts import QUESTION_STEPS, SENT_BACK_ACTION, LivePull, Rows, facts_in, facts_of, github_maker, pull_of
-from services.pdlc.change_proof import _extract_check, _step_answer, _step_entry, _workflow_kind, build_change_proof
+from services.pdlc.change_proof import _extract_check, _pr_url_for, _step_answer, _step_entry, _workflow_kind, build_change_proof
 from services.pdlc.plain_text import plain
 from services.pdlc.plain_words import APPROVAL, PROVE, RELEASE, TICKET, Card, ChangeFacts, Reader, Said
 from services.pdlc.prove_pr import PROVE_PR_WORKFLOW_NAME
@@ -372,6 +373,22 @@ def told(
     return found
 
 
+def _settings(one: Told) -> Optional[Dict[str, Any]]:
+    """Where what kept us from knowing is put right, and who can do that. ``changed_since``: how the app is tested was changed after
+    this check, so a new one may say more. A check from before this was kept with it says nothing about that."""
+    found, app = plain_checks.fix_in_settings(one.facts, one.said), one.rows.app
+    if found is None or app is None:
+        return None
+    return {"href": f"/pdlc/apps/{app.id}?settings={found.field}", "label": "Open the app's settings", "who": found.who,
+            "changed_since": settings_changed(one.facts.tests.settings, app)}
+
+
+def _on_github(run: WorkflowRun, facts: ChangeFacts) -> Optional[Dict[str, Any]]:
+    """The change where its code is."""
+    url = _pr_url_for(run) or ""
+    return {"href": url, "label": "Open it on GitHub"} if facts.kind != RELEASE and url.startswith("https://") else None
+
+
 def in_words(one: Told) -> Dict[str, Any]:
     """The front page's words about a change, and the rest of its own page."""
     facts, reader, said = one.facts, one.reader, one.said
@@ -380,6 +397,9 @@ def in_words(one: Told) -> Dict[str, Any]:
         "approve": plain_checks.approve(facts, reader, said),
         "send_back": plain_checks.send_back(facts, reader, said, failed_tests(one.run)),
         "check_again": plain_checks.check_again(facts, reader, said),
+        # Another look is enough when only GitHub was silent: nothing has to be tested again.
+        "look_again": said.verdict == plain_words.UNKNOWN and plain_words.waits_only_for_github(facts),
+        "settings": _settings(one), "on_github": _on_github(one.run, facts),
         "newest": {"href": f"/pdlc/changes/{one.rows.newest_check}", "label": "Open the newest check"} if one.rows.newest_check is not None else None,
     }
 

@@ -107,12 +107,14 @@ export function waitingWords(total: number): string {
 export interface EveryDayProps {
   readonly home: PdlcHome
   readonly links?: EveryDayLinks
-  /** Drawn under the list of apps: "Connect another app", for who may. */
+  /** Drawn beside the title of the apps: "Connect another app", for who may. */
+  readonly besideApps?: ReactNode
+  /** Drawn under the list of apps. */
   readonly underApps?: ReactNode
 }
 
 /** The front page once there is an app: what waits for this person, then their apps, then what is done. */
-export function EveryDay({ home, links = REAL_LINKS, underApps }: EveryDayProps) {
+export function EveryDay({ home, links = REAL_LINKS, besideApps, underApps }: EveryDayProps) {
   const more = home.waiting_total - home.waiting.length
   return (
     <>
@@ -125,7 +127,7 @@ export function EveryDay({ home, links = REAL_LINKS, underApps }: EveryDayProps)
         )}
       </div>
       <ChangeRows title="Happening now" changes={home.checking} links={links} quiet />
-      <FrontSection title="Your apps">
+      <FrontSection title="Your apps" action={besideApps}>
         {home.apps.length > 0
           ? <AppRows apps={home.apps} links={links} />
           : <p className="text-muted-foreground">No app is connected.</p>}
@@ -136,12 +138,12 @@ export function EveryDay({ home, links = REAL_LINKS, underApps }: EveryDayProps)
   )
 }
 
-/** Under the apps: another app for who may connect one, and the settings, quietly, for everyone. */
-export function UnderApps({ canAct }: { readonly canAct: boolean }) {
-  return (
-    <div className="flex flex-wrap gap-x-6">
-      {canAct && <QuietLink href={PDLC_HREF.connect}>Connect another app</QuietLink>}
-      <QuietLink href={PDLC_HREF.settings}>Who approves, and your GitHub name</QuietLink>
-    </div>
-  )
+/** Another app, for who may connect one. */
+export function ConnectAnother() {
+  return <Button asChild variant="outline" className={FRONT_BUTTON}><Link href={PDLC_HREF.connect}>Connect another app</Link></Button>
+}
+
+/** Under the apps: the settings, quietly, for everyone. */
+export function UnderApps() {
+  return <QuietLink href={PDLC_HREF.settings}>Who approves, and your GitHub name</QuietLink>
 }

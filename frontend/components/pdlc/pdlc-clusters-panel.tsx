@@ -21,6 +21,8 @@ export interface PdlcClustersPanelProps {
   readonly initialClusters?: readonly PdlcClusterAgentRecord[]
   readonly connectTrigger?: number
   readonly hideConnectButton?: boolean
+  /** Given by a page that has its own Refresh: a new number loads the list again, and this part shows no button. */
+  readonly refreshSignal?: number
 }
 
 export function PdlcClustersPanel({
@@ -28,6 +30,7 @@ export function PdlcClustersPanel({
   initialClusters,
   connectTrigger,
   hideConnectButton = false,
+  refreshSignal,
 }: PdlcClustersPanelProps) {
   const [clusters, setClusters] = useState<readonly PdlcClusterAgentRecord[]>(initialClusters ?? [])
   const [loading, setLoading] = useState(initialClusters === undefined)
@@ -37,6 +40,7 @@ export function PdlcClustersPanel({
   const reqGenRef = useRef(0)
   const formAnchorRef = useRef<HTMLDivElement | null>(null)
   const lastTriggerRef = useRef(connectTrigger ?? 0)
+  const lastRefreshRef = useRef(refreshSignal)
 
   useEffect(() => {
     if (connectTrigger && connectTrigger > lastTriggerRef.current) {
@@ -80,6 +84,12 @@ export function PdlcClustersPanel({
     if (initialClusters === undefined) void load()
   }, [initialClusters, load])
 
+  useEffect(() => {
+    if (refreshSignal === lastRefreshRef.current) return
+    lastRefreshRef.current = refreshSignal
+    void load()
+  }, [refreshSignal, load])
+
   /** Nothing could be loaded, so no count and no "none" is true. */
   const unknown = errorMsg !== null && clusters.length === 0
 
@@ -106,10 +116,12 @@ export function PdlcClustersPanel({
           {!unknown && <span className="text-xs text-muted-foreground">({clusters.length})</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
-            Refresh
-          </Button>
+          {refreshSignal === undefined && (
+            <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+              Refresh
+            </Button>
+          )}
           {canManage && !hideConnectButton && (
             <Button type="button" size="sm" onClick={() => setShowConnectForm((cur) => !cur)}>
               <Plus className="h-3.5 w-3.5 mr-1" aria-hidden="true" />

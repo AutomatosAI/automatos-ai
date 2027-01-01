@@ -6,6 +6,7 @@ import { ErrorNote, LoadFailedNote, StatusBadge, type StatusVariant } from '@/co
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { PdlcApp, PdlcAppLevel, PdlcBranchProtection } from '@/lib/api/pdlc'
+import type { PdlcSettingsField } from '@/lib/api/pdlc-words'
 import type { ErrorText } from '@/lib/error-text'
 import type { FirstCheck } from './front/use-first-check'
 import { PdlcAppEditor } from './pdlc-app-editor'
@@ -96,6 +97,21 @@ function MainBaseline({ app, check, canAct }: { readonly app: PdlcApp; readonly 
   )
 }
 
+const FIELDS: Readonly<Record<PdlcSettingsField, string>> = {
+  tests: '#pdlc-app-check', setup: '#pdlc-app-setup', results: '#pdlc-app-junit', forks: '#pdlc-app-forks',
+}
+
+/** The form, as it was asked for. Each time is a new one, so that asking twice for the same field goes there twice. */
+export interface FormAsked {
+  /** Where the keyboard goes. Null: to the first field. */
+  readonly field: PdlcSettingsField | null
+}
+
+/** What is inside a closed part can't be seen or take the keyboard. */
+function openAround(element: Element | null): void {
+  for (let part = element?.closest('details'); part; part = part.parentElement?.closest('details')) part.open = true
+}
+
 export interface PdlcAppDetailsProps {
   readonly app: PdlcApp
   readonly protection: PdlcBranchProtection | null
@@ -105,7 +121,8 @@ export interface PdlcAppDetailsProps {
   readonly check: FirstCheck
   readonly canAct: boolean
   readonly canManage: boolean
-  readonly editing: boolean
+  /** Null while the form is not open. */
+  readonly asked: FormAsked | null
   readonly onEditing: (editing: boolean) => void
   /** How often a check that runs here is asked about. */
   readonly pollMs?: number
@@ -115,14 +132,18 @@ export interface PdlcAppDetailsProps {
 
 /** What an engineer sees of an app: its level, its branch's protection, the main baseline, and every field. */
 export function PdlcAppDetails(props: PdlcAppDetailsProps) {
-  const { app, protection, canAct, canManage, editing, onEditing, onChanged } = props
+  const { app, protection, canAct, canManage, asked, onEditing, onChanged } = props
+  const editing = asked !== null
   const form = useRef<HTMLDivElement>(null)
   // The form can be asked for from the top of the page, where it isn't seen: the page and the keyboard go to it.
   useEffect(() => {
-    if (!editing) return
-    form.current?.scrollIntoView?.({ block: 'start' })
-    form.current?.querySelector<HTMLElement>('#pdlc-app-name')?.focus({ preventScroll: true })
-  }, [editing])
+    if (!asked) return
+    openAround(form.current)
+    const field = form.current?.querySelector<HTMLElement>(asked.field ? FIELDS[asked.field] : '#pdlc-app-name')
+    const top = asked.field ? field : form.current
+    top?.scrollIntoView?.({ block: asked.field ? 'center' : 'start' })
+    field?.focus({ preventScroll: true })
+  }, [asked])
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
