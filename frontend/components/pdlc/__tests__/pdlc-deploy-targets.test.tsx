@@ -303,6 +303,42 @@ describe('PdlcDeployTargetsPanel (PRD-327 Wave 1 US-104)', () => {
   })
 })
 
+describe('one Refresh, and what an empty list means', () => {
+  const empty = async (path: string) => {
+    if (path === '/api/v1/pdlc/deploy-targets') return { targets: [], providers: PROVIDERS }
+    if (path === '/api/v1/pdlc/clusters') return { clusters: [] }
+    throw new Error(`Unexpected GET ${path}`)
+  }
+  const asked = (wanted: string) => api.get.mock.calls.filter(([path]) => path === wanted)
+
+  it('has one Refresh, which loads both lists again', async () => {
+    api.get.mockImplementation(empty)
+    render(<PdlcDeployTargetsPanel canManage />)
+    await screen.findByText('No private cluster agents connected')
+    const refresh = screen.getAllByRole('button', { name: 'Refresh' })
+    expect(refresh).toHaveLength(1)
+    await waitFor(() => expect(refresh[0]).toBeEnabled())
+    expect(asked('/api/v1/pdlc/clusters')).toHaveLength(1)
+
+    fireEvent.click(refresh[0])
+    await waitFor(() => expect(asked('/api/v1/pdlc/clusters')).toHaveLength(2))
+    expect(asked('/api/v1/pdlc/deploy-targets')).toHaveLength(2)
+  })
+
+  it.each([
+    [true, 'To add hosting here, use one of the Connect buttons above.'],
+    [false, 'To add hosting here, ask an owner or admin.'],
+  ])('says an app can be Released with nothing connected here (can manage: %s)', async (canManage, then) => {
+    api.get.mockImplementation(empty)
+    render(<PdlcDeployTargetsPanel canManage={canManage} />)
+    const title = await screen.findByText('No hosting connected')
+    expect(title.parentElement?.textContent).toContain(
+      'Releases can also go out through a system that is not listed here, so your app can say Released while this is empty.',
+    )
+    expect(title.parentElement?.textContent).toContain(then)
+  })
+})
+
 describe('the Hosting page and the legacy /pdlc/clusters redirect', () => {
   it('is a page of its own, called what the menu calls it, that does not say the menu again', async () => {
     api.get.mockImplementation(async (path: string) => {

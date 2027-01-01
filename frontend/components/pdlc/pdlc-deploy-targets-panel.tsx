@@ -33,6 +33,10 @@ const FILTER_OPTIONS: readonly { readonly id: TargetFilter; readonly label: stri
   { id: 'cluster_agent', label: 'Kubernetes Clusters' },
 ]
 
+/** Releases are carried out by an Executor, which is not one of the places listed here. */
+const RELEASED_ELSEWHERE =
+  'Releases can also go out through a system that is not listed here, so your app can say Released while this is empty.'
+
 function resolveProviderConnectHref(
   providers: readonly PdlcDeployTargetProviderRecord[],
   providerId: string,
@@ -89,6 +93,7 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
   const { targets, providers, loading, errorMsg, load } = useDeployTargetsList()
   const [filter, setFilter] = useState<TargetFilter>('all')
   const [connectClusterTick, setConnectClusterTick] = useState(openCluster ? 1 : 0)
+  const [refreshTick, setRefreshTick] = useState(0)
   /** Nothing could be loaded, so no count and no "none" is true. */
   const unknown = errorMsg !== null && targets.length === 0
 
@@ -106,6 +111,12 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
   )
   const showClustersPanel = filter === 'all' || filter === 'cluster_agent'
 
+  /** The page's one Refresh: this list and the clusters below it. */
+  const refreshAll = () => {
+    setRefreshTick((n) => n + 1)
+    void load()
+  }
+
   const handleConnectPrivateCluster = () => {
     if (filter === 'cloud_hosting') setFilter('cluster_agent')
     setConnectClusterTick((n) => n + 1)
@@ -121,7 +132,7 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
             {!unknown && <span className="text-xs text-muted-foreground">({targets.length})</span>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>
+            <Button type="button" size="sm" variant="outline" disabled={loading} onClick={refreshAll}>
               <RefreshCw className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
               Refresh
             </Button>
@@ -179,9 +190,9 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
           <EmptyState
             icon={filter === 'cluster_agent' ? Server : Rocket}
             title={filter === 'cloud_hosting' ? 'No cloud hosting connected' : 'No hosting connected'}
-            description={canManage
-              ? 'Connect Google Firebase Hosting, AWS Amplify, or a private Kubernetes Cluster Agent to deploy verified releases.'
-              : 'Ask an owner or admin to connect one.'}
+            description={`${RELEASED_ELSEWHERE} ${canManage
+              ? 'To add hosting here, use one of the Connect buttons above.'
+              : 'To add hosting here, ask an owner or admin.'}`}
           />
         ) : (
           <div className="space-y-3" data-testid="pdlc-deploy-targets-list">
@@ -197,6 +208,7 @@ export function PdlcDeployTargetsPanel({ canManage = true, openCluster = false }
           <PdlcClustersPanel
             canManage={canManage}
             connectTrigger={connectClusterTick}
+            refreshSignal={refreshTick}
             hideConnectButton
           />
         </div>
