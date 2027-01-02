@@ -75,10 +75,13 @@ def _push_dict(
     redact_pii: bool,
 ) -> Dict[str, Any]:
     out_dict: Dict[str, Any] = {}
-    for raw_k, raw_v in reversed(list(item.items())):
+    entries: List[Tuple[str, str, Any]] = []
+    for raw_k, raw_v in item.items():
         k_str = str(raw_k)
         scrubbed_k = scrub_text_bounded(k_str, redact_pii=redact_pii)
         out_dict[scrubbed_k] = None
+        entries.append((scrubbed_k, k_str, raw_v))
+    for scrubbed_k, k_str, raw_v in reversed(entries):
         stack.append((out_dict, scrubbed_k, raw_v, depth + 1, k_str))
     return out_dict
 

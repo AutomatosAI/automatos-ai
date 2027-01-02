@@ -16,7 +16,6 @@ from core.auth.dependencies import RequestContext, UserContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant, GrantStatus
-from core.models.composio_cache import ToolExecutionLog
 from core.models.core import LLMUsage
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.workflow_definitions import WorkflowRun
@@ -308,7 +307,6 @@ def test_export_mission_workflow_and_pdlc_change_proof_valid_atif():
         OrchestrationTask: [task],
         ApprovalGrant: [grant],
         LLMUsage: [usage],
-        ToolExecutionLog: [],
     })
     with patch("services.trajectories.storage.storage_configured", return_value=False):
         exp = export_mission_trajectory(db, ws_id, mission_id, redact_pii=True)
@@ -321,6 +319,8 @@ def test_export_mission_workflow_and_pdlc_change_proof_valid_atif():
     # Flat sibling subagent trajectory emitted
     doc = load_atif_jsonl(exp.jsonl)
     assert len(doc.trajectories) == 2
+    assert doc.trajectories[0].final_metrics.total_input_tokens == 1000
+    assert doc.trajectories[0].final_metrics.total_cost_usd == 0.015
     assert doc.trajectories[1].parent_trajectory_id == doc.trajectories[0].trajectory_id
 
     # Workflow + PDLC Change Proof export

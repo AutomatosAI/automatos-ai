@@ -1,29 +1,20 @@
-"""PRD-328 US-103: Deterministic ATIF v2.0 exporters for Missions, Workflows & PDLC Change Proofs.
-
-Every exporter:
-  1. Scopes all DB reads strictly by ``workspace_id`` (returning ``None`` on miss / cross-workspace).
-  2. Maps native tool calls, approvals (``ApprovalGrant`` -> ``Action.approval``),
-     token/cost metrics (``LLMUsage``), and sibling subagent trajectories.
-  3. Runs ``AutomatosActionNormalizer`` without clobbering pre-populated canonical fields.
-  4. Applies mandatory secret scrubbing + configurable PII scrubbing BEFORE blob offload
-     and final JSONL serialization, then verifies ``validate_atif_jsonl() == 0`` errors.
-"""
+"""PRD-328 US-103: Deterministic ATIF v2.0 exporters for Missions, Workflows & PDLC Change Proofs."""
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from core.models.approval_grants import ApprovalGrant, GrantStatus
-from core.models.composio_cache import ToolExecutionLog
 from core.models.core import LLMUsage
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
-from core.models.workflow_definitions import WorkflowRun
+from core.models.workflow_definitions import WorkflowDefinition, WorkflowRun
 from services.trajectories.atif_v2 import (
     Action,
     ActionError,
@@ -34,6 +25,7 @@ from services.trajectories.atif_v2 import (
     StepContentPart,
     Trajectory,
     TrajectoryDocument,
+    compute_final_metrics,
     dump_atif_jsonl,
     utc_iso,
     validate_atif_jsonl,
@@ -43,6 +35,12 @@ from services.trajectories.redaction import redact_json_value, redact_jsonl_line
 from services.trajectories.storage import BlobOffloadTracker
 
 logger = logging.getLogger(__name__)
+
+_EPOCH_ISO = "1970-01-01T00:00:00Z"
+
+
+def _deterministic_iso(dt: Optional[datetime], fallback: str = _EPOCH_ISO) -> str:
+    return utc_iso(dt) if dt is not None else fallback
 
 
 @dataclass
@@ -60,7 +58,7 @@ class ExportedTrajectory:
     pii_redacted: bool = True
 
 
-def _map_grant_to_approval(grant: ApprovalGrant) -> ApprovalInfo:
+def _map_grant_to_approval(grant: ApprovalGrant, *, redact_pii: bool = True) -> ApprovalInfo:
     raw_status = grant.status.value if hasattr(grant.status, "value") else str(grant.status)
     decision_map = {
         GrantStatus.GRANTED.value: "approved",
@@ -73,7 +71,7 @@ def _map_grant_to_approval(grant: ApprovalGrant) -> ApprovalInfo:
     return ApprovalInfo(
         decision=decision,
         authority="user",
-        reason=scrub_text_bounded(str(reason), redact_pii=True) if reason else None,
+        reason=scrub_text_bounded(str(reason), redact_pii=redact_pii) if reason else None,
     )
 
 
@@ -98,7 +96,6 @@ def _finalize_document(
 ) -> ExportedTrajectory:
     normalize_document_actions(doc, AutomatosActionNormalizer(), overwrite=False)
 
-    # Record redaction metadata extension
     doc.extensions.append({
         "session_id": doc.session_id,
         "trajectory_id": doc.trajectories[0].trajectory_id if doc.trajectories else None,
@@ -153,6 +150,24 @@ def _fetch_llm_usage_totals(db: Session, workspace_id: UUID, execution_id: str) 
     return in_tok, out_tok, cost
 
 
+def _build_final_metrics_with_usage(
+    steps: List[Step],
+    start_ts: str,
+    end_ts: str,
+    in_tok: int,
+    out_tok: int,
+    total_cost: float,
+):
+    fm = compute_final_metrics(steps, start_ts, end_ts)
+    if in_tok > fm.total_input_tokens:
+        fm.total_input_tokens = in_tok
+    if out_tok > fm.total_output_tokens:
+        fm.total_output_tokens = out_tok
+    if total_cost > fm.total_cost_usd:
+        fm.total_cost_usd = total_cost
+    return fm
+
+
 def export_mission_trajectory(
     db: Session,
     workspace_id: UUID,
@@ -179,6 +194,7 @@ def export_mission_trajectory(
     grants = (
         db.query(ApprovalGrant)
         .filter(ApprovalGrant.workspace_id == workspace_id, ApprovalGrant.subject_id == str(run.id))
+        .order_by(ApprovalGrant.id.asc())
         .all()
     )
     grant_by_tool: Dict[str, ApprovalGrant] = {
@@ -188,8 +204,8 @@ def export_mission_trajectory(
     tracker = BlobOffloadTracker(workspace_id=workspace_id, redact_pii=redact_pii, offload_enabled=offload_blobs)
     session_id = f"amts-mission-{run.id}"
     main_traj_id = f"traj-mission-{run.id}"
-    start_ts = utc_iso(run.started_at or run.created_at)
-    end_ts = utc_iso(run.completed_at or run.updated_at or run.created_at)
+    start_ts = _deterministic_iso(run.started_at or run.created_at)
+    end_ts = _deterministic_iso(run.completed_at or run.updated_at or run.created_at, fallback=start_ts)
 
     steps: List[Step] = [
         Step(
@@ -208,8 +224,8 @@ def export_mission_trajectory(
         total_cost = round(float(budget_spent["cost"]), 6)
 
     for idx, task in enumerate(tasks, start=2):
-        t_start = utc_iso(task.started_at or run.started_at or run.created_at)
-        t_end = utc_iso(task.completed_at or task.started_at or run.updated_at)
+        t_start = _deterministic_iso(task.started_at or run.started_at or run.created_at, fallback=start_ts)
+        t_end = _deterministic_iso(task.completed_at or task.started_at or run.updated_at, fallback=t_start)
         action_id = f"act-task-{task.id}"
         tool_name = "invoke_subagent" if task.assigned_agent_id else (task.task_type or "workspace_exec")
         is_err = _map_run_status(task.state) == "failed" or bool(task.failure_reason_code)
@@ -241,20 +257,11 @@ def export_mission_trajectory(
                 else None
             ),
             output=out_parts,
-            approval=_map_grant_to_approval(grant) if grant else None,
+            approval=_map_grant_to_approval(grant, redact_pii=redact_pii) if grant else None,
             start_time=t_start,
             end_time=t_end if task.completed_at or is_err else None,
         )
-        step_metrics = None
-        if task.tokens_used:
-            step_metrics = Metrics(output_tokens=int(task.tokens_used), cost_source="reported")
-        elif idx == 2 and (in_tok or out_tok or total_cost):
-            step_metrics = Metrics(
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                cost_usd=total_cost,
-                cost_source="reported",
-            )
+        step_metrics = Metrics(output_tokens=int(task.tokens_used), cost_source="reported") if task.tokens_used else None
         steps.append(
             Step(
                 step_id=idx,
@@ -271,7 +278,6 @@ def export_mission_trajectory(
             )
         )
 
-        # Emit flat sibling trajectory for subagent-assigned tasks (no recursive CTEs needed)
         if task.assigned_agent_id:
             sub_tid = f"traj-subagent-{task.id}"
             sub_out_parts, _ = tracker.process_text_output(raw_output, filename=f"subagent-{task.sequence_number}.log")
@@ -306,50 +312,7 @@ def export_mission_trajectory(
                 )
             )
 
-    # Also attach any tool execution logs tied directly to the mission coordinator within timeframe
-    tool_logs = (
-        db.query(ToolExecutionLog)
-        .filter(
-            ToolExecutionLog.workspace_id == workspace_id,
-            ToolExecutionLog.executed_at >= (run.started_at or run.created_at),
-        )
-        .order_by(ToolExecutionLog.executed_at.asc())
-        .limit(50)
-        .all()
-        if (run.started_at or run.created_at) and not tasks
-        else []
-    )
-    for tlog in tool_logs:
-        step_id = len(steps) + 1
-        ts = utc_iso(tlog.executed_at)
-        aid = f"act-tool-{tlog.id}"
-        out_str = json.dumps(tlog.output_result) if isinstance(tlog.output_result, (dict, list)) else str(tlog.output_result or "")
-        out_parts, _ = tracker.process_text_output(out_str, filename=f"tool-{tlog.id}.log")
-        errored = (tlog.status or "").lower() != "success"
-        steps.append(
-            Step(
-                step_id=step_id,
-                source="agent",
-                start_time=ts,
-                end_time=ts,
-                content=[StepContentPart(type="action", action_id=aid)],
-                actions=[
-                    Action(
-                        action_id=aid,
-                        type="tool",
-                        name=tlog.action_name or tlog.app_name or "tool",
-                        arguments=redact_json_value(tlog.input_parameters or {}, redact_pii=redact_pii),
-                        errored=errored,
-                        error=ActionError(code=tlog.error_code or "TOOL_ERROR", message=scrub_text_bounded(tlog.error_message or "Tool failed", redact_pii=redact_pii)) if errored else None,
-                        output=out_parts,
-                        start_time=ts,
-                        end_time=ts,
-                    )
-                ],
-                stop_reason="tools",
-            )
-        )
-
+    main_fm = _build_final_metrics_with_usage(steps, start_ts, end_ts, in_tok, out_tok, total_cost)
     main_traj = Trajectory(
         trajectory_id=main_traj_id,
         session_id=session_id,
@@ -358,6 +321,7 @@ def export_mission_trajectory(
         start_time=start_ts,
         end_time=end_ts,
         agent=AgentInfo(name="automatos-mission-coordinator"),
+        final_metrics=main_fm,
         tags=["mission"],
         extensions={
             "app.automatos.otel": {
@@ -369,13 +333,41 @@ def export_mission_trajectory(
         steps=steps,
     )
 
+    all_steps = steps + [s for st in subagent_trajs for s in st.steps]
+    sess_fm = _build_final_metrics_with_usage(all_steps, start_ts, end_ts, in_tok, out_tok, total_cost)
     doc = TrajectoryDocument(
         session_id=session_id,
         start_time=start_ts,
         end_time=end_ts,
+        final_metrics=sess_fm,
         trajectories=[main_traj, *subagent_trajs],
     )
     return _finalize_document(doc, source_kind="mission", source_id=str(run.id), tracker=tracker, redact_pii=redact_pii)
+
+
+def _iter_workflow_record_steps(record: Any) -> List[Tuple[str, Mapping[str, Any]]]:
+    if not isinstance(record, Mapping):
+        return []
+    raw_steps = record.get("steps")
+    if isinstance(raw_steps, Mapping):
+        return [(str(k), v if isinstance(v, Mapping) else {"value": v}) for k, v in raw_steps.items()]
+    if isinstance(raw_steps, list):
+        out: List[Tuple[str, Mapping[str, Any]]] = []
+        for idx, item in enumerate(raw_steps, 1):
+            if isinstance(item, Mapping):
+                out.append((str(item.get("step_id") or item.get("id") or idx), item))
+            else:
+                out.append((str(idx), {"value": item}))
+        return out
+    return []
+
+
+def _extract_step_payload(entry: Mapping[str, Any]) -> Any:
+    if "gave" in entry and entry["gave"] is not None:
+        return entry["gave"]
+    if "answer" in entry and entry["answer"] is not None:
+        return entry["answer"]
+    return entry
 
 
 def _build_workflow_doc(
@@ -390,12 +382,13 @@ def _build_workflow_doc(
     tracker = BlobOffloadTracker(workspace_id=workspace_id, redact_pii=redact_pii, offload_enabled=offload_blobs)
     session_id = f"amts-workflow-{run.id}"
     main_traj_id = f"traj-workflow-{run.id}"
-    start_ts = utc_iso(run.started_at)
-    end_ts = utc_iso(run.ended_at or run.started_at)
+    start_ts = _deterministic_iso(run.started_at)
+    end_ts = _deterministic_iso(run.ended_at or run.started_at, fallback=start_ts)
 
     grants = (
         db.query(ApprovalGrant)
         .filter(ApprovalGrant.workspace_id == workspace_id, ApprovalGrant.subject_id == str(run.id))
+        .order_by(ApprovalGrant.id.asc())
         .all()
     )
     grant_by_step: Dict[str, ApprovalGrant] = {}
@@ -422,62 +415,51 @@ def _build_workflow_doc(
         )
     ]
 
-    record_steps = (run.record or {}).get("steps") if isinstance(run.record, Mapping) else {}
-    if isinstance(record_steps, Mapping):
-        for step_key, raw_entry in record_steps.items():
-            entry = raw_entry if isinstance(raw_entry, Mapping) else {"value": raw_entry}
-            step_num = len(steps) + 1
-            aid = f"act-wf-{step_key}"
-            state_str = str(entry.get("state") or entry.get("status") or "done").lower()
-            errored = state_str in ("failed", "error", "errored", "denied", "timed_out")
-            raw_out = json.dumps(entry.get("gave") or entry.get("answer") or entry, default=str)
-            out_parts, _ = tracker.process_text_output(raw_out, filename=f"step-{step_key}.json", media_type="application/json")
-            tool_name = str(entry.get("check") or entry.get("tool") or entry.get("kind") or step_key)
-            grant = grant_by_step.get(str(step_key)) or grant_by_step.get(tool_name)
+    for step_key, entry in _iter_workflow_record_steps(run.record):
+        step_num = len(steps) + 1
+        aid = f"act-wf-{step_key}"
+        state_str = str(entry.get("state") or entry.get("status") or "done").lower()
+        errored = state_str in ("failed", "error", "errored", "denied", "timed_out")
+        raw_out = json.dumps(_extract_step_payload(entry), default=str)
+        out_parts, _ = tracker.process_text_output(raw_out, filename=f"step-{step_key}.json", media_type="application/json")
+        tool_name = str(entry.get("check") or entry.get("tool") or entry.get("kind") or step_key)
+        grant = grant_by_step.get(step_key) or grant_by_step.get(tool_name)
 
-            act = Action(
-                action_id=aid,
-                type="tool",
-                name=tool_name,
-                arguments=redact_json_value({"step_id": str(step_key)}, redact_pii=redact_pii),
-                errored=errored,
-                error=(
-                    ActionError(
-                        code="WORKFLOW_STEP_FAILED",
-                        message=scrub_text_bounded(str(entry.get("error") or entry.get("why") or "Step failed"), redact_pii=redact_pii),
-                    )
-                    if errored
-                    else None
-                ),
-                output=out_parts,
-                approval=_map_grant_to_approval(grant) if grant else None,
+        act = Action(
+            action_id=aid,
+            type="tool",
+            name=tool_name,
+            arguments=redact_json_value({"step_id": step_key}, redact_pii=redact_pii),
+            errored=errored,
+            error=(
+                ActionError(
+                    code="WORKFLOW_STEP_FAILED",
+                    message=scrub_text_bounded(str(entry.get("error") or entry.get("why") or "Step failed"), redact_pii=redact_pii),
+                )
+                if errored
+                else None
+            ),
+            output=out_parts,
+            approval=_map_grant_to_approval(grant, redact_pii=redact_pii) if grant else None,
+            start_time=str(entry.get("started_at") or start_ts),
+            end_time=str(entry.get("ended_at") or end_ts) if state_str != "running" else None,
+        )
+        steps.append(
+            Step(
+                step_id=step_num,
+                source="agent",
                 start_time=str(entry.get("started_at") or start_ts),
-                end_time=str(entry.get("ended_at") or end_ts) if state_str != "running" else None,
+                end_time=str(entry.get("ended_at") or end_ts),
+                content=[
+                    StepContentPart(type="text", text=scrub_text_bounded(f"Workflow step {step_key}", redact_pii=redact_pii)),
+                    StepContentPart(type="action", action_id=aid),
+                ],
+                actions=[act],
+                stop_reason="tools",
             )
-            step_metrics = None
-            if step_num == 2 and (in_tok or out_tok or total_cost):
-                step_metrics = Metrics(
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    cost_usd=total_cost,
-                    cost_source="reported",
-                )
-            steps.append(
-                Step(
-                    step_id=step_num,
-                    source="agent",
-                    start_time=str(entry.get("started_at") or start_ts),
-                    end_time=str(entry.get("ended_at") or end_ts),
-                    content=[
-                        StepContentPart(type="text", text=scrub_text_bounded(f"Workflow step {step_key}", redact_pii=redact_pii)),
-                        StepContentPart(type="action", action_id=aid),
-                    ],
-                    actions=[act],
-                    stop_reason="tools",
-                    metrics=step_metrics,
-                )
-            )
+        )
 
+    fm = _build_final_metrics_with_usage(steps, start_ts, end_ts, in_tok, out_tok, total_cost)
     main_traj = Trajectory(
         trajectory_id=main_traj_id,
         session_id=session_id,
@@ -486,6 +468,7 @@ def _build_workflow_doc(
         start_time=start_ts,
         end_time=end_ts,
         agent=AgentInfo(name="automatos-workflow-engine"),
+        final_metrics=fm,
         tags=[source_kind],
         extensions={
             "app.automatos.otel": {
@@ -500,6 +483,7 @@ def _build_workflow_doc(
         session_id=session_id,
         start_time=start_ts,
         end_time=end_ts,
+        final_metrics=fm,
         trajectories=[main_traj],
     )
     return doc, tracker
@@ -527,6 +511,18 @@ def export_workflow_run_trajectory(
     return _finalize_document(doc, source_kind="workflow", source_id=str(run.id), tracker=tracker, redact_pii=redact_pii)
 
 
+def _is_pdlc_workflow_run(db: Session, run: WorkflowRun) -> bool:
+    def_id = getattr(run, "definition_id", None)
+    if def_id is None:
+        return True
+    defn = db.query(WorkflowDefinition).filter(WorkflowDefinition.id == def_id).first()
+    if defn is None:
+        return True
+    from services.pdlc.change_proof import PDLC_WORKFLOW_NAMES
+
+    return str(getattr(defn, "name", "") or "") in PDLC_WORKFLOW_NAMES
+
+
 def export_pdlc_change_trajectory(
     db: Session,
     workspace_id: UUID,
@@ -541,7 +537,7 @@ def export_pdlc_change_trajectory(
         .filter(WorkflowRun.id == run_id, WorkflowRun.workspace_id == workspace_id)
         .first()
     )
-    if run is None:
+    if run is None or not _is_pdlc_workflow_run(db, run):
         return None
     doc, tracker = _build_workflow_doc(
         db, workspace_id, run, source_kind="pdlc_change", redact_pii=redact_pii, offload_blobs=offload_blobs

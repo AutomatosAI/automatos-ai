@@ -1,6 +1,7 @@
 """PRD-328 Wave 1 CLI tests: automatos trajectory export (HumanApiClient)."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -17,7 +18,7 @@ def test_trajectory_export_writes_file_and_uses_human_client(tmp_path: Path):
 
     fake_client = MagicMock()
     fake_client.__enter__.return_value = fake_client
-    fake_client.request_text.return_value = (sample, {"x-atif-sha256": "b" * 64})
+    fake_client.request_text.return_value = (sample, {"x-atif-sha256": hashlib.sha256(sample.encode("utf-8")).hexdigest()})
 
     with patch("automatos_cli.commands.trajectories.human_client", return_value=fake_client):
         result = CliRunner().invoke(

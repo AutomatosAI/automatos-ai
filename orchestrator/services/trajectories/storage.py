@@ -47,9 +47,9 @@ def blob_object_key(workspace_id: UUID, digest_urn: str) -> str:
 
 
 def _documents_bucket() -> str:
-    from modules.documents.thumbnails.store import documents_bucket
+    from config import config
 
-    return documents_bucket()
+    return str(getattr(config, "S3_DOCUMENTS_BUCKET", None) or "automatos-documents")
 
 
 def storage_configured() -> bool:
@@ -68,15 +68,19 @@ def put_trajectory_jsonl(workspace_id: UUID, record_id: UUID, jsonl_text: str) -
     from core.storage import ensure_bucket, get_s3_client
 
     bucket = _documents_bucket()
-    ensure_bucket(bucket)
     key = trajectory_object_key(workspace_id, record_id)
-    get_s3_client().put_object(
-        Bucket=bucket,
-        Key=key,
-        Body=jsonl_text.encode("utf-8"),
-        ContentType="application/x-ndjson",
-    )
-    return key
+    try:
+        ensure_bucket(bucket)
+        get_s3_client().put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=jsonl_text.encode("utf-8"),
+            ContentType="application/x-ndjson",
+        )
+        return key
+    except (BotoCoreError, ClientError, StorageNotConfigured, OSError, RuntimeError, ValueError) as exc:
+        logger.warning("Failed to upload trajectory object %s: %s", key, exc)
+        return None
 
 
 def get_trajectory_jsonl(storage_key: str) -> Optional[str]:

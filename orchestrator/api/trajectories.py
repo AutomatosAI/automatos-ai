@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
@@ -63,6 +63,7 @@ def _check_pii_export_permission(db: Session, ctx: RequestContext, *, redact_pii
 def _record_unredacted_pii_audit(
     db: Session,
     ctx: RequestContext,
+    request: Request,
     *,
     source_kind: str,
     source_id: UUID,
@@ -88,9 +89,15 @@ def _record_unredacted_pii_audit(
                 "redact_pii": False,
                 "trajectory_sha256": trajectory_sha256,
             },
+            ip_address=(request.client.host if request.client else None),
+            user_agent=(request.headers.get("user-agent") or "")[:500] or None,
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — rollback before re-raising so session stays clean
+        db.rollback()
+        raise
 
 
 def _atif_response(exported: ExportedTrajectory, filename: str) -> Response:
@@ -108,6 +115,7 @@ def _atif_response(exported: ExportedTrajectory, filename: str) -> Response:
 
 @router.get("/api/missions/{mission_id}/trajectory.atif.jsonl", dependencies=[MISSION_READER])
 def get_mission_trajectory(
+    request: Request,
     mission_id: UUID,
     redact_pii: bool = Query(default=True),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -120,13 +128,14 @@ def get_mission_trajectory(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mission not found")
     if not redact_pii:
         _record_unredacted_pii_audit(
-            db, ctx, source_kind="mission", source_id=mission_id, trajectory_sha256=exported.sha256
+            db, ctx, request, source_kind="mission", source_id=mission_id, trajectory_sha256=exported.sha256
         )
     return _atif_response(exported, f"mission-{mission_id}.atif.jsonl")
 
 
 @router.get("/api/workflow-runs/{run_id}/trajectory.atif.jsonl", dependencies=[PLAYBOOK_READER])
 def get_workflow_run_trajectory(
+    request: Request,
     run_id: UUID,
     redact_pii: bool = Query(default=True),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -139,13 +148,14 @@ def get_workflow_run_trajectory(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow run not found")
     if not redact_pii:
         _record_unredacted_pii_audit(
-            db, ctx, source_kind="workflow", source_id=run_id, trajectory_sha256=exported.sha256
+            db, ctx, request, source_kind="workflow", source_id=run_id, trajectory_sha256=exported.sha256
         )
     return _atif_response(exported, f"workflow-run-{run_id}.atif.jsonl")
 
 
 @router.get("/api/v1/pdlc/changes/{run_id}/trajectory.atif.jsonl", dependencies=[PLAYBOOK_READER])
 def get_pdlc_change_trajectory(
+    request: Request,
     run_id: UUID,
     redact_pii: bool = Query(default=True),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -158,6 +168,6 @@ def get_pdlc_change_trajectory(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PDLC change run not found")
     if not redact_pii:
         _record_unredacted_pii_audit(
-            db, ctx, source_kind="pdlc_change", source_id=run_id, trajectory_sha256=exported.sha256
+            db, ctx, request, source_kind="pdlc_change", source_id=run_id, trajectory_sha256=exported.sha256
         )
     return _atif_response(exported, f"pdlc-change-{run_id}.atif.jsonl")

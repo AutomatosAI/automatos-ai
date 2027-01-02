@@ -293,8 +293,9 @@ def load_atif_jsonl(raw_jsonl: str) -> TrajectoryDocument:
             tid, sid = rec["trajectory_id"], rec.get("session_id", session_id)
             session_id = sid
             tdata = {**(rec.get("trajectory") or {}), "trajectory_id": tid, "session_id": sid}
+            if tid not in trajs_by_id:
+                traj_order.append(tid)
             trajs_by_id[tid] = Trajectory.model_validate(tdata)
-            traj_order.append(tid)
         elif rtype == "step":
             tid, sid = rec["trajectory_id"], rec.get("session_id", session_id)
             if tid not in trajs_by_id:
@@ -354,7 +355,7 @@ def _validate_step_line(
     if step.get("source") not in VALID_STEP_SOURCES:
         findings.append(ValidationFinding("ERROR", "invalid-step-source", f"Invalid step source {step.get('source')!r}.", idx))
     sid = step.get("step_id")
-    if not isinstance(sid, int) or sid < 1:
+    if isinstance(sid, bool) or not isinstance(sid, int) or sid < 1:
         findings.append(ValidationFinding("ERROR", "invalid-step-id", f"step_id must be >= 1, got {sid!r}.", idx))
     elif tid:
         prev = step_ids_by_traj.setdefault(tid, [])

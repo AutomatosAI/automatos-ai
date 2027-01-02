@@ -1,13 +1,14 @@
 """PRD-328 Wave 1: ``automatos trajectory`` CLI commands (HumanApiClient)."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Optional
 
 import click
 
 from ..context import AppContext
-from ..errors import ConfigError
+from ..errors import ActionError, ConfigError
 from ..output import emit_data
 from .pdlc_common import human_client, validate_uuid
 
@@ -49,6 +50,10 @@ def export_trajectory_cmd(
         text, headers = client.request_text("GET", path, params=params)
 
     sha256 = headers.get("x-atif-sha256", "")
+    computed = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if sha256 and sha256 != computed:
+        raise ActionError(f"Trajectory SHA-256 mismatch: header={sha256[:12]} computed={computed[:12]}")
+    sha256 = sha256 or computed
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
