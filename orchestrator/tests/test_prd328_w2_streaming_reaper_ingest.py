@@ -125,7 +125,7 @@ def test_sandbox_runner_host_journal_permissions_nofollow_and_post_destroy_read(
     store.record_action_end("sess-abc-1", action_id="a1", output_text=f"failed key={sec}", errored=True, exit_code=1)
     store.mark_destroyed("sess-abc-1", status="completed")
 
-    jpath = tmp_path / "journals" / "sess-abc-1.atif-e.jsonl"
+    jpath = store.journal_path_for("sess-abc-1")
     assert stat.S_IMODE(jpath.stat().st_mode) == 0o600
     content = store.read_journal("sess-abc-1")
     assert content is not None
@@ -133,7 +133,7 @@ def test_sandbox_runner_host_journal_permissions_nofollow_and_post_destroy_read(
     assert validate_atif_jsonl(content) == []
 
     # Symlink attack rejected via O_NOFOLLOW
-    sym = tmp_path / "journals" / "sym-evil.atif-e.jsonl"
+    sym = store.journal_path_for("sym-evil")
     sym.symlink_to("/etc/hostname")
     assert store.read_journal("sym-evil") is None
 

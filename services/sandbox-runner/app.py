@@ -13,7 +13,18 @@ import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
-from journal import HostJournalStore, validate_session_id
+try:
+    from journal import HostJournalStore, validate_session_id
+except ModuleNotFoundError:  # loaded via importlib without services/sandbox-runner on sys.path
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+
+    _jspec = _ilu.spec_from_file_location("_sandbox_runner_journal", str(_Path(__file__).resolve().parent / "journal.py"))
+    assert _jspec and _jspec.loader
+    _jmod = _ilu.module_from_spec(_jspec)
+    _jspec.loader.exec_module(_jmod)
+    HostJournalStore = _jmod.HostJournalStore
+    validate_session_id = _jmod.validate_session_id
 from pydantic import BaseModel, Field
 from session_limits import (
     RunnerLimits,

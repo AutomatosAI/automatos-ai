@@ -1,6 +1,7 @@
 """PRD-328 US-202: Host-side crash-safe .atif-e.jsonl journal writer for sandbox-runner."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -60,8 +61,13 @@ class HostJournalStore:
         self._seq: Dict[str, int] = {}
         self._destroyed_at: Dict[str, float] = {}
 
+    def journal_path_for(self, session_id: str) -> Path:
+        """Return a deterministic hex-digest journal path (zero raw user bytes in path)."""
+        digest = hashlib.sha256(validate_session_id(session_id).encode("utf-8")).hexdigest()
+        return self._base_dir / f"{digest}.atif-e.jsonl"
+
     def _journal_path(self, session_id: str) -> Path:
-        return self._base_dir / f"{validate_session_id(session_id)}.atif-e.jsonl"
+        return self.journal_path_for(session_id)
 
     def _append_event(self, session_id: str, event_builder: Any) -> None:
         if not self._enabled:
