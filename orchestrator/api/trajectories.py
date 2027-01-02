@@ -114,6 +114,40 @@ def _record_unredacted_pii_audit(
         raise
 
 
+def _record_trajectory_audit(
+    db: Session,
+    ctx: RequestContext,
+    request: Request,
+    *,
+    action: str,
+    resource_id: str,
+    details: Dict[str, Any],
+) -> None:
+    user_pk = None
+    try:
+        user_pk = resolve_user_pk(db, ctx)
+    except (AttributeError, LookupError, TypeError, ValueError):
+        user_pk = None
+    db.add(
+        AuditLog(
+            workspace_id=ctx.workspace_id,
+            user_id=user_pk,
+            actor_type="user" if user_pk is not None else "system",
+            action=action,
+            resource_type="trajectory",
+            resource_id=resource_id,
+            details=details,
+            ip_address=(request.client.host if request.client else None),
+            user_agent=(request.headers.get("user-agent") or "")[:500] or None,
+        )
+    )
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — keep session clean on audit commit error
+        db.rollback()
+        raise
+
+
 def _atif_response(jsonl: str, sha256: str, pii_redacted: bool, filename: str) -> Response:
     return Response(
         content=jsonl,
@@ -230,6 +264,10 @@ async def import_trajectory(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
     except InvalidTrajectoryError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    _record_trajectory_audit(
+        db, ctx, request, action="trajectory:imported", resource_id=str(row.id),
+        details={"source_runtime": row.source_runtime, "status": row.status},
+    )
     return serialize_trajectory_summary(row)
 
 
@@ -284,6 +322,7 @@ def download_workspace_trajectory(
 
 @router.delete("/api/v1/trajectories/{trajectory_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[NO_KEY, WORKSPACE_MANAGER])
 def delete_workspace_trajectory(
+    request: Request,
     trajectory_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -291,4 +330,7 @@ def delete_workspace_trajectory(
     deleted = delete_trajectory_record(db, ctx.workspace_id, trajectory_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory not found")
+    _record_trajectory_audit(
+        db, ctx, request, action="trajectory:deleted", resource_id=str(trajectory_id), details={},
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -507,6 +507,8 @@ def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> Li
 
 
 def _erase_subject_trajectories(db: Any, workspace_id: UUID | str, subject_id: str) -> Dict[str, int]:
+    if db is None or not hasattr(db, "query"):
+        return {"deleted_trajectories": 0, "deleted_blobs": 0}
     ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
     from services.trajectories.repository import erase_user_trajectories
 
