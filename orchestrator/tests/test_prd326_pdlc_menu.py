@@ -55,10 +55,11 @@ def test_pdlc_menu_entry_and_sub_entries_stub_db(monkeypatch):
         ("pdlc/targets", "Hosting", "/pdlc/targets"),
         ("pdlc/reviews", "Reviews", "/pdlc/reviews"),
         ("pdlc/compound", "Lessons", "/pdlc/compound"),
+        ("pdlc/trajectories", "Trajectories", "/pdlc/trajectories"),
     ]
     assert pdlc["children"][0]["match"] == [
         "/pdlc", "/pdlc/connect", "/pdlc/check", "/pdlc/build", "/pdlc/apps", "/pdlc/changes", "/pdlc/settings"]
-    assert [c["match"] for c in pdlc["children"][1:]] == [["/pdlc/targets"], ["/pdlc/reviews"], ["/pdlc/compound"]]
+    assert [c["match"] for c in pdlc["children"][1:]] == [["/pdlc/targets"], ["/pdlc/reviews"], ["/pdlc/compound"], ["/pdlc/trajectories"]]
 
 
 def test_pdlc_menu_entry_real_db_follows_is_pdlc_enabled(monkeypatch):

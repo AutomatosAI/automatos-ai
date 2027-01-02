@@ -164,6 +164,11 @@ from modules.tools.discovery.handlers_reports import (
     acknowledge_report,
     link_report_to_task,
 )
+from modules.tools.discovery.handlers_trajectories import (  # PRD-328 US-303
+    trajectories_list as handle_trajectories_list,
+    trajectory_inspect as handle_trajectory_inspect,
+    trajectory_diagnose as handle_trajectory_diagnose,
+)
 from modules.tools.discovery.handlers_deliverables import (  # PRD-164 S3
     list_deliverables as handle_list_deliverables,
     get_deliverable as handle_get_deliverable,
@@ -1510,6 +1515,10 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     # PRD-164 S3: Deliverables (agent outputs) discovery
     "platform_list_deliverables": handle_list_deliverables,
     "platform_get_deliverable": handle_get_deliverable,
+    # PRD-328 US-303: ATIF v2.0 trajectory tools (kept out of MCP LISTED_BY_DEFAULT)
+    "platform_trajectories_list": handle_trajectories_list,
+    "platform_trajectory_inspect": handle_trajectory_inspect,
+    "platform_trajectory_diagnose": handle_trajectory_diagnose,
     # Wave 3 — operating-signal lifecycle
     "platform_acknowledge_report": acknowledge_report,
     "platform_link_report_to_task": link_report_to_task,

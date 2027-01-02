@@ -12,6 +12,7 @@ export const PDLC_HREF = {
   hosting: '/pdlc/targets',
   reviews: '/pdlc/reviews',
   lessons: '/pdlc/compound',
+  trajectories: '/pdlc/trajectories',
 } as const
 
 const PAGE_OF_TAB = new Map<string, string>([

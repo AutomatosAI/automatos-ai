@@ -6,6 +6,7 @@ import { CheckCircle2, XCircle } from 'lucide-react'
 
 import { LoadFailedNote, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { ExportAtifButton } from '@/components/trajectories/export-atif-button'
 import type { PdlcChangeProof, PdlcModuleStatus } from '@/lib/api/pdlc'
 import type { PdlcChangeInWords, PdlcCheckedWords } from '@/lib/api/pdlc-words'
 import { useScrollToHash } from '@/hooks/use-scroll-to-hash'
@@ -55,6 +56,7 @@ function Result({ words, proof, state, checksOn }: PlainProps) {
       )}
       {words.newest && <Link href={words.newest.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-[32px] items-center self-start')}>{words.newest.label}</Link>}
       {words.ticket && <Link href={words.ticket.href as never} className={cn(FRONT_LINK, 'inline-flex min-h-[32px] items-center self-start')}>{words.ticket.label}</Link>}
+      <div className="pt-1"><ExportAtifButton kind="pdlc-change" targetId={words.run_id} /></div>
     </section>
   )
 }

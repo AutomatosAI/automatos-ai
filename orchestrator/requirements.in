@@ -210,3 +210,5 @@ opentelemetry-instrumentation-sqlalchemy==0.66b2
 opentelemetry-instrumentation-httpx==0.66b2
 opentelemetry-instrumentation-redis==0.66b2
 opentelemetry-instrumentation-botocore==0.66b2
+# PRD-328 US-301: In-process cross-runtime ATIF v2.0 trajectory analytics (excluded from :lite)
+duckdb>=1.1.0,<2.0.0

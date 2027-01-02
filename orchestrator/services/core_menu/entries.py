@@ -170,6 +170,7 @@ PDLC_CHILDREN: Tuple[MenuChild, ...] = (
     sub_entry(PDLC_ID, "targets", "Hosting", f"{PDLC_HREF}/targets"),
     sub_entry(PDLC_ID, "reviews", "Reviews", f"{PDLC_HREF}/reviews"),
     sub_entry(PDLC_ID, "compound", "Lessons", f"{PDLC_HREF}/compound"),
+    sub_entry(PDLC_ID, "trajectories", "Trajectories", f"{PDLC_HREF}/trajectories"),
 )
 
 OPERATIONS = MenuSection("operations", "OPERATIONS", (

@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/resizable'
 // StatsBar removed — stats visible in budget bar + task nodes
 import { CancelMissionButton } from './cancel-mission'
+import { ExportAtifButton } from '@/components/trajectories/export-atif-button'
 import { MissionBudgetBar } from './mission-budget-bar'
 import { MissionDAGCanvas } from './mission-dag-canvas'
 import { MissionActivityFeed } from './mission-activity-feed'
@@ -375,6 +376,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
           }
           actions={
             <div className="flex items-center gap-2 shrink-0">
+            <ExportAtifButton kind="mission" targetId={missionId} />
             {mission.state === 'running' && (
               <Button
                 variant="outline"

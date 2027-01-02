@@ -1,5 +1,5 @@
 {
-  "route_count": 1366,
+  "route_count": 1368,
   "routes": [
     {
       "method": "GET",
@@ -4454,6 +4454,11 @@
       "path": "/api/v1/trajectories"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/trajectories/analytics",
+      "name": "get_workspace_trajectory_analytics"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/trajectories/import"
     },
@@ -4468,6 +4473,11 @@
     {
       "method": "GET",
       "path": "/api/v1/trajectories/{trajectory_id}/download"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/trajectories/{trajectory_id}/extract-learnings",
+      "name": "extract_trajectory_learnings"
     },
     {
       "method": "GET",
