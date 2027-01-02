@@ -239,7 +239,7 @@ def test_gzip_bomb_rejected_and_ref_counted_blob_delete_and_gdpr_user_erasure():
 
     # 3. Reference-counted blob deletion + GDPR user erasure
     ws_id = uuid4()
-    u1, u2 = uuid4(), uuid4()
+    u1, u2 = "42", "99"
     shared_digest = "urn:sha256:" + ("a" * 64)
     unique_digest = "urn:sha256:" + ("b" * 64)
     r1 = TrajectoryRecord(id=uuid4(), workspace_id=ws_id, source_kind="import", source_runtime="atif", status="imported", title="r1", trajectory_sha256="c" * 64, storage_key="k1", blob_digests=[shared_digest, unique_digest], created_by=u1)
@@ -248,7 +248,7 @@ def test_gzip_bomb_rejected_and_ref_counted_blob_delete_and_gdpr_user_erasure():
 
     deleted_keys = []
     with patch("services.trajectories.repository.delete_object_if_exists", side_effect=lambda k: deleted_keys.append(k) or True):
-        res = erase_user_trajectories(db, workspace_id=ws_id, user_id=u1)
+        res = erase_user_trajectories(db, workspace_id=ws_id, subject_id=u1)
     assert res["deleted_trajectories"] == 1
     # unique_digest deleted, shared_digest PRESERVED because r2 still references it!
     assert any(unique_digest.split(":")[-1] in k for k in deleted_keys)

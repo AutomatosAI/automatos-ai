@@ -131,14 +131,15 @@ def _export_response(exported: ExportedTrajectory, filename: str) -> Response:
     return _atif_response(exported.jsonl, exported.sha256, exported.pii_redacted, filename)
 
 
-def _actor_uuid(ctx: RequestContext) -> Optional[UUID]:
-    raw_id = getattr(getattr(ctx, "user", None), "id", None)
-    if not raw_id:
-        return None
+def _actor_subject_id(db: Session, ctx: RequestContext) -> Optional[str]:
     try:
-        return UUID(str(raw_id))
-    except (TypeError, ValueError):
-        return None
+        pk = resolve_user_pk(db, ctx)
+        if pk is not None:
+            return str(pk)
+    except (AttributeError, LookupError, TypeError, ValueError):
+        pass
+    raw_id = getattr(getattr(ctx, "user", None), "id", None)
+    return str(raw_id).strip()[:128] if raw_id else None
 
 
 async def _read_bounded_body(request: Request) -> bytes:
@@ -223,7 +224,7 @@ async def import_trajectory(
             format_hint=format,
             content_encoding=request.headers.get("content-encoding", ""),
             title=title,
-            created_by=_actor_uuid(ctx),
+            created_by=_actor_subject_id(db, ctx),
         )
     except (PayloadTooLargeError, TrajectoryTooLargeWithoutStorageError) as exc:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc

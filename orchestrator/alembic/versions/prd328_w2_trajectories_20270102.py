@@ -67,7 +67,7 @@ def upgrade() -> None:
             sa.Column("estimated_cost_usd", sa.Float(), nullable=False, server_default="0"),
             sa.Column("interrupted_actions", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
             sa.Column("pii_redacted", sa.Boolean(), nullable=False, server_default=sa.true()),
-            sa.Column("created_by", postgresql.UUID(as_uuid=True), nullable=True),
+            sa.Column("created_by", sa.String(128), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         )

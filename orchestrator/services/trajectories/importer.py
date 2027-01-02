@@ -270,26 +270,31 @@ def _convert_generic_cli(raw_text: str, runtime: str) -> TrajectoryDocument:
     return TrajectoryDocument(session_id=f"{runtime}-session", trajectories=[Trajectory(trajectory_id=f"traj-{runtime}", session_id=f"{runtime}-session", title=f"Imported {runtime} session", status="completed", agent=AgentInfo(name=runtime), steps=steps)])
 
 
+def _sanitize_action_outputs(act: Action, workspace_id: UUID) -> int:
+    if act.output is None:
+        return 0
+    stripped = 0
+    cleaned_parts: List[OutputContentPart] = []
+    for part in act.output:
+        if part.source is None:
+            cleaned_parts.append(part)
+            continue
+        digest = str(part.source.digest or "")
+        if not SHA256_URN_RE.fullmatch(digest):
+            raise InvalidTrajectoryError(f"Invalid MediaSource.digest: {digest!r}")
+        if not blob_exists_in_workspace(workspace_id, digest):
+            stripped += 1
+            cleaned_parts.append(OutputContentPart(type="text", text="[external blob reference stripped on import]"))
+            continue
+        cleaned_parts.append(part)
+    act.output = cleaned_parts
+    return stripped
+
+
 def _strip_unowned_blob_refs(doc: TrajectoryDocument, workspace_id: UUID) -> int:
     """Block cross-workspace or unowned urn:sha256 blob references on import (AppSec #5)."""
-    stripped = 0
-    for traj in doc.trajectories:
-        for step in traj.steps:
-            for act in step.actions or []:
-                cleaned_parts: List[OutputContentPart] = []
-                for part in act.output or []:
-                    if part.source is not None:
-                        digest = str(part.source.digest or "")
-                        if not SHA256_URN_RE.fullmatch(digest):
-                            raise InvalidTrajectoryError(f"Invalid MediaSource.digest: {digest!r}")
-                        if not blob_exists_in_workspace(workspace_id, digest):
-                            stripped += 1
-                            cleaned_parts.append(OutputContentPart(type="text", text="[external blob reference stripped on import]"))
-                            continue
-                    cleaned_parts.append(part)
-                if act.output is not None:
-                    act.output = cleaned_parts
-    return stripped
+    actions = [act for traj in doc.trajectories for step in traj.steps for act in (step.actions or [])]
+    return sum(_sanitize_action_outputs(act, workspace_id) for act in actions)
 
 
 def _convert_by_format(raw_text: str, fmt: str) -> Tuple[TrajectoryDocument, List[Dict[str, str]]]:
@@ -309,6 +314,27 @@ def _convert_by_format(raw_text: str, fmt: str) -> Tuple[TrajectoryDocument, Lis
     raise InvalidTrajectoryError(f"Unsupported format: {fmt!r}")
 
 
+def _persist_imported_doc(
+    db: Session, workspace_id: UUID, doc: TrajectoryDocument, final_jsonl: str, interrupted: List[Dict[str, str]], *,
+    fmt: str, title: Optional[str], created_by: Optional[str],
+) -> TrajectoryRecord:
+    all_steps = [s for t in doc.trajectories for s in t.steps]
+    all_actions = [a for s in all_steps for a in (s.actions or [])]
+    fm = doc.final_metrics
+    otel_ext = (doc.trajectories[0].extensions or {}).get("app.automatos.otel") if doc.trajectories[0].extensions else None
+    otel_trace_id = str(otel_ext.get("trace_id")) if isinstance(otel_ext, Mapping) and otel_ext.get("trace_id") else None
+    return create_trajectory_record(
+        db, workspace_id=workspace_id, jsonl_text=final_jsonl, source_kind="import", source_runtime=fmt,
+        status="crashed" if interrupted else "imported",
+        title=scrub_text_bounded(title or doc.trajectories[0].title or f"Imported {fmt}", redact_pii=True),
+        otel_trace_id=otel_trace_id, step_count=len(all_steps), action_count=len(all_actions),
+        failed_action_count=sum(1 for a in all_actions if a.errored),
+        canonical_action_count=sum(1 for a in all_actions if a.canonical is not None),
+        input_tokens=fm.total_input_tokens if fm else 0, output_tokens=fm.total_output_tokens if fm else 0,
+        estimated_cost_usd=fm.total_cost_usd if fm else 0.0, interrupted_actions=interrupted, created_by=created_by,
+    )
+
+
 def import_trajectory_payload(
     db: Session,
     workspace_id: UUID,
@@ -317,7 +343,7 @@ def import_trajectory_payload(
     format_hint: Optional[str] = None,
     content_encoding: str = "",
     title: Optional[str] = None,
-    created_by: Optional[UUID] = None,
+    created_by: Optional[str] = None,
 ) -> TrajectoryRecord:
     """Auto-detect, convert, normalize, redact (secrets + PII), validate & persist an imported transcript."""
     raw_text = decode_bounded_payload(raw_bytes, content_encoding=content_encoding)
@@ -350,28 +376,4 @@ def import_trajectory_payload(
     if errors:
         raise InvalidTrajectoryError(f"ATIF v2.0 validation failed: {errors[0].code}: {errors[0].message}")
 
-    all_steps = [s for t in doc.trajectories for s in t.steps]
-    all_actions = [a for s in all_steps for a in (s.actions or [])]
-    fm = doc.final_metrics
-    otel_ext = (doc.trajectories[0].extensions or {}).get("app.automatos.otel") if doc.trajectories[0].extensions else None
-    otel_trace_id = str(otel_ext.get("trace_id")) if isinstance(otel_ext, Mapping) and otel_ext.get("trace_id") else None
-
-    return create_trajectory_record(
-        db,
-        workspace_id=workspace_id,
-        jsonl_text=final_jsonl,
-        source_kind="import",
-        source_runtime=fmt,
-        status="crashed" if interrupted else "imported",
-        title=scrub_text_bounded(title or doc.trajectories[0].title or f"Imported {fmt}", redact_pii=True),
-        otel_trace_id=otel_trace_id,
-        step_count=len(all_steps),
-        action_count=len(all_actions),
-        failed_action_count=sum(1 for a in all_actions if a.errored),
-        canonical_action_count=sum(1 for a in all_actions if a.canonical is not None),
-        input_tokens=fm.total_input_tokens if fm else 0,
-        output_tokens=fm.total_output_tokens if fm else 0,
-        estimated_cost_usd=fm.total_cost_usd if fm else 0.0,
-        interrupted_actions=interrupted,
-        created_by=created_by,
-    )
+    return _persist_imported_doc(db, workspace_id, doc, final_jsonl, interrupted, fmt=fmt, title=title, created_by=created_by)

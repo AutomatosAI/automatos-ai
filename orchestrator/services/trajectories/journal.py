@@ -16,7 +16,7 @@ from services.trajectories.atif_v2 import (
     validate_atif_jsonl,
 )
 from services.trajectories.normalizer import AutomatosActionNormalizer, normalize_document_actions
-from services.trajectories.redaction import redact_jsonl_lines
+from services.trajectories.redaction import redact_jsonl_lines, scrub_text_bounded
 from services.trajectories.repository import create_trajectory_record
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,25 @@ def _ensure_meta_header(repaired_jsonl: str) -> str:
     return meta + "\n" + "\n".join(lines) + "\n"
 
 
+def _persist_consolidated_doc(
+    db: Session, workspace_id: UUID, doc: Any, final_jsonl: str, interrupted: Any, *,
+    source_kind: str, source_id: Optional[str], source_runtime: str, status_val: str, title: str, created_by: Optional[str],
+) -> TrajectoryRecord:
+    all_steps = [s for t in doc.trajectories for s in t.steps]
+    all_actions = [a for s in all_steps for a in (s.actions or [])]
+    fm = doc.final_metrics
+    return create_trajectory_record(
+        db, workspace_id=workspace_id, jsonl_text=final_jsonl, source_kind=source_kind,
+        source_id=source_id, source_runtime=source_runtime, status=status_val,
+        title=scrub_text_bounded(title or doc.trajectories[0].title or "Sandbox execution", redact_pii=True),
+        step_count=len(all_steps), action_count=len(all_actions),
+        failed_action_count=sum(1 for a in all_actions if a.errored),
+        canonical_action_count=sum(1 for a in all_actions if a.canonical is not None),
+        input_tokens=fm.total_input_tokens if fm else 0, output_tokens=fm.total_output_tokens if fm else 0,
+        estimated_cost_usd=fm.total_cost_usd if fm else 0.0, interrupted_actions=interrupted, created_by=created_by,
+    )
+
+
 def consolidate_journal_to_record(
     db: Session,
     workspace_id: UUID,
@@ -65,7 +84,7 @@ def consolidate_journal_to_record(
     source_runtime: str = "automatos",
     title: str = "Sandbox execution",
     final_status: Optional[str] = None,
-    created_by: Optional[UUID] = None,
+    created_by: Optional[str] = None,
 ) -> Optional[TrajectoryRecord]:
     """Repair torn lines, redact (secrets + PII), consolidate, validate & persist a journal."""
     repaired, dropped_torn = repair_torn_trailing_line(raw_journal)
@@ -99,27 +118,10 @@ def consolidate_journal_to_record(
         logger.warning("Consolidated journal failed ATIF v2.0 validation: %s", errors[0])
         return None
 
-    all_steps = [s for t in doc.trajectories for s in t.steps]
-    all_actions = [a for s in all_steps for a in (s.actions or [])]
-    fm = doc.final_metrics
-    return create_trajectory_record(
-        db,
-        workspace_id=workspace_id,
-        jsonl_text=final_jsonl,
-        source_kind=source_kind,
-        source_id=source_id,
-        source_runtime=source_runtime,
-        status=status_val,
-        title=title or doc.trajectories[0].title or "Sandbox execution",
-        step_count=len(all_steps),
-        action_count=len(all_actions),
-        failed_action_count=sum(1 for a in all_actions if a.errored),
-        canonical_action_count=sum(1 for a in all_actions if a.canonical is not None),
-        input_tokens=fm.total_input_tokens if fm else 0,
-        output_tokens=fm.total_output_tokens if fm else 0,
-        estimated_cost_usd=fm.total_cost_usd if fm else 0.0,
-        interrupted_actions=interrupted,
-        created_by=created_by,
+    return _persist_consolidated_doc(
+        db, workspace_id, doc, final_jsonl, interrupted,
+        source_kind=source_kind, source_id=source_id, source_runtime=source_runtime,
+        status_val=status_val, title=title, created_by=created_by,
     )
 
 
@@ -161,5 +163,6 @@ async def harvest_driver_journal_safely(
             title=title,
         )
     except Exception as exc:  # noqa: BLE001 — fail-safe reaper boundary must never block container cleanup
+        db.rollback()
         logger.warning("Fail-safe journal harvest skipped for sandbox %s: %s", session_id, exc)
         return None

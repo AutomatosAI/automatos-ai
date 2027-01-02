@@ -49,6 +49,19 @@ def _safe_blob_digests(digests: Sequence[str]) -> List[str]:
     return out
 
 
+def _prepare_storage_payload(workspace_id: UUID, record_id: UUID, jsonl_text: str) -> tuple[str, Optional[str], Optional[str]]:
+    encoded_bytes = jsonl_text.encode("utf-8")
+    sha256 = hashlib.sha256(encoded_bytes).hexdigest()
+    storage_key = put_trajectory_jsonl(workspace_id, record_id, jsonl_text) if storage_configured() else None
+    if storage_key is not None:
+        return sha256, storage_key, None
+    if len(encoded_bytes) > INLINE_FALLBACK_MAX_BYTES:
+        raise TrajectoryTooLargeWithoutStorageError(
+            f"Trajectory exceeds {INLINE_FALLBACK_MAX_BYTES} byte inline limit while object storage is unconfigured."
+        )
+    return sha256, None, jsonl_text
+
+
 def create_trajectory_record(
     db: Session,
     *,
@@ -69,54 +82,35 @@ def create_trajectory_record(
     output_tokens: int = 0,
     estimated_cost_usd: float = 0.0,
     interrupted_actions: Sequence[Dict[str, str]] = (),
-    created_by: Optional[UUID] = None,
+    created_by: Optional[str] = None,
 ) -> TrajectoryRecord:
     """Persist a redacted ATIF v2.0 trajectory (always ``pii_redacted=True`` per D2/D3)."""
     record_id = uuid4()
-    encoded_bytes = jsonl_text.encode("utf-8")
-    sha256 = hashlib.sha256(encoded_bytes).hexdigest()
-    storage_key: Optional[str] = None
-    inline_jsonl: Optional[str] = None
-
-    if storage_configured():
-        storage_key = put_trajectory_jsonl(workspace_id, record_id, jsonl_text)
-
-    if storage_key is None:
-        if len(encoded_bytes) > INLINE_FALLBACK_MAX_BYTES:
-            raise TrajectoryTooLargeWithoutStorageError(
-                f"Trajectory exceeds {INLINE_FALLBACK_MAX_BYTES} byte inline limit while object storage is unconfigured."
-            )
-        inline_jsonl = jsonl_text
+    sha256, storage_key, inline_jsonl = _prepare_storage_payload(workspace_id, record_id, jsonl_text)
 
     now = datetime.now(timezone.utc)
     row = TrajectoryRecord(
         id=record_id,
         workspace_id=workspace_id,
-        source_kind=source_kind[:32],
-        source_id=source_id[:128] if source_id else None,
-        source_runtime=source_runtime[:64],
-        status=status[:32],
-        title=(title or "")[:255],
+        source_kind=source_kind[:32], source_id=source_id[:128] if source_id else None,
+        source_runtime=source_runtime[:64], status=status[:32], title=(title or "")[:255],
         otel_trace_id=otel_trace_id[:64] if otel_trace_id else None,
-        trajectory_sha256=sha256,
-        storage_key=storage_key,
-        inline_jsonl=inline_jsonl,
+        trajectory_sha256=sha256, storage_key=storage_key, inline_jsonl=inline_jsonl,
         blob_digests=_safe_blob_digests(blob_digests),
-        step_count=step_count,
-        action_count=action_count,
-        failed_action_count=failed_action_count,
-        canonical_action_count=canonical_action_count,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        estimated_cost_usd=round(float(estimated_cost_usd), 6),
-        interrupted_actions=list(interrupted_actions),
-        pii_redacted=True,
-        created_by=created_by,
-        created_at=now,
-        expires_at=now + timedelta(days=_retention_days()),
+        step_count=step_count, action_count=action_count, failed_action_count=failed_action_count,
+        canonical_action_count=canonical_action_count, input_tokens=input_tokens, output_tokens=output_tokens,
+        estimated_cost_usd=round(float(estimated_cost_usd), 6), interrupted_actions=list(interrupted_actions),
+        pii_redacted=True, created_by=str(created_by)[:128] if created_by else None,
+        created_at=now, expires_at=now + timedelta(days=_retention_days()),
     )
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — rollback DB and delete orphaned S3 object before re-raising
+        db.rollback()
+        if storage_key:
+            delete_object_if_exists(storage_key)
+        raise
     db.refresh(row)
     return row
 
@@ -162,12 +156,8 @@ def read_trajectory_jsonl(record: TrajectoryRecord) -> Optional[str]:
     return record.inline_jsonl
 
 
-def _referenced_blob_digests(db: Session, workspace_id: UUID, *, exclude_id: UUID) -> set[str]:
-    rows = (
-        db.query(TrajectoryRecord.blob_digests)
-        .filter(TrajectoryRecord.workspace_id == workspace_id, TrajectoryRecord.id != exclude_id)
-        .all()
-    )
+def _referenced_blob_digests_in_workspace(db: Session, workspace_id: UUID) -> set[str]:
+    rows = db.query(TrajectoryRecord.blob_digests).filter(TrajectoryRecord.workspace_id == workspace_id).all()
     referenced: set[str] = set()
     for (digests,) in rows:
         if isinstance(digests, list):
@@ -175,19 +165,21 @@ def _referenced_blob_digests(db: Session, workspace_id: UUID, *, exclude_id: UUI
     return referenced
 
 
-def _delete_record_objects(db: Session, row: TrajectoryRecord) -> int:
+def _cleanup_s3_after_db_commit(db: Session, removed: Sequence[tuple[UUID, Optional[str], List[str]]]) -> int:
+    """Delete S3 trajectory files and unreferenced workspace blobs AFTER DB rows are committed deleted."""
+    by_ws: Dict[UUID, set[str]] = {}
+    for ws_id, storage_key, digests in removed:
+        if storage_key:
+            delete_object_if_exists(storage_key)
+        if digests:
+            by_ws.setdefault(ws_id, set()).update(digests)
+
     deleted_blobs = 0
-    if row.storage_key:
-        delete_object_if_exists(row.storage_key)
-    digests = row.blob_digests if isinstance(row.blob_digests, list) else []
-    if digests:
-        still_used = _referenced_blob_digests(db, row.workspace_id, exclude_id=row.id)
-        for digest in digests:
-            if digest in still_used:
-                continue
+    for ws_id, candidate_digests in by_ws.items():
+        still_used = _referenced_blob_digests_in_workspace(db, ws_id)
+        for digest in candidate_digests - still_used:
             try:
-                key = blob_object_key(row.workspace_id, str(digest))
-                if delete_object_if_exists(key):
+                if delete_object_if_exists(blob_object_key(ws_id, digest)):
                     deleted_blobs += 1
             except ValueError:
                 continue
@@ -195,18 +187,19 @@ def _delete_record_objects(db: Session, row: TrajectoryRecord) -> int:
 
 
 def delete_trajectory_record(db: Session, workspace_id: UUID, record_id: UUID) -> bool:
-    """Delete one workspace trajectory row and any unreferenced S3 objects/blobs."""
+    """Commit DB row deletion first, then clean up trajectory object and unreferenced blobs."""
     row = get_trajectory_record(db, workspace_id, record_id)
     if row is None:
         return False
-    _delete_record_objects(db, row)
+    removed = [(row.workspace_id, row.storage_key, list(row.blob_digests or []))]
     db.delete(row)
     db.commit()
+    _cleanup_s3_after_db_commit(db, removed)
     return True
 
 
 def prune_expired_trajectories(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
-    """Delete trajectories past ``expires_at`` with ref-counted workspace blob cleanup."""
+    """Delete trajectories past ``expires_at`` with commit-first ref-counted workspace blob cleanup."""
     cutoff = now or datetime.now(timezone.utc)
     expired = (
         db.query(TrajectoryRecord)
@@ -214,33 +207,34 @@ def prune_expired_trajectories(db: Session, *, now: Optional[datetime] = None) -
         .limit(500)
         .all()
     )
-    deleted_rows = 0
-    deleted_blobs = 0
+    if not expired:
+        return {"deleted_trajectories": 0, "deleted_blobs": 0}
+    removed = [(r.workspace_id, r.storage_key, list(r.blob_digests or [])) for r in expired]
     for row in expired:
-        deleted_blobs += _delete_record_objects(db, row)
         db.delete(row)
-        deleted_rows += 1
-    if deleted_rows:
-        db.commit()
-    return {"deleted_trajectories": deleted_rows, "deleted_blobs": deleted_blobs}
+    db.commit()
+    deleted_blobs = _cleanup_s3_after_db_commit(db, removed)
+    return {"deleted_trajectories": len(removed), "deleted_blobs": deleted_blobs}
 
 
-def erase_user_trajectories(db: Session, *, workspace_id: UUID, user_id: UUID) -> Dict[str, int]:
-    """GDPR Art. 17 subject erasure: delete trajectory rows & unreferenced blobs created by ``user_id``."""
+def erase_user_trajectories(db: Session, *, workspace_id: UUID, subject_id: str) -> Dict[str, int]:
+    """GDPR Art. 17 subject erasure: delete trajectory rows & unreferenced blobs created by ``subject_id``."""
+    clean_subject = str(subject_id or "").strip()
+    if not clean_subject:
+        return {"deleted_trajectories": 0, "deleted_blobs": 0}
     rows = (
         db.query(TrajectoryRecord)
-        .filter(TrajectoryRecord.workspace_id == workspace_id, TrajectoryRecord.created_by == user_id)
+        .filter(TrajectoryRecord.workspace_id == workspace_id, TrajectoryRecord.created_by == clean_subject)
         .all()
     )
-    deleted_rows = 0
-    deleted_blobs = 0
+    if not rows:
+        return {"deleted_trajectories": 0, "deleted_blobs": 0}
+    removed = [(r.workspace_id, r.storage_key, list(r.blob_digests or [])) for r in rows]
     for row in rows:
-        deleted_blobs += _delete_record_objects(db, row)
         db.delete(row)
-        deleted_rows += 1
-    if deleted_rows:
-        db.commit()
-    return {"deleted_trajectories": deleted_rows, "deleted_blobs": deleted_blobs}
+    db.commit()
+    deleted_blobs = _cleanup_s3_after_db_commit(db, removed)
+    return {"deleted_trajectories": len(removed), "deleted_blobs": deleted_blobs}
 
 
 def serialize_trajectory_summary(row: TrajectoryRecord) -> Dict[str, Any]:
@@ -263,7 +257,7 @@ def serialize_trajectory_summary(row: TrajectoryRecord) -> Dict[str, Any]:
         "estimated_cost_usd": row.estimated_cost_usd,
         "interrupted_actions": list(row.interrupted_actions or []),
         "pii_redacted": bool(row.pii_redacted),
-        "created_by": str(row.created_by) if row.created_by else None,
+        "created_by": row.created_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "expires_at": row.expires_at.isoformat() if row.expires_at else None,
     }

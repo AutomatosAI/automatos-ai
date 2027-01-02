@@ -55,7 +55,7 @@ class TrajectoryRecord(Base):
     estimated_cost_usd = Column(Float, nullable=False, default=0.0, server_default="0")
     interrupted_actions = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     pii_redacted = Column(Boolean, nullable=False, default=True, server_default=true())
-    created_by = Column(PGUUID(as_uuid=True), nullable=True)
+    created_by = Column(String(128), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     expires_at = Column(DateTime(timezone=True), nullable=True)
 
