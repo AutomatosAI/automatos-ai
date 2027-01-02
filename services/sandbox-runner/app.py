@@ -9,9 +9,22 @@ import asyncio
 import contextlib
 import hmac
 import os
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
+try:
+    from journal import HostJournalStore, validate_session_id
+except ModuleNotFoundError:  # loaded via importlib without services/sandbox-runner on sys.path
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+
+    _jspec = _ilu.spec_from_file_location("_sandbox_runner_journal", str(_Path(__file__).resolve().parent / "journal.py"))
+    assert _jspec and _jspec.loader
+    _jmod = _ilu.module_from_spec(_jspec)
+    _jspec.loader.exec_module(_jmod)
+    HostJournalStore = _jmod.HostJournalStore
+    validate_session_id = _jmod.validate_session_id
 from pydantic import BaseModel, Field
 from session_limits import (
     RunnerLimits,
@@ -143,15 +156,23 @@ async def _create_tracked_session(
 
 
 async def _exec_tracked(
-    backend: RunnerBackend, tracker: WorkspaceSessionTracker, session_id: str, req: ExecRequest,
+    backend: RunnerBackend, tracker: WorkspaceSessionTracker, session_id: str, req: ExecRequest, journal_store: Optional[HostJournalStore] = None,
 ) -> Dict[str, Any]:
     """Run argv in a session; 404 when its container or pod is gone, so the caller recreates it."""
     gen = tracker.touch(session_id)
     try:
-        return await backend.exec(
+        aid = f"exec-{int(time.time() * 1000)}"
+        if journal_store is not None:
+            journal_store.record_action_start(session_id, action_id=aid, tool_name="sandbox_exec", arguments={"command": " ".join(req.argv), "cwd": req.cwd})
+        res = await backend.exec(
             session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
             max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)),
         )
+        if journal_store is not None:
+            ec = res.get("exit_code")
+            out_txt = str(res.get("stdout") or "") + str(res.get("stderr") or "")
+            journal_store.record_action_end(session_id, action_id=aid, output_text=out_txt, errored=bool(ec), exit_code=ec if isinstance(ec, int) else None)
+        return res
     except SandboxSessionNotFound as exc:
         if gen is not None:
             tracker.forget(session_id, expected_generation=gen)
@@ -163,11 +184,17 @@ async def _exec_tracked(
 
 
 def _register_session_routes(
-    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker, journal_store: HostJournalStore,
 ) -> None:
     @app.post("/v1/sessions", dependencies=[auth_dep])
     async def create_session(req: CreateSessionRequest) -> Dict[str, Any]:
-        return await _create_tracked_session(backend, tracker, req)
+        try:
+            validate_session_id(req.session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        res = await _create_tracked_session(backend, tracker, req)
+        journal_store.record_session_start(req.session_id)
+        return res
 
     @app.post("/v1/sessions/{session_id}/sync-repo", dependencies=[auth_dep])
     async def sync_repo(session_id: str, req: SyncRepoRequest) -> Dict[str, Any]:
@@ -192,14 +219,32 @@ def _register_session_routes(
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
+
+
     @app.delete("/v1/sessions/{session_id}", dependencies=[auth_dep])
     async def destroy_session(session_id: str) -> Dict[str, str]:
         tracker.forget(session_id)
         try:
             await backend.destroy_session(session_id)
+            journal_store.mark_destroyed(session_id)
             return {"status": "destroyed"}
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+
+
+def _register_journal_route(app: FastAPI, auth_dep: Any, journal_store: HostJournalStore) -> None:
+    @app.get("/v1/sessions/{session_id}/journal", dependencies=[auth_dep])
+    async def read_session_journal(session_id: str) -> Response:
+        try:
+            clean_id = validate_session_id(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        content = journal_store.read_journal(clean_id)
+        if content is None:
+            raise HTTPException(status_code=404, detail="Session journal not found")
+        return Response(content=content, media_type="application/x-ndjson")
 
 
 async def _run_job_call(tracker: WorkspaceSessionTracker, session_id: str, job_id: Optional[str], coro: Any) -> Any:
@@ -219,21 +264,29 @@ async def _run_job_call(tracker: WorkspaceSessionTracker, session_id: str, job_i
 
 
 def _register_async_exec_routes(
-    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker, journal_store: Optional[HostJournalStore] = None,
 ) -> None:
     @app.post("/v1/sessions/{session_id}/exec/start", dependencies=[auth_dep])
     async def start_exec_cmd(session_id: str, req: StartExecRequest) -> Dict[str, Any]:
-        return await _run_job_call(
+        res = await _run_job_call(
             tracker, session_id, None,
             backend.start_exec(
                 session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
                 max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)), env=req.env,
             ),
         )
+        if journal_store is not None and isinstance(res, dict) and res.get("job_id"):
+            journal_store.record_action_start(session_id, action_id=str(res["job_id"]), tool_name="sandbox_exec", arguments={"command": " ".join(req.argv), "cwd": req.cwd})
+        return res
 
     @app.get("/v1/sessions/{session_id}/exec/{job_id}", dependencies=[auth_dep])
     async def poll_exec_cmd(session_id: str, job_id: str) -> Dict[str, Any]:
-        return await _run_job_call(tracker, session_id, job_id, backend.poll_exec(session_id, job_id))
+        res = await _run_job_call(tracker, session_id, job_id, backend.poll_exec(session_id, job_id))
+        if journal_store is not None and isinstance(res, dict) and res.get("status") in ("completed", "failed", "timed_out", "cancelled"):
+            ec = res.get("exit_code")
+            out_txt = str(res.get("stdout") or "") + str(res.get("stderr") or "")
+            journal_store.record_action_end(session_id, action_id=job_id, output_text=out_txt, errored=res.get("status") != "completed" or bool(ec), exit_code=ec if isinstance(ec, int) else None)
+        return res
 
     @app.delete("/v1/sessions/{session_id}/exec/{job_id}", dependencies=[auth_dep])
     async def cancel_exec_cmd(session_id: str, job_id: str) -> Dict[str, str]:
@@ -242,13 +295,13 @@ def _register_async_exec_routes(
 
 
 def _register_io_routes(
-    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker, journal_store: Optional[HostJournalStore] = None,
 ) -> None:
     @app.post("/v1/sessions/{session_id}/exec", dependencies=[auth_dep])
     async def exec_cmd(session_id: str, req: ExecRequest) -> Dict[str, Any]:
-        return await _exec_tracked(backend, tracker, session_id, req)
+        return await _exec_tracked(backend, tracker, session_id, req, journal_store)
 
-    _register_async_exec_routes(app, backend, auth_dep, tracker)
+    _register_async_exec_routes(app, backend, auth_dep, tracker, journal_store)
 
     @app.post("/v1/sessions/{session_id}/files", dependencies=[auth_dep])
     async def copy_files(session_id: str, req: CopyFilesRequest) -> Dict[str, str]:
@@ -318,6 +371,9 @@ def create_runner_app(
     async def healthz() -> Dict[str, str]:
         return {"status": "ok", "backend": backend.backend_name}
 
-    _register_session_routes(app, backend, auth_dep, tracker)
-    _register_io_routes(app, backend, auth_dep, tracker)
+    journal_store = HostJournalStore(enabled=os.environ.get("ATIF_JOURNAL_ENABLED", "true").lower() == "true")
+    app.state.journal_store = journal_store
+    _register_session_routes(app, backend, auth_dep, tracker, journal_store)
+    _register_journal_route(app, auth_dep, journal_store)
+    _register_io_routes(app, backend, auth_dep, tracker, journal_store)
     return app

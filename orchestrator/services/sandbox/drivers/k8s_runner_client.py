@@ -249,3 +249,19 @@ class K8sSandboxRunnerClient:
 
     async def destroy_session(self, handle: SandboxHandle) -> None:
         await self._request("DELETE", f"/v1/sessions/{handle.session_id}", timeout_s=30.0)
+
+    async def read_journal(self, session_id: str) -> Optional[str]:
+        """Fetch host-side `.atif-e.jsonl` journal with a bounded 5s timeout (returns None if missing)."""
+        clean_id = quote(str(session_id or "").strip(), safe="")
+        if not clean_id:
+            return None
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        url = f"{self._base_url}/v1/sessions/{clean_id}/journal"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(url, headers=headers)
+            if resp.status_code == 200 and resp.text:
+                return resp.text
+        except httpx.HTTPError:
+            return None
+        return None

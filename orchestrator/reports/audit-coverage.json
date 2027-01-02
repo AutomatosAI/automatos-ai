@@ -261,6 +261,9 @@
     "DELETE /api/v1/tasks/{task_id}/pull-request": [
       "task:pull_request_removed"
     ],
+    "DELETE /api/v1/trajectories/{trajectory_id}": [
+      "trajectory:deleted"
+    ],
     "DELETE /api/widget-marketplace/reviews/{review_id}": "opinion",
     "DELETE /api/widget-marketplace/widgets/{widget_id}/install": [
       "widget_installation:updated"
@@ -1416,6 +1419,9 @@
     ],
     "POST /api/v1/tasks/{task_id}/session-decision": [
       "task:session_permission_answered"
+    ],
+    "POST /api/v1/trajectories/import": [
+      "trajectory:imported"
     ],
     "POST /api/v1/watches/{watch_id}/cancel": [
       "watch:updated",

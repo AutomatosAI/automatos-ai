@@ -1923,6 +1923,9 @@ class Config:
     # and correlation IDs (core/observability/otel.py). Default OFF: nothing from
     # `opentelemetry` is imported. The collector at the endpoint chooses the backend.
     OTEL_ENABLED: bool = os.getenv("OTEL_ENABLED", "false").strip().lower() in ("true", "1", "yes", "on")
+    ATIF_JOURNAL_ENABLED: bool = os.getenv("ATIF_JOURNAL_ENABLED", "true").lower() == "true"
+    TRAJECTORY_RETENTION_DAYS: int = int(os.getenv("TRAJECTORY_RETENTION_DAYS", "90"))
+
     OTEL_SERVICE_NAME: str = os.getenv("OTEL_SERVICE_NAME", "automatos-api")
     # The collector's OTLP/HTTP base address; /v1/traces is appended.
     OTEL_EXPORTER_OTLP_ENDPOINT: str = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")

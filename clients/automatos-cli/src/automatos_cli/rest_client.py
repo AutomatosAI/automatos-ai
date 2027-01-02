@@ -238,3 +238,30 @@ class HumanApiClient:
         _check_rest_status(resp, f"{self.base_url}{safe_path}", secret=self._token or None)
         return resp.text, {k.lower(): v for k, v in resp.headers.items()}
 
+    def request_bytes_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        content: bytes,
+        content_type: str = "application/x-ndjson",
+        params: Optional[Mapping[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        safe_path = validate_relative_api_path(path)
+        self._log(f"{method} {self.base_url}{safe_path}")
+        kwargs: Dict[str, Any] = {
+            "params": params,
+            "content": content,
+            "headers": {"Content-Type": content_type},
+        }
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        try:
+            resp = self._client.request(method, safe_path, **kwargs)
+        except httpx.TransportError as exc:
+            detail = redact_secret(str(exc), self._token).strip() or type(exc).__name__
+            raise TransientError(f"Network error contacting {self.base_url}{safe_path}: {detail}") from exc
+        _check_rest_status(resp, f"{self.base_url}{safe_path}", secret=self._token or None)
+        return resp.json() if resp.content else {}
+
