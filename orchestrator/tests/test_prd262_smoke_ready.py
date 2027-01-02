@@ -5,9 +5,9 @@ The lifespan yields after phase-1 core and the trust gate, so the server listens
 rest boots in the background, its synchronous warm-ups in worker threads. The smokes
 (smoke-fresh-clone and smoke-images) prove it on a real stack:
 
-* ``scripts/ci/smoke_ready.py`` reads every backend boot's record and log: the stages of
-  its ``/health/bootstrap`` report up to and including ``trust_gate`` sum to 3 s or
-  less, and APScheduler logs no ``Run time of job … was missed`` warning in the boot's
+* ``scripts/ci/smoke_ready.py`` reads every backend boot's record and log: the stages up
+  to and including ``trust_gate`` sum to 3 s or less in its slowest worker and fail in
+  none, and APScheduler logs no ``Run time of job … was missed`` warning in the boot's
   first 60 s. Its table shows ``/health`` 200 and ``/health/ready`` 200 separately;
 * ``scripts/ci/smoke-fresh-clone.sh`` waits until the last boot's first 60 s are in the
   log, then runs the check.
@@ -16,9 +16,11 @@ These tests hold the parts; the lanes run them only in CI.
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import inspect
 import json
+import logging
 import re
 import sys
 from datetime import datetime, timezone
@@ -27,7 +29,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.models.bootstrap import BootstrapStage
+from core.models.bootstrap import BootstrapReport, BootstrapStage, run_stage
 
 _REPO = Path(__file__).resolve().parents[2]
 _CI = _REPO / "scripts" / "ci"
@@ -68,11 +70,12 @@ def _log(at_s: float, text: str) -> str:
     return f"{stamp}.{fraction:09d}Z {text}"
 
 
-def _bootstrap(core_ms=(900, 40, 2)) -> dict:
-    """A /health/bootstrap report: the core stages, then the background ones."""
-    names = ["database_init", "semantic_embeddings", "trust_gate"]
-    stages = [{"stage": name, "status": "success", "duration_ms": ms, "error": None}
-              for name, ms in zip(names, core_ms)]
+CORE = ["database_init", "semantic_embeddings", "trust_gate"]
+
+
+def _bootstrap() -> dict:
+    """One worker's /health/bootstrap report: the core stages, then the background ones."""
+    stages = [{"stage": name, "status": "success", "duration_ms": 1, "error": None} for name in CORE]
     stages += [{"stage": name, "status": "success", "duration_ms": 5000, "error": None}
                for name in ("seed_system_data", "tool_sync", "scheduler_init", "ready")]
     return {"stages": stages, "failed_stages": []}
@@ -94,8 +97,16 @@ RECORDS = [
 ]
 
 
-def _check(log=(), records=RECORDS) -> dict:
-    return ready.check_boots(records, list(log), BACKEND)
+def _worker(start_s: float, core_ms=(900, 40, 2)) -> list:
+    """The log lines of one worker's core, as core/models/bootstrap.py's run_stage writes them."""
+    return [_log(start_s + 8, f"INFO - Bootstrap [{name}] completed in {ms}ms") for name, ms in zip(CORE, core_ms)]
+
+
+WORKERS = [line for start_s in (0.0, 100.0, 130.0) for line in _worker(start_s)]
+
+
+def _check(log=(), records=RECORDS, workers=WORKERS) -> dict:
+    return ready.check_boots(records, [*workers, *log], BACKEND)
 
 
 # --------------------------------------------------------------------------- the core stages
@@ -103,11 +114,23 @@ def _check(log=(), records=RECORDS) -> dict:
 
 def test_the_core_is_the_stages_up_to_and_including_the_trust_gate():
     assert ready.CORE_LAST_STAGE == BootstrapStage.TRUST_GATE.value
-    assert ready.core_stages_ms(_bootstrap((900, 40, 2))) == (942, None)  # the background stages left out
-    assert ready.core_stages_ms({"error": "HTTP 500"}) == (None, "no /health/bootstrap stages (HTTP 500)")
-    assert ready.core_stages_ms(None) == (None, "no /health/bootstrap stages (not fetched)")
+    assert ready.core_stages(_bootstrap()) == (CORE, None)  # the background stages left out
+    assert ready.core_stages({"error": "HTTP 500"}) == ([], "no /health/bootstrap stages (HTTP 500)")
+    assert ready.core_stages(None) == ([], "no /health/bootstrap stages (not fetched)")
     no_gate = {"stages": [{"stage": "database_init", "duration_ms": 10}]}
-    assert ready.core_stages_ms(no_gate) == (None, "/health/bootstrap has no trust_gate stage")
+    assert ready.core_stages(no_gate) == ([], "/health/bootstrap has no trust_gate stage")
+
+
+@pytest.mark.parametrize("fails,ending", [(False, "completed in"), (True, "failed after")])
+def test_the_pattern_matches_what_run_stage_logs(caplog, fails, ending):
+    def stage():
+        if fails:
+            raise RuntimeError("no database")
+
+    with caplog.at_level(logging.INFO, logger="core.models.bootstrap"):
+        asyncio.run(run_stage(BootstrapReport(), BootstrapStage.DATABASE_INIT, stage))
+    match = ready.STAGE_LINE.search(caplog.text)
+    assert (match["stage"], match["ending"]) == ("database_init", ending)
 
 
 def test_boots_whose_core_fits_the_budget_and_miss_no_job_pass():
@@ -119,10 +142,23 @@ def test_boots_whose_core_fits_the_budget_and_miss_no_job_pass():
 
 @pytest.mark.parametrize("core_ms,fails", [((2000, 998, 2), False), ((2000, 999, 2), True)])
 def test_a_core_over_three_seconds_fails(core_ms, fails):
-    records = [RECORDS[0], _record("warm-1", BACKEND, 100.0, _bootstrap(core_ms))]
-    result = _check(records=records)
-    problem = f"warm-1: the stages up to trust_gate took {sum(core_ms)} ms, over the 3000 ms budget"
-    assert (problem in result["failures"]) is fails, result["failures"]
+    """The slowest worker's, whichever of them answered /health/bootstrap."""
+    workers = [*_worker(0.0), *_worker(100.0), *_worker(100.0, core_ms), *_worker(100.0), *_worker(130.0)]
+    result = _check(workers=workers)
+    problem = f"warm-1: the stages up to trust_gate took {sum(core_ms)} ms in the slowest worker, over the 3000 ms budget"
+    assert result["failures"] == ([problem] if fails else [])
+    assert [row["workers"] for row in result["boots"]] == [1, 3, 1]
+
+
+def test_a_core_stage_that_failed_in_any_worker_fails_the_boot():
+    failed = "Bootstrap [database_init] failed after 507ms: duplicate key value violates unique constraint"
+    result = _check([_log(7.0, f"ERROR - {failed}"), _log(20.0, "Bootstrap [tool_sync] failed after 9ms: not core")])
+    assert result["failures"] == [f"fresh: a worker's core stage failed: {failed}"]
+
+
+def test_a_boot_whose_log_shows_no_worker_fails():
+    assert _check(workers=_worker(0.0) + _worker(100.0))["failures"] == [
+        "warm-2: its log shows no worker ending trust_gate"]
 
 
 def test_a_boot_without_its_bootstrap_report_fails():
@@ -183,7 +219,7 @@ def test_the_command_prints_the_window_left(tmp_path, capsys):
 def test_the_command_writes_its_record_and_summary(tmp_path, log, code, verdict):
     results, backend_log = tmp_path / "boots.jsonl", tmp_path / "backend.log"
     results.write_text("".join(json.dumps(record) + "\n" for record in RECORDS), encoding="utf-8")
-    backend_log.write_text("\n".join(log) + "\n", encoding="utf-8")
+    backend_log.write_text("\n".join([*WORKERS, *log]) + "\n", encoding="utf-8")
     args = ["--results", str(results), "--backend-log", str(backend_log),
             "--out", str(tmp_path / "ready.json"), "--summary", str(tmp_path / "summary.md")]
 
@@ -195,7 +231,7 @@ def test_the_command_writes_its_record_and_summary(tmp_path, log, code, verdict)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert f"### {ready.TITLE}: {verdict}" in summary
     assert "| `/health` 200 (s) | `/health/ready` 200 (s) |" in summary  # timed separately
-    assert "| warm-1 | 11.2 | 19.8 | 942 | 0 |" in summary
+    assert "| warm-1 | 11.2 | 19.8 | 1 | 942 | 0 |" in summary
 
 
 # --------------------------------------------------------------------------- the wiring

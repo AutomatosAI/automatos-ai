@@ -36,10 +36,10 @@ name: smoke-fresh-clone
 # they were (scripts/ci/smoke_seeds.py; the fingerprints, orchestrator/core/seeds/).
 #
 # PRD-262 US-034 — the API answers once its core is up and boots the rest in the
-# background, off the event loop: in every boot's /health/bootstrap the stages up to and
-# including trust_gate sum to 3 s or less, and no APScheduler `Run time of job … was
-# missed` warning appears in a boot's first 60 s (scripts/ci/smoke_ready.py). /health 200
-# and /health/ready 200 are timed separately.
+# background, off the event loop: in every boot the stages up to and including trust_gate
+# sum to 3 s or less in the slowest worker and fail in none (each worker logs its own),
+# and no APScheduler `Run time of job … was missed` warning appears in a boot's first
+# 60 s (scripts/ci/smoke_ready.py). /health 200 and /health/ready 200 are timed separately.
 #
 # PRD-262 US-041 — MinIO runs as its image's own user, uid 65532, not root. Before the
 # document check the smoke needs MinIO healthy as that user on this fresh volume, and the

@@ -10,8 +10,10 @@ records ``smoke_boot.py`` appended (each boot's seconds to ``/health`` 200 and t
 ``/health/ready`` 200, timed separately, and its ``/health/bootstrap`` report) and the
 backend's ``docker logs -t``. Every backend boot must show:
 
-* the stages of its ``/health/bootstrap`` report up to and including ``trust_gate``
-  (the core the server waits for) summing to ``CORE_BUDGET_MS`` or less;
+* the stages up to and including ``trust_gate`` (the core the server waits for) summing
+  to ``CORE_BUDGET_MS`` or less in its slowest worker, and failing in none. The boot's
+  ``/health/bootstrap`` report names the stages, but it is one worker's, whichever
+  answered, so the times come from the log, where every worker writes its own;
 * no APScheduler ``Run time of job … was missed`` warning in its log during its first
   ``WINDOW_S`` seconds (or until the next boot started, when that came sooner): a
   missed job means something held the event loop.
@@ -51,27 +53,40 @@ smoke_report = _sibling("smoke_report")
 CORE_BUDGET_MS = 3000
 CORE_LAST_STAGE = "trust_gate"
 WINDOW_S = 60
+# What core/models/bootstrap.py's run_stage logs as a worker ends a stage.
+STAGE_LINE = re.compile(r"Bootstrap \[(?P<stage>\w+)\] (?P<ending>completed in|failed after) (?P<ms>\d+)ms")
 MISSED_JOB = re.compile(r"Run time of job .* was missed")
 NS_PER_SECOND = smoke_report.NS_PER_SECOND
 TITLE = "Ready after the core; the rest boots off the loop (PRD-262 US-034)"
 
 
-def core_stages_ms(report: Optional[dict]) -> Tuple[Optional[int], Optional[str]]:
-    """The milliseconds of the report's stages up to and including ``trust_gate``.
+def core_stages(report: Optional[dict]) -> Tuple[List[str], Optional[str]]:
+    """The names of the report's stages up to and including ``trust_gate``.
 
-    Returns (None, why) when the report is missing, holds no stages, or has no
+    Returns ([], why) when the report is missing, holds no stages, or has no
     ``trust_gate`` stage.
     """
     stages = (report or {}).get("stages")
     if not isinstance(stages, list):
         reason = (report or {}).get("error") or (report or {}).get("status") or "not fetched"
-        return None, f"no /health/bootstrap stages ({reason})"
-    total = 0
-    for stage in stages:
-        total += int(stage.get("duration_ms") or 0)
-        if stage.get("stage") == CORE_LAST_STAGE:
-            return total, None
-    return None, f"/health/bootstrap has no {CORE_LAST_STAGE} stage"
+        return [], f"no /health/bootstrap stages ({reason})"
+    names = [str(stage.get("stage")) for stage in stages]
+    if CORE_LAST_STAGE not in names:
+        return [], f"/health/bootstrap has no {CORE_LAST_STAGE} stage"
+    return names[:names.index(CORE_LAST_STAGE) + 1], None
+
+
+def slowest_core(names: Sequence[str], lines: Sequence[str]) -> dict:
+    """What a boot's log says of its core: how many workers ended it, the milliseconds of the
+    slowest (each stage's longest, added up), and the lines of the stages that failed."""
+    ended = [(match, text) for text in lines if (match := STAGE_LINE.search(text)) and match["stage"] in names]
+    longest = {name: max((int(match["ms"]) for match, _ in ended if match["stage"] == name), default=0)
+               for name in names}
+    return {
+        "workers": sum(match["stage"] == CORE_LAST_STAGE for match, _ in ended),
+        "core_ms": sum(longest.values()),
+        "failed_stages": [text[match.start():] for match, text in ended if match["ending"] == "failed after"],
+    }
 
 
 def timed_lines(lines: Sequence[str]) -> List[Tuple[int, str]]:
@@ -101,15 +116,18 @@ def _backend_boots(records: Sequence[dict], container: str) -> List[dict]:
 
 
 def boot_row(record: dict, timed: Sequence[Tuple[int, str]], end_ns: int) -> dict:
-    """One boot's facts: its probe times, its core stages' sum and its missed jobs."""
+    """One boot's facts: its probe times, its slowest worker's core and its missed jobs."""
     start_ns = smoke_report.parse_timestamp(record["started_at"])
-    core_ms, core_problem = core_stages_ms((record.get("fetched") or {}).get(smoke_report.BOOTSTRAP))
+    names, core_problem = core_stages((record.get("fetched") or {}).get(smoke_report.BOOTSTRAP))
+    core = slowest_core(names, [text for at, text in timed if start_ns <= at < end_ns])
+    if not core_problem and not core["workers"]:
+        core_problem = f"its log shows no worker ending {CORE_LAST_STAGE}"
     missed = missed_jobs(timed, start_ns, min(end_ns, start_ns + WINDOW_S * NS_PER_SECOND))
     return {
         "label": record["label"],
         "health_s": _seconds(record, smoke_report.HEALTH),
         "ready_s": _seconds(record, smoke_report.READY),
-        "core_ms": core_ms,
+        **core,
         "core_problem": core_problem,
         "missed_jobs": missed,
     }
@@ -122,8 +140,9 @@ def boot_problems(row: dict) -> List[str]:
     if row["core_problem"]:
         problems.append(f"{label}: {row['core_problem']}")
     elif row["core_ms"] > CORE_BUDGET_MS:
-        problems.append(f"{label}: the stages up to {CORE_LAST_STAGE} took {row['core_ms']} ms, "
-                        f"over the {CORE_BUDGET_MS} ms budget")
+        problems.append(f"{label}: the stages up to {CORE_LAST_STAGE} took {row['core_ms']} ms in the slowest "
+                        f"worker, over the {CORE_BUDGET_MS} ms budget")
+    problems += [f"{label}: a worker's core stage failed: {line.strip()}" for line in row["failed_stages"]]
     if row["missed_jobs"]:
         problems.append(f"{label}: {len(row['missed_jobs'])} missed APScheduler job(s) in its first "
                         f"{WINDOW_S} s, the first: {row['missed_jobs'][0].strip()}")
@@ -160,12 +179,12 @@ def summary_markdown(result: dict) -> str:
     lines = [
         f"### {TITLE}: {verdict}",
         "",
-        f"| Boot | `/health` 200 (s) | `/health/ready` 200 (s) | stages to {CORE_LAST_STAGE} (ms, "
-        f"≤ {result['budget_ms']}) | missed jobs, first {result['window_s']} s |",
-        "|---|---|---|---|---|",
+        f"| Boot | `/health` 200 (s) | `/health/ready` 200 (s) | workers | stages to {CORE_LAST_STAGE}, slowest "
+        f"worker (ms, ≤ {result['budget_ms']}) | missed jobs, first {result['window_s']} s |",
+        "|---|---|---|---|---|---|",
     ]
     lines += [f"| {row['label']} | {_cell(row['health_s'])} | {_cell(row['ready_s'])} | "
-              f"{_cell(row['core_ms'])} | {len(row['missed_jobs'])} |" for row in result["boots"]]
+              f"{row['workers']} | {_cell(row['core_ms'])} | {len(row['missed_jobs'])} |" for row in result["boots"]]
     lines += [""] + [f"- **FAIL**: {failure}" for failure in result["failures"]]
     return "\n".join(lines) + "\n\n"
 

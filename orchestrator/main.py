@@ -275,6 +275,7 @@ async def _boot_phase_1_core():
     """
     import core.models.system_prompts  # register models with Base.metadata
     import core.models.core  # noqa: F811 — registers all models with Base
+    from sqlalchemy.orm import configure_mappers
     from core.database.database import create_tables, get_db_session, engine
     from core.database.boot_lock import boot_leader_lock
     from core.llm.install_credentials import warn_of_keys_kept_elsewhere
@@ -282,7 +283,10 @@ async def _boot_phase_1_core():
     from integrations.vertical_products import seed_vertical_products_on_boot
 
     from services.mobile.edition_change import confirm_edition
-    try:  # DDL — safe for all workers (idempotent, fast no-op when tables exist)
+    try:  # DDL — safe for all workers (they take turns, and it is a fast no-op when the tables exist)
+        # The first query would do this, and that one runs inside confirm_edition's lock: each worker
+        # then waited while the ones before it set up every model (about half a second each in CI).
+        configure_mappers()
         create_tables()
     finally:  # PRD-277 US-601: every worker, before it serves; no device of another edition stays live.
         # In a finally so a worker whose DDL failed still marks the check run or FAILED. confirm_edition

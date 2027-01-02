@@ -760,9 +760,9 @@ check_seed_stages() {
     || fail "a warm restart ran a seed stage again, started the seed loader or rewrote credential_types"
 }
 
-# PRD-262 US-034: every backend boot's core stages (to trust_gate) took 3 s or less, and
-# APScheduler missed no job in its first 60 s. The last boot's 60 s must be in the log
-# before it is read, so this waits for them first.
+# PRD-262 US-034: every backend boot's core stages (to trust_gate) took 3 s or less in its
+# slowest worker and failed in none, and APScheduler missed no job in its first 60 s. The
+# last boot's 60 s must be in the log before it is read, so this waits for them first.
 check_ready_after_core() {
   local left
   left="$(python3 "$READY_TOOL" --results "$BOOTS_FILE" --backend-container "$BACKEND_CONTAINER" --window-left)" \
@@ -775,7 +775,7 @@ check_ready_after_core() {
   python3 "$READY_TOOL" --results "$BOOTS_FILE" --backend-log "${OUT_DIR}/backend.log" \
     --backend-container "$BACKEND_CONTAINER" \
     --out "$READY_FILE" --summary "${GITHUB_STEP_SUMMARY:-/dev/stdout}" \
-    || fail "a backend boot's core stages (to trust_gate) took over 3s, or APScheduler missed a job in a boot's first 60s"
+    || fail "a backend boot's core stages (to trust_gate) took over 3s or failed, or APScheduler missed a job in a boot's first 60s"
 }
 
 # PRD-262 US-035: the backend runs the production stage. No bind mount lays the checkout
