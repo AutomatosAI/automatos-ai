@@ -74,9 +74,9 @@ name: smoke-images
 #   and run none (the entrypoint's static check, orchestrator/scripts/alembic_heads.py).
 #   PRD-262 US-031: the warm restarts skip both seed stages, start no seed loader and
 #   leave credential_types' rows as they were (scripts/ci/smoke_seeds.py). PRD-262
-#   US-034: every boot's /health/bootstrap stages up to and including trust_gate sum to
-#   3 s or less, and APScheduler misses no job in a boot's first 60 s
-#   (scripts/ci/smoke_ready.py).
+#   US-034: every boot's stages up to and including trust_gate sum to 3 s or less in its
+#   slowest worker and fail in none, and APScheduler misses no job in a boot's first
+#   60 s (scripts/ci/smoke_ready.py).
 # - Both jobs, the production backend in compose (PRD-262 US-035): no bind mount over
 #   /app, no --reload, and uvicorn is the process the entrypoint's watchdog signals; after
 #   the warm restarts a key written only to envs/api.local reaches the backend that

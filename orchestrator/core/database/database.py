@@ -9,12 +9,15 @@ top of this module is gone — importing ``config`` loads ``.env`` exactly once,
 so the duplicate call only fought back over already-set values.
 """
 
+from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import sessionmaker, Session
 from contextlib import contextmanager
 import logging
 
 from config import config
 from core.database.base import Base
+from core.database.boot_lock import TABLES_LOCK_ID
 from core.database.tls import create_app_engine, database_tls, main_engine_url
 
 logger = logging.getLogger(__name__)
@@ -94,10 +97,43 @@ from core.database import pool_watch  # noqa: E402
 
 pool_holders = pool_watch.watch(engine)
 
+# How long a start waits for another worker to make the missing tables before it fails the stage.
+TABLES_LOCK_WAIT = "60s"
+
+
+def _missing_tables(conn: Connection) -> set[str]:
+    """The models' tables the database does not have."""
+    inspector = inspect(conn)
+    there: dict = {}
+    for schema in {table.schema for table in Base.metadata.tables.values()}:
+        there[schema] = set(inspector.get_table_names(schema=schema))
+    return {key for key, table in Base.metadata.tables.items() if table.name not in there[table.schema]}
+
+
+def _wait_for_a_turn(conn: Connection) -> None:
+    """Take the lock the workers make tables under, until ``conn``'s transaction ends. The limit is on this wait
+    alone: the statements after it keep the connection's own ``lock_timeout``."""
+    usual = conn.execute(text("SELECT current_setting('lock_timeout')")).scalar()
+    for_this_transaction = text("SELECT set_config('lock_timeout', :limit, true)")
+    conn.execute(for_this_transaction, {"limit": TABLES_LOCK_WAIT})
+    conn.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": TABLES_LOCK_ID})
+    conn.execute(for_this_transaction, {"limit": usual})
+
+
 def create_tables():
-    """Create all database tables"""
+    """Create the tables the database does not have yet.
+
+    Every worker runs this as it starts. ``create_all`` looks for each table and then makes
+    it, so workers on a new database made the same one at once and all but one failed. They
+    take turns now: one makes the tables, and the next finds them there. With nothing missing,
+    which is every later start, no worker waits for another.
+    """
     try:
-        Base.metadata.create_all(bind=engine)
+        with engine.begin() as conn:
+            if _missing_tables(conn):
+                if conn.dialect.name == "postgresql":
+                    _wait_for_a_turn(conn)
+                Base.metadata.create_all(bind=conn)
         logger.info("Database tables created successfully")
     except Exception as e:
         logger.error(f"Error creating database tables: {e}")

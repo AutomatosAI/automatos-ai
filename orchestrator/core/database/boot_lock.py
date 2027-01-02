@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # Unique lock ID — must not collide with other advisory locks in the system.
 # 0xB007 = "BOOT" in hex-speak.
 BOOT_LOCK_ID = 47111  # arbitrary fixed integer
+TABLES_LOCK_ID = 47112  # database.create_tables: one worker at a time makes the missing tables
 
 
 # The starters pass's wait. A core phase holds the lock for a second or two, so this is

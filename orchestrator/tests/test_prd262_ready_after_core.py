@@ -25,6 +25,7 @@ so nothing touches a database, and read ``/health/ready`` through its handler.
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -75,6 +76,10 @@ class _Boot:
         monkeypatch.setattr("core.health_probe.database_status", lambda **_kwargs: self.database)
         # PRD-282 US-202: the dependency checks are held in their own tests; none runs here.
         monkeypatch.setattr("core.health_dependencies.dependency_watches", lambda: ())
+        # Their threads read the settings on a timer until the process exits, so a real one would
+        # go on reading through whatever session a later test puts in place.
+        monkeypatch.setattr("core.monitoring.log_level_sync.start_log_level_sync", lambda: None)
+        monkeypatch.setattr("core.auth.request_limit_sync.start_request_limit_sync", lambda: None)
         monkeypatch.setattr(loop_watchdog, "start_loop_watchdog",
                             lambda: SimpleNamespace(stop=lambda: self.calls.append("watchdog stopped")))
         if dispatch:
@@ -142,6 +147,27 @@ class _Boot:
 def _settle():
     """Let the background boot run up to the gate."""
     return asyncio.sleep(0.05)
+
+
+def test_a_boot_here_leaves_no_settings_timer_running(monkeypatch):
+    """One left running reads the settings through a later test's stand-in session, and that test fails."""
+    from core.auth.request_limit_sync import THREAD_NAME as LIMITS
+    from core.monitoring.log_level_sync import THREAD_NAME as LEVEL
+
+    def timers():
+        return [thread for thread in threading.enumerate() if thread.name in (LIMITS, LEVEL)]
+
+    before = timers()
+
+    async def scenario():
+        boot = _Boot(monkeypatch)
+        boot.gate = asyncio.Event()
+        boot.gate.set()
+        async with boot.main.lifespan(boot.app):
+            await asyncio.wait_for(boot.app.state.background_boot, WAIT_S)
+
+    asyncio.run(scenario())
+    assert timers() == before
 
 
 def test_the_lifespan_yields_after_the_core_and_ready_waits_for_the_background_boot(monkeypatch):
