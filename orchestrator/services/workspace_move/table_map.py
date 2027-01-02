@@ -125,6 +125,7 @@ _NOT_MOVED = (
     not_moved("connector_webhook_events", _CONNECTION),
     not_moved("sandbox_git_grants", _CONNECTION, secret_table=True, secret_columns=("token_hash",)),
     not_moved("sandbox_sessions", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
+    not_moved("trajectories", _TELEMETRY),
     not_moved("sdk_api_keys", _CONNECTION, secret_table=True, secret_columns=("key_hash",)),
     not_moved("workspace_signing_secrets", "The secret this install signs callbacks with; the new install makes "
               "its own, and the receiver is given it.", secret_table=True, secret_columns=("secret_encrypted",)),

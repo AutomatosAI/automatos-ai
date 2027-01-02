@@ -791,6 +791,12 @@ class SandboxManager:
             return False
         row.status = STATUS_DESTROYING
         db.commit()
+        from services.trajectories.journal import harvest_driver_journal_safely
+        await harvest_driver_journal_safely(
+            db, driver=driver, workspace_id=ws_uuid, session_id=str(row.id),
+            remote_session_id=getattr(row, "remote_session_id", None),
+            title=f"Sandbox {row.driver} ({row.id})",
+        )
         try:
             await driver.destroy_session(_session_handle(row))
         except Exception as exc:  # noqa: BLE001 — keep STATUS_FAILED for reaper retry

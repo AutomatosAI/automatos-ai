@@ -186,3 +186,8 @@ try:
     from core.workspaces import *  # Import all workspace module components
 except ImportError:
     pass
+
+try:
+    from .trajectories import TrajectoryRecord  # noqa: F401  # PRD-328: ATIF v2.0 trajectory index
+except ImportError:
+    pass

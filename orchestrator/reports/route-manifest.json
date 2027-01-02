@@ -1,5 +1,5 @@
 {
-  "route_count": 1361,
+  "route_count": 1366,
   "routes": [
     {
       "method": "GET",
@@ -4448,6 +4448,26 @@
     {
       "method": "PATCH",
       "path": "/api/v1/tasks/{task_id}/status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/trajectories"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/trajectories/import"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/trajectories/{trajectory_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/trajectories/{trajectory_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/trajectories/{trajectory_id}/download"
     },
     {
       "method": "GET",

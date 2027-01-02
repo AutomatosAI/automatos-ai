@@ -11,7 +11,8 @@ import hmac
 import os
 from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from journal import HostJournalStore, validate_session_id
 from pydantic import BaseModel, Field
 from session_limits import (
     RunnerLimits,
@@ -148,10 +149,11 @@ async def _exec_tracked(
     """Run argv in a session; 404 when its container or pod is gone, so the caller recreates it."""
     gen = tracker.touch(session_id)
     try:
-        return await backend.exec(
+        res = await backend.exec(
             session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
             max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)),
         )
+        return res
     except SandboxSessionNotFound as exc:
         if gen is not None:
             tracker.forget(session_id, expected_generation=gen)
@@ -163,11 +165,13 @@ async def _exec_tracked(
 
 
 def _register_session_routes(
-    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker, journal_store: HostJournalStore,
 ) -> None:
     @app.post("/v1/sessions", dependencies=[auth_dep])
     async def create_session(req: CreateSessionRequest) -> Dict[str, Any]:
-        return await _create_tracked_session(backend, tracker, req)
+        res = await _create_tracked_session(backend, tracker, req)
+        journal_store.record_session_start(req.session_id)
+        return res
 
     @app.post("/v1/sessions/{session_id}/sync-repo", dependencies=[auth_dep])
     async def sync_repo(session_id: str, req: SyncRepoRequest) -> Dict[str, Any]:
@@ -192,14 +196,32 @@ def _register_session_routes(
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
+
+
     @app.delete("/v1/sessions/{session_id}", dependencies=[auth_dep])
     async def destroy_session(session_id: str) -> Dict[str, str]:
         tracker.forget(session_id)
         try:
             await backend.destroy_session(session_id)
+            journal_store.mark_destroyed(session_id)
             return {"status": "destroyed"}
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+
+
+def _register_journal_route(app: FastAPI, auth_dep: Any, journal_store: HostJournalStore) -> None:
+    @app.get("/v1/sessions/{session_id}/journal", dependencies=[auth_dep])
+    async def read_session_journal(session_id: str) -> Response:
+        try:
+            clean_id = validate_session_id(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        content = journal_store.read_journal(clean_id)
+        if content is None:
+            raise HTTPException(status_code=404, detail="Session journal not found")
+        return Response(content=content, media_type="application/x-ndjson")
 
 
 async def _run_job_call(tracker: WorkspaceSessionTracker, session_id: str, job_id: Optional[str], coro: Any) -> Any:
@@ -318,6 +340,9 @@ def create_runner_app(
     async def healthz() -> Dict[str, str]:
         return {"status": "ok", "backend": backend.backend_name}
 
-    _register_session_routes(app, backend, auth_dep, tracker)
+    journal_store = HostJournalStore(enabled=os.environ.get("ATIF_JOURNAL_ENABLED", "true").lower() == "true")
+    app.state.journal_store = journal_store
+    _register_session_routes(app, backend, auth_dep, tracker, journal_store)
+    _register_journal_route(app, auth_dep, journal_store)
     _register_io_routes(app, backend, auth_dep, tracker)
     return app

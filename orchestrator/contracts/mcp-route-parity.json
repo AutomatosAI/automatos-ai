@@ -33,6 +33,8 @@
     {"match": "/api/workflow-runs", "reason": "a-person-only"},
     {"match": "/api/workflow-runs/**", "reason": "a-person-only"},
     {"match": "/api/v1/pdlc/**", "reason": "a-person-only"},
+    {"match": "/api/v1/trajectories", "reason": "a-person-only"},
+    {"match": "/api/v1/trajectories/**", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys", "reason": "a-person-only"},
     {"match": "/api/v1/approver-keys/**", "reason": "a-person-only"},
     {"match": "/api/dashboards/**", "reason": "a-person-only"},

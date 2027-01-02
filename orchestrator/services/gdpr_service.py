@@ -504,6 +504,19 @@ def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> Li
     return failed
 
 
+
+
+def _erase_subject_trajectories(db: Any, workspace_id: UUID | str, subject_id: str) -> Dict[str, int]:
+    try:
+        uid = UUID(str(subject_id))
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+    except (TypeError, ValueError):
+        return {"deleted_trajectories": 0, "deleted_blobs": 0}
+    from services.trajectories.repository import erase_user_trajectories
+
+    return erase_user_trajectories(db, workspace_id=ws_uuid, user_id=uid)
+
+
 def erase_data_subject(
     db: Any, *, workspace_id: UUID | str, subject_id: str, requested_by: str, reference: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -521,6 +534,7 @@ def erase_data_subject(
     field_deleted = _safe(lambda: _erase_field_memory(workspace_id, subject_id), "field_memory")
     durable_deleted = _safe(lambda: _erase_durable_memory(workspace_id, subject_id), "durable_memory")
     sql_result = _safe(lambda: _erase_subject_sql(db, workspace_id, subject_id), "sql") or {"deleted": 0}
+    traj_result = _safe(lambda: _erase_subject_trajectories(db, workspace_id, subject_id), "trajectories") or {"deleted_trajectories": 0, "deleted_blobs": 0}
     audit_log = _safe(lambda: _erase_from_audit(db, workspace_id, subject_id, reference), "audit_log")
     failed = [name for name, outcome in ((FIELD_MEMORY_PART, field_deleted), (DURABLE_MEMORY_PART, durable_deleted),
                                          ("audit_log", audit_log)) if outcome is None]
@@ -538,6 +552,7 @@ def erase_data_subject(
         "derived": {
             "field_memory_deleted": field_deleted or 0,
             "durable_memory_deleted": durable_deleted or 0,
+            "trajectories_deleted": traj_result.get("deleted_trajectories", 0),
         },
         "audit_log": audit_log or {},
         "held": False,

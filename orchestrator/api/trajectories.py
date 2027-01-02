@@ -1,22 +1,8 @@
-"""PRD-328 Wave 1: ATIF v2.0 Trajectory Export REST API.
-
-Aligned routes (exact existing prefixes & RBAC per PRD-328 D5):
-  - ``GET /api/missions/{mission_id}/trajectory.atif.jsonl``       (missions:read)
-  - ``GET /api/workflow-runs/{run_id}/trajectory.atif.jsonl``      (playbooks:read)
-  - ``GET /api/v1/pdlc/changes/{run_id}/trajectory.atif.jsonl``    (playbooks:read)
-
-Security rules (PRD-328 D3 / D5):
-  - Cross-workspace or missing IDs return ``404`` (no existence oracle).
-  - Secret scrubbing is ALWAYS ON and non-disableable.
-  - ``redact_pii`` defaults to ``true``. Passing ``redact_pii=false`` strictly
-    refuses server keys (``sdk_key`` / ``api_key`` -> ``403``), requires
-    ``workspace:manage`` (``403`` otherwise), and writes an immutable
-    ``core.workspaces.audit.AuditLog`` record
-    (``action="trajectory.exported_unredacted_pii"``) once the resource is found.
-"""
+"""PRD-328 Wave 1 & Wave 2: ATIF v2.0 Trajectory Export, Import & Management REST API."""
 from __future__ import annotations
 
 import logging
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -34,6 +20,20 @@ from services.trajectories.exporter import (
     export_pdlc_change_trajectory,
     export_workflow_run_trajectory,
 )
+from services.trajectories.importer import (
+    InvalidTrajectoryError,
+    MAX_IMPORT_DECOMPRESSED_BYTES,
+    PayloadTooLargeError,
+    import_trajectory_payload,
+)
+from services.trajectories.repository import (
+    TrajectoryTooLargeWithoutStorageError,
+    delete_trajectory_record,
+    get_trajectory_record,
+    list_trajectories,
+    read_trajectory_jsonl,
+    serialize_trajectory_summary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +41,22 @@ router = APIRouter(tags=["trajectories"])
 
 MISSION_READER = Depends(require_workspace_permission("missions:read"))
 PLAYBOOK_READER = Depends(require_workspace_permission("playbooks:read"))
+PLAYBOOK_WRITER = Depends(require_workspace_permission("playbooks:write"))
+WORKSPACE_MANAGER = Depends(require_workspace_permission("workspace:manage"))
 
 _SERVER_KEY_AUTH_TYPES = frozenset({"sdk_key", "api_key"})
+
+
+def _refuse_server_key(ctx: RequestContext = Depends(get_request_context_hybrid)) -> RequestContext:
+    if getattr(ctx, "auth_type", None) in _SERVER_KEY_AUTH_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Server keys are not permitted for this operation.",
+        )
+    return ctx
+
+
+NO_KEY = Depends(_refuse_server_key)
 
 
 def _check_pii_export_permission(db: Session, ctx: RequestContext, *, redact_pii: bool) -> None:
@@ -100,17 +114,42 @@ def _record_unredacted_pii_audit(
         raise
 
 
-def _atif_response(exported: ExportedTrajectory, filename: str) -> Response:
+def _atif_response(jsonl: str, sha256: str, pii_redacted: bool, filename: str) -> Response:
     return Response(
-        content=exported.jsonl,
+        content=jsonl,
         media_type="application/x-ndjson",
         headers={
             "X-ATIF-Schema-Version": "ATIF-v2.0",
-            "X-ATIF-SHA256": exported.sha256,
-            "X-ATIF-PII-Redacted": "true" if exported.pii_redacted else "false",
+            "X-ATIF-SHA256": sha256,
+            "X-ATIF-PII-Redacted": "true" if pii_redacted else "false",
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
+
+
+def _export_response(exported: ExportedTrajectory, filename: str) -> Response:
+    return _atif_response(exported.jsonl, exported.sha256, exported.pii_redacted, filename)
+
+
+def _actor_uuid(ctx: RequestContext) -> Optional[UUID]:
+    raw_id = getattr(getattr(ctx, "user", None), "id", None)
+    if not raw_id:
+        return None
+    try:
+        return UUID(str(raw_id))
+    except (TypeError, ValueError):
+        return None
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    chunks: List[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_IMPORT_DECOMPRESSED_BYTES:
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Import payload exceeds 10 MiB cap.")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @router.get("/api/missions/{mission_id}/trajectory.atif.jsonl", dependencies=[MISSION_READER])
@@ -121,16 +160,13 @@ def get_mission_trajectory(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Export one Mission as a redacted ATIF v2.0 JSONL trajectory."""
     _check_pii_export_permission(db, ctx, redact_pii=redact_pii)
     exported = export_mission_trajectory(db, ctx.workspace_id, mission_id, redact_pii=redact_pii)
     if exported is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mission not found")
     if not redact_pii:
-        _record_unredacted_pii_audit(
-            db, ctx, request, source_kind="mission", source_id=mission_id, trajectory_sha256=exported.sha256
-        )
-    return _atif_response(exported, f"mission-{mission_id}.atif.jsonl")
+        _record_unredacted_pii_audit(db, ctx, request, source_kind="mission", source_id=mission_id, trajectory_sha256=exported.sha256)
+    return _export_response(exported, f"mission-{mission_id}.atif.jsonl")
 
 
 @router.get("/api/workflow-runs/{run_id}/trajectory.atif.jsonl", dependencies=[PLAYBOOK_READER])
@@ -141,16 +177,13 @@ def get_workflow_run_trajectory(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Export one Workflow run as a redacted ATIF v2.0 JSONL trajectory."""
     _check_pii_export_permission(db, ctx, redact_pii=redact_pii)
     exported = export_workflow_run_trajectory(db, ctx.workspace_id, run_id, redact_pii=redact_pii)
     if exported is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow run not found")
     if not redact_pii:
-        _record_unredacted_pii_audit(
-            db, ctx, request, source_kind="workflow", source_id=run_id, trajectory_sha256=exported.sha256
-        )
-    return _atif_response(exported, f"workflow-run-{run_id}.atif.jsonl")
+        _record_unredacted_pii_audit(db, ctx, request, source_kind="workflow", source_id=run_id, trajectory_sha256=exported.sha256)
+    return _export_response(exported, f"workflow-run-{run_id}.atif.jsonl")
 
 
 @router.get("/api/v1/pdlc/changes/{run_id}/trajectory.atif.jsonl", dependencies=[PLAYBOOK_READER])
@@ -161,13 +194,100 @@ def get_pdlc_change_trajectory(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Export one PDLC Change Proof run (with scorecard extension) as ATIF v2.0 JSONL."""
     _check_pii_export_permission(db, ctx, redact_pii=redact_pii)
     exported = export_pdlc_change_trajectory(db, ctx.workspace_id, run_id, redact_pii=redact_pii)
     if exported is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PDLC change run not found")
     if not redact_pii:
-        _record_unredacted_pii_audit(
-            db, ctx, request, source_kind="pdlc_change", source_id=run_id, trajectory_sha256=exported.sha256
+        _record_unredacted_pii_audit(db, ctx, request, source_kind="pdlc_change", source_id=run_id, trajectory_sha256=exported.sha256)
+    return _export_response(exported, f"pdlc-change-{run_id}.atif.jsonl")
+
+
+@router.post("/api/v1/trajectories/import", status_code=status.HTTP_201_CREATED, dependencies=[PLAYBOOK_WRITER])
+async def import_trajectory(
+    request: Request,
+    format: Optional[str] = Query(default=None, alias="format"),
+    title: Optional[str] = Query(default=None),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Import an external CLI / OTel / ATIF v2.0 transcript into the workspace."""
+    raw_bytes = await _read_bounded_body(request)
+    if not raw_bytes:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Empty trajectory payload.")
+    try:
+        row = import_trajectory_payload(
+            db,
+            ctx.workspace_id,
+            raw_bytes,
+            format_hint=format,
+            content_encoding=request.headers.get("content-encoding", ""),
+            title=title,
+            created_by=_actor_uuid(ctx),
         )
-    return _atif_response(exported, f"pdlc-change-{run_id}.atif.jsonl")
+    except (PayloadTooLargeError, TrajectoryTooLargeWithoutStorageError) as exc:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
+    except InvalidTrajectoryError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    return serialize_trajectory_summary(row)
+
+
+@router.get("/api/v1/trajectories", dependencies=[PLAYBOOK_READER])
+def list_workspace_trajectories(
+    source_kind: Optional[str] = Query(default=None),
+    source_runtime: Optional[str] = Query(default=None),
+    trajectory_status: Optional[str] = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    rows = list_trajectories(
+        db,
+        ctx.workspace_id,
+        source_kind=source_kind,
+        source_runtime=source_runtime,
+        status=trajectory_status,
+        limit=limit,
+        offset=offset,
+    )
+    return {"items": [serialize_trajectory_summary(r) for r in rows], "count": len(rows)}
+
+
+@router.get("/api/v1/trajectories/{trajectory_id}", dependencies=[PLAYBOOK_READER])
+def get_workspace_trajectory(
+    trajectory_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    row = get_trajectory_record(db, ctx.workspace_id, trajectory_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory not found")
+    return serialize_trajectory_summary(row)
+
+
+@router.get("/api/v1/trajectories/{trajectory_id}/download", dependencies=[PLAYBOOK_READER])
+def download_workspace_trajectory(
+    trajectory_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Response:
+    row = get_trajectory_record(db, ctx.workspace_id, trajectory_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory not found")
+    jsonl = read_trajectory_jsonl(row)
+    if jsonl is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory payload unavailable")
+    return _atif_response(jsonl, row.trajectory_sha256, bool(row.pii_redacted), f"trajectory-{trajectory_id}.atif.jsonl")
+
+
+@router.delete("/api/v1/trajectories/{trajectory_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[NO_KEY, WORKSPACE_MANAGER])
+def delete_workspace_trajectory(
+    trajectory_id: UUID,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Response:
+    deleted = delete_trajectory_record(db, ctx.workspace_id, trajectory_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
