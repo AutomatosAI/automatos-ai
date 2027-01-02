@@ -78,6 +78,10 @@ export function PdlcTrajectoriesPanel() {
   }, [refresh])
 
   async function handleFileImport(file: File) {
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Transcript file exceeds 10 MB limit')
+      return
+    }
     setImporting(true)
     try {
       const text = await file.text()

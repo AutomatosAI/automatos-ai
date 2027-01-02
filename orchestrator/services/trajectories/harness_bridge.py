@@ -106,14 +106,14 @@ def _extract_error_snippet(action: Dict[str, Any]) -> str:
     if isinstance(err, dict):
         msg = str(err.get("message") or err.get("code") or "")
         if msg:
-            return scrub_text_bounded(msg[:240], redact_pii=True)
+            return scrub_text_bounded(msg, redact_pii=True)[:240]
     if isinstance(err, str) and err:
-        return scrub_text_bounded(err[:240], redact_pii=True)
+        return scrub_text_bounded(err, redact_pii=True)[:240]
     out = action.get("output")
     parts = out if isinstance(out, list) else (out.get("content") if isinstance(out, dict) else [])
     for part in (parts or []):
         if isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
-            return scrub_text_bounded(str(part["text"])[:240], redact_pii=True)
+            return scrub_text_bounded(str(part["text"]), redact_pii=True)[:240]
     return "action failed without diagnostic message"
 
 
@@ -168,7 +168,7 @@ def diagnose_trajectory_record(record: TrajectoryRecord) -> TrajectoryDiagnostic
     jsonl_text = read_trajectory_jsonl(record)
     clusters = _parse_failure_clusters(jsonl_text)
     interrupted = [
-        {str(k): str(v) for k, v in item.items()}
+        {str(k): scrub_text_bounded(str(v), redact_pii=True)[:240] for k, v in item.items()}
         for item in (record.interrupted_actions or [])
         if isinstance(item, dict)
     ]
@@ -254,43 +254,37 @@ def _build_candidate_proposals(
     return proposals
 
 
+def _find_active_learning_id(db: Session, workspace_id: UUID, fingerprint: str) -> Optional[str]:
+    existing = (
+        db.query(PdlcCompoundLearning)
+        .filter(
+            PdlcCompoundLearning.workspace_id == workspace_id,
+            PdlcCompoundLearning.fingerprint == fingerprint,
+            PdlcCompoundLearning.status.notin_(("rejected", "superseded")),
+        )
+        .first()
+    )
+    return str(existing.id) if existing is not None else None
+
+
 def _persist_learning_row(
     db: Session,
     workspace_id: UUID,
     proposal: LearningProposal,
     decision: GateDecision,
 ) -> Optional[str]:
-    existing = (
-        db.query(PdlcCompoundLearning)
-        .filter(
-            PdlcCompoundLearning.workspace_id == workspace_id,
-            PdlcCompoundLearning.fingerprint == proposal.fingerprint,
-            PdlcCompoundLearning.status.notin_(("rejected", "superseded")),
-        )
-        .first()
-    )
-    if existing is not None:
-        return str(existing.id)
+    existing_id = _find_active_learning_id(db, workspace_id, proposal.fingerprint)
+    if existing_id is not None:
+        return existing_id
     row = PdlcCompoundLearning(
-        workspace_id=workspace_id,
-        fingerprint=proposal.fingerprint,
-        kind=proposal.kind,
-        title=proposal.title,
-        statement=proposal.statement,
-        target_artifact=proposal.target_artifact,
-        provenance=proposal.provenance.to_dict(),
-        evidence_summary=proposal.evidence_summary,
-        test_evidence_path=proposal.test_evidence_path,
-        confidence=proposal.confidence,
-        severity=proposal.severity,
-        stage_b1_decision=decision.stage_b1_decision,
-        stage_b2_nli=decision.stage_b2_nli,
-        decision=decision.decision,
-        reason_code=decision.reason_code,
-        explanation=decision.explanation,
-        conflicting_rule_ids=list(decision.conflicting_rule_ids),
-        duplicate_of_rule_id=decision.duplicate_of_rule_id,
-        status=COMPOUND_STATUS_PENDING,
+        workspace_id=workspace_id, fingerprint=proposal.fingerprint, kind=proposal.kind,
+        title=proposal.title, statement=proposal.statement, target_artifact=proposal.target_artifact,
+        provenance=proposal.provenance.to_dict(), evidence_summary=proposal.evidence_summary,
+        test_evidence_path=proposal.test_evidence_path, confidence=proposal.confidence,
+        severity=proposal.severity, stage_b1_decision=decision.stage_b1_decision,
+        stage_b2_nli=decision.stage_b2_nli, decision=decision.decision, reason_code=decision.reason_code,
+        explanation=decision.explanation, conflicting_rule_ids=list(decision.conflicting_rule_ids),
+        duplicate_of_rule_id=decision.duplicate_of_rule_id, status=COMPOUND_STATUS_PENDING,
     )
     db.add(row)
     try:
@@ -299,7 +293,7 @@ def _persist_learning_row(
         return str(row.id)
     except IntegrityError:
         db.rollback()
-        return None
+        return _find_active_learning_id(db, workspace_id, proposal.fingerprint)
 
 
 def extract_compound_learnings_from_trajectory(

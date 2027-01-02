@@ -178,6 +178,7 @@ def _register_workspace_and_sandbox_actions(registry: ActionRegistry) -> None:
 
     register_workspace_actions(registry)
     register_sandbox_actions(registry)
+    register_trajectories_actions(registry)  # PRD-328 US-303
 
 
 def register_all_actions(registry: ActionRegistry) -> None:
@@ -221,7 +222,6 @@ def register_all_actions(registry: ActionRegistry) -> None:
     _register_module_actions(registry)  # PRD-288 W3 pages (D43), PRD-290 US-104 records
     register_every_dashboard_action(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
     register_deliverables_actions(registry)
-    register_trajectories_actions(registry)  # PRD-328 US-303: ATIF v2.0 trajectory tools  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)
     register_capabilities_actions(registry)  # PR-B: platform_find_tools discovery seam

@@ -37,7 +37,7 @@ def _extract_step_preview(step: Dict[str, Any]) -> str:
     if isinstance(content, list):
         for part in content:
             if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-                return scrub_text_bounded(part["text"][:200], redact_pii=True)
+                return scrub_text_bounded(part["text"], redact_pii=True)[:200]
     return ""
 
 
@@ -87,7 +87,7 @@ async def trajectories_list(
     **_kwargs: Any,
 ) -> Dict[str, Any]:
     raw_limit = params.get("limit", _DEFAULT_LIMIT)
-    limit = max(1, min(int(raw_limit) if isinstance(raw_limit, int) else _DEFAULT_LIMIT, _MAX_LIMIT))
+    limit = max(1, min(int(raw_limit) if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else _DEFAULT_LIMIT, _MAX_LIMIT))
     rows = list_trajectories(
         db,
         workspace_id,
@@ -114,7 +114,7 @@ async def trajectory_inspect(
     if row is None:
         return {"success": False, "error": "Trajectory not found in this workspace."}
     raw_max = params.get("max_steps", _DEFAULT_STEPS)
-    max_steps = max(1, min(int(raw_max) if isinstance(raw_max, int) else _DEFAULT_STEPS, _MAX_STEPS))
+    max_steps = max(1, min(int(raw_max) if isinstance(raw_max, int) and not isinstance(raw_max, bool) else _DEFAULT_STEPS, _MAX_STEPS))
     jsonl = read_trajectory_jsonl(row)
     return {
         "success": True,
@@ -140,7 +140,7 @@ async def trajectory_diagnose(
         return {"success": True, "mode": "single", "diagnostics": diagnose_trajectory_record(row).to_dict()}
 
     raw_days = params.get("days")
-    days = int(raw_days) if isinstance(raw_days, int) and raw_days > 0 else None
+    days = max(1, min(int(raw_days), 365)) if isinstance(raw_days, int) and not isinstance(raw_days, bool) and raw_days > 0 else None
     analytics = compute_workspace_trajectory_analytics(
         db,
         workspace_id,

@@ -421,3 +421,33 @@ def test_wave3_rest_analytics_and_extract_learnings_routes(monkeypatch):
     ebody = r_extract.json()
     assert len(ebody["persisted_learning_ids"]) == 1
     assert MAX_ANALYTICS_SCAN_BYTES == 50 * 1024 * 1024
+
+def test_us301_duckdb_interrupt_exception_falls_back_cleanly(monkeypatch):
+    import duckdb
+    import services.trajectories.analytics as analytics_mod
+
+    db = _build_sqlite_session()
+    ws1, _ = _seed_two_workspaces(db)
+    create_trajectory_record(
+        db,
+        workspace_id=ws1,
+        jsonl_text=_sample_atif_jsonl(session_id="s-timeout", runtime="claude-code", fail_shell=True),
+        source_kind="imported_cli",
+        source_runtime="claude-code",
+        status="failed",
+        title="Timeout fallback test",
+        step_count=1,
+        action_count=2,
+        failed_action_count=1,
+        canonical_action_count=2,
+    )
+
+    def _boom(_paths):
+        raise duckdb.InterruptException("query timed out after 5s")
+
+    monkeypatch.setattr(analytics_mod, "_run_duckdb_staged_scan", _boom)
+    res = compute_workspace_trajectory_analytics(db, ws1, prefer_duckdb=True)
+    assert res["engine"] == "python_fallback"
+    assert res["summary"]["total_trajectories"] == 1
+    shell_row = next(r for r in res["by_canonical_action"] if r["kind"] == "shell_command")
+    assert shell_row["total_calls"] == 1 and shell_row["failed_calls"] == 1
