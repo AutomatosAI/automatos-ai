@@ -22,9 +22,12 @@ import ast
 import asyncio
 import json
 import logging
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -228,11 +231,13 @@ def test_a_failed_section_leaves_the_leaders_stored_fingerprint_as_it_was(leader
     assert leader["writes"] == []
 
 
-def test_a_failed_starters_pass_leaves_the_leaders_stored_fingerprint_as_it_was(leader):
+def test_a_failed_starters_pass_leaves_the_leaders_stored_fingerprint_as_it_was(leader, caplog):
     leader["sections"](("a", False))
     seeds = leader_stage.run_leader_seeds()
     assert leader_stage.finish_leader_stage(seeds, starters_clean=False) is False
     assert leader["writes"] == []
+    assert "the starters pass did not finish clean" in caplog.text
+    assert "a seed section failed" not in caplog.text  # every section ran clean
 
 
 def test_the_leaders_sections_are_the_old_lifespan_block_in_order():
@@ -321,6 +326,57 @@ def engine():
         pytest.skip(f"the seed-stage database tests need a reachable Postgres: {exc}")
     yield eng
     eng.dispose()
+
+
+@pytest.fixture
+def another_worker(engine, monkeypatch):
+    """A second worker's connection holding the boot lock, under an id no running backend uses."""
+    from sqlalchemy import text
+
+    from core.database import boot_lock
+
+    monkeypatch.setattr(boot_lock, "BOOT_LOCK_ID", uuid.uuid4().int % 2**31)
+    with engine.connect() as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:id)"), {"id": boot_lock.BOOT_LOCK_ID})
+        yield lambda: conn.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": boot_lock.BOOT_LOCK_ID})
+        conn.execute(text("SELECT pg_advisory_unlock_all()"))
+
+
+@pytest.mark.parametrize("starters, seeder", [
+    ("_seed_document_starters_everywhere", "seed_starters_everywhere"),
+    ("_seed_social_starters_where_on", "seed_social_starters_where_on"),
+])
+def test_the_starters_wait_for_a_worker_that_holds_the_boot_lock(engine, another_worker, monkeypatch, starters, seeder):
+    """Another worker's core phase often holds the lock just then. Skipping there left the
+    leader's fingerprint unstored, so the next boot ran every seed again."""
+    import main
+
+    monkeypatch.setattr("core.database.database.engine", engine)
+    monkeypatch.setattr(f"modules.documents.seed_templates.{seeder}", lambda *_args: {"failed": 0})
+    release = threading.Timer(0.3, another_worker)
+    release.start()
+    try:
+        assert getattr(main, starters)() is True
+    finally:
+        release.join()
+
+
+def test_the_core_phase_still_skips_at_once_and_a_wait_gives_up_in_the_end(engine, another_worker, monkeypatch, caplog):
+    from core.database.boot_lock import boot_leader_lock
+
+    slept = []
+    monkeypatch.setattr("core.database.boot_lock._RETRY_SECONDS", 0.05)
+    monkeypatch.setattr("core.database.boot_lock.time", SimpleNamespace(
+        monotonic=time.monotonic, sleep=lambda seconds: slept.append(seconds) or time.sleep(seconds)))
+    with boot_leader_lock(engine) as is_leader:
+        assert is_leader is False
+    assert slept == [] and "still held" not in caplog.text
+    with boot_leader_lock(engine, wait_seconds=0.2) as is_leader:
+        assert is_leader is False
+    assert slept and "still held by another worker after 0.2s" in caplog.text
+    another_worker()
+    with boot_leader_lock(engine, wait_seconds=0.2) as is_leader:
+        assert is_leader is True
 
 
 @pytest.fixture

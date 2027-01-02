@@ -261,7 +261,8 @@ def finish_leader_stage(seeds: LeaderSeeds, starters_clean: bool) -> bool:
     if not seeds.ran:
         return False
     if not (seeds.clean and starters_clean):
-        logger.warning("seed_fingerprint.leader not stored: a seed section failed; the next boot runs the stage again")
+        logger.warning("seed_fingerprint.leader not stored: %s; the next boot runs the stage again",
+                       "the starters pass did not finish clean" if seeds.clean else "a seed section failed")
         return False
     from core.database.database import get_db_session
 
