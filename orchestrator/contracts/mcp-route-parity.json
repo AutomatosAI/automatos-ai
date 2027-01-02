@@ -117,6 +117,7 @@
     {"match": "GET /api/v1/tasks/{task_id}", "action": "platform_get_task"},
     {"match": "GET /api/agents/{agent_id:int}", "action": "platform_get_agent"},
     {"match": "GET /api/missions/{mission_id}", "action": "platform_get_mission"},
+    {"match": "GET /api/missions/{mission_id}/trajectory.atif.jsonl", "reason": "file-bytes"},
     {"match": "GET /api/workflow-recipes/{recipe_id}", "action": "platform_get_playbook"},
     {"match": "GET /api/deliverables/{deliverable_id}", "action": "platform_get_deliverable"},
     {"match": "GET /analytics/agent-selection/analysis", "reason": "platform-admin"},

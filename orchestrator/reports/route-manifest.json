@@ -1,5 +1,5 @@
 {
-  "route_count": 1358,
+  "route_count": 1361,
   "routes": [
     {
       "method": "GET",
@@ -2267,6 +2267,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/missions/{mission_id}/trajectory.atif.jsonl"
+    },
+    {
+      "method": "GET",
       "path": "/api/models/agents/cannot-run"
     },
     {
@@ -4095,6 +4099,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/pdlc/changes/{run_id}/trajectory.atif.jsonl"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/pdlc/clusters"
     },
     {
@@ -4928,6 +4936,10 @@
     {
       "method": "POST",
       "path": "/api/workflow-runs/{run_id}/stop"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workflow-runs/{run_id}/trajectory.atif.jsonl"
     },
     {
       "method": "POST",
