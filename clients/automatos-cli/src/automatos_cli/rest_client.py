@@ -216,3 +216,25 @@ class HumanApiClient:
             return resp.json()
         except ValueError as exc:
             raise ActionError(f"Server returned non-JSON response ({resp.status_code}).") from exc
+
+    def request_text(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> tuple[str, Dict[str, str]]:
+        safe_path = validate_relative_api_path(path)
+        self._log(f"{method} {self.base_url}{safe_path}")
+        kwargs: Dict[str, Any] = {"params": params}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        try:
+            resp = self._client.request(method, safe_path, **kwargs)
+        except httpx.TransportError as exc:
+            detail = redact_secret(str(exc), self._token).strip() or type(exc).__name__
+            raise TransientError(f"Network error contacting {self.base_url}{safe_path}: {detail}") from exc
+        _check_rest_status(resp, f"{self.base_url}{safe_path}", secret=self._token or None)
+        return resp.text, {k.lower(): v for k, v in resp.headers.items()}
+
