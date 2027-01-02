@@ -63,7 +63,8 @@ from .actions_autonomy import register_autonomy_actions
 from .actions_module_pages import register_module_page_actions  # PRD-288 Wave 3: Auto reads and changes a module's page
 from .actions_module_records import register_module_record_actions  # PRD-290 US-104: records an agent can use
 from .actions_dashboard_manage import register_every_dashboard_action  # PRD-300: making a dashboard, and the rest
-from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
+from .actions_deliverables import register_deliverables_actions
+from .actions_trajectories import register_trajectories_actions  # PRD-328 US-303  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
 from .actions_workflows import register_workflow_actions  # PRD-320 US-109: reads only
 from .actions_pr_reviews import register_pr_review_actions  # PRD-323 W2: read-only PR review actions
@@ -177,6 +178,7 @@ def _register_workspace_and_sandbox_actions(registry: ActionRegistry) -> None:
 
     register_workspace_actions(registry)
     register_sandbox_actions(registry)
+    register_trajectories_actions(registry)  # PRD-328 US-303
 
 
 def register_all_actions(registry: ActionRegistry) -> None:
@@ -219,7 +221,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_autonomy_actions(registry)
     _register_module_actions(registry)  # PRD-288 W3 pages (D43), PRD-290 US-104 records
     register_every_dashboard_action(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
-    register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
+    register_deliverables_actions(registry)
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)
     register_capabilities_actions(registry)  # PR-B: platform_find_tools discovery seam

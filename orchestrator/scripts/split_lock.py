@@ -52,6 +52,7 @@ DEVELOPMENT_ONLY = frozenset({"watchfiles"})
 # Optional packages omitted from the Personal :lite API image (PRD-305).
 # Every entry must be pinned in requirements.lock and disjoint from LEFT_OUT / DEVELOPMENT_ONLY.
 LITE_EXCLUDED = frozenset({
+    "duckdb",  # PRD-328 US-301: pure-Python fallback used on :lite
     "scipy",
     "weasyprint",
     "fonttools",

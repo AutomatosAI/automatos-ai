@@ -314,8 +314,8 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 
 | Key preset | MCP default (tools / 5-turn est. tokens) | MCP `?tools=all` (tools / 5-turn est. tokens) | CLI + `agent-guide` (5 turns, curated) | CLI + `agent-guide` + on-demand `describe` (5 turns) | Reduction vs MCP default (with describe) | Reduction vs `?tools=all` |
 |---|---|---|---|---|---|---|
-| `read_everything` | 14 / 13,525 (2,705/turn) | 148 / 125,290 (25,058/turn) | 1,250 (250/turn) | 1,814 (+564 describe) | **86.6%** | **98.6%** |
-| `read_and_write` | 17 / 19,490 (3,898/turn) | 271 / 302,075 (60,415/turn) | 1,250 (250/turn) | 2,772 (+1,522 describe) | **85.8%** | **99.1%** |
+| `read_everything` | 14 / 13,525 (2,705/turn) | 151 / 127,565 (25,513/turn) | 1,250 (250/turn) | 1,814 (+564 describe) | **86.6%** | **98.6%** |
+| `read_and_write` | 17 / 19,490 (3,898/turn) | 274 / 304,350 (60,870/turn) | 1,250 (250/turn) | 2,772 (+1,522 describe) | **85.8%** | **99.1%** |
 
 *Note:* measured with dashboards switched off. `automatos agent-guide` is `999` bytes (`250` estimated tokens, under the
 `<= 250` token budget). These figures

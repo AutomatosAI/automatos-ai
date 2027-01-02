@@ -26,6 +26,8 @@ from services.trajectories.importer import (
     PayloadTooLargeError,
     import_trajectory_payload,
 )
+from services.trajectories.analytics import compute_workspace_trajectory_analytics
+from services.trajectories.harness_bridge import extract_compound_learnings_from_trajectory
 from services.trajectories.repository import (
     TrajectoryTooLargeWithoutStorageError,
     delete_trajectory_record,
@@ -293,6 +295,26 @@ def list_workspace_trajectories(
     return {"items": [serialize_trajectory_summary(r) for r in rows], "count": len(rows)}
 
 
+@router.get("/api/v1/trajectories/analytics", dependencies=[PLAYBOOK_READER])
+def get_workspace_trajectory_analytics(
+    source_runtime: Optional[str] = Query(default=None),
+    source_kind: Optional[str] = Query(default=None),
+    days: Optional[int] = Query(default=None, ge=1, le=365),
+    limit: int = Query(default=100, ge=1, le=100),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Cross-runtime DuckDB (or pure-Python :lite fallback) trajectory analytics."""
+    return compute_workspace_trajectory_analytics(
+        db,
+        ctx.workspace_id,
+        source_runtime=source_runtime,
+        source_kind=source_kind,
+        days=days,
+        limit=limit,
+    )
+
+
 @router.get("/api/v1/trajectories/{trajectory_id}", dependencies=[PLAYBOOK_READER])
 def get_workspace_trajectory(
     trajectory_id: UUID,
@@ -334,3 +356,22 @@ def delete_workspace_trajectory(
         db, ctx, request, action="trajectory:deleted", resource_id=str(trajectory_id), details={},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@router.post("/api/v1/trajectories/{trajectory_id}/extract-learnings", dependencies=[PLAYBOOK_WRITER])
+def extract_trajectory_learnings(
+    request: Request,
+    trajectory_id: UUID,
+    persist: bool = Query(default=True),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Diagnose recurring failures/crashes and feed candidates through PRD-325 Stage B1."""
+    row = get_trajectory_record(db, ctx.workspace_id, trajectory_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trajectory not found")
+    result = extract_compound_learnings_from_trajectory(db, ctx.workspace_id, row, persist=persist)
+    _record_trajectory_audit(
+        db, ctx, request, action="trajectory:learnings_extracted", resource_id=str(trajectory_id),
+        details={"proposals": len(result["proposals"]), "persisted": len(result["persisted_learning_ids"])},
+    )
+    return result

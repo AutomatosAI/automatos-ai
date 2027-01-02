@@ -1423,6 +1423,9 @@
     "POST /api/v1/trajectories/import": [
       "trajectory:imported"
     ],
+    "POST /api/v1/trajectories/{trajectory_id}/extract-learnings": [
+      "trajectory:learnings_extracted"
+    ],
     "POST /api/v1/watches/{watch_id}/cancel": [
       "watch:updated",
       "room:watch_cancelled"

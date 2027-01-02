@@ -175,6 +175,9 @@ SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_get_playbook": "playbooks:read",
     "platform_get_playbook_execution": "playbooks:read",
     "platform_list_playbooks": "playbooks:read",
+    "platform_trajectories_list": "playbooks:read",
+    "platform_trajectory_diagnose": "playbooks:read",
+    "platform_trajectory_inspect": "playbooks:read",
     "platform_add_playbook_step": "playbooks:write",
     "platform_create_playbook": "playbooks:write",
     "platform_delete_playbook": "playbooks:write",
@@ -285,6 +288,9 @@ OFFERED_PLAYBOOKS = (
     "platform_get_playbook",
     "platform_get_playbook_execution",
     "platform_list_playbooks",
+    "platform_trajectories_list",
+    "platform_trajectory_diagnose",
+    "platform_trajectory_inspect",
 )
 OFFERED_MISSIONS = (
     # US-103: the workspace's Missions, their plans, steps and results (a step's question to the owner

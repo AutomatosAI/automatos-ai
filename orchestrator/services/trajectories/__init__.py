@@ -50,4 +50,12 @@ __all__ = [
     "redact_jsonl_lines",
     "scrub_text_bounded",
     "validate_atif_jsonl",
+    "compute_workspace_trajectory_analytics",
+    "diagnose_trajectory_record",
+    "extract_compound_learnings_from_trajectory",
 ]
+from services.trajectories.analytics import compute_workspace_trajectory_analytics
+from services.trajectories.harness_bridge import (
+    diagnose_trajectory_record,
+    extract_compound_learnings_from_trajectory,
+)
