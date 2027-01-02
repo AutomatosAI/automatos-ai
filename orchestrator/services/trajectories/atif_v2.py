@@ -267,51 +267,56 @@ def dump_atif_jsonl(doc: TrajectoryDocument) -> str:
     return "\n".join(json.dumps(r, separators=(",", ":"), ensure_ascii=False) for r in records) + "\n"
 
 
+def _ingest_loaded_record(
+    rec: Mapping[str, Any],
+    state: Dict[str, Any],
+    trajs_by_id: Dict[str, Trajectory],
+    traj_order: List[str],
+    extensions: List[Dict[str, Any]],
+) -> None:
+    rtype = rec.get("type")
+    if rtype == "session":
+        state["session_id"] = rec.get("session_id", state["session_id"])
+        sdata = rec.get("session") or {}
+        state["start_time"], state["end_time"] = sdata.get("start_time"), sdata.get("end_time")
+        if sdata.get("final_metrics"):
+            state["final_metrics"] = FinalMetrics.model_validate(sdata["final_metrics"])
+        return
+    if rtype == "trajectory":
+        tid, sid = rec["trajectory_id"], rec.get("session_id", state["session_id"])
+        state["session_id"] = sid
+        if tid not in trajs_by_id:
+            traj_order.append(tid)
+        trajs_by_id[tid] = Trajectory.model_validate({**(rec.get("trajectory") or {}), "trajectory_id": tid, "session_id": sid})
+        return
+    if rtype == "step":
+        tid, sid = rec["trajectory_id"], rec.get("session_id", state["session_id"])
+        if tid not in trajs_by_id:
+            trajs_by_id[tid] = Trajectory(trajectory_id=tid, session_id=sid)
+            traj_order.append(tid)
+        trajs_by_id[tid].steps.append(Step.model_validate(rec["step"]))
+        return
+    if rtype == "extension":
+        ext = rec.get("extension") or {}
+        extensions.append({"session_id": rec.get("session_id", state["session_id"]), "trajectory_id": rec.get("trajectory_id"), "namespace": ext.get("namespace", ""), "data": ext.get("data", {})})
+
+
 def load_atif_jsonl(raw_jsonl: str) -> TrajectoryDocument:
     """Parse an ATIF v2.0 trajectories JSONL document into a ``TrajectoryDocument``."""
-    session_id = "session-unknown"
-    start_time: Optional[str] = None
-    end_time: Optional[str] = None
-    final_metrics: Optional[FinalMetrics] = None
+    state: Dict[str, Any] = {"session_id": "session-unknown", "start_time": None, "end_time": None, "final_metrics": None}
     trajs_by_id: Dict[str, Trajectory] = {}
     traj_order: List[str] = []
     extensions: List[Dict[str, Any]] = []
-
     for line in raw_jsonl.splitlines():
         stripped = line.strip()
-        if not stripped:
-            continue
-        rec = json.loads(stripped)
-        rtype = rec.get("type")
-        if rtype == "session":
-            session_id = rec.get("session_id", session_id)
-            sdata = rec.get("session") or {}
-            start_time, end_time = sdata.get("start_time"), sdata.get("end_time")
-            if sdata.get("final_metrics"):
-                final_metrics = FinalMetrics.model_validate(sdata["final_metrics"])
-        elif rtype == "trajectory":
-            tid, sid = rec["trajectory_id"], rec.get("session_id", session_id)
-            session_id = sid
-            tdata = {**(rec.get("trajectory") or {}), "trajectory_id": tid, "session_id": sid}
-            if tid not in trajs_by_id:
-                traj_order.append(tid)
-            trajs_by_id[tid] = Trajectory.model_validate(tdata)
-        elif rtype == "step":
-            tid, sid = rec["trajectory_id"], rec.get("session_id", session_id)
-            if tid not in trajs_by_id:
-                trajs_by_id[tid] = Trajectory(trajectory_id=tid, session_id=sid)
-                traj_order.append(tid)
-            trajs_by_id[tid].steps.append(Step.model_validate(rec["step"]))
-        elif rtype == "extension":
-            ext = rec.get("extension") or {}
-            extensions.append({"session_id": rec.get("session_id", session_id), "trajectory_id": rec.get("trajectory_id"), "namespace": ext.get("namespace", ""), "data": ext.get("data", {})})
-
+        if stripped:
+            _ingest_loaded_record(json.loads(stripped), state, trajs_by_id, traj_order, extensions)
     return TrajectoryDocument(
         schema_version=ATIF_SCHEMA_VERSION,
-        session_id=session_id,
-        start_time=start_time,
-        end_time=end_time,
-        final_metrics=final_metrics,
+        session_id=state["session_id"],
+        start_time=state["start_time"],
+        end_time=state["end_time"],
+        final_metrics=state["final_metrics"],
         trajectories=[trajs_by_id[tid] for tid in traj_order],
         extensions=extensions,
     )
@@ -451,19 +456,24 @@ def _apply_trajectory_event(traj: Trajectory, tp: Mapping[str, Any], ts: Optiona
         traj.end_time = ts
 
 
+def _coerce_content_part(c: Mapping[str, Any]) -> Optional[StepContentPart]:
+    if "type" in c:
+        return StepContentPart.model_validate(c)
+    if "action_id" in c:
+        return StepContentPart(type="action", action_id=c["action_id"])
+    if "reasoning" in c:
+        return StepContentPart(type="reasoning", reasoning=c["reasoning"])
+    if "text" in c:
+        return StepContentPart(type="text", text=c["text"])
+    return None
+
+
 def _parse_step_content(raw_items: Iterable[Any]) -> List[StepContentPart]:
     parts: List[StepContentPart] = []
     for c in raw_items:
-        if not isinstance(c, Mapping):
-            continue
-        if "type" in c:
-            parts.append(StepContentPart.model_validate(c))
-        elif "action_id" in c:
-            parts.append(StepContentPart(type="action", action_id=c["action_id"]))
-        elif "reasoning" in c:
-            parts.append(StepContentPart(type="reasoning", reasoning=c["reasoning"]))
-        elif "text" in c:
-            parts.append(StepContentPart(type="text", text=c["text"]))
+        part = _coerce_content_part(c) if isinstance(c, Mapping) else None
+        if part is not None:
+            parts.append(part)
     return parts
 
 

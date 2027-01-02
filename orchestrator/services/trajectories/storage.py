@@ -139,12 +139,33 @@ class BlobOffloadTracker:
         if self.offloaded_digests is None:
             self.offloaded_digests = []
 
+    def _try_offload_blob(
+        self, capped_bytes: bytes, *, was_capped: bool, filename: str, media_type: str
+    ) -> Optional[List[OutputContentPart]]:
+        hex_digest = hashlib.sha256(capped_bytes).hexdigest()
+        digest_urn = f"urn:sha256:{hex_digest}"
+        key = blob_object_key(self.workspace_id, digest_urn)
+        try:
+            from core.storage import ensure_bucket, get_s3_client
+
+            bucket = _documents_bucket()
+            ensure_bucket(bucket)
+            get_s3_client().put_object(Bucket=bucket, Key=key, Body=capped_bytes, ContentType=media_type)
+        except (BotoCoreError, ClientError, StorageNotConfigured, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Blob offload failed, falling back to inline truncation: %s", exc)
+            return None
+        if digest_urn not in self.offloaded_digests:
+            self.offloaded_digests.append(digest_urn)
+        preview = capped_bytes[:INLINE_PREVIEW_BYTES].decode("utf-8", errors="ignore")
+        suffix = "\n... [offloaded to blobs/sha256; capped at 2 MiB]" if was_capped else "\n... [offloaded to blobs/sha256]"
+        source = MediaSource(
+            digest=digest_urn, uri=f"blobs/sha256/{hex_digest}",
+            media_type=media_type, size_bytes=len(capped_bytes), filename=filename,
+        )
+        return [OutputContentPart(type="text", text=preview + suffix), OutputContentPart(type="document", source=source)]
+
     def process_text_output(
-        self,
-        raw_text: str,
-        *,
-        filename: str = "output.log",
-        media_type: str = "text/plain",
+        self, raw_text: str, *, filename: str = "output.log", media_type: str = "text/plain"
     ) -> Tuple[List[OutputContentPart], bool]:
         """Scrub ``raw_text`` and offload (>16 KiB) to workspace S3/MinIO or truncate inline."""
         scrubbed = scrub_text_bounded(raw_text, redact_pii=self.redact_pii)
@@ -152,50 +173,12 @@ class BlobOffloadTracker:
         if len(encoded) <= BLOB_OFFLOAD_THRESHOLD_BYTES:
             return [OutputContentPart(type="text", text=scrubbed)], False
 
-        # Bound maximum single blob payload to 2 MiB
-        capped_bytes = encoded[:MAX_SINGLE_BLOB_BYTES]
-        was_capped = len(encoded) > MAX_SINGLE_BLOB_BYTES
+        capped = encoded[:MAX_SINGLE_BLOB_BYTES]
         if self.offload_enabled and storage_configured():
-            hex_digest = hashlib.sha256(capped_bytes).hexdigest()
-            digest_urn = f"urn:sha256:{hex_digest}"
-            key = blob_object_key(self.workspace_id, digest_urn)
-            try:
-                from core.storage import ensure_bucket, get_s3_client
+            parts = self._try_offload_blob(capped, was_capped=len(encoded) > MAX_SINGLE_BLOB_BYTES, filename=filename, media_type=media_type)
+            if parts is not None:
+                return parts, True
 
-                bucket = _documents_bucket()
-                ensure_bucket(bucket)
-                get_s3_client().put_object(
-                    Bucket=bucket,
-                    Key=key,
-                    Body=capped_bytes,
-                    ContentType=media_type,
-                )
-                if digest_urn not in self.offloaded_digests:
-                    self.offloaded_digests.append(digest_urn)
-                preview = capped_bytes[:INLINE_PREVIEW_BYTES].decode("utf-8", errors="ignore")
-                suffix = "\n... [offloaded to blobs/sha256; capped at 2 MiB]" if was_capped else "\n... [offloaded to blobs/sha256]"
-                return [
-                    OutputContentPart(type="text", text=preview + suffix),
-                    OutputContentPart(
-                        type="document",
-                        source=MediaSource(
-                            digest=digest_urn,
-                            uri=f"blobs/sha256/{hex_digest}",
-                            media_type=media_type,
-                            size_bytes=len(capped_bytes),
-                            filename=filename,
-                        ),
-                    ),
-                ], True
-            except (BotoCoreError, ClientError, StorageNotConfigured, OSError, RuntimeError, ValueError) as exc:
-                logger.warning("Blob offload failed, falling back to inline truncation: %s", exc)
-
-        # Storage-less local fallback: truncate cleanly to <= 16 KiB inline
         self.truncated_count += 1
         truncated_text = encoded[: BLOB_OFFLOAD_THRESHOLD_BYTES - 64].decode("utf-8", errors="ignore")
-        return [
-            OutputContentPart(
-                type="text",
-                text=truncated_text + "\n... [truncated: true]",
-            )
-        ], True
+        return [OutputContentPart(type="text", text=truncated_text + "\n... [truncated: true]")], True
