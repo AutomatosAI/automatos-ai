@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
 import pytest
@@ -47,43 +48,40 @@ def new_database(monkeypatch):
     admin.dispose()
 
 
-def _start(target) -> threading.Thread:
-    thread = threading.Thread(target=target, daemon=True)
-    thread.start()
-    return thread
+@pytest.fixture
+def workers():
+    """A thread for each worker. A call's ``result`` raises what the call raised, or that it never ended."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        yield pool
 
 
-def test_workers_that_start_together_all_finish(new_database):
-    together, errors = threading.Barrier(WORKERS), []
+def test_workers_that_start_together_all_finish(new_database, workers):
+    together = threading.Barrier(WORKERS)
 
     def worker():
         together.wait(WAIT_S)
-        try:
-            database.create_tables()
-        except Exception as exc:  # noqa: BLE001
-            errors.append(exc)
+        database.create_tables()
 
-    for thread in [_start(worker) for _ in range(WORKERS)]:
-        thread.join(WAIT_S)
-    assert errors == []
+    for started in [workers.submit(worker) for _ in range(WORKERS)]:
+        started.result(WAIT_S)
     assert len(inspect(new_database).get_table_names()) == 30
 
 
-def test_a_worker_waits_only_while_tables_are_missing(new_database):
+def test_a_worker_waits_only_while_tables_are_missing(new_database, workers):
+    lock = {"id": database.TABLES_LOCK_ID}
     with new_database.connect() as other:
-        other.execute(text("SELECT pg_advisory_lock(:id)"), {"id": database.TABLES_LOCK_ID})
-        waiting = _start(database.create_tables)
-        waiting.join(0.5)
-        assert waiting.is_alive(), "it made the tables while another worker had the turn"
-        other.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": database.TABLES_LOCK_ID})
-        waiting.join(WAIT_S)
-        assert not waiting.is_alive()
+        other.execute(text("SELECT pg_advisory_lock(:id)"), lock)
+        try:
+            waiting = workers.submit(database.create_tables)
+            with pytest.raises(TimeoutError):  # the other worker has the turn
+                waiting.result(0.5)
+            other.execute(text("SELECT pg_advisory_unlock(:id)"), lock)
+            waiting.result(WAIT_S)
 
-        other.execute(text("SELECT pg_advisory_lock(:id)"), {"id": database.TABLES_LOCK_ID})
-        nothing_missing = _start(database.create_tables)
-        nothing_missing.join(WAIT_S)
-        assert not nothing_missing.is_alive(), "every later start would queue here"
-        other.execute(text("SELECT pg_advisory_unlock_all()"))
+            other.execute(text("SELECT pg_advisory_lock(:id)"), lock)
+            workers.submit(database.create_tables).result(WAIT_S)  # nothing is missing: it does not queue
+        finally:
+            other.execute(text("SELECT pg_advisory_unlock_all()"))
 
 
 def test_the_wait_has_a_limit_and_the_table_statements_keep_their_own(new_database, monkeypatch):
