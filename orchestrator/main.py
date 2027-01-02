@@ -198,16 +198,16 @@ TOOL_SIGNAL_STOP_SECONDS = 5  # how long a shutdown waits for the queued tool si
 def _seed_social_starters_where_on() -> bool:
     """PRD-251B: a social starter that shipped after a workspace turned Socials on (the photo
     cards) reaches it too. Turning Socials on seeds the starters; this covers the workspaces
-    already on. Only the boot leader runs it (the core seeds' advisory lock); it is idempotent,
-    so a worker that takes the lock after the leader finds nothing to do. True when every
+    already on. It waits its turn for the core seeds' advisory lock; it is idempotent,
+    so a worker that takes the lock after another finds nothing to do. True when every
     workspace got its starters (PRD-262 US-031: the leader stage's fingerprint waits for it)."""
-    from core.database.boot_lock import boot_leader_lock
+    from core.database.boot_lock import STARTERS_WAIT_SECONDS, boot_leader_lock
     from core.database.database import engine, get_db_session
     from modules.documents.seed_templates import seed_social_starters_where_on
     from modules.socials.settings import parse_workspace_socials
 
     try:
-        with boot_leader_lock(engine) as is_leader:
+        with boot_leader_lock(engine, STARTERS_WAIT_SECONDS) as is_leader:
             if not is_leader:
                 return False
             with get_db_session() as db:
@@ -224,12 +224,12 @@ def _seed_document_starters_everywhere() -> bool:
     (the seeder ran only at provisioning there). Boot leader only, like the social starters;
     idempotent, and it never brings back a starter a person deleted or edited. True when
     every workspace got its starters."""
-    from core.database.boot_lock import boot_leader_lock
+    from core.database.boot_lock import STARTERS_WAIT_SECONDS, boot_leader_lock
     from core.database.database import engine, get_db_session
     from modules.documents.seed_templates import seed_starters_everywhere
 
     try:
-        with boot_leader_lock(engine) as is_leader:
+        with boot_leader_lock(engine, STARTERS_WAIT_SECONDS) as is_leader:
             if not is_leader:
                 return False
             with get_db_session() as db:

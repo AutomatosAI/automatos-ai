@@ -5,10 +5,15 @@ On startup, 4 uvicorn workers all race to run seed operations.
 Only the worker that acquires the advisory lock runs seeds;
 the rest skip immediately.
 
+The seeds the background boot runs after that (main's starters pass) wait for the lock
+instead: another worker may hold it for its own core phase at that moment, and skipping
+there would leave the boot leader's stage unfinished.
+
 The lock is session-scoped — it auto-releases when the connection closes.
 """
 
 import logging
+import time
 from contextlib import contextmanager
 
 from sqlalchemy import text
@@ -21,9 +26,30 @@ logger = logging.getLogger(__name__)
 BOOT_LOCK_ID = 47111  # arbitrary fixed integer
 
 
+# The starters pass's wait. A core phase holds the lock for a second or two, so this is
+# only reached when a worker is stuck; the next boot then runs the stage again. The pass
+# takes the lock twice, and both waits fit in the 30 s compose gives a stopping backend.
+STARTERS_WAIT_SECONDS = 10.0
+_RETRY_SECONDS = 0.1
+
+
+def _take_lock(conn, wait_seconds: float) -> bool:
+    """Try the lock until it is ours or ``wait_seconds`` have passed; 0 tries once."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        if conn.execute(text("SELECT pg_try_advisory_lock(:lock_id)"), {"lock_id": BOOT_LOCK_ID}).scalar():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_RETRY_SECONDS)
+
+
 @contextmanager
-def boot_leader_lock(engine: Engine):
+def boot_leader_lock(engine: Engine, wait_seconds: float = 0):
     """Context manager that yields True if this worker is the boot leader.
+
+    ``wait_seconds`` is for work that must run, not be skipped, when another worker holds
+    the lock. It sleeps between tries, so call it with a wait from a worker thread only.
 
     Usage:
         with boot_leader_lock(engine) as is_leader:
@@ -33,19 +59,17 @@ def boot_leader_lock(engine: Engine):
                 logger.info("Another worker is seeding, skipping")
     """
     with engine.connect() as conn:
-        result = conn.execute(
-            text("SELECT pg_try_advisory_lock(:lock_id)"),
-            {"lock_id": BOOT_LOCK_ID},
-        )
-        acquired = result.scalar()
+        acquired = _take_lock(conn, wait_seconds)
 
         if acquired:
             logger.info("Boot lock acquired — this worker will run seeds")
+        elif wait_seconds:
+            logger.warning("Boot lock still held by another worker after %gs — skipping seeds", wait_seconds)
         else:
             logger.info("Boot lock held by another worker — skipping seeds")
 
         try:
-            yield bool(acquired)
+            yield acquired
         finally:
             if acquired:
                 conn.execute(
