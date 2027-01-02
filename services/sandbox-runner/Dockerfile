@@ -20,7 +20,7 @@ RUN groupadd --gid 10001 runner \
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 
 WORKDIR /app
-COPY __init__.py app.py docker_backend.py k8s_backend.py k8s_exec_bridge.py main.py session_limits.py workspace_masks.py /app/
+COPY __init__.py app.py docker_backend.py journal.py k8s_backend.py k8s_exec_bridge.py main.py session_limits.py workspace_masks.py /app/
 
 USER 10001:10001
 EXPOSE 8090
